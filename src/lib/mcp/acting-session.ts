@@ -3,16 +3,17 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { noStoreFetch } from '@/lib/supabase/no-store-fetch'
 
 /**
- * A real Supabase session for the account MCP requests act as.
+ * A real Supabase session for the account an MCP or till request acts as.
  *
  * The session is made the way a sign-in link would make it: the admin API generates a magic
  * link for the account (no email is sent) and the token from it is verified on the server. The
  * result is an ordinary session, so `auth.getUser()` validates it against Supabase Auth and row
  * level security sees the account exactly as it sees Peter's browser.
  *
- * One session is kept per server instance and reused until it is within five minutes of
- * expiring, then refreshed with its refresh token. A fresh session is only made when there is
- * none, the account changes, or the refresh is refused.
+ * One session is kept per account per server instance (the agent bridge and the till act as
+ * different accounts) and reused until it is within five minutes of expiring, then refreshed
+ * with its refresh token. A fresh session is only made when there is none or the refresh is
+ * refused.
  */
 
 const REFRESH_MARGIN_MS = 5 * 60 * 1000
@@ -24,8 +25,8 @@ interface CachedSession {
   expiresAtMs: number
 }
 
-let cached: CachedSession | null = null
-let pending: Promise<CachedSession> | null = null
+const cached = new Map<string, CachedSession>()
+const pending = new Map<string, Promise<CachedSession>>()
 
 function supabaseUrl(): string {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -105,26 +106,28 @@ async function refreshSession(current: CachedSession): Promise<CachedSession | n
 }
 
 async function freshSession(userId: string): Promise<CachedSession> {
-  const current = cached
-  if (current && current.userId === userId && current.expiresAtMs - Date.now() > REFRESH_MARGIN_MS) {
+  const current = cached.get(userId)
+  if (current && current.expiresAtMs - Date.now() > REFRESH_MARGIN_MS) {
     return current
   }
 
-  if (!pending) {
-    pending = (async () => {
-      const refreshed = current && current.userId === userId ? await refreshSession(current) : null
+  let waiting = pending.get(userId)
+  if (!waiting) {
+    waiting = (async () => {
+      const refreshed = current ? await refreshSession(current) : null
       const next = refreshed ?? (await mintSession(userId))
-      cached = next
+      cached.set(userId, next)
       return next
     })().finally(() => {
-      pending = null
+      pending.delete(userId)
     })
+    pending.set(userId, waiting)
   }
 
-  const next = await pending
+  const next = await waiting
   if (next.userId !== userId) {
-    // Another request was minting for a different account. Never hand its session over.
-    return freshSession(userId)
+    // Never hand one account's session to another.
+    throw new Error('The acting session belongs to a different account')
   }
   return next
 }
@@ -138,7 +141,7 @@ export async function createActingClient(userId: string): Promise<SupabaseClient
     refresh_token: session.refreshToken,
   })
   if (error) {
-    cached = null
+    cached.delete(userId)
     throw new Error(`The MCP acting session was refused: ${error.message}`)
   }
   return client

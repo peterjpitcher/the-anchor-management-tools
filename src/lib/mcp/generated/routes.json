@@ -1162,6 +1162,289 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/availability",
+  "module": "api/till/foh/availability/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/awaiting-confirmation",
+  "module": "api/till/foh/awaiting-confirmation/route",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings",
+  "module": "api/till/foh/bookings/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/cancel",
+  "module": "api/till/foh/bookings/[id]/cancel/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/christmas-courses",
+  "module": "api/till/foh/bookings/[id]/christmas-courses/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/deposit",
+  "module": "api/till/foh/bookings/[id]/deposit/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/left",
+  "module": "api/till/foh/bookings/[id]/left/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/move-table",
+  "module": "api/till/foh/bookings/[id]/move-table/route",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/no-show",
+  "module": "api/till/foh/bookings/[id]/no-show/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/notes",
+  "module": "api/till/foh/bookings/[id]/notes/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/outcome",
+  "module": "api/till/foh/bookings/[id]/outcome/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/party-size",
+  "module": "api/till/foh/bookings/[id]/party-size/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/seated",
+  "module": "api/till/foh/bookings/[id]/seated/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/time",
+  "module": "api/till/foh/bookings/[id]/time/route",
+  "methods": [
+   "PATCH"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/undo",
+  "module": "api/till/foh/bookings/[id]/undo/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/walkout",
+  "module": "api/till/foh/bookings/[id]/walkout/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/open-earlier",
+  "module": "api/till/foh/bookings/open-earlier/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/customers/search",
+  "module": "api/till/foh/customers/search/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/event-bookings",
+  "module": "api/till/foh/event-bookings/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/events",
+  "module": "api/till/foh/events/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/events/upcoming",
+  "module": "api/till/foh/events/upcoming/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/food-order-alert",
+  "module": "api/till/foh/food-order-alert/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/guest-not-told",
+  "module": "api/till/foh/guest-not-told/route",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/parking",
+  "module": "api/till/foh/parking/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/periods",
+  "module": "api/till/foh/periods/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/schedule",
+  "module": "api/till/foh/schedule/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/sunday-preorder/menu",
+  "module": "api/till/foh/sunday-preorder/menu/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/customer",
+  "module": "api/till/foh/vouchers/customer/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/event-bookers",
+  "module": "api/till/foh/vouchers/event-bookers/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/events",
+  "module": "api/till/foh/vouchers/events/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/issue",
+  "module": "api/till/foh/vouchers/issue/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/lookup",
+  "module": "api/till/foh/vouchers/lookup/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/redeem",
+  "module": "api/till/foh/vouchers/redeem/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/summary",
+  "module": "api/till/foh/vouchers/summary/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/undo-redeem",
+  "module": "api/till/foh/vouchers/undo-redeem/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/training/export",
   "module": "api/training/export/route",
   "methods": [

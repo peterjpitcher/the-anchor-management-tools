@@ -576,6 +576,34 @@ export async function withMcpAuth(
   label: string,
   handler: (apiKey: ApiKey) => Promise<Response>
 ): Promise<Response> {
+  return withNamedScopeAuth(request, label, MCP_SCOPE, 'This key does not have agent access', handler);
+}
+
+/** The one scope that opens /api/till/foh/*. See src/lib/api/scopes.ts. */
+export const TILL_FOH_SCOPE: ApiKeyScope = 'till:foh';
+
+/**
+ * The guard for /api/till/foh/*, the till's way into the FOH screens' routes. Same answers as
+ * withMcpAuth, and for the same reason the '*' wildcard does not open it: the till acts as the
+ * shared FOH login, sees guest phone numbers and can send texts, so a key must hold `till:foh`
+ * by name.
+ */
+export async function withTillFohAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, TILL_FOH_SCOPE, 'This key does not have till access', handler);
+}
+
+/** A key that must hold `scope` by name: '*' is not enough. */
+async function withNamedScopeAuth(
+  request: Request,
+  label: string,
+  scope: ApiKeyScope,
+  refusal: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
   const startTime = Date.now();
   const resolution = await resolveApiKey(extractApiKey(request.headers));
 
@@ -589,10 +617,10 @@ export async function withMcpAuth(
   const key = resolution.key;
   const method = normalizeRequestMethod(request.method);
 
-  if (!key.permissions.includes(MCP_SCOPE)) {
-    console.warn('[API Auth] Rejected key without MCP access', { apiKeyId: key.id, apiKeyName: key.name });
+  if (!key.permissions.includes(scope)) {
+    console.warn('[API Auth] Rejected key without a named scope', { apiKeyId: key.id, apiKeyName: key.name, scope });
     safeLogApiUsage(key.id, label, method, 403, Date.now() - startTime).catch(() => undefined);
-    return createErrorResponse('This key does not have agent access', 'FORBIDDEN', 403);
+    return createErrorResponse(refusal, 'FORBIDDEN', 403);
   }
 
   const withinLimit = await checkRateLimit(key.id, key.rate_limit);
@@ -608,9 +636,9 @@ export async function withMcpAuth(
     safeLogApiUsage(key.id, label, method, response.status, Date.now() - startTime).catch(() => undefined);
     return response;
   } catch (error) {
-    logger.error('MCP request crashed', {
+    logger.error('Named scope request crashed', {
       error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { label, apiKeyId: key.id },
+      metadata: { label, apiKeyId: key.id, scope },
     });
     safeLogApiUsage(key.id, label, method, 500, Date.now() - startTime).catch(() => undefined);
     return createErrorResponse('Internal server error', 'INTERNAL_ERROR', 500);
