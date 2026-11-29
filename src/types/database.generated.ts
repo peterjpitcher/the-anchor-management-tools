@@ -19906,6 +19906,41 @@ export type Database = {
         }
         Relationships: []
       }
+      till_staff_access: {
+        Row: {
+          approval_phone: string | null
+          employee_id: string
+          is_enabled: boolean
+          till_role: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          approval_phone?: string | null
+          employee_id: string
+          is_enabled?: boolean
+          till_role?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          approval_phone?: string | null
+          employee_id?: string
+          is_enabled?: boolean
+          till_role?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "till_staff_access_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: true
+            referencedRelation: "employees"
+            referencedColumns: ["employee_id"]
+          },
+        ]
+      }
       timeclock_sessions: {
         Row: {
           auto_close_reason: string | null
