@@ -596,6 +596,23 @@ export async function withTillFohAuth(
   return withNamedScopeAuth(request, label, TILL_FOH_SCOPE, 'This key does not have till access', handler);
 }
 
+/** The scopes that open /api/till/staff and its per-person routes. See src/lib/api/scopes.ts. */
+export type TillStaffScope = Extract<ApiKeyScope, 'read:till_staff' | 'write:till_staff_pin' | 'write:till_staff_clock'>
+
+/**
+ * The guard for /api/till/staff/*, the till's staff list, first PIN and clock routes. Same answers
+ * as withMcpAuth, and the '*' wildcard does not open it: the staff list carries PIN hashes, and
+ * the clock route trusts the key as the identity check, so a key must hold the scope by name.
+ */
+export async function withTillStaffAuth(
+  request: Request,
+  label: string,
+  scope: TillStaffScope,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, scope, 'This key does not have till staff access', handler);
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,
