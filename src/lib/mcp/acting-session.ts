@@ -62,7 +62,31 @@ function toCached(
   }
 }
 
+/** The sign-in link was made but refused when verified, which another instance's link can cause. */
+class LinkRefused extends Error {}
+
+/** How many times a new session is tried before the request fails. */
+const MINT_TRIES = 3
+
+/**
+ * Starts a session, trying again when the sign-in link is refused. Two server instances starting a
+ * session for one account at the same moment each make a link, and making the second link cancels
+ * the first ("Email link is invalid or has expired"), so the loser waits a moment and makes another.
+ * Seen on 29 November 2026, when the till asked ten times at once.
+ */
 async function mintSession(userId: string): Promise<CachedSession> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await mintSessionOnce(userId)
+    } catch (error) {
+      const linkRefused = error instanceof LinkRefused
+      if (!linkRefused || attempt >= MINT_TRIES) throw error
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt + Math.floor(Math.random() * 250)))
+    }
+  }
+}
+
+async function mintSessionOnce(userId: string): Promise<CachedSession> {
   const admin = createAdminClient()
   const { data: userData, error: userError } = await admin.auth.admin.getUserById(userId)
   const email = userData?.user?.email
@@ -86,7 +110,7 @@ async function mintSession(userId: string): Promise<CachedSession> {
     token_hash: tokenHash,
   })
   if (verifyError || !verified.session) {
-    throw new Error(
+    throw new LinkRefused(
       `A session for the MCP acting account could not be verified: ${verifyError?.message ?? 'no session'}`,
     )
   }
