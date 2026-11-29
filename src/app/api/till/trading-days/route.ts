@@ -16,7 +16,7 @@ import { logger } from '@/lib/logger'
 //
 // Target: a date override in `cashup_target_overrides` wins; otherwise the `cashup_targets` row
 // for that weekday (0 = Sunday) with the newest `effective_from` on or before the date; otherwise
-// null. The site is the one row the cashing-up screens use. Amounts cross as integer pence.
+// null. A target of 0 means no target. The site is the one row the cashing-up screens use. Amounts cross as integer pence.
 
 const MAX_DAYS = 62
 
@@ -83,13 +83,23 @@ function dayOfWeek(isoDate: string): number {
   return (getIsoWeekday(isoDate) ?? 0) % 7
 }
 
+/**
+ * AMS treats a target of 0 (the column default) as unset everywhere (the daily cash-up screen and
+ * the chart both test `target > 0`), so 0, a negative or a null amount is no target at all.
+ * target_pence and target_source are therefore always null together.
+ */
+function asTarget(amount: number | string | null | undefined, source: TargetSource): { pence: number; source: TargetSource } | null {
+  const pence = poundsToPence(amount)
+  return pence !== null && pence > 0 ? { pence, source } : null
+}
+
 async function loadTargets(
   db: Db,
   from: string,
   to: string,
   dates: string[],
-): Promise<Map<string, { pence: number | null; source: TargetSource } | null>> {
-  const targets = new Map<string, { pence: number | null; source: TargetSource } | null>()
+): Promise<Map<string, { pence: number; source: TargetSource } | null>> {
+  const targets = new Map<string, { pence: number; source: TargetSource } | null>()
 
   // The same site row the cashing-up screens read.
   const siteResult = await db.from('sites').select('id').limit(1).maybeSingle()
@@ -130,13 +140,14 @@ async function loadTargets(
   for (const date of dates) {
     const override = overrides.get(date)
     if (override) {
-      targets.set(date, { pence: poundsToPence(override.target_amount), source: 'date' })
+      // An override of 0 clears the date: no target, and no fall back to the weekday row.
+      targets.set(date, asTarget(override.target_amount, 'date'))
       continue
     }
     // Rows are newest first, so the first match is the one in force on this date.
     const weekday = dayOfWeek(date)
     const row = weekdayRows.find((candidate) => candidate.day_of_week === weekday && candidate.effective_from <= date)
-    targets.set(date, row ? { pence: poundsToPence(row.target_amount), source: 'weekday' } : null)
+    targets.set(date, row ? asTarget(row.target_amount, 'weekday') : null)
   }
   return targets
 }

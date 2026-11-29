@@ -273,7 +273,6 @@ describe('GET /api/till/trading-days', () => {
       ['1200 as a number', 1200, 120000],
       ['"0.07"', '0.07', 7],
       ['"1234.5"', '1234.5', 123450],
-      ['"0"', '0', 0],
     ])('turns %s pounds into integer pence', async (_label, amount, pence) => {
       results.cashup_target_overrides = { data: [{ target_date: '2026-12-01', target_amount: amount }], error: null }
       const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
@@ -282,11 +281,65 @@ describe('GET /api/till/trading-days', () => {
       expect(Number.isInteger(json.data.days[0].target_pence)).toBe(true)
     })
 
-    it('keeps a null amount null', async () => {
+    it('gives no target for a null amount, with both fields null together', async () => {
       results.cashup_target_overrides = { data: [{ target_date: '2026-12-01', target_amount: null }], error: null }
       const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
 
-      expect(json.data.days[0]).toMatchObject({ target_pence: null, target_source: 'date' })
+      expect(json.data.days[0]).toMatchObject({ target_pence: null, target_source: null })
+    })
+
+    it.each([
+      ['0 as a number', 0],
+      ['"0.00"', '0.00'],
+      ['"0"', '0'],
+    ])('treats a weekday target of %s as no target, as AMS does', async (_label, amount) => {
+      // 2026-12-01 is a Tuesday (day_of_week 2).
+      results.cashup_targets = { data: [{ day_of_week: 2, effective_from: '2026-01-01', target_amount: amount }], error: null }
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
+
+      expect(json.data.days[0]).toMatchObject({ target_pence: null, target_source: null })
+    })
+
+    it('treats an override of 0 as clearing the date, without falling back to the weekday row', async () => {
+      results.cashup_targets = { data: [{ day_of_week: 2, effective_from: '2026-01-01', target_amount: 900 }], error: null }
+      results.cashup_target_overrides = { data: [{ target_date: '2026-12-01', target_amount: 0 }], error: null }
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-08')
+
+      expect(json.data.days[0]).toMatchObject({ date: '2026-12-01', target_pence: null, target_source: null })
+      // The next Tuesday, with no override, still takes the weekday row.
+      expect(json.data.days[7]).toMatchObject({ date: '2026-12-08', target_pence: 90000, target_source: 'weekday' })
+    })
+
+    it('treats a negative amount as no target', async () => {
+      results.cashup_target_overrides = { data: [{ target_date: '2026-12-01', target_amount: -5 }], error: null }
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
+
+      expect(json.data.days[0]).toMatchObject({ target_pence: null, target_source: null })
+    })
+
+    it('always gives target_pence and target_source null together', async () => {
+      results.cashup_targets = {
+        data: [
+          { day_of_week: 2, effective_from: '2026-01-01', target_amount: 0 },
+          { day_of_week: 3, effective_from: '2026-01-01', target_amount: 650 },
+        ],
+        error: null,
+      }
+      results.cashup_target_overrides = {
+        data: [
+          { target_date: '2026-12-03', target_amount: 0 },
+          { target_date: '2026-12-04', target_amount: null },
+          { target_date: '2026-12-05', target_amount: '1.5' },
+        ],
+        error: null,
+      }
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-07')
+
+      for (const day of json.data.days as Array<{ target_pence: number | null; target_source: string | null }>) {
+        expect(day.target_pence === null).toBe(day.target_source === null)
+      }
+      expect(json.data.days[1]).toMatchObject({ date: '2026-12-02', target_pence: 65000, target_source: 'weekday' })
+      expect(json.data.days[4]).toMatchObject({ date: '2026-12-05', target_pence: 150, target_source: 'date' })
     })
 
     it('treats a missing overrides table as no overrides', async () => {
