@@ -4,13 +4,14 @@ import type { Database } from '@/types/database';
 import { getMcpActingContext } from '@/lib/mcp/acting-context';
 
 /**
- * Marks an entry written during an /api/mcp request, so the audit trail tells an agent's
- * change from one made in the browser by the same person.
+ * Marks an entry written during an /api/mcp or till request, so the audit trail tells an agent's
+ * or the till's change from one made in the browser by the same account.
  */
 function withMcpMarker(info: Record<string, any> | undefined): Record<string, any> | null {
   const acting = getMcpActingContext();
   if (!acting) return info ?? null;
-  return { ...(info ?? {}), via_mcp: { key: acting.keyName } };
+  const marker = acting.channel === 'till' ? 'via_till' : 'via_mcp';
+  return { ...(info ?? {}), [marker]: { key: acting.keyName } };
 }
 
 export interface AuditLogParams {

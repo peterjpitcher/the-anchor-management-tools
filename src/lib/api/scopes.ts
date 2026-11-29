@@ -51,6 +51,10 @@ const SCOPE_DEFINITIONS = [
   { value: 'mcp:full', label: 'Agent Access (MCP): act as the owner, full access', usedByRoutes: true },
   // GET /api/till/trading-days: opening hours and daily sales targets for the till (OJ-EPOS).
   { value: 'read:till_trading_days', label: 'Till: Read Opening Hours and Sales Targets', usedByRoutes: true },
+  // /api/till/foh/*: the till (OJ-EPOS) works the FOH screens' routes as the shared FOH login
+  // (TILL_FOH_USER_ID), so it can do exactly what that login can. Never granted by the '*'
+  // wildcard: it carries guest phone numbers and can send texts, so it has to be ticked by name.
+  { value: 'till:foh', label: 'Till: Front of House, acting as the shared FOH login', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

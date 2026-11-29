@@ -41,9 +41,9 @@ function createCookieClient(cookieStore: CookieStore) {
 type ServerClient = ReturnType<typeof createCookieClient>;
 
 export async function createClient(): Promise<ServerClient> {
-  // Inside an /api/mcp request there are no browser cookies: the request acts as the account
+  // Inside an /api/mcp or till request there are no browser cookies: the request acts as the account
   // its context names, through a real session for that account (src/lib/mcp/acting-session.ts).
-  // Only /api/mcp sets the context, so every other request takes the cookie path below.
+  // Only /api/mcp and /api/till/foh/* set the context, so every other request takes the cookie path below.
   // Both are plain supabase-js clients on the anon key with a user session; only where the
   // session comes from differs.
   const acting = getMcpActingContext();
