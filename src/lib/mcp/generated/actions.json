@@ -13471,6 +13471,39 @@
   "readOnly": true
  },
  {
+  "name": "till-staff-access.getTillStaffAccess",
+  "module": "till-staff-access",
+  "export": "getTillStaffAccess",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Loads the panel's settings. A failed read is an error, never the defaults.",
+  "readOnly": true
+ },
+ {
+  "name": "till-staff-access.updateTillStaffAccess",
+  "module": "till-staff-access",
+  "export": "updateTillStaffAccess",
+  "params": [
+   {
+    "name": "input",
+    "type": "UpdateTillStaffAccessInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "UpdateTillStaffAccessInput": "type UpdateTillStaffAccessInput = z.input<typeof updateSchema>",
+   "updateSchema": "const updateSchema = z.object({\n  employeeId: UUID,\n  tillRole: z.enum(TILL_ROLES),\n  isEnabled: z.boolean(),\n  approvalPhone: z.string().trim().max(40).nullable().optional(),\n})"
+  },
+  "doc": "Saves the panel. Upserts the one row for the employee and records who changed it.",
+  "readOnly": false
+ },
+ {
   "name": "timeclock.approveTimeclockSession",
   "module": "timeclock",
   "export": "approveTimeclockSession",
@@ -13507,7 +13540,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nClock in\nUses the service-role (admin) client — the public kiosk has no auth session.\n---------------------------------------------------------------------------",
+  "doc": "",
   "readOnly": false
  },
  {
@@ -13527,7 +13560,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nClock out\n---------------------------------------------------------------------------",
+  "doc": "",
   "readOnly": false
  },
  {

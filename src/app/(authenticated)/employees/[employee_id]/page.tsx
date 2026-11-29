@@ -31,6 +31,8 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeeReliabilityData } from '@/services/employee-reliability'
 import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSigningTab'
 import { getSigningDocumentsForSubject } from '@/app/actions/signing'
+import EmployeeTillTab from '@/components/features/employees/EmployeeTillTab'
+import { getTillStaffAccess } from '@/app/actions/till-staff-access'
 
 export const dynamic = 'force-dynamic'
 // Sending a document for signature renders its PDF in a headless browser, in a server action
@@ -114,9 +116,11 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
 
   // Resolve current rate for display (today's date in London timezone)
   const today = getTodayIsoDate()
-  const [currentRateResult, signingResult] = await Promise.all([
+  const [currentRateResult, signingResult, tillAccessResult] = await Promise.all([
     getHourlyRate(employeeId, today),
     getSigningDocumentsForSubject('employee', employeeId),
+    // The Till tab is for whoever may edit employees, the same permission the save checks.
+    permissions.canEdit ? getTillStaffAccess(employeeId) : Promise.resolve(null),
   ])
   // A failed read is shown as an error on the Pay tab, never as the age-band rate in its place.
   const currentRate = currentRateResult.success ? currentRateResult.data : null
@@ -328,6 +332,21 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         />
       )
     },
+    ...(tillAccessResult
+      ? [
+          {
+            key: 'till',
+            label: 'Till',
+            content: (
+              <EmployeeTillTab
+                employeeId={employee.employee_id}
+                settings={tillAccessResult.data ?? null}
+                loadError={tillAccessResult.error ?? null}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: 'reliability',
       label: 'Reliability',
