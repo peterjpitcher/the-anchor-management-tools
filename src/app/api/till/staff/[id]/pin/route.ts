@@ -4,7 +4,7 @@ import { createApiResponse, createErrorResponse, withTillStaffAuth } from '@/lib
 import { createAdminClient } from '@/lib/supabase/admin'
 import { hashTimeclockPin, verifyTimeclockPin } from '@/lib/timeclock/pin'
 import { logAuditEvent } from '@/app/actions/audit'
-import { errorFields, loadTillPerson, parseTillBody, tillDeviceFields } from '@/lib/till/staff'
+import { errorFields, loadTillPerson, parseTillBody, tillDeviceFields, toUtcInstant } from '@/lib/till/staff'
 import { logger } from '@/lib/logger'
 
 // POST /api/till/staff/{id}/pin   body { pin, device_id, idempotency_key }
@@ -34,7 +34,7 @@ interface PinRow {
 
 function pinAnswer(row: PinRow): Response {
   return createApiResponse(
-    { pin_hash: row.timeclock_pin_hash, pin_updated_at: row.timeclock_pin_updated_at },
+    { pin_hash: row.timeclock_pin_hash, pin_updated_at: toUtcInstant(row.timeclock_pin_updated_at) },
     200,
     {},
     'POST',

@@ -10,7 +10,7 @@ import {
   toStorableIdempotencyKey,
 } from '@/lib/api/idempotency'
 import { performClockIn, performClockOut } from '@/lib/timeclock/clock-core'
-import { errorFields, loadTillPerson, parseTillBody, tillDeviceFields } from '@/lib/till/staff'
+import { errorFields, loadTillPerson, parseTillBody, tillDeviceFields, toUtcInstant } from '@/lib/till/staff'
 import { logger } from '@/lib/logger'
 
 // POST /api/till/staff/{id}/clock   body { action: 'in' | 'out', device_id, idempotency_key }
@@ -97,14 +97,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
       const answer = {
         action,
-        at: outcome.at,
+        at: toUtcInstant(outcome.at) ?? outcome.at,
         session_id: outcome.session.id,
         clocked_in: action === 'in',
       }
       try {
         await persistIdempotencyResponse(db, storedKey, requestHash, answer)
       } catch (error) {
-        // The clock event stands. A retry after this may be told "Already clocked in".
+        // The clock event stands. The key stays claimed as processing, so a retry is told
+        // IDEMPOTENCY_KEY_IN_PROGRESS for ten minutes and then CLOCK_REFUSED ("Already clocked
+        // in" and so on), never clocked twice.
         logger.error('Could not store the answer to a till clock event', {
           error: error instanceof Error ? error : new Error(String(error)),
           metadata: { employeeId: id, action, ...errorFields(error) },

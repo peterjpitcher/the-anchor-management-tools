@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { isCurrentStaff } from '@/lib/employees/current-staff'
 import { SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name'
-import { TillStaffReadError, errorFields, tillRoleOf, type TillRole } from '@/lib/till/staff'
+import { TillStaffReadError, errorFields, tillRoleOf, toUtcInstant, type TillRole } from '@/lib/till/staff'
 import { logger } from '@/lib/logger'
 
 // GET /api/till/staff
@@ -133,7 +133,7 @@ async function loadStaff(db: Db): Promise<TillStaffMember[]> {
         // The stored hash unchanged. The kiosk's phone-digits fallback is never applied here.
         has_pin: pinHash !== null,
         pin_hash: pinHash,
-        pin_updated_at: pinHash ? (employee.timeclock_pin_updated_at ?? null) : null,
+        pin_updated_at: pinHash ? toUtcInstant(employee.timeclock_pin_updated_at) : null,
         // Managers only, whatever is stored for anyone else (AD-23).
         approval_phone: tillRole === 'manager' ? (row?.approval_phone ?? null) : null,
         clocked_in: clockedIn.has(employee.employee_id),

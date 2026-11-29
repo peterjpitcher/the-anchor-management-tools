@@ -93,7 +93,8 @@ const employees = [
     status: 'Active',
     employment_end_date: null,
     timeclock_pin_hash: HASH_1234,
-    timeclock_pin_updated_at: '2026-10-01T12:00:00.000Z',
+    // PostgREST's form; the route answers the Z form.
+    timeclock_pin_updated_at: '2026-10-01T12:00:00+00:00',
   },
   {
     employee_id: '00000000-0000-4000-8000-000000000002',
@@ -339,7 +340,7 @@ describe('POST /api/till/staff/{id}/pin', () => {
   })
 
   it('answers a retry of the same PIN with the stored hash, not a new one', async () => {
-    const stored = { timeclock_pin_hash: hashTimeclockPin('4321'), timeclock_pin_updated_at: '2026-11-29T10:00:00.000Z' }
+    const stored = { timeclock_pin_hash: hashTimeclockPin('4321'), timeclock_pin_updated_at: '2026-11-29T10:00:00+00:00' }
     pinTables({ updated: { data: [], error: null }, stored: { data: stored, error: null } })
 
     const response = await pin(PERSON, body)
@@ -347,7 +348,7 @@ describe('POST /api/till/staff/{id}/pin', () => {
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({
       success: true,
-      data: { pin_hash: stored.timeclock_pin_hash, pin_updated_at: stored.timeclock_pin_updated_at },
+      data: { pin_hash: stored.timeclock_pin_hash, pin_updated_at: '2026-11-29T10:00:00.000Z' },
     })
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -432,8 +433,8 @@ describe('POST /api/till/staff/{id}/clock', () => {
     clockTables()
     vi.mocked(performClockIn).mockResolvedValue({
       kind: 'done',
-      session: { id: 'sess-1', employee_id: PERSON, clock_in_at: '2026-11-29T18:00:00.000Z' },
-      at: '2026-11-29T18:00:00.000Z',
+      session: { id: 'sess-1', employee_id: PERSON, clock_in_at: '2026-11-29T18:00:00+00:00' },
+      at: '2026-11-29T18:00:00+00:00',
     })
 
     const response = await clock(PERSON, body)

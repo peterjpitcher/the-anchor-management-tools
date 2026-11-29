@@ -11,7 +11,6 @@ const rollbackSource = readFileSync(
   'utf8'
 )
 const leaveSource = readFileSync(resolve(process.cwd(), 'src/app/actions/leave.ts'), 'utf8')
-const timeclockSource = readFileSync(resolve(process.cwd(), 'src/app/actions/timeclock.ts'), 'utf8')
 // The clock-in insert moved to the module the kiosk and the till share (29 November 2026).
 const clockCoreSource = readFileSync(resolve(process.cwd(), 'src/lib/timeclock/clock-core.ts'), 'utf8')
 const rotaSource = readFileSync(resolve(process.cwd(), 'src/app/actions/rota.ts'), 'utf8')

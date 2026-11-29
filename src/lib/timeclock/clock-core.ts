@@ -27,7 +27,7 @@ const TIMEZONE = 'Europe/London';
 const OPEN_SESSION_COLUMNS = 'id, employee_id, clock_in_at';
 
 /** The employee fields the identity check may need. */
-export interface ClockEmployee {
+interface ClockEmployee {
   timeclock_pin_hash?: string | null;
   mobile_number?: string | null;
   phone_number?: string | null;

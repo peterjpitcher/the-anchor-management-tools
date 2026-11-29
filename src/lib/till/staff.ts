@@ -30,6 +30,16 @@ export const tillDeviceFields = {
   idempotency_key: z.string().trim().min(1).max(200),
 }
 
+/**
+ * A stored instant as a UTC ISO string ending in Z, as the spec asks ("Instants are UTC ISO
+ * strings"). PostgREST sends timestamptz with a +00:00 offset. Null stays null.
+ */
+export function toUtcInstant(value: string | null | undefined): string | null {
+  if (!value) return null
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? new Date(time).toISOString() : null
+}
+
 export interface SupabaseErrorFields {
   code?: string
   message?: string
@@ -51,7 +61,7 @@ export function errorFields(error: unknown): SupabaseErrorFields {
   return { code: cause?.code, message: cause?.message, details: cause?.details, hint: cause?.hint }
 }
 
-export function validationError(message: string, fields?: string[]): Response {
+function validationError(message: string, fields?: string[]): Response {
   return createErrorResponse(message, 'VALIDATION_ERROR', 400, fields && fields.length ? { fields } : undefined)
 }
 
@@ -77,7 +87,7 @@ export async function parseTillBody<T extends z.ZodTypeAny>(
   return { ok: true, data: parsed.data }
 }
 
-export interface TillPerson {
+interface TillPerson {
   employee_id: string
   timeclock_pin_hash: string | null
   timeclock_pin_updated_at: string | null
