@@ -19294,6 +19294,36 @@
   ]
  },
  {
+  "name": "till_staff_access",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "approval_phone",
+    "type": "string | null"
+   },
+   {
+    "name": "employee_id",
+    "type": "string"
+   },
+   {
+    "name": "is_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "till_role",
+    "type": "string"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
+   },
+   {
+    "name": "updated_by",
+    "type": "string | null"
+   }
+  ]
+ },
+ {
   "name": "timeclock_sessions",
   "kind": "table",
   "columns": [

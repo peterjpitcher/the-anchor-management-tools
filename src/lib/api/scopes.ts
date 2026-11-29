@@ -55,6 +55,16 @@ const SCOPE_DEFINITIONS = [
   // (TILL_FOH_USER_ID), so it can do exactly what that login can. Never granted by the '*'
   // wildcard: it carries guest phone numbers and can send texts, so it has to be ticked by name.
   { value: 'till:foh', label: 'Till: Front of House, acting as the shared FOH login', usedByRoutes: true },
+  // GET /api/till/staff: current staff, their till roles and their timeclock PIN hashes, for the
+  // till's sign-in. A 4 digit PIN behind its hash can be recovered by trying 10,000 values, so this
+  // is never granted by the '*' wildcard: it has to be ticked by name, on the till's key only.
+  { value: 'read:till_staff', label: 'Till: Read Staff and PIN Hashes', usedByRoutes: true },
+  // POST /api/till/staff/{id}/pin: a first PIN chosen at the till, for someone who has none yet.
+  // Never granted by the '*' wildcard.
+  { value: 'write:till_staff_pin', label: 'Till: Set a First Timeclock PIN', usedByRoutes: true },
+  // POST /api/till/staff/{id}/clock: clock in and out from the till, which has checked the PIN
+  // itself. Never granted by the '*' wildcard: the key is the identity check.
+  { value: 'write:till_staff_clock', label: 'Till: Clock Staff In and Out', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

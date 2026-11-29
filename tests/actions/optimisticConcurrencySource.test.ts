@@ -11,7 +11,8 @@ const rollbackSource = readFileSync(
   'utf8'
 )
 const leaveSource = readFileSync(resolve(process.cwd(), 'src/app/actions/leave.ts'), 'utf8')
-const timeclockSource = readFileSync(resolve(process.cwd(), 'src/app/actions/timeclock.ts'), 'utf8')
+// The clock-in insert moved to the module the kiosk and the till share (29 November 2026).
+const clockCoreSource = readFileSync(resolve(process.cwd(), 'src/lib/timeclock/clock-core.ts'), 'utf8')
 const rotaSource = readFileSync(resolve(process.cwd(), 'src/app/actions/rota.ts'), 'utf8')
 const invoicesSource = readFileSync(resolve(process.cwd(), 'src/app/actions/invoices.ts'), 'utf8')
 const bohStatusRoute = readFileSync(
@@ -59,7 +60,7 @@ describe('A-061 optimistic concurrency wiring', () => {
     expect(migrationSource).toContain('WHERE clock_out_at IS NULL')
     expect(migrationSource).toContain('uniq_rota_couldnt_work_marker')
     expect(migrationSource).toContain("status = 'sick'")
-    expect(timeclockSource).toContain("error.code === '23505'")
+    expect(clockCoreSource).toContain("error.code === '23505'")
     expect(rotaSource).toContain('isUniqueConstraintViolation(error)')
   })
 
