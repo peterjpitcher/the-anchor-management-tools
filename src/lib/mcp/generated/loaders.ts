@@ -332,6 +332,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/staff/route': () => import('@/app/api/till/staff/route'),
   'api/till/staff/[id]/clock/route': () => import('@/app/api/till/staff/[id]/clock/route'),
   'api/till/staff/[id]/pin/route': () => import('@/app/api/till/staff/[id]/pin/route'),
+  'api/till/staff/clocked-in/route': () => import('@/app/api/till/staff/clocked-in/route'),
   'api/training/export/route': () => import('@/app/api/training/export/route'),
   'api/training/external/[assignmentId]/route': () => import('@/app/api/training/external/[assignmentId]/route'),
   'api/training/images/[versionId]/[...src]/route': () => import('@/app/api/training/images/[versionId]/[...src]/route'),
