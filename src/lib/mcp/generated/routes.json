@@ -1469,6 +1469,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/staff/clocked-in",
+  "module": "api/till/staff/clocked-in/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/training/export",
   "module": "api/training/export/route",
   "methods": [

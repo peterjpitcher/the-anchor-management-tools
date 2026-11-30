@@ -68,6 +68,7 @@ import { performClockIn, performClockOut } from '@/lib/timeclock/clock-core'
 import { hashTimeclockPin } from '@/lib/timeclock/pin'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { GET as getStaff } from '@/app/api/till/staff/route'
+import { GET as getClockedIn } from '@/app/api/till/staff/clocked-in/route'
 import { POST as postPin } from '@/app/api/till/staff/[id]/pin/route'
 import { POST as postClock } from '@/app/api/till/staff/[id]/clock/route'
 
@@ -167,6 +168,8 @@ function staffTables(overrides: Partial<Record<'employees' | 'till_staff_access'
 }
 
 const getRequest = () => new NextRequest('https://management.example.com/api/till/staff', { headers: { 'x-api-key': 'secret' } })
+const clockedInRequest = () =>
+  new NextRequest('https://management.example.com/api/till/staff/clocked-in', { headers: { 'x-api-key': 'secret' } })
 const postRequest = (path: string, body: unknown) =>
   new NextRequest(`https://management.example.com${path}`, {
     method: 'POST',
@@ -188,6 +191,7 @@ beforeEach(() => {
 describe('the guard on every till staff route', () => {
   const routes: Array<[string, () => Promise<Response>]> = [
     ['GET /api/till/staff', () => getStaff(getRequest())],
+    ['GET /api/till/staff/clocked-in', () => getClockedIn(clockedInRequest())],
     ['POST pin', () => pin(PERSON, { pin: '1234', device_id: 'till-1', idempotency_key: 'k1' })],
     ['POST clock', () => clock(PERSON, { action: 'in', device_id: 'till-1', idempotency_key: 'k1' })],
   ]
@@ -211,6 +215,7 @@ describe('the guard on every till staff route', () => {
     expect((await clock(PERSON, { action: 'in', device_id: 'till-1', idempotency_key: 'k1' })).status).toBe(403)
     state.keyRows = [{ ...TILL_KEY, permissions: ['write:till_staff_pin', 'write:till_staff_clock', 'till:foh'] }]
     expect((await getStaff(getRequest())).status).toBe(403)
+    expect((await getClockedIn(clockedInRequest())).status).toBe(403)
   })
 })
 
@@ -293,6 +298,50 @@ describe('GET /api/till/staff', () => {
       expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain('scrypt:')
     },
   )
+})
+
+describe('GET /api/till/staff/clocked-in', () => {
+  const open = [
+    { id: 'session-1', employee_id: employees[0].employee_id, clock_in_at: '2026-11-30T17:05:00+00:00' },
+    { id: 'session-2', employee_id: employees[1].employee_id, clock_in_at: '2026-11-30T18:30:00+00:00' },
+  ]
+
+  it('lists every open session, earliest first, with the instant in Z form and no names', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: open, error: null } : undefined))
+
+    const response = await getClockedIn(clockedInRequest())
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = await response.json()
+    expect(typeof body.data.generated_at).toBe('string')
+    expect(body.data.clocked_in).toEqual([
+      { employee_id: employees[0].employee_id, session_id: 'session-1', clock_in_at: '2026-11-30T17:05:00.000Z' },
+      { employee_id: employees[1].employee_id, session_id: 'session-2', clock_in_at: '2026-11-30T18:30:00.000Z' },
+    ])
+    const read = state.ops.find((op) => op.table === 'timeclock_sessions')
+    expect(read?.filters).toContainEqual(['is', 'clock_out_at', null])
+    expect(read?.filters).toContainEqual(['order', 'clock_in_at', { ascending: true }])
+    expect(read?.filters.some(([method]) => method === 'range')).toBe(true)
+  })
+
+  it('answers an empty list when nobody is clocked in', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: [], error: null } : undefined))
+    const body = await (await getClockedIn(clockedInRequest())).json()
+    expect(body.data.clocked_in).toEqual([])
+  })
+
+  it('answers a visible 500 when the read fails, never an empty list', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: null, error: DB_FAILURE } : undefined))
+
+    const response = await getClockedIn(clockedInRequest())
+
+    expect(response.status).toBe(500)
+    const text = await response.text()
+    expect(JSON.parse(text)).toMatchObject({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Could not load who is clocked in' } })
+    expect(text).not.toContain('statement timeout')
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('POST /api/till/staff/{id}/pin', () => {
