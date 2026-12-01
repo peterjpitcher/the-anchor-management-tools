@@ -613,6 +613,19 @@ export async function withTillStaffAuth(
   return withNamedScopeAuth(request, label, scope, 'This key does not have till staff access', handler);
 }
 
+/**
+ * The guard for GET /api/till/tables, the till's list of the pub's tables. Same answers as
+ * withTillStaffAuth: the '*' wildcard does not open it, so a key must hold `read:till_tables`
+ * by name and the till's own key is the only one that should.
+ */
+export async function withTillTablesAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, 'read:till_tables', 'This key does not have till tables access', handler);
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,
