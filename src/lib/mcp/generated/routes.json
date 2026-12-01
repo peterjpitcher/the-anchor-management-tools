@@ -1477,6 +1477,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/tables",
+  "module": "api/till/tables/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/training/export",
   "module": "api/training/export/route",
   "methods": [
