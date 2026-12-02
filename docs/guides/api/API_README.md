@@ -22,6 +22,7 @@ The Anchor Management Tools exposes a set of authenticated API routes under `/ap
 - `/parking` – car park bookings and notification flags.
 - `/bug-report` – internal bug reporter endpoint.
 - `/cron/*` – background jobs (reminders, parking notifications, etc.).
+- `/till/*` – routes for the till (OJ-EPOS): trading days, tables, staff, clocking and front of house. They are not in `openapi.yaml`; the contract is `src/lib/api/scopes.ts`, the route files and `docs/till-foh.md`.
 
 All endpoints live in `src/app/api/`. Consult the corresponding route file for request/response handling, required permissions, and server runtime.
 
