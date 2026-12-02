@@ -100,7 +100,7 @@ Where: Menu Management, Overview (`/menu-management`).
 
 ### A8. The till
 
-The till is Tabology (rposcloud), according to `tasks/epos-webhooks-discovery.md`. The management app does not send items or prices to the till; it has to be added by hand.
+The till is Tabology (rposcloud), according to `tasks/epos-webhooks-discovery.md`. The new till (OJ-EPOS) is still in rehearsal: until it goes live this app stays the master list, and after that the till takes over items, prices and allergens (Peter, 2 December 2026; see `/Users/peterpitcher/Cursor/Anchor-Systems/Systems map.md`). The management app does not send items or prices to the till; it has to be added by hand.
 
 - [Peter to confirm: the screen path in the Tabology back office for adding a product, which button group it goes on, and who is allowed to do it.]
 - Use exactly the same name and price as the app.
