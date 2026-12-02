@@ -5,6 +5,7 @@ import ReviewStep from '@/app/(employee-onboarding)/onboarding/[token]/steps/Rev
 import type { OnboardingSnapshot } from '@/app/actions/employeeInvite'
 import { allSections, emptyOnboardingValues, filledOnboardingValues } from '../fixtures/onboarding/values'
 import { LEAVE_TYPE_LABELS } from '@/lib/employees/leave-type-labels'
+import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils'
 
 /**
  * The wizard as a whole, not one step at a time. The steps unmount when the starter moves on, so
@@ -161,8 +162,12 @@ describe('onboarding wizard', () => {
     await stepHeading('Time Off Booked')
     expect(screen.getByRole('checkbox', { name: 'I have nothing booked' })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: 'I have nothing booked' }))
-    fireEvent.change(screen.getByLabelText(/First day/), { target: { value: '2026-12-01' } })
-    fireEvent.change(screen.getByLabelText(/Last day/), { target: { value: '2026-12-05' } })
+    // Dates counted from today: the step refuses time off that has already started, and fixed
+    // dates here (1 to 5 December 2026) began failing the day after the first one passed.
+    const firstDay = shiftIsoDate(getTodayIsoDate(), 30) as string
+    const lastDay = shiftIsoDate(getTodayIsoDate(), 34) as string
+    fireEvent.change(screen.getByLabelText(/First day/), { target: { value: firstDay } })
+    fireEvent.change(screen.getByLabelText(/Last day/), { target: { value: lastDay } })
     fireEvent.click(saveButton())
     await stepHeading('Emergency Contacts')
 
