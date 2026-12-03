@@ -16,6 +16,7 @@ import {
   type EventTicketTypeRow,
 } from '@/lib/events/ticket-types';
 import { logger } from '@/lib/logger';
+import { loadSeriesWhatsAppGroupLinksByCategory } from '@/lib/events/series-data';
 import { requiresGuestDetails } from '@/lib/events/booking-questions';
 // Removed unused date-fns imports
 
@@ -61,6 +62,23 @@ export async function OPTIONS(request: NextRequest) {
     methods: 'GET, POST, OPTIONS',
     allowedHeaders: 'Content-Type, Authorization, X-API-Key',
   });
+}
+
+
+/**
+ * The WhatsApp group link a dated event shows: the one on the active repeating night in its
+ * category. Optional display only, so a failed read leaves the link off rather than failing the
+ * whole response.
+ */
+async function loadWhatsAppGroupLinks(supabase: ReturnType<typeof createAdminClient>): Promise<Map<string, string>> {
+  try {
+    return await loadSeriesWhatsAppGroupLinksByCategory(supabase)
+  } catch (error) {
+    logger.warn('Failed to load repeating-night WhatsApp links for events', {
+      metadata: { error: error instanceof Error ? error.message : String(error) },
+    })
+    return new Map()
+  }
 }
 
 export async function GET(_request: NextRequest) {
@@ -181,6 +199,7 @@ export async function GET(_request: NextRequest) {
     // the website stops offering it. The booking function refuses such a booking whatever this
     // says, so a failed read here only leaves the button showing.
     const closedByWholePubHire = await loadEventIdsClosedByWholePubHire(eventIds, supabase)
+    const whatsappGroupLinks = await loadWhatsAppGroupLinks(supabase)
 
     // Multiple ticket options (feature-flagged, same gate as the detail route).
     // Loaded for the whole page in ONE query: without this a list-sourced event
@@ -244,6 +263,8 @@ export async function GET(_request: NextRequest) {
         date: event.date,
         time: event.time,
         bookingUrl: event.booking_url || null,
+        // From the repeating night in the same category; null when it has none.
+        whatsappGroupUrl: event.category_id ? whatsappGroupLinks.get(event.category_id) ?? null : null,
         highlights: event.highlights || [],
         event_status: event.event_status, // Expose raw status
         seats_remaining: seatsRemaining,

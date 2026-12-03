@@ -49,6 +49,11 @@ export interface EventSeriesDetails {
   gbpEventTitle: string | null
   gbpEventDescription: string | null
   socialCopyWhatsapp: string | null
+  /**
+   * Link to join the night's WhatsApp group (migration 20261203120011). The website shows it on
+   * the night's page and on each dated event in the same category.
+   */
+  whatsappGroupUrl: string | null
 }
 
 /** Public URLs of the uploaded pictures. Written only by the image actions, never by the form save. */
@@ -79,7 +84,7 @@ export const EVENT_SERIES_COLUMNS =
   'id, name, slug, category_id, weekday, start_time, end_time, starts_on, ends_on, short_description, page_path, is_free, audience_note, skip_when_closed, status, google_calendar_event_id, created_at, updated_at, ' +
   'brief, performer_name, performer_type, price, meta_title, meta_description, long_description, highlights, ' +
   'primary_keywords, secondary_keywords, local_seo_keywords, image_alt_text, accessibility_notes, ' +
-  'facebook_event_name, facebook_event_description, gbp_event_title, gbp_event_description, social_copy_whatsapp, ' +
+  'facebook_event_name, facebook_event_description, gbp_event_title, gbp_event_description, social_copy_whatsapp, whatsapp_group_url, ' +
   'square_image_url, landscape_image_url, social_image_url, story_image_url, print_poster_url'
 
 export interface EventSeriesRow {
@@ -120,6 +125,7 @@ export interface EventSeriesRow {
   gbp_event_title: string | null
   gbp_event_description: string | null
   social_copy_whatsapp: string | null
+  whatsapp_group_url: string | null
   square_image_url: string | null
   landscape_image_url: string | null
   social_image_url: string | null
@@ -177,6 +183,7 @@ export function mapEventSeriesRow(row: EventSeriesRow): EventSeries {
       gbpEventTitle: row.gbp_event_title ?? null,
       gbpEventDescription: row.gbp_event_description ?? null,
       socialCopyWhatsapp: row.social_copy_whatsapp ?? null,
+      whatsappGroupUrl: row.whatsapp_group_url ?? null,
     },
     images: {
       square: row.square_image_url ?? null,
@@ -189,6 +196,29 @@ export function mapEventSeriesRow(row: EventSeriesRow): EventSeries {
 }
 
 type Db = SupabaseClient
+
+/**
+ * The WhatsApp group link of each active repeating night, by its category. A dated event in that
+ * category gets the link through the events API, so one box on the repeating night covers every
+ * date. A category with two linked nights takes the first by name. Throws on a read failure.
+ */
+export async function loadSeriesWhatsAppGroupLinksByCategory(db: Db = createAdminClient()): Promise<Map<string, string>> {
+  const { data, error } = await db
+    .from('event_series')
+    .select('category_id, whatsapp_group_url')
+    .eq('status', 'active')
+    .not('category_id', 'is', null)
+    .not('whatsapp_group_url', 'is', null)
+    .order('name', { ascending: true })
+  if (error) throw new Error(`event_series WhatsApp link read failed: ${error.message}`)
+  const links = new Map<string, string>()
+  for (const row of (data ?? []) as Array<{ category_id: string | null; whatsapp_group_url: string | null }>) {
+    if (row.category_id && row.whatsapp_group_url && !links.has(row.category_id)) {
+      links.set(row.category_id, row.whatsapp_group_url)
+    }
+  }
+  return links
+}
 
 /** Every series (optionally one status) with its skips, ordered by name. Throws on a read failure. */
 export async function loadEventSeries(

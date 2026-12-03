@@ -323,12 +323,14 @@ interface SeriesFormState {
   gbpEventTitle: string
   gbpEventDescription: string
   socialCopyWhatsapp: string
+  whatsappGroupUrl: string
 }
 
 const EMPTY_DETAILS = {
   price: '', brief: '', performerName: '', performerType: '', metaTitle: '', metaDescription: '', longDescription: '',
   highlights: '', primaryKeywords: '', secondaryKeywords: '', localSeoKeywords: '', imageAltText: '', accessibilityNotes: '',
   facebookEventName: '', facebookEventDescription: '', gbpEventTitle: '', gbpEventDescription: '', socialCopyWhatsapp: '',
+  whatsappGroupUrl: '',
 } satisfies Partial<SeriesFormState>
 
 function emptyForm(today: string): SeriesFormState {
@@ -377,6 +379,7 @@ export function toSeriesInput(form: SeriesFormState): EventSeriesInput {
       gbpEventTitle: form.gbpEventTitle || null,
       gbpEventDescription: form.gbpEventDescription || null,
       socialCopyWhatsapp: form.socialCopyWhatsapp || null,
+      whatsappGroupUrl: form.whatsappGroupUrl.trim() || null,
     },
   }
 }
@@ -400,6 +403,7 @@ export function seriesToForm(series: EventSeriesListItem): SeriesFormState {
     facebookEventName: d.facebookEventName ?? '', facebookEventDescription: d.facebookEventDescription ?? '',
     gbpEventTitle: d.gbpEventTitle ?? '', gbpEventDescription: d.gbpEventDescription ?? '',
     socialCopyWhatsapp: d.socialCopyWhatsapp ?? '',
+    whatsappGroupUrl: d.whatsappGroupUrl ?? '',
   }
 }
 
@@ -570,6 +574,18 @@ function SeriesDrawer({
         </Field>
         <Field label="Website page" hint='Starts with "/", for example /ladies-darts-night.'>
           <Input value={form.pagePath} onChange={(e) => set('pagePath', e.target.value)} />
+        </Field>
+        <Field
+          label="WhatsApp group link"
+          hint="Optional. The website shows a Join the WhatsApp group button on this night's page and on every dated event in its category, so pick a category too."
+        >
+          <Input
+            type="url"
+            inputMode="url"
+            placeholder="https://l.the-anchor.pub/..."
+            value={form.whatsappGroupUrl}
+            onChange={(e) => set('whatsappGroupUrl', e.target.value)}
+          />
         </Field>
         <Checkbox label="Free" description="Untick for a paid night, and give the ticket price." checked={form.isFree} onChange={(v) => set('isFree', v)} />
         {!form.isFree && (

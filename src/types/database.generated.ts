@@ -5746,6 +5746,7 @@ export type Database = {
           story_image_url: string | null
           updated_at: string
           weekday: number
+          whatsapp_group_url: string | null
         }
         Insert: {
           accessibility_notes?: string | null
@@ -5790,6 +5791,7 @@ export type Database = {
           story_image_url?: string | null
           updated_at?: string
           weekday: number
+          whatsapp_group_url?: string | null
         }
         Update: {
           accessibility_notes?: string | null
@@ -5834,6 +5836,7 @@ export type Database = {
           story_image_url?: string | null
           updated_at?: string
           weekday?: number
+          whatsapp_group_url?: string | null
         }
         Relationships: [
           {

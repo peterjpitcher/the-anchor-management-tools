@@ -5748,6 +5748,10 @@
    {
     "name": "weekday",
     "type": "number"
+   },
+   {
+    "name": "whatsapp_group_url",
+    "type": "string | null"
    }
   ]
  },

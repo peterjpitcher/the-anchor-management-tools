@@ -30,7 +30,7 @@ const darts: EventSeriesListItem = {
     brief: null, performerName: null, performerType: null, price: null, metaTitle: 'Ladies Darts Night | Thursdays',
     metaDescription: null, longDescription: null, highlights: ['Free to play'], primaryKeywords: ['ladies darts night'],
     secondaryKeywords: [], localSeoKeywords: [], imageAltText: null, accessibilityNotes: null, facebookEventName: null,
-    facebookEventDescription: null, gbpEventTitle: null, gbpEventDescription: null, socialCopyWhatsapp: null,
+    facebookEventDescription: null, gbpEventTitle: null, gbpEventDescription: null, socialCopyWhatsapp: null, whatsappGroupUrl: null,
   },
   images: { square: null, landscape: null, social: null, story: null, printPoster: null },
   skips: [{ skipDate: '2026-12-24', reason: 'Christmas Eve', replacedByEventId: null }],

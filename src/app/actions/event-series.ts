@@ -81,6 +81,13 @@ const detailsSchema = z.object({
   gbpEventTitle: textUpTo(255),
   gbpEventDescription: textUpTo(1500),
   socialCopyWhatsapp: textUpTo(300),
+  whatsappGroupUrl: z
+    .string()
+    .trim()
+    .max(500, 'Use 500 characters or fewer')
+    .nullish()
+    .transform((value) => (value ? value : null))
+    .refine((value) => value === null || /^https:\/\/\S+$/.test(value), 'Paste the full link, starting with https://'),
 })
 
 const seriesInputSchema = z
@@ -148,6 +155,7 @@ const FIELD_LABELS: Record<string, string> = {
   gbpEventTitle: 'Google Business Profile title',
   gbpEventDescription: 'Google Business Profile description',
   socialCopyWhatsapp: 'WhatsApp message',
+  whatsappGroupUrl: 'WhatsApp group link',
   date: 'Date',
   reason: 'Reason',
 }
@@ -205,6 +213,7 @@ function detailsRow(d: z.output<typeof detailsSchema>, isFree: boolean) {
     gbp_event_title: d.gbpEventTitle,
     gbp_event_description: d.gbpEventDescription,
     social_copy_whatsapp: d.socialCopyWhatsapp,
+    whatsapp_group_url: d.whatsappGroupUrl,
   }
 }
 
