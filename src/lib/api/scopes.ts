@@ -68,6 +68,10 @@ const SCOPE_DEFINITIONS = [
   // POST /api/till/staff/{id}/clock: clock in and out from the till, which has checked the PIN
   // itself. Never granted by the '*' wildcard: the key is the identity check.
   { value: 'write:till_staff_clock', label: 'Till: Clock Staff In and Out', usedByRoutes: true },
+  // POST /api/till/alerts: the till (OJ-EPOS) asks this app to email, and for two checks text, a fault
+  // it has found. Held by name on the till's key only; the '*' wildcard does not open it, so the
+  // website's key can never send a till alert.
+  { value: 'write:till_alerts', label: 'Till: Send Till Alerts', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

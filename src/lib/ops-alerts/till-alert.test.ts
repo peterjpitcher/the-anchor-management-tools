@@ -1,0 +1,100 @@
+import { describe, it, expect } from 'vitest'
+
+import {
+  DATED_CHECKS,
+  TEXTED_CHECKS,
+  TILL_ALERT_CHECKS,
+  TILL_ALERT_SCOPE,
+  TILL_ALERT_STATES,
+  buildTillAlertText,
+  tillAlertSlot,
+  tillAlertSubjectTag,
+} from './till-alert'
+
+// Letters, digits, spaces and the punctuation the wording uses: all in the GSM-7 basic set.
+const PLAIN_GSM7 = /^[A-Za-z0-9 .,:'()-]+$/
+
+const combinations = TILL_ALERT_CHECKS.flatMap((check) =>
+  TILL_ALERT_STATES.map((state) => ({ check, state }))
+)
+
+function fixtureDate(check: (typeof TILL_ALERT_CHECKS)[number]): string | null {
+  return DATED_CHECKS.includes(check) ? '2027-02-15' : null
+}
+
+describe('the till alert text', () => {
+  it('covers every check and state', () => {
+    expect(combinations).toHaveLength(12)
+    expect(TILL_ALERT_SCOPE).toBe('write:till_alerts')
+  })
+
+  it.each(combinations)('renders cleanly for $check $state', ({ check, state }) => {
+    const text = buildTillAlertText(check, state, 7, fixtureDate(check))
+
+    expect(text.trim()).not.toBe('')
+    expect(text).not.toMatch(/undefined|NaN|null|Invalid Date|\[object|\{m\}|\{d\}/)
+    expect(text).not.toMatch(/\s{2,}/)
+    expect(text).toMatch(PLAIN_GSM7)
+    expect(text).not.toContain('_')
+    expect(text.startsWith('Till alert')).toBe(true)
+  })
+
+  it.each(TEXTED_CHECKS.flatMap((check) => TILL_ALERT_STATES.map((state) => ({ check, state }))))(
+    'fits one text for $check $state at the largest number of minutes',
+    ({ check, state }) => {
+      const text = buildTillAlertText(check, state, 100000, fixtureDate(check))
+      expect(text.length).toBeLessThanOrEqual(160)
+    }
+  )
+
+  it('fills the minutes and the date', () => {
+    expect(buildTillAlertText('relay_silent', 'raised', 7, null)).toContain('for 7 minutes')
+    expect(buildTillAlertText('cashup_refused', 'raised', 0, '2027-02-15')).toContain('for 2027-02-15')
+    expect(buildTillAlertText('cashup_waiting', 'raised', 75, '2027-02-15')).toContain(
+      'cash-up for 2027-02-15 has waited 75 minutes'
+    )
+    expect(buildTillAlertText('relay_silent', 'cleared', 12, null)).toContain('after 12 minutes')
+  })
+
+  it('never writes a negative number of minutes', () => {
+    expect(buildTillAlertText('sync_staff', 'raised', -4, null)).toContain('for 0 minutes')
+  })
+
+  it('names an owner and a first action in every raised text', () => {
+    for (const check of TILL_ALERT_CHECKS) {
+      const text = buildTillAlertText(check, 'raised', 7, fixtureDate(check))
+      expect(text).toContain('Owner:')
+      expect(text).toContain('First:')
+    }
+  })
+
+  it('gives every combination its own wording', () => {
+    const texts = new Set(combinations.map(({ check, state }) => buildTillAlertText(check, state, 7, fixtureDate(check))))
+    expect(texts.size).toBe(combinations.length)
+  })
+
+  it('texts only the relay and the refused cash-up', () => {
+    expect([...TEXTED_CHECKS]).toEqual(['relay_silent', 'cashup_refused'])
+  })
+
+  it('tags the subject, never with the PayPal default', () => {
+    expect(tillAlertSubjectTag('raised')).toBe('TILL ALERT')
+    expect(tillAlertSubjectTag('cleared')).toBe('TILL ALERT CLEARED')
+  })
+})
+
+describe('the ten minute slot', () => {
+  const T0 = Date.UTC(2027, 1, 15, 12, 0, 0)
+
+  it('is the same inside one ten minute window and new after it', () => {
+    const first = tillAlertSlot('relay_silent', 'raised', T0)
+    expect(tillAlertSlot('relay_silent', 'raised', T0 + 9 * 60 * 1000)).toBe(first)
+    expect(tillAlertSlot('relay_silent', 'raised', T0 + 10 * 60 * 1000)).not.toBe(first)
+  })
+
+  it('differs by check and by state', () => {
+    const base = tillAlertSlot('relay_silent', 'raised', T0)
+    expect(tillAlertSlot('cashup_refused', 'raised', T0)).not.toBe(base)
+    expect(tillAlertSlot('relay_silent', 'cleared', T0)).not.toBe(base)
+  })
+})

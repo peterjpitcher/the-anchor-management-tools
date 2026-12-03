@@ -626,6 +626,19 @@ export async function withTillTablesAuth(
   return withNamedScopeAuth(request, label, 'read:till_tables', 'This key does not have till tables access', handler);
 }
 
+/**
+ * The guard for POST /api/till/alerts, the till's way of asking for an alert email or text. Same
+ * answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
+ * `write:till_alerts` by name, so the website's key can never send a till alert.
+ */
+export async function withTillAlertsAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, 'write:till_alerts', 'This key does not have till alerts access', handler);
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,
