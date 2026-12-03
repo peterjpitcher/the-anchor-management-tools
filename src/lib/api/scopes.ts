@@ -77,6 +77,10 @@ const SCOPE_DEFINITIONS = [
   // only; the '*' wildcard does not open them.
   { value: 'read:till_cashup', label: 'Till: Read Cash-up Status', usedByRoutes: true },
   { value: 'write:till_cashup', label: 'Till: Write Cash-up', usedByRoutes: true },
+  // POST /api/till/purchase-orders/send: the till (OJ-EPOS) asks this app to email a supplier order
+  // from the pub's mailbox. Held by name on the till's key only; the '*' wildcard does not open it.
+  // Whether anything reaches a supplier is the switch TILL_SUPPLIER_EMAIL_MODE (off, test, live).
+  { value: 'write:till_purchase_orders', label: 'Till: Email Supplier Orders', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

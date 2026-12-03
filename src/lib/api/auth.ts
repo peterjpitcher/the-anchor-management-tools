@@ -656,6 +656,25 @@ export async function withTillCashupAuth(
   return withNamedScopeAuth(request, label, scope, 'This key does not have till cash-up access', handler);
 }
 
+/**
+ * The guard for POST /api/till/purchase-orders/send, the till's way of emailing a supplier order.
+ * Same answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
+ * `write:till_purchase_orders` by name, so the website's key can never send a supplier order.
+ */
+export async function withTillPurchaseOrderAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(
+    request,
+    label,
+    'write:till_purchase_orders',
+    'This key does not have till purchase order access',
+    handler
+  );
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,
