@@ -18,6 +18,15 @@ export interface CashupSession {
   voided_at?: string | null;
   voided_by?: string | null;
   void_reason?: string | null;
+  /** Who wrote the cash-up: 'manual' (the daily screen or an import) or 'oj_epos' (the till, read-only here). */
+  source?: 'manual' | 'oj_epos';
+  till_reference?: string | null;
+  till_close_no?: number | null;
+  till_closed_by_employee_id?: string | null;
+  /** Cash in the counted drawer that is not this session's takings, in pounds. */
+  till_float_amount?: number | null;
+  /** The till's discretionary service charge for the day, in pounds, kept apart from sales. */
+  till_service_charge_amount?: number | null;
   created_at: string;
   created_by_user_id: string;
   updated_at: string;
