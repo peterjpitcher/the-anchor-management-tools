@@ -461,5 +461,152 @@ describe('DailyClient', () => {
       expect(getCashupDayMoneyActionMock).toHaveBeenCalledWith('2026-05-24')
     })
   })
+  // A day the till (OJ-EPOS) sent: read-only here (spec part 2 section 15.9 item 3, slice A06).
+  describe('a day sent by the till', () => {
+    const tillSession = (overrides: Record<string, unknown> = {}) => ({
+      id: 'session-1',
+      status: 'submitted' as const,
+      site_id: 'site-1',
+      session_date: '2026-05-24',
+      notes: 'Fixture note',
+      total_expected_amount: 3276.6,
+      total_counted_amount: 3275.1,
+      total_variance_amount: -1.5,
+      prepared_by_user_id: 'user-1',
+      approved_by_user_id: null,
+      created_by_user_id: 'user-1',
+      updated_by_user_id: 'user-1',
+      created_at: '',
+      updated_at: '',
+      source: 'oj_epos' as const,
+      till_reference: 'c0de0000-0000-4000-8000-000000000006',
+      till_close_no: 1,
+      till_closed_by_employee_id: '5c1e0000-0000-4000-8000-000000000003',
+      till_float_amount: 100,
+      till_service_charge_amount: 0,
+      voided_at: null,
+      void_reason: null,
+      cashup_payment_breakdowns: [
+        { id: 'p1', cashup_session_id: 'session-1', payment_type_code: 'CASH', payment_type_label: 'Cash', expected_amount: 501.5, counted_amount: 500, variance_amount: -1.5 },
+        { id: 'p2', cashup_session_id: 'session-1', payment_type_code: 'CARD', payment_type_label: 'Card', expected_amount: 2775.1, counted_amount: 2775.1, variance_amount: 0 },
+      ],
+      // The whole drawer: 600 in the denominations, of which 100 is the float.
+      cashup_cash_counts: [
+        { id: 'c1', cashup_session_id: 'session-1', denomination: 20, quantity: 12, total_amount: 240 },
+        { id: 'c2', cashup_session_id: 'session-1', denomination: 10, quantity: 18, total_amount: 180 },
+        { id: 'c3', cashup_session_id: 'session-1', denomination: 5, quantity: 36, total_amount: 180 },
+      ],
+      cashup_sales_breakdowns: [
+        { id: 's1', cashup_session_id: 'session-1', sales_category: 'drinks_sales' as const, amount: 2339.6 },
+        { id: 's2', cashup_session_id: 'session-1', sales_category: 'food_sales' as const, amount: 940 },
+        { id: 's3', cashup_session_id: 'session-1', sales_category: 'other_sales' as const, amount: 17 },
+      ],
+      ...overrides,
+    })
+
+    const buttonNames = () => screen.queryAllByRole('button').map((button) => button.textContent?.trim() ?? '')
+
+    it('shows "Sent by the till" with the reference, close number and float, and nothing typeable', () => {
+      const { container } = render(<DailyClient {...baseProps} existingSession={tillSession()} />)
+
+      const alert = screen.getByText('Sent by the till').closest('[role="alert"]') as HTMLElement
+      expect(alert).toHaveTextContent('Till reference c0de0000-0000-4000-8000-000000000006, close 1.')
+      expect(alert).toHaveTextContent('Float £100.00, not takings.')
+      expect(alert).toHaveTextContent('To correct this day, void it.')
+      expect(alert).not.toHaveTextContent('Service charge')
+
+      const amountInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[id^="input-"]'))
+      expect(amountInputs.length).toBeGreaterThan(10)
+      amountInputs.forEach((input) => expect(input).toBeDisabled())
+    })
+
+    it('has no Edit Takings, Save Draft, Submit or Delete, and keeps Approve and Void', () => {
+      render(<DailyClient {...baseProps} existingSession={tillSession()} />)
+
+      const names = buttonNames()
+      for (const gone of ['Edit Takings', 'Save Draft', 'Submit', 'Delete']) expect(names).not.toContain(gone)
+      expect(screen.getAllByRole('button', { name: 'Approve' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('button', { name: 'Void' }).length).toBeGreaterThan(0)
+    })
+
+    it("shows the stored CASH counted figure, not the sum of the denominations", () => {
+      render(<DailyClient {...baseProps} existingSession={tillSession()} />)
+
+      expect(screen.getByText('Total counted:').nextElementSibling).toHaveTextContent('£500.00')
+      expect(screen.getByText('Cash counted').parentElement).toHaveTextContent('£500.00')
+      expect(screen.queryByText('£600.00')).not.toBeInTheDocument()
+      // The denomination inputs still show what was counted, read-only.
+      expect((document.querySelector('#input-denom-20') as HTMLInputElement).value).toBe('240')
+    })
+
+    it('shows a service charge above 0, kept apart from sales', () => {
+      render(<DailyClient {...baseProps} existingSession={tillSession({ till_service_charge_amount: 45.05 })} />)
+      expect(screen.getByText('Sent by the till').closest('[role="alert"]')).toHaveTextContent(
+        'Service charge £45.05, kept apart from sales.'
+      )
+    })
+
+    it('shows no service charge line when it is 0 or missing', () => {
+      const { rerender } = render(<DailyClient {...baseProps} existingSession={tillSession({ till_service_charge_amount: 0 })} />)
+      expect(screen.queryByText(/Service charge/)).not.toBeInTheDocument()
+      rerender(<DailyClient {...baseProps} existingSession={tillSession({ till_service_charge_amount: null })} />)
+      expect(screen.queryByText(/Service charge/)).not.toBeInTheDocument()
+    })
+
+    it('stays read-only when the page is opened with edit=1', () => {
+      const { container } = render(<DailyClient {...baseProps} existingSession={tillSession()} initialEditMode />)
+
+      expect(screen.getByText('Sent by the till')).toBeInTheDocument()
+      container.querySelectorAll<HTMLInputElement>('input[id^="input-"]').forEach((input) => expect(input).toBeDisabled())
+      for (const gone of ['Edit Takings', 'Save Draft', 'Submit']) expect(buttonNames()).not.toContain(gone)
+    })
+
+    it('stays read-only for a till-sent draft as well', () => {
+      const { container } = render(<DailyClient {...baseProps} existingSession={tillSession({ status: 'draft' })} />)
+      container.querySelectorAll<HTMLInputElement>('input[id^="input-"]').forEach((input) => expect(input).toBeDisabled())
+      for (const gone of ['Edit Takings', 'Save Draft', 'Submit', 'Delete']) expect(buttonNames()).not.toContain(gone)
+    })
+
+    it('shows the voided notice and the till alert together for a voided till-sent day', () => {
+      render(
+        <DailyClient
+          {...baseProps}
+          existingSession={tillSession({ voided_at: '2026-05-25T09:00:00Z', void_reason: 'Counted twice' })}
+        />
+      )
+      expect(screen.getByText(/This cash-up session has been voided/)).toBeInTheDocument()
+      expect(screen.getByText('Sent by the till')).toBeInTheDocument()
+      expect(buttonNames()).not.toContain('Approve')
+    })
+
+    it('leaves a hand-entered day exactly as before: typeable, with Edit Takings, and the denominations summed', () => {
+      const { container } = render(
+        <DailyClient {...baseProps} existingSession={tillSession({ source: 'manual', till_reference: null, till_close_no: null, till_float_amount: null })} />
+      )
+      expect(screen.queryByText('Sent by the till')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Delete' }).length).toBeGreaterThan(0)
+      expect(screen.getByRole('button', { name: 'Edit Takings' })).toBeInTheDocument()
+      expect(screen.getByText('Total counted:').nextElementSibling).toHaveTextContent('£600.00')
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Takings' }))
+      expect(getInput(container, '#input-denom-20')).not.toBeDisabled()
+    })
+
+    it('approves a till-sent day through approveSessionAction', async () => {
+      render(<DailyClient {...baseProps} existingSession={tillSession()} />)
+      fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0])
+
+      await waitFor(() => expect(approveSessionActionMock).toHaveBeenCalledWith('session-1'))
+      expect(toastMock.success).toHaveBeenCalledWith('Session approved')
+    })
+
+    it('shows the error when approving a till-sent day fails', async () => {
+      approveSessionActionMock.mockResolvedValue({ success: false, error: 'Session not found or not in submitted status' })
+      render(<DailyClient {...baseProps} existingSession={tillSession()} />)
+      fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0])
+
+      await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith('Session not found or not in submitted status'))
+      expect(toastMock.success).not.toHaveBeenCalled()
+    })
+  })
 })
 

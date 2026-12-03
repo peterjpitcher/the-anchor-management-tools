@@ -12,6 +12,27 @@ import { normalizeCashCountInputs } from '@/lib/cashing-up/cash-counts';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { CHART_SERIES } from '@/lib/brand/palette';
 
+/**
+ * A cash-up the till (OJ-EPOS) sent is read-only here: the till's count includes the float and a
+ * save from the daily screen would change the cash figure by the float and wipe the till's rows.
+ * The refusal sits in the service so every save path meets it (the actions and the import).
+ */
+export const TILL_SENT_CASHUP_MESSAGE =
+  'This cash-up was sent by the till and cannot be changed here. To correct it, void it.';
+export const TILL_SENT_CASHUP_DELETE_MESSAGE =
+  'This cash-up was sent by the till and cannot be deleted here. To correct it, void it.';
+
+/**
+ * Throws `message` when the row `id` was sent by the till. A failed read throws too, so a save is
+ * never let through on a row whose source is unknown. A row that is not there passes: the write
+ * that follows reports it in its own words.
+ */
+async function refuseTillSent(supabase: SupabaseClient, id: string, message: string): Promise<void> {
+  const result = await supabase.from('cashup_sessions').select('source').eq('id', id).maybeSingle();
+  if (result?.error) throw result.error;
+  if (result?.data?.source === 'oj_epos') throw new Error(message);
+}
+
 const SALES_CATEGORIES: CashupSalesCategory[] = ['drinks_sales', 'food_sales', 'other_sales'];
 // The chart series the insights page draws: sky for drinks, the brand green for food, amber for other.
 const SALES_CATEGORY_META: Record<CashupSalesCategory, { label: string; color: string }> = {
@@ -457,6 +478,9 @@ export class CashingUpService {
   }
 
   static async upsertSession(supabase: SupabaseClient, data: UpsertCashupSessionDTO, userId: string, existingId?: string) {
+    if (existingId) {
+      await refuseTillSent(supabase, existingId, TILL_SENT_CASHUP_MESSAGE);
+    }
     const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns);
     const paymentBreakdowns = data.paymentBreakdowns.map(b => ({
       payment_type_code: b.paymentTypeCode,
@@ -561,6 +585,7 @@ export class CashingUpService {
   }
 
   static async deleteSession(supabase: SupabaseClient, id: string) {
+    await refuseTillSent(supabase, id, TILL_SENT_CASHUP_DELETE_MESSAGE);
     const { data: deletedRow, error } = await supabase
       .from('cashup_sessions')
       .delete()
