@@ -72,6 +72,11 @@ const SCOPE_DEFINITIONS = [
   // it has found. Held by name on the till's key only; the '*' wildcard does not open it, so the
   // website's key can never send a till alert.
   { value: 'write:till_alerts', label: 'Till: Send Till Alerts', usedByRoutes: true },
+  // GET and PUT /api/till/cashups/{session_date}: the till's end of day count reaches this app, and
+  // the till reads back what this app holds for a date. Both are held by name on the till's key
+  // only; the '*' wildcard does not open them.
+  { value: 'read:till_cashup', label: 'Till: Read Cash-up Status', usedByRoutes: true },
+  { value: 'write:till_cashup', label: 'Till: Write Cash-up', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },
