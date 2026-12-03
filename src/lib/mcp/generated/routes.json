@@ -1462,6 +1462,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/purchase-orders/send",
+  "module": "api/till/purchase-orders/send/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/staff",
   "module": "api/till/staff/route",
   "methods": [
