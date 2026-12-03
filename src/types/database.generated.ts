@@ -1888,7 +1888,13 @@ export type Database = {
           prepared_by_user_id: string
           session_date: string
           site_id: string
+          source: string
           status: string
+          till_close_no: number | null
+          till_closed_by_employee_id: string | null
+          till_float_amount: number | null
+          till_reference: string | null
+          till_service_charge_amount: number | null
           total_counted_amount: number
           total_expected_amount: number
           total_variance_amount: number
@@ -1907,7 +1913,13 @@ export type Database = {
           prepared_by_user_id: string
           session_date: string
           site_id: string
+          source?: string
           status: string
+          till_close_no?: number | null
+          till_closed_by_employee_id?: string | null
+          till_float_amount?: number | null
+          till_reference?: string | null
+          till_service_charge_amount?: number | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -1926,7 +1938,13 @@ export type Database = {
           prepared_by_user_id?: string
           session_date?: string
           site_id?: string
+          source?: string
           status?: string
+          till_close_no?: number | null
+          till_closed_by_employee_id?: string | null
+          till_float_amount?: number | null
+          till_reference?: string | null
+          till_service_charge_amount?: number | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -25548,6 +25566,25 @@ export type Database = {
       }
       table_names_in_order: { Args: { p_ids: string[] }; Returns: string[] }
       tables_are_connected: { Args: { p_ids: string[] }; Returns: boolean }
+      till_upsert_cashup_session: {
+        Args: {
+          p_cash_counts: Json
+          p_existing_id: string
+          p_notes: string
+          p_payment_breakdowns: Json
+          p_sales_breakdowns: Json
+          p_session_date: string
+          p_site_id: string
+          p_status: string
+          p_till_close_no: number
+          p_till_closed_by_employee_id: string
+          p_till_float_amount: number
+          p_till_reference: string
+          p_till_service_charge_amount: number
+          p_user_id: string
+        }
+        Returns: string
+      }
       training_retention_purge: {
         Args: { p_employee_id: string }
         Returns: Json

@@ -1170,6 +1170,15 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/cashups/[session_date]",
+  "module": "api/till/cashups/[session_date]/route",
+  "methods": [
+   "GET",
+   "PUT"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/availability",
   "module": "api/till/foh/availability/route",
   "methods": [

@@ -1772,8 +1772,32 @@
     "type": "string"
    },
    {
+    "name": "source",
+    "type": "string"
+   },
+   {
     "name": "status",
     "type": "string"
+   },
+   {
+    "name": "till_close_no",
+    "type": "number | null"
+   },
+   {
+    "name": "till_closed_by_employee_id",
+    "type": "string | null"
+   },
+   {
+    "name": "till_float_amount",
+    "type": "number | null"
+   },
+   {
+    "name": "till_reference",
+    "type": "string | null"
+   },
+   {
+    "name": "till_service_charge_amount",
+    "type": "number | null"
    },
    {
     "name": "total_counted_amount",

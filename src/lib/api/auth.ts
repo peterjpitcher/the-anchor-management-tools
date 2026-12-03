@@ -639,6 +639,23 @@ export async function withTillAlertsAuth(
   return withNamedScopeAuth(request, label, 'write:till_alerts', 'This key does not have till alerts access', handler);
 }
 
+/** The scopes that open /api/till/cashups/{session_date}. See src/lib/api/scopes.ts. */
+export type TillCashupScope = Extract<ApiKeyScope, 'read:till_cashup' | 'write:till_cashup'>;
+
+/**
+ * The guard for /api/till/cashups/{session_date}, the till's cash-up write and read. Same answers
+ * as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold the scope by name,
+ * so the website's key can never write a cash-up.
+ */
+export async function withTillCashupAuth(
+  request: Request,
+  label: string,
+  scope: TillCashupScope,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, scope, 'This key does not have till cash-up access', handler);
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,

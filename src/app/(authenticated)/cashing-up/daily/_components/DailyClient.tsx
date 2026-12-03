@@ -186,9 +186,14 @@ export function DailyClient({
   const [voidReasonInput, setVoidReasonInput] = useState('')
   const [voiding, setVoiding] = useState(false)
   const isVoided = Boolean(voidedAt)
+  // A day the till (OJ-EPOS) sent is read-only here, whatever its status and whatever `?edit=1`
+  // says: the till's drawer count includes the float, so a save from this screen would change the
+  // cash figure by the float and wipe the till's rows. The service refuses it too. To correct the
+  // day, void it. Approve, lock, unlock and void work as for any day.
+  const isTillSent = existingSession?.source === 'oj_epos'
   const isReadOnlyStatus = currentStatus !== null && currentStatus !== 'draft'
   const isLockedStatus = currentStatus === 'locked'
-  const fieldsDisabled = isLockedStatus || isVoided || (isReadOnlyStatus && !editMode)
+  const fieldsDisabled = isTillSent || isLockedStatus || isVoided || (isReadOnlyStatus && !editMode)
 
   useEffect(() => {
     if (Array.isArray(initialMissingDates)) {
@@ -255,12 +260,15 @@ export function DailyClient({
     setCashValues(prev => ({ ...prev, [denomValue.toString()]: inputValue }))
   }
 
+  // A till-sent day shows the till's own cash figure (the stored CASH counted amount). The
+  // denominations are the whole drawer, float included, so their sum is not the takings.
   const cashCountedTotal = useMemo(() => {
+    if (isTillSent) return getBreakdownValue(existingSession, 'CASH', 'countedAmount')
     return DENOMINATIONS.reduce((total, denom) => {
       const val = parseFloat(cashValues[denom.value] || '0')
       return total + val
     }, 0)
-  }, [cashValues])
+  }, [cashValues, existingSession, isTillSent])
 
   const cardNum = parseFloat(cardTotal) || 0
   const stripeNum = parseFloat(stripeTotal) || 0
@@ -547,7 +555,7 @@ export function DailyClient({
           Unlock
         </Button>
       )}
-      {sessionId && currentStatus !== 'locked' && (
+      {sessionId && currentStatus !== 'locked' && !isTillSent && (
         <Button
           variant="danger"
           size="sm"
@@ -642,6 +650,20 @@ export function DailyClient({
         <Alert tone="warning">
           This cash-up session has been voided. It is kept for audit but excluded from totals.
           {voidReason ? ` Reason: ${voidReason}` : ''}
+        </Alert>
+      )}
+
+      {/* A day the till sent: read-only here. A voided one still shows this as well as the notice above. */}
+      {isTillSent && existingSession && (
+        <Alert tone="info" title="Sent by the till">
+          <p>
+            Till reference {existingSession.till_reference ?? 'unknown'}, close {existingSession.till_close_no ?? 'unknown'}.
+            {' '}Float £{fmt(existingSession.till_float_amount ?? 0)}, not takings.
+          </p>
+          {(existingSession.till_service_charge_amount ?? 0) > 0 && (
+            <p>Service charge £{fmt(existingSession.till_service_charge_amount ?? 0)}, kept apart from sales.</p>
+          )}
+          <p>To correct this day, void it.</p>
         </Alert>
       )}
 
@@ -878,7 +900,7 @@ export function DailyClient({
             )}
 
             {/* The form's own actions: a voided session has none */}
-            {!isVoided && (
+            {!isVoided && !isTillSent && (
               <FormFooter>
                 {isReadOnlyStatus && !editMode ? (
                   <Button
