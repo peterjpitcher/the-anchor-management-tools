@@ -1162,6 +1162,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/alerts",
+  "module": "api/till/alerts/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/availability",
   "module": "api/till/foh/availability/route",
   "methods": [

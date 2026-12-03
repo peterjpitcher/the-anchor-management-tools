@@ -294,6 +294,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/sign/[token]/sign/route': () => import('@/app/api/sign/[token]/sign/route'),
   'api/signing/documents/[id]/pdf/route': () => import('@/app/api/signing/documents/[id]/pdf/route'),
   'api/table-bookings/leads/opt-out/route': () => import('@/app/api/table-bookings/leads/opt-out/route'),
+  'api/till/alerts/route': () => import('@/app/api/till/alerts/route'),
   'api/till/foh/availability/route': () => import('@/app/api/till/foh/availability/route'),
   'api/till/foh/awaiting-confirmation/route': () => import('@/app/api/till/foh/awaiting-confirmation/route'),
   'api/till/foh/bookings/route': () => import('@/app/api/till/foh/bookings/route'),
