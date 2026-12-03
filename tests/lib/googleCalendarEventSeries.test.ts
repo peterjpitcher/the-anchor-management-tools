@@ -43,7 +43,7 @@ const darts: EventSeriesWithSkips = {
     brief: null, performerName: null, performerType: null, price: null, metaTitle: null, metaDescription: null,
     longDescription: null, highlights: [], primaryKeywords: [], secondaryKeywords: [], localSeoKeywords: [],
     imageAltText: null, accessibilityNotes: null, facebookEventName: null, facebookEventDescription: null,
-    gbpEventTitle: null, gbpEventDescription: null, socialCopyWhatsapp: null,
+    gbpEventTitle: null, gbpEventDescription: null, socialCopyWhatsapp: null, whatsappGroupUrl: null,
   },
   images: { square: null, landscape: null, social: null, story: null, printPoster: null },
   skips: [
