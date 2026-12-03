@@ -13,6 +13,24 @@ import { EVENT_MARKETING_CHANNEL_MAP, isEventMarketingQrChannel, type EventMarke
 import { eventTicketTypesEnabled, type EventTicketTypeDTO } from '@/lib/events/ticket-types';
 import { loadEventTicketTypeDTOs } from '@/lib/events/ticket-type-queries';
 import { requiresGuestDetails } from '@/lib/events/booking-questions';
+import { loadSeriesWhatsAppGroupLinksByCategory } from '@/lib/events/series-data';
+import { logger } from '@/lib/logger';
+
+/**
+ * The WhatsApp group link a dated event shows: the one on the active repeating night in its
+ * category. Optional display only, so a failed read leaves the link off rather than failing the
+ * whole response.
+ */
+async function loadWhatsAppGroupLinks(supabase: ReturnType<typeof createAdminClient>): Promise<Map<string, string>> {
+  try {
+    return await loadSeriesWhatsAppGroupLinksByCategory(supabase)
+  } catch (error) {
+    logger.warn('Failed to load repeating-night WhatsApp links for events', {
+      metadata: { error: error instanceof Error ? error.message : String(error) },
+    })
+    return new Map()
+  }
+}
 
 type EventFaqRow = {
   sort_order: number | null;
@@ -172,6 +190,8 @@ export async function GET(
     const capacityRow = capacityRows[0] as EventCapacityRow
     // Owner decision D24: a whole-pub private hire stops ticket sales for an event it overlaps.
     const closedByWholePubHire = await loadEventIdsClosedByWholePubHire([event.id], supabase)
+    const whatsappGroupLinks = await loadWhatsAppGroupLinks(supabase)
+    const whatsappGroupUrl = event.category_id ? whatsappGroupLinks.get(event.category_id) ?? null : null
     const seatsRemaining = capacityRow.seats_remaining
     const seatedRemaining = capacityRow.seated_remaining
     const standingRemaining = capacityRow.standing_remaining
@@ -233,6 +253,8 @@ export async function GET(
       event_status: event.event_status,
       bookingUrl: event.booking_url || null,
       booking_url: event.booking_url || null,
+      // From the repeating night in the same category; null when it has none.
+      whatsappGroupUrl,
       facebookShortLink: facebookShortLink,
       facebook_short_link: facebookShortLink,
       linkInBioShortLink: linkInBioShortLink,

@@ -50,6 +50,9 @@ export async function GET(request: NextRequest) {
           endTime: s.endTime,
           shortDescription: s.shortDescription,
           pagePath: s.pagePath,
+          categoryId: s.categoryId,
+          // Optional link to join the night's WhatsApp group; null when there is none.
+          whatsappGroupUrl: s.details.whatsappGroupUrl,
           isFree: s.isFree,
           // Null when free. Pounds, as a number.
           price: s.isFree ? null : s.details.price,
