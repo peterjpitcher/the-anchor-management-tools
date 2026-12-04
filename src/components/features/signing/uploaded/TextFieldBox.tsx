@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { MAX_TEXT_VALUE_LENGTH } from '@/lib/signing/uploads/limits'
 import type { SignerField } from '@/lib/signing/uploads/types'
 import { cn } from '@/lib/utils'
-import { needsPopover, placePopover, type PopoverPlacement, type Rect } from './field-editor-math'
+import { AnchoredPopover } from './AnchoredPopover'
+import { needsPopover } from './field-editor-math'
 import { FittedText } from './FittedText'
 import type { UploadedSigningChrome } from './signing-chrome'
 import { fieldLabelOf, type UploadedSigningFlow as FlowState } from './useUploadedSigning'
@@ -33,13 +33,6 @@ function useEditorMode(ref: React.RefObject<HTMLElement | null>, active: boolean
   return mode
 }
 
-/** Everything the visible area of the screen allows (the visual viewport, which shrinks under a phone keyboard). */
-function visibleArea(): Rect {
-  const viewport = window.visualViewport
-  if (viewport) return { left: viewport.offsetLeft, top: viewport.offsetTop, width: viewport.width, height: viewport.height }
-  return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-}
-
 interface Props {
   field: SignerField
   flow: FlowState
@@ -57,7 +50,6 @@ interface Props {
 export function TextFieldBox({ field, flow, chrome, id, style, frame, tone, done, touch }: Props): React.JSX.Element {
   const { classes } = chrome
   const frameRef = useRef<HTMLDivElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
   const original = useRef('')
   const closed = useRef(false)
   const label = fieldLabelOf(field)
@@ -158,112 +150,21 @@ export function TextFieldBox({ field, flow, chrome, id, style, frame, tone, done
         <FittedText text={shown} heightFraction={0.5} maxSize={14} minSize={9} lineHeight={1.2} />
       </div>
       {editing && mode === 'popover' ? (
-        <FieldPopover
+        <AnchoredPopover
           anchorRef={frameRef}
-          popoverRef={popoverRef}
-          label={`${label}${field.required ? ' *' : ''}`}
-          input={input}
-          popoverClass={classes.popover}
-          Button={chrome.Button}
-          onDone={() => commit(true)}
+          label={label}
+          className={classes.popover}
           onOutside={() => commit(false)}
           onEscape={cancel}
-        />
+        >
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">{input}</div>
+            <chrome.Button variant="primary" onClick={() => commit(true)}>
+              Done
+            </chrome.Button>
+          </div>
+        </AnchoredPopover>
       ) : null}
     </>
-  )
-}
-
-interface PopoverProps {
-  anchorRef: React.RefObject<HTMLElement | null>
-  popoverRef: React.RefObject<HTMLDivElement | null>
-  label: string
-  input: React.ReactNode
-  popoverClass: string
-  Button: UploadedSigningChrome['Button']
-  onDone: () => void
-  onOutside: () => void
-  onEscape: () => void
-}
-
-/** A small panel beside the box: label, the input, Done. Below the box by default, above when there is no room. */
-function FieldPopover({ anchorRef, popoverRef, label, input, popoverClass, Button, onDone, onOutside, onEscape }: PopoverProps): React.JSX.Element | null {
-  const [placement, setPlacement] = useState<PopoverPlacement | null>(null)
-  const outside = useRef(onOutside)
-  useEffect(() => {
-    outside.current = onOutside
-  })
-
-  useLayoutEffect(() => {
-    function place(): void {
-      const anchor = anchorRef.current?.getBoundingClientRect()
-      const panel = popoverRef.current
-      if (!anchor || !panel) return
-      const next = placePopover({
-        anchor: { left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height },
-        height: panel.offsetHeight,
-        viewport: visibleArea(),
-      })
-      setPlacement((previous) =>
-        previous && previous.left === next.left && previous.top === next.top && previous.width === next.width ? previous : next
-      )
-    }
-    place()
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    window.visualViewport?.addEventListener('resize', place)
-    window.visualViewport?.addEventListener('scroll', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-      window.visualViewport?.removeEventListener('resize', place)
-      window.visualViewport?.removeEventListener('scroll', place)
-    }
-  }, [anchorRef, popoverRef])
-
-  // Pressing anywhere outside the popover (and not on its own box) saves and closes it.
-  useEffect(() => {
-    function onPointerDown(event: PointerEvent): void {
-      const target = event.target as Node | null
-      if (!target) return
-      if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return
-      outside.current()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [anchorRef, popoverRef])
-
-  if (typeof document === 'undefined') return null
-  return createPortal(
-    <div
-      ref={popoverRef}
-      role="dialog"
-      aria-label={label}
-      data-testid="field-popover"
-      data-placement={placement?.placement}
-      className={cn('fixed z-20 flex flex-col gap-2 rounded-lg border p-3', popoverClass)}
-      style={{
-        left: placement?.left ?? 0,
-        top: placement?.top ?? 0,
-        width: placement?.width,
-        // Until it has been placed it is measured but not seen. Never visibility:hidden, which
-        // would stop the input taking focus (and so the phone keyboard) when the popover opens.
-        opacity: placement ? 1 : 0,
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          onEscape()
-        }
-      }}
-    >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">{input}</div>
-        <Button variant="primary" onClick={onDone}>
-          Done
-        </Button>
-      </div>
-    </div>,
-    document.body
   )
 }

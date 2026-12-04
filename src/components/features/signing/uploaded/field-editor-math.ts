@@ -42,11 +42,16 @@ export function placePopover(input: {
   viewport: Rect
   gap?: number
   margin?: number
+  /** A panel with more in it (the signature chooser) asks for a wider floor and ceiling. */
+  minWidth?: number
+  maxWidth?: number
 }): PopoverPlacement {
   const { anchor, height, viewport } = input
   const gap = input.gap ?? 6
   const margin = input.margin ?? 8
-  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, Math.max(anchor.width, POPOVER_MIN_WIDTH), viewport.width - margin * 2))
+  const minWidth = input.minWidth ?? POPOVER_MIN_WIDTH
+  const maxWidth = input.maxWidth ?? POPOVER_MAX_WIDTH
+  const width = Math.max(0, Math.min(maxWidth, Math.max(anchor.width, minWidth), viewport.width - margin * 2))
 
   const viewportBottom = viewport.top + viewport.height
   const spaceBelow = viewportBottom - (anchor.top + anchor.height) - gap - margin
