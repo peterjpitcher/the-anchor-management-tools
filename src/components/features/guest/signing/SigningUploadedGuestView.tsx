@@ -17,6 +17,7 @@ import type {
   ChromeButtonProps,
   ChromeCardProps,
   ChromeCheckboxProps,
+  ChromeFieldInputProps,
   ChromeFilePickerProps,
   ChromeInputProps,
   ChromeNoteProps,
@@ -68,6 +69,27 @@ function ChromeInput({ id, label, hint, value, onChange, onBlur, type = 'text', 
   )
 }
 
+function ChromeFieldInput({ id, label, placement, onChange, required, className, ...props }: ChromeFieldInputProps): React.JSX.Element {
+  const input = (
+    <GuestInput
+      {...props}
+      id={id}
+      aria-label={placement === 'inline' ? `${label}${required ? ', required' : ''}` : undefined}
+      aria-required={required || undefined}
+      autoComplete="off"
+      enterKeyHint="done"
+      onChange={(event) => onChange(event.target.value)}
+      className={`${className} ${placement === 'inline' ? 'absolute inset-0 h-full w-full rounded-sm px-2 text-sm' : 'min-h-touch w-full text-base'}`}
+    />
+  )
+  if (placement === 'inline') return input
+  return (
+    <GuestField id={id} label={label} required={required}>
+      {input}
+    </GuestField>
+  )
+}
+
 function ChromeTextarea({ id, label, hint, value, onChange, rows, maxLength }: ChromeTextareaProps): React.JSX.Element {
   return (
     <GuestField id={id} label={label} hint={hint}>
@@ -101,8 +123,7 @@ function ChromeFilePicker({ children, accept, onFile, disabled, loading }: Chrom
   return (
     <>
       <input
-        ref={inputRef}
-        type="file"
+          type="file"
         accept={accept}
         tabIndex={-1}
         aria-hidden="true"
@@ -154,6 +175,7 @@ const GUEST_CHROME: UploadedSigningChrome = {
   titleCase: false,
   Button: ChromeButton,
   Input: ChromeInput,
+  FieldInput: ChromeFieldInput,
   Textarea: ChromeTextarea,
   Checkbox: ChromeCheckbox,
   FilePicker: ChromeFilePicker,
@@ -169,6 +191,8 @@ const GUEST_CHROME: UploadedSigningChrome = {
     fieldProblem: 'border-anchor-danger bg-guest-danger-soft text-anchor-danger',
     fieldAuto: 'border-guest-border-strong bg-guest-sunk text-guest-text-muted',
     pad: 'border-guest-border-strong bg-guest-surface',
+    fieldInput: 'border-anchor-green bg-guest-surface text-guest-text placeholder:text-guest-text-muted',
+    popover: 'border-guest-border bg-guest-surface text-guest-text shadow-guest-card',
   },
 }
 

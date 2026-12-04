@@ -70,7 +70,11 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     expect(page2.getByRole('button', { name: /signature, required/i })).toBeInTheDocument()
     expect(page2.getByRole('checkbox', { name: /send me news/i })).toBeInTheDocument()
     // The date and the full name fill themselves and are shown as such.
-    expect(page2.getByText(/filled in when you sign/i)).toBeInTheDocument()
+    // The date box shows today's date as the stamp will print it, never a cut-off sentence.
+    const dateBox = page2.getByTitle('Filled in with the date you sign')
+    expect(dateBox).toHaveTextContent(/^\d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}$/)
+    expect(dateBox).toHaveAccessibleName(/filled in with the date you sign/i)
+    expect(page2.queryByText(/filled in when you sign/i)).not.toBeInTheDocument()
     expect(screen.getByText(/4 things to complete/i)).toBeInTheDocument()
   })
 
@@ -104,6 +108,170 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     await user.click(screen.getByRole('checkbox', { name: signerModel().agreedText }))
     await waitFor(() => expect(sign).toBeEnabled())
     expect(screen.queryByText(/still to do/i)).not.toBeInTheDocument()
+  })
+
+  describe('filling a text box where it sits', () => {
+    const putsTo = (id: string): unknown[] =>
+      fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith(`/fields/${id}`) && (init as RequestInit)?.method === 'PUT')
+
+    /** jsdom draws nothing: say how big each box is on screen. */
+    function drawBoxesAt(width: number, height: number): () => void {
+      const original = HTMLElement.prototype.getBoundingClientRect
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+        const sized = this.id.startsWith('uploaded-field-')
+        return { x: 0, y: 0, left: 10, top: 100, right: 10 + (sized ? width : 0), bottom: 100 + (sized ? height : 0), width: sized ? width : 0, height: sized ? height : 0, toJSON: () => ({}) }
+      }
+      return () => {
+        HTMLElement.prototype.getBoundingClientRect = original
+      }
+    }
+
+    it('keeps no typing box in the bar at the foot of the page, only the count and Next', async () => {
+      const { user } = await open()
+      expect(screen.getByRole('button', { name: /^next$/i })).toBeInTheDocument()
+      expect(screen.getByText(/4 things to complete/i)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /company number, required/i }))
+      // The only boxes to type in are the box itself or its popover, never the bar.
+      const bar = screen.getByText(/things to complete/i).closest('div')?.parentElement as HTMLElement
+      expect(within(bar).queryByRole('textbox')).toBeNull()
+    })
+
+    it('types straight into a box that is big enough, saves on Enter and shows the value in the box', async () => {
+      const restore = drawBoxesAt(300, 40)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        const box = document.getElementById('uploaded-field-company') as HTMLElement
+        const input = within(box).getByRole('textbox', { name: /^company number/i })
+        expect(input).toHaveFocus()
+        expect(screen.queryByRole('dialog')).toBeNull()
+        await user.type(input, '12345678')
+        await user.keyboard('{Enter}')
+        expect(putsTo('company')).toHaveLength(1)
+        expect(JSON.parse(String((putsTo('company')[0] as [string, RequestInit])[1].body))).toEqual({ value: '12345678' })
+        const closed = await screen.findByRole('button', { name: /company number, required, filled in: 12345678/i })
+        expect(within(closed).getByText('12345678')).toBeInTheDocument()
+        expect(screen.queryByRole('textbox', { name: /^company number/i })).toBeNull()
+        await waitFor(() => expect(closed).toHaveFocus())
+      } finally {
+        restore()
+      }
+    })
+
+    it('puts the old value back on Escape and saves nothing', async () => {
+      const restore = drawBoxesAt(300, 40)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        const box = document.getElementById('uploaded-field-company') as HTMLElement
+        await user.type(within(box).getByRole('textbox'), 'oops')
+        await user.keyboard('{Escape}')
+        expect(await screen.findByRole('button', { name: /company number, required, empty/i })).toBeInTheDocument()
+        expect(putsTo('company').every((call) => JSON.parse(String((call as [string, RequestInit])[1].body)).value === '')).toBe(true)
+      } finally {
+        restore()
+      }
+    })
+
+    it('saves when the person leaves a box they typed in', async () => {
+      const restore = drawBoxesAt(300, 40)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        const box = document.getElementById('uploaded-field-company') as HTMLElement
+        await user.type(within(box).getByRole('textbox'), 'ABC')
+        await user.tab()
+        await screen.findByRole('button', { name: /company number, required, filled in: ABC/i })
+        expect(putsTo('company')).toHaveLength(1)
+      } finally {
+        restore()
+      }
+    })
+
+    it('opens a popover beside a box that is too small to type in, with a label, an input of at least 16px and Done', async () => {
+      const restore = drawBoxesAt(90, 20)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        const popover = await screen.findByRole('dialog', { name: /company number/i })
+        const input = within(popover).getByRole('textbox', { name: /^company number/i })
+        expect(input).toHaveFocus()
+        expect(input.className).toMatch(/text-base/)
+        await user.type(input, '999')
+        await user.click(within(popover).getByRole('button', { name: /^done$/i }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        await screen.findByRole('button', { name: /company number, required, filled in: 999/i })
+        expect(putsTo('company')).toHaveLength(1)
+      } finally {
+        restore()
+      }
+    })
+
+    it('saves and closes the popover on Enter, and on pressing outside it', async () => {
+      const restore = drawBoxesAt(90, 20)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        await user.type(await screen.findByRole('textbox', { name: /^company number/i }), '111{Enter}')
+        expect(screen.queryByRole('dialog')).toBeNull()
+        await screen.findByRole('button', { name: /company number, required, filled in: 111/i })
+
+        await user.click(screen.getByRole('button', { name: /VAT number, required/i }))
+        await user.type(await screen.findByRole('textbox', { name: /^VAT number/i }), 'GB1')
+        await user.click(screen.getByText(/this link is personal to you/i))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        await screen.findByRole('button', { name: /VAT number, required, filled in: GB1/i })
+        expect(putsTo('vat')).toHaveLength(1)
+      } finally {
+        restore()
+      }
+    })
+
+    it('cancels the popover on Escape without keeping what was typed', async () => {
+      const restore = drawBoxesAt(90, 20)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /company number, required/i }))
+        await user.type(await screen.findByRole('textbox', { name: /^company number/i }), 'nope{Escape}')
+        expect(screen.queryByRole('dialog')).toBeNull()
+        await screen.findByRole('button', { name: /company number, required, empty/i })
+      } finally {
+        restore()
+      }
+    })
+
+    it('Next opens the first unfilled box in the new way, and the next press moves on', async () => {
+      const { user } = await open()
+      await user.click(screen.getByRole('button', { name: /^next$/i }))
+      const first = await screen.findByRole('textbox', { name: /^company number/i })
+      expect(first).toHaveFocus()
+      await user.type(first, '1{Enter}')
+      await user.click(screen.getByRole('button', { name: /^next$/i }))
+      expect(await screen.findByRole('textbox', { name: /^VAT number/i })).toHaveFocus()
+      expect(screen.queryByRole('textbox', { name: /^company number/i })).toBeNull()
+    })
+
+    it('shows the "could not save" notice only until a later save works', async () => {
+      let fail = true
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === '/api/sign/tok/fields') return respond(200, { success: true, fields: standardFields(), agreedText: 'x', party: {} })
+        if (url.startsWith('/api/sign/tok/fields/') && init?.method === 'PUT') {
+          return fail ? respond(500, { success: false }) : respond(200, { success: true, savedAt: '2026-12-04T10:00:00.000Z' })
+        }
+        return respond(404, { success: false })
+      })
+      const { user } = await open()
+      await user.click(screen.getByRole('button', { name: /company number, required/i }))
+      await user.type(await screen.findByRole('textbox', { name: /^company number/i }), '5{Enter}')
+      expect(await screen.findByText(/we could not save "Company number"/i)).toBeInTheDocument()
+      // The value is still in the box.
+      await screen.findByRole('button', { name: /company number, required, filled in: 5/i })
+
+      fail = false
+      await user.click(screen.getByRole('button', { name: /company number, required/i }))
+      await user.type(await screen.findByRole('textbox', { name: /^company number/i }), '6{Enter}')
+      await waitFor(() => expect(screen.queryByText(/we could not save/i)).toBeNull())
+    })
   })
 
   it('previews a typed name in the handwriting font', async () => {
