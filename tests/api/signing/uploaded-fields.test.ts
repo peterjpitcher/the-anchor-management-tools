@@ -124,6 +124,31 @@ describe('PUT /api/sign/[token]/fields/[fieldId]', () => {
     expect(JSON.stringify(events)).not.toContain('12345678')
   })
 
+  it('never builds the autosave guard with or(), which PostgREST rejects on a mutation', async () => {
+    // The fake throws if or() is called on a query, so a regression fails the save loudly.
+    const response = await put(TOKENS.a, IDS.aText, 'first')
+    expect(response.status).toBe(200)
+    expect(rowOf('signing_fields', IDS.aText).value).toBe('first')
+  })
+
+  it('lets a later save overwrite an earlier one, and leaves a box a newer write already holds', async () => {
+    const found = await getSigningPartyByToken(TOKENS.a)
+    const evidence = { ip: null, userAgent: null, city: null, region: null, country: null }
+    await saveSignerField(found!, IDS.aText, 'one', evidence, '2026-12-04T10:00:00.000Z')
+    expect(rowOf('signing_fields', IDS.aText).value).toBe('one')
+
+    // A box last written after this request arrived (its filled_at is in the future) is left alone.
+    rowOf('signing_fields', IDS.aText).filled_at = '2099-01-01T00:00:00.000Z'
+    const stale = await saveSignerField(found!, IDS.aText, 'old', evidence, '2026-12-04T10:00:01.000Z')
+    expect(stale).toMatchObject({ ok: true })
+    expect(rowOf('signing_fields', IDS.aText).value).toBe('one')
+
+    // A box last written before this request arrived is overwritten.
+    rowOf('signing_fields', IDS.aText).filled_at = '2026-12-04T09:00:00.000Z'
+    await saveSignerField(found!, IDS.aText, 'two', evidence, '2026-12-04T10:00:02.000Z')
+    expect(rowOf('signing_fields', IDS.aText).value).toBe('two')
+  })
+
   it('clears a box when it is emptied', async () => {
     await put(TOKENS.a, IDS.aText, 'abc')
     await put(TOKENS.a, IDS.aText, '   ')

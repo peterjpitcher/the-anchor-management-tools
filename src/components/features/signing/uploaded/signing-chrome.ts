@@ -37,6 +37,23 @@ export interface ChromeInputProps {
   required?: boolean
 }
 
+/** The input a text box on the document is typed into: filling its box, or in the popover beside it. */
+export interface ChromeFieldInputProps {
+  id: string
+  /** Shown above the input in the popover; for the input in the box itself it is only the accessible name. */
+  label: string
+  placement: 'inline' | 'popover'
+  value: string
+  onChange: (value: string) => void
+  onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
+  onClick?: (event: React.MouseEvent<HTMLInputElement>) => void
+  onBlur?: () => void
+  maxLength?: number
+  required?: boolean
+  /** Colour classes from `classes.fieldInput`. */
+  className: string
+}
+
 export interface ChromeTextareaProps {
   id: string
   label: string
@@ -102,6 +119,9 @@ export interface ChromeClasses {
   fieldAuto: string
   /** The dashed frame of the drawing pad. */
   pad: string
+  /** The text input typed into on the document, and the popover that holds one beside a small box. */
+  fieldInput: string
+  popover: string
 }
 
 export interface UploadedSigningChrome {
@@ -109,6 +129,7 @@ export interface UploadedSigningChrome {
   titleCase: boolean
   Button: ComponentType<ChromeButtonProps>
   Input: ComponentType<ChromeInputProps>
+  FieldInput: ComponentType<ChromeFieldInputProps>
   Textarea: ComponentType<ChromeTextareaProps>
   Checkbox: ComponentType<ChromeCheckboxProps>
   FilePicker: ComponentType<ChromeFilePickerProps>

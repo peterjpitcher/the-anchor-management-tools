@@ -6,6 +6,7 @@ import type {
   ChromeButtonProps,
   ChromeCardProps,
   ChromeCheckboxProps,
+  ChromeFieldInputProps,
   ChromeFilePickerProps,
   ChromeInputProps,
   ChromeNoteProps,
@@ -41,6 +42,24 @@ function ChromeButton({ children, onClick, type = 'button', variant = 'secondary
 
 function ChromeInput({ onChange, ...props }: ChromeInputProps): React.JSX.Element {
   return <Input {...props} onChange={(event) => onChange(event.target.value)} />
+}
+
+/** Inline: the DS input stretched over the box it sits in (its wrappers are made to fill it). Popover: the labelled input at 16px, so iOS does not zoom. */
+function ChromeFieldInput({ label, placement, onChange, required, className, ...props }: ChromeFieldInputProps): React.JSX.Element {
+  const input = (
+    <Input
+      {...props}
+      label={placement === 'popover' ? `${label}${required ? ' *' : ''}` : undefined}
+      aria-label={placement === 'inline' ? `${label}${required ? ', required' : ''}` : undefined}
+      aria-required={required || undefined}
+      autoComplete="off"
+      enterKeyHint="done"
+      onChange={(event) => onChange(event.target.value)}
+      className={`${className} ${placement === 'inline' ? 'h-full rounded-sm px-2' : 'min-h-touch text-base'}`}
+    />
+  )
+  if (placement === 'popover') return input
+  return <div className="absolute inset-0 flex [&>div]:h-full [&>div]:w-full [&>div>div]:h-full">{input}</div>
 }
 
 function ChromeTextarea({ onChange, ...props }: ChromeTextareaProps): React.JSX.Element {
@@ -100,6 +119,7 @@ const STAFF_CHROME: UploadedSigningChrome = {
   titleCase: true,
   Button: ChromeButton,
   Input: ChromeInput,
+  FieldInput: ChromeFieldInput,
   Textarea: ChromeTextarea,
   Checkbox: ChromeCheckbox,
   FilePicker: ChromeFilePicker,
@@ -115,6 +135,8 @@ const STAFF_CHROME: UploadedSigningChrome = {
     fieldProblem: 'border-danger bg-danger-soft text-danger-fg',
     fieldAuto: 'border-border-strong bg-surface-2 text-text-muted',
     pad: 'border-border-strong bg-surface',
+    fieldInput: 'border-border-focus bg-surface text-text placeholder:text-text-subtle',
+    popover: 'border-border bg-surface text-text shadow-lg',
   },
 }
 

@@ -1,13 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { formatUploadSignedDate } from '@/lib/signing/uploads/dates'
 import { MAX_TEXT_VALUE_LENGTH } from '@/lib/signing/uploads/limits'
 import type { UploadedSigningModel } from '@/lib/signing/uploads/signer-model'
 import type { PageGeometry, SignerField } from '@/lib/signing/uploads/types'
 import { cn } from '@/lib/utils'
+import { FittedImage, FittedText } from './FittedText'
 import { PdfPagesLazy } from './PdfPagesLazy'
 import { SignaturePad } from './SignaturePad'
 import type { UploadedSigningChrome } from './signing-chrome'
+import { TextFieldBox } from './TextFieldBox'
 import { TypedSignaturePreview } from './TypedSignaturePreview'
 import {
   FINISH_PANEL_ID,
@@ -104,12 +107,6 @@ function SigningSession({ model, chrome }: Props): React.JSX.Element {
     element.focus?.({ preventScroll: true })
   }, [flow.scrollTarget])
 
-  // The text box being filled in gets the keyboard.
-  useEffect(() => {
-    if (!flow.editingId) return
-    document.getElementById(`uploaded-edit-${flow.editingId}`)?.focus()
-  }, [flow.editingId])
-
   if (flow.phase === 'signed') {
     return (
       <Alert tone="success" role="status" title={t('Signed, Thank You', 'Signed, thank you')}>
@@ -127,7 +124,6 @@ function SigningSession({ model, chrome }: Props): React.JSX.Element {
     )
   }
 
-  const editingField = flow.editingId ? flow.fields.find((field) => field.id === flow.editingId) ?? null : null
   const countText =
     flow.remaining === 0
       ? 'Everything is filled in'
@@ -290,30 +286,6 @@ function SigningSession({ model, chrome }: Props): React.JSX.Element {
             still here and will be sent when you sign.
           </Alert>
         ) : null}
-        {editingField ? (
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                id={`uploaded-edit-${editingField.id}`}
-                label={fieldLabelOf(editingField)}
-                value={flow.values[editingField.id] ?? ''}
-                onChange={(value) => flow.setValue(editingField.id, value)}
-                onBlur={() => flow.flushSave(editingField.id)}
-                maxLength={MAX_TEXT_VALUE_LENGTH}
-                required={editingField.required}
-              />
-            </div>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                flow.flushSave(editingField.id)
-                flow.setEditingId(null)
-              }}
-            >
-              Done
-            </Button>
-          </div>
-        ) : null}
         <div className="flex items-center justify-between gap-3">
           <p role="status" aria-live="polite" className="text-sm font-medium">
             {countText}
@@ -333,6 +305,18 @@ interface FieldOverlayProps {
   chrome: UploadedSigningChrome
 }
 
+/**
+ * What a text, name or date box may take of its height, and the sizes it is shrunk between. Fixed
+ * words (the date, the name, "Sign here") have no floor: they scale down with the page until they
+ * fit. Only a signer's own typed value stops at the floor and ends in an ellipsis.
+ */
+const TEXT_HEIGHT_FRACTION = 0.5
+const TEXT_MAX_SIZE = 14
+const TEXT_LINE_HEIGHT = 1.2
+
+/** The date explanation, said once for the page and once for a screen reader. */
+const DATE_EXPLANATION = 'Filled in with the date you sign'
+
 /** One of the person's own boxes, drawn on the page at its stored position. */
 function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Element {
   const { classes } = chrome
@@ -344,19 +328,34 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
   }
   const label = fieldLabelOf(field)
   const id = fieldElementId(field.id)
-  const frame = 'absolute flex items-center overflow-hidden rounded-sm border-2 px-1 text-xs font-medium'
+  const frame = 'absolute flex items-center overflow-hidden rounded-sm border-2 text-xs font-medium'
 
   if (field.type === 'date_signed') {
+    // Today's date as the stamp will print it (London time), so nothing is cut off and nothing surprises.
+    const today = formatUploadSignedDate(new Date())
     return (
-      <div id={id} style={style} className={cn(frame, 'border-dashed', classes.fieldAuto)}>
-        <span className="truncate">Date: filled in when you sign</span>
+      <div
+        id={id}
+        role="group"
+        title={DATE_EXPLANATION}
+        aria-label={`${DATE_EXPLANATION}: ${today}`}
+        style={style}
+        className={cn(frame, 'border-dashed', classes.fieldAuto)}
+      >
+        <FittedText text={today} heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={0} lineHeight={TEXT_LINE_HEIGHT} />
       </div>
     )
   }
   if (field.type === 'full_name') {
     return (
       <div id={id} style={style} className={cn(frame, 'border-dashed', classes.fieldAuto)}>
-        <span className="truncate">{flow.typedName.trim() || 'Your full name: filled in from what you type below'}</span>
+        <FittedText
+          text={flow.typedName.trim() || 'Your full name: filled in from what you type below'}
+          heightFraction={TEXT_HEIGHT_FRACTION}
+          maxSize={TEXT_MAX_SIZE}
+          minSize={0}
+          lineHeight={TEXT_LINE_HEIGHT}
+        />
       </div>
     )
   }
@@ -375,7 +374,6 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
 
   function activate(): void {
     if (field.type === 'checkbox') flow.toggleCheckbox(field.id)
-    else if (field.type === 'text') flow.setEditingId(field.id)
     else flow.focusSignature()
   }
 
@@ -387,6 +385,10 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
   }
 
   const required = field.required ? ', required' : ''
+
+  if (field.type === 'text') {
+    return <TextFieldBox field={field} flow={flow} chrome={chrome} id={id} style={style} frame={frame} tone={tone} done={done} touch={touch} />
+  }
 
   if (field.type === 'checkbox') {
     return (
@@ -402,30 +404,13 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
         onKeyDown={onKeyDown}
       >
         <span aria-hidden="true" className="text-sm">
-          {value === 'true' ? '✓' : field.required ? '*' : ''}
+          {value === 'true' ? '\u2713' : field.required ? '*' : ''}
         </span>
       </div>
     )
   }
 
-  if (field.type === 'text') {
-    return (
-      <div
-        id={id}
-        role="button"
-        aria-label={`${label}${required}${value ? `, filled in: ${value}` : ', empty'}`}
-        tabIndex={0}
-        style={style}
-        className={cn(frame, done ? 'border-solid' : 'border-dashed', touch, tone)}
-        onClick={activate}
-        onKeyDown={onKeyDown}
-      >
-        <span className="truncate">{value || `${label}${field.required ? ' *' : ''}`}</span>
-      </div>
-    )
-  }
-
-  // A signature: shows what will be signed once a way has been chosen.
+  // A signature: shows what will be signed once a way has been chosen, sized as the stamp will size it.
   const showTyped = flow.choice === 'typed'
   return (
     <div
@@ -439,11 +424,11 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
       onKeyDown={onKeyDown}
     >
       {showTyped && flow.typedName.trim() ? (
-        <TypedSignaturePreview name={flow.typedName} className={cn('truncate text-base', classes.ink)} />
+        <TypedSignaturePreview name={flow.typedName} fitToBox className={classes.ink} />
       ) : flow.staged && (flow.choice === 'upload' || flow.choice === 'draw') ? (
-        <img src={flow.staged.previewUrl} alt="" className="h-full w-full object-contain" />
+        <FittedImage src={flow.staged.previewUrl} alt="" />
       ) : (
-        <span className="truncate">Sign here *</span>
+        <FittedText text="Sign here *" align="center" heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={0} lineHeight={TEXT_LINE_HEIGHT} />
       )}
     </div>
   )

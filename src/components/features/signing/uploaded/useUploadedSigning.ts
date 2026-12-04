@@ -74,6 +74,10 @@ export interface UploadedSigningFlow {
   flushSave: (fieldId: string) => void
   editingId: string | null
   setEditingId: (fieldId: string | null) => void
+  /** The person is done with a text box (Enter, Done, leaving it): save it now and close it, if it is still the one open. */
+  finishEditing: (fieldId: string) => void
+  /** Escape: put back what the box held when it was opened and close it, if it is still the one open. */
+  cancelEditing: (fieldId: string, original: string) => void
 
   typedName: string
   setTypedName: (value: string) => void
@@ -337,6 +341,26 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       if (timers.current.has(fieldId)) void saveNow(fieldId)
     },
     [saveNow]
+  )
+
+  const finishEditing = useCallback(
+    (fieldId: string): void => {
+      flushSave(fieldId)
+      // Only if this box is still the open one: a click on Next may already have opened another.
+      setEditingId((current) => (current === fieldId ? null : current))
+    },
+    [flushSave]
+  )
+
+  const cancelEditing = useCallback(
+    (fieldId: string, original: string): void => {
+      if ((valuesRef.current[fieldId] ?? '') !== original) {
+        setValue(fieldId, original)
+        flushSave(fieldId)
+      }
+      setEditingId((current) => (current === fieldId ? null : current))
+    },
+    [flushSave, setValue]
   )
 
   const signatureFields = useMemo(() => fields.filter((field) => field.type === 'signature'), [fields])
@@ -623,6 +647,8 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     flushSave,
     editingId,
     setEditingId,
+    finishEditing,
+    cancelEditing,
     typedName,
     setTypedName,
     jobTitle,
