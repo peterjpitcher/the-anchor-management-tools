@@ -226,7 +226,9 @@ async function sendOwnerCopy(input: {
     if (!attach && !ownerParty) throw new Error('the owner is not on the document, so a download link cannot be made')
     token = attach || !ownerParty ? null : signCopyLink(ownerParty.id)
     const email = buildUploadedOwnerCopyEmail({
-      brand: document.brand,
+      // Staff notices go to the owner in the staff (Orange Jelly) brand, whatever the document's
+      // brand. Signer emails keep the document's brand.
+      brand: 'staff',
       title: document.title,
       signerNames: outside.map((party) => party.name),
       attached: attach,

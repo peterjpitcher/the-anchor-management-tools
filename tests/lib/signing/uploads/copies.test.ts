@@ -165,9 +165,11 @@ describe('sendUploadedCopies', () => {
     expect((ownerCalls[0][0] as { subject: string }).subject).toBe('Signed by everyone: Supply Agreement 2027')
   })
 
-  it('sends with the document brand: an Anchor document says nothing of Orange Jelly, and the reverse', async () => {
+  it('sends signers the document brand: an Anchor document says nothing of Orange Jelly, and the reverse', async () => {
+    const signerCalls = () => mocks.sendEmail.mock.calls.filter((call) => (call[0] as { to: string }).to !== 'owner@example.test')
     await sendUploadedCopies({ admin: admin(), document: document({ brand: 'guest' }) })
-    for (const call of mocks.sendEmail.mock.calls) {
+    expect(signerCalls().length).toBeGreaterThan(0)
+    for (const call of signerCalls()) {
       const options = call[0] as { html: string; text: string }
       expect(options.html.replace(/https?:\/\/[^\s"'<>)]+/g, '')).not.toMatch(/orange\s*jelly/i)
       expect(options.text).not.toMatch(/orange\s*jelly/i)
@@ -176,10 +178,18 @@ describe('sendUploadedCopies', () => {
     mocks.sendEmail.mockResolvedValue({ success: true })
     seed()
     await sendUploadedCopies({ admin: admin(), document: document({ brand: 'staff' }) })
-    for (const call of mocks.sendEmail.mock.calls) {
+    expect(signerCalls().length).toBeGreaterThan(0)
+    for (const call of signerCalls()) {
       const options = call[0] as { html: string; text: string }
       expect(options.html.replace(/https?:\/\/[^\s"'<>)]+/g, '')).not.toMatch(/anchor/i)
     }
+  })
+
+  it('the owner copy always uses the staff brand, even for an Anchor document', async () => {
+    await sendUploadedCopies({ admin: admin(), document: document({ brand: 'guest' }) })
+    const ownerCall = mocks.sendEmail.mock.calls.find((call) => (call[0] as { to: string }).to === 'owner@example.test')
+    const options = ownerCall?.[0] as { html: string; text: string }
+    expect(options.html.replace(/https?:\/\/[^\s"'<>)]+/g, '')).not.toMatch(/anchor/i)
   })
 
   describe('the attachment cut-off follows the provider that will carry the email', () => {
