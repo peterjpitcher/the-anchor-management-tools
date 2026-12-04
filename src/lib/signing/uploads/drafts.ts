@@ -21,6 +21,7 @@ import {
   isUuid,
   originalPdfPath,
   readObject,
+  statObject,
   removeDraftUploadFiles,
   removeObjects,
   sha256Hex,
@@ -86,10 +87,10 @@ export const UPLOAD_ERROR_MESSAGES: Record<UploadErrorCode, string> = {
   image_invalid: 'That image could not be read. Use a PNG or JPEG.',
   image_too_large: 'That image is too large. Use one under 2 MB.',
   forbidden: 'You do not have permission to do that.',
+  not_found: 'That draft could not be found.',
 }
 
 const GENERIC_FAILURE = 'Something went wrong on our side and nothing was saved. Please try again.'
-const NOT_FOUND = 'That draft could not be found.'
 
 function fail<T = never>(message: string, code?: UploadErrorCode): DraftOutcome<T> {
   return code ? { ok: false, code, message } : { ok: false, message }
@@ -234,19 +235,39 @@ async function readRow(draftId: string): Promise<ReadRow> {
 }
 
 export async function getDraft(draftId: string): Promise<DraftOutcome<UploadDraft>> {
-  if (!isUuid(draftId)) return fail(NOT_FOUND)
+  if (!isUuid(draftId)) return failCode('not_found')
   const read = await readRow(draftId)
   if (!read.ok) return fail(GENERIC_FAILURE)
-  if (!read.row) return fail(NOT_FOUND)
+  if (!read.row) return failCode('not_found')
   const draft = mapDraftRow(read.row)
   return draft ? { ok: true, data: draft } : fail(GENERIC_FAILURE)
+}
+
+/**
+ * The newest version in a series: the draft the series page opens. A document's subject is its
+ * series, so a record of version 2 must land on version 2, not on the first draft.
+ */
+export async function getNewestDraftIdInSeries(seriesId: string): Promise<DraftOutcome<{ draftId: string }>> {
+  if (!isUuid(seriesId)) return failCode('not_found')
+  const { data, error } = await createAdminClient()
+    .from('signing_upload_drafts')
+    .select('id')
+    .eq('series_id', seriesId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) {
+    reportRead(error, 'Finding the newest draft in a series', { seriesId })
+    return fail(GENERIC_FAILURE)
+  }
+  const row = ((data ?? []) as Array<{ id: string }>)[0]
+  return row ? { ok: true, data: { draftId: row.id } } : failCode('not_found')
 }
 
 /** Why an update that matched nothing matched nothing: gone, sent, or changed by someone else. */
 async function explainNoMatch(draftId: string): Promise<DraftOutcome<never>> {
   const read = await readRow(draftId)
   if (!read.ok) return fail(GENERIC_FAILURE)
-  if (!read.row) return fail(NOT_FOUND)
+  if (!read.row) return failCode('not_found')
   if (read.row.sent_document_id) return failCode('sent')
   return failCode('stale')
 }
@@ -260,7 +281,7 @@ async function applyUpdate(
   patch: Record<string, unknown>,
   what: string
 ): Promise<DraftOutcome<UploadDraft>> {
-  if (!isUuid(draftId)) return fail(NOT_FOUND)
+  if (!isUuid(draftId)) return failCode('not_found')
   if (!expectedSchema.safeParse(expectedUpdatedAt).success) return failCode('stale')
   const { data, error } = await createAdminClient()
     .from('signing_upload_drafts')
@@ -491,7 +512,7 @@ export async function saveFields(draftId: string, expectedUpdatedAt: string, fie
 }
 
 export async function deleteDraft(draftId: string): Promise<DraftOutcome<undefined>> {
-  if (!isUuid(draftId)) return fail(NOT_FOUND)
+  if (!isUuid(draftId)) return failCode('not_found')
   const { data, error } = await createAdminClient()
     .from('signing_upload_drafts')
     .delete()
@@ -522,7 +543,7 @@ export async function requestFileUpload(input: {
   fileName: string
   fileSize: number
 }): Promise<DraftOutcome<{ uploadId: string; path: string; token: string }>> {
-  if (!isUuid(input.draftId)) return fail(NOT_FOUND)
+  if (!isUuid(input.draftId)) return failCode('not_found')
   const name = typeof input.fileName === 'string' ? input.fileName.trim() : ''
   if (name.length === 0 || name.length > 255 || !/\.pdf$/i.test(name)) return failCode('not_pdf')
   if (!Number.isInteger(input.fileSize) || input.fileSize <= 0) return failCode('no_file')
@@ -544,7 +565,7 @@ export async function requestFileUpload(input: {
  * and the draft is left on whatever file it had.
  */
 export async function confirmFileUpload(input: { draftId: string; uploadId: string }): Promise<DraftOutcome<UploadDraft>> {
-  if (!isUuid(input.draftId)) return fail(NOT_FOUND)
+  if (!isUuid(input.draftId)) return failCode('not_found')
   // The upload id becomes part of a storage path: only a real uuid is accepted, so it cannot name a folder elsewhere.
   if (!isUuid(input.uploadId)) return failCode('no_file')
 
@@ -563,10 +584,21 @@ export async function confirmFileUpload(input: { draftId: string; uploadId: stri
     await removeObjects([rawPath, processedPath])
   }
 
+  // Size from storage metadata first: an oversized file is refused without being read into memory.
+  const measured = await statObject(rawPath)
+  if (!measured.ok) {
+    return measured.reason === 'missing' ? failCode('no_file') : fail(GENERIC_FAILURE)
+  }
+  if (measured.size !== null && measured.size > MAX_PDF_BYTES) {
+    await discardAttempt()
+    return failCode('too_large')
+  }
+
   const stored = await readObject(rawPath)
   if (!stored.ok) {
     return stored.reason === 'missing' ? failCode('no_file') : fail(GENERIC_FAILURE)
   }
+  // The content checks stay for files within the limit (and for a store that reports no size).
   if (stored.bytes.length > MAX_PDF_BYTES) {
     await discardAttempt()
     return failCode('too_large')

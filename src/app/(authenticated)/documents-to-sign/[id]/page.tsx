@@ -23,11 +23,12 @@ export default async function UploadedDocumentPage({ params }: PageProps): Promi
   const result = await getUploadDraft(id)
   const draft = result.data
   if (!draft) {
-    if (result.error && !/not found/i.test(result.error)) {
+    // Decided by the code the server returns, never by its wording.
+    if (result.code !== 'not_found') {
       return (
         <PageLayout title="Document" backButton={BACK} containerSize="md">
           <Alert tone="danger" title="The document could not be loaded">
-            {result.error}
+            {result.error ?? 'Something went wrong on our side. Please try again.'}
           </Alert>
         </PageLayout>
       )

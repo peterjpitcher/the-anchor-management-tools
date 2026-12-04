@@ -19,6 +19,7 @@ import {
   confirmDraftFileUpload,
   createUploadDraft,
   deleteUploadDraft,
+  getNewestUploadDraftInSeries,
   getUploadDraft,
   listUploadDrafts,
   requestDraftFileUpload,
@@ -61,6 +62,7 @@ describe('access', () => {
     ['requestDraftFileUpload', () => requestDraftFileUpload({ draftId: DRAFT_ID, fileName: 'a.pdf', fileSize: 10 })],
     ['confirmDraftFileUpload', () => confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })],
     ['getUploadDraft', () => getUploadDraft(DRAFT_ID)],
+    ['getNewestUploadDraftInSeries', () => getNewestUploadDraftInSeries(DRAFT_ID)],
     ['listUploadDrafts', () => listUploadDrafts('drafts')],
     ['updateDraftDetails', () => updateDraftDetails({ draftId: DRAFT_ID, expectedUpdatedAt: UPDATED, title: 'y' })],
     ['saveDraftRecipients', () => saveDraftRecipients({ draftId: DRAFT_ID, expectedUpdatedAt: UPDATED, recipients: [] })],
@@ -109,6 +111,37 @@ describe('createUploadDraft and the list', () => {
   it('fails the list on a database error instead of returning an empty list', async () => {
     fake.queue(TABLE, { error: { message: 'down' } })
     expect(await listUploadDrafts('drafts')).toMatchObject({ success: false })
+  })
+})
+
+describe('not found is a code, not a wording', () => {
+  it('getUploadDraft says not_found for a draft that is not there and for a malformed id', async () => {
+    fake.queue(TABLE, { data: null })
+    expect(await getUploadDraft(DRAFT_ID)).toMatchObject({ success: false, code: 'not_found' })
+    expect(await getUploadDraft('not-an-id')).toMatchObject({ success: false, code: 'not_found' })
+  })
+
+  it('getUploadDraft gives a read failure no code, so a page cannot take it for a missing draft', async () => {
+    fake.queue(TABLE, { error: { message: 'down' } })
+    const result = await getUploadDraft(DRAFT_ID)
+    expect(result.success).toBe(false)
+    expect(result.code).toBeUndefined()
+  })
+
+  it('finds the newest draft in a series, newest first', async () => {
+    fake.queue(TABLE, { data: [{ id: KEY }] })
+    expect(await getNewestUploadDraftInSeries(DRAFT_ID)).toEqual({ success: true, data: { draftId: KEY } })
+    const order = fake.calls.find((c) => c.method === 'order')
+    expect(order?.args).toEqual(['created_at', { ascending: false }])
+  })
+
+  it('says not_found for an empty series and an error without a code for a failed read', async () => {
+    fake.queue(TABLE, { data: [] })
+    expect(await getNewestUploadDraftInSeries(DRAFT_ID)).toMatchObject({ success: false, code: 'not_found' })
+    fake.queue(TABLE, { error: { message: 'down' } })
+    const failed = await getNewestUploadDraftInSeries(DRAFT_ID)
+    expect(failed.success).toBe(false)
+    expect(failed.code).toBeUndefined()
   })
 })
 
@@ -169,6 +202,26 @@ describe('confirmDraftFileUpload', () => {
     expect(await confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })).toMatchObject({ success: false, code: 'too_large' })
     expect(fake.objects.has(RAW)).toBe(false)
     expect(writes()).toEqual([])
+  })
+
+  it('refuses an oversized file from storage metadata without downloading it', async () => {
+    fake.objects.set(RAW, Buffer.from('small stand-in'))
+    fake.sizeOverrides.set(RAW, 25 * 1024 * 1024)
+    fake.queue(TABLE, { data: draftRow() })
+    expect(await confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })).toMatchObject({ success: false, code: 'too_large' })
+    expect(fake.bucket.download).not.toHaveBeenCalled()
+    expect(fake.objects.has(RAW)).toBe(false)
+    expect(writes()).toEqual([])
+  })
+
+  it('returns an error, not success, when the stored size cannot be checked', async () => {
+    fake.objects.set(RAW, Buffer.from('anything'))
+    fake.storageFail.info = true
+    fake.queue(TABLE, { data: draftRow() })
+    const result = await confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })
+    expect(result.success).toBe(false)
+    expect(result.error).toBeTruthy()
+    expect(fake.bucket.download).not.toHaveBeenCalled()
   })
 
   it('returns each inspection code and removes the refused file', async () => {

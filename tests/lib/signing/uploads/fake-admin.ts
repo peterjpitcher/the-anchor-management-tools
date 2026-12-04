@@ -11,8 +11,10 @@ export function makeFakeAdmin() {
   const queues = new Map<string, Result[]>()
   const calls: Array<{ table: string; method: string; args: unknown[] }> = []
   const objects = new Map<string, Buffer>()
-  const storageFail = { upload: false, download: false, remove: false, signedUpload: false }
+  const storageFail = { upload: false, download: false, info: false, remove: false, signedUpload: false }
   const removed: string[][] = []
+  /** What storage metadata reports for a path, when it should differ from the bytes held (a very large file). */
+  const sizeOverrides = new Map<string, number>()
 
   function queue(table: string, ...results: Result[]): void {
     queues.set(table, [...(queues.get(table) ?? []), ...results])
@@ -50,6 +52,12 @@ export function makeFakeAdmin() {
       if (!found) return { data: null, error: { message: 'Object not found', statusCode: '404' } }
       return { data: new Blob([new Uint8Array(found)]), error: null }
     }),
+    info: vi.fn(async (path: string) => {
+      if (storageFail.info) return { data: null, error: { message: 'boom', statusCode: '500' } }
+      const found = objects.get(path)
+      if (!found) return { data: null, error: { message: 'Object not found', statusCode: '404' } }
+      return { data: { id: path, name: path, size: sizeOverrides.get(path) ?? found.length }, error: null }
+    }),
     remove: vi.fn(async (paths: string[]) => {
       removed.push(paths)
       if (storageFail.remove) return { data: null, error: { message: 'boom' } }
@@ -69,6 +77,7 @@ export function makeFakeAdmin() {
     queue,
     calls,
     objects,
+    sizeOverrides,
     storageFail,
     removed,
     bucket,

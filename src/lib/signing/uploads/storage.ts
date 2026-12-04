@@ -145,6 +145,27 @@ export async function readObject(path: string, expectedSha256?: string | null): 
   }
 }
 
+export type StatObjectResult = { ok: true; size: number | null } | { ok: false; reason: 'missing' | 'failed' }
+
+/**
+ * The stored size of an object from storage metadata, without downloading it, so an oversized
+ * file is refused before it is read into memory. `size` is null when storage did not report one.
+ */
+export async function statObject(path: string): Promise<StatObjectResult> {
+  try {
+    const { data, error } = await createAdminClient().storage.from(SIGNED_DOCUMENTS_BUCKET).info(path)
+    if (error || !data) {
+      if (isNotFound(error)) return { ok: false, reason: 'missing' }
+      report('Checking a file', path, error)
+      return { ok: false, reason: 'failed' }
+    }
+    return { ok: true, size: typeof data.size === 'number' ? data.size : null }
+  } catch (error) {
+    report('Checking a file', path, error)
+    return { ok: false, reason: 'failed' }
+  }
+}
+
 export type WriteObjectResult = { ok: true } | { ok: false; alreadyExists: boolean }
 
 /** Uploads bytes. `upsert` is false unless a caller says otherwise (Release 2 signature images). */

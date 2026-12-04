@@ -9,6 +9,7 @@ import {
   createDraft,
   deleteDraft,
   getDraft,
+  getNewestDraftIdInSeries,
   listDrafts,
   requestFileUpload,
   saveFields,
@@ -77,6 +78,7 @@ async function audit(
 const idSchema = z.string().uuid('That draft could not be found.')
 const expectedSchema = z.string().min(1)
 
+/** Starts a new draft of a document to sign (a title and a sender brand, `staff` for Orange Jelly or `guest` for The Anchor). Pass `seriesId` to start a new version of an existing document. Super admin only. Returns the new draft id. */
 export async function createUploadDraft(input: {
   title: string
   brand: SigningBrand
@@ -98,6 +100,7 @@ export async function createUploadDraft(input: {
   return { success: true, data: { draftId: created.data.id } }
 }
 
+/** Asks for a one-time upload token so a browser can send a PDF (up to 20 MB) straight to storage. Agents cannot use it: the upload is a browser-to-storage step. Super admin only. */
 export async function requestDraftFileUpload(input: {
   draftId: string
   fileName: string
@@ -112,6 +115,7 @@ export async function requestDraftFileUpload(input: {
   return toResult(await requestFileUpload(parsed.data))
 }
 
+/** Checks the PDF a browser stored (size, type, page count, password, form fields) and attaches it to the draft. Needs a prior browser upload, so agents cannot use it. Super admin only. */
 export async function confirmDraftFileUpload(input: { draftId: string; uploadId: string }): Promise<ActionResult<{ draft: UploadDraft }>> {
   const access = await guard()
   if ('refusal' in access) return access.refusal
@@ -130,14 +134,25 @@ export async function confirmDraftFileUpload(input: { draftId: string; uploadId:
   return { success: true, data: { draft: confirmed.data } }
 }
 
+/** Reads one draft of a document to sign: file details, people, placed fields and sign-off. `code: 'not_found'` means no such draft; any other failure is a read error. Super admin only. */
 export async function getUploadDraft(draftId: string): Promise<ActionResult<UploadDraft>> {
   const access = await guard()
   if ('refusal' in access) return access.refusal
-  const parsed = idSchema.safeParse(draftId)
-  if (!parsed.success) return invalid(parsed.error.issues[0]?.message ?? 'That draft could not be found.')
-  return toResult(await getDraft(parsed.data))
+  // A malformed id is answered by getDraft as `not_found`, the same as an id that matches nothing.
+  return toResult(await getDraft(draftId))
 }
 
+/**
+ * The id of the newest draft (version) in a document series, for the series page to open.
+ * `code: 'not_found'` when the series has no draft; any other failure is a read error.
+ */
+export async function getNewestUploadDraftInSeries(seriesId: string): Promise<ActionResult<{ draftId: string }>> {
+  const access = await guard()
+  if ('refusal' in access) return access.refusal
+  return toResult(await getNewestDraftIdInSeries(seriesId))
+}
+
+/** Lists documents to sign for one tab: `drafts`, `out` (out for signing), `completed` or `closed` (declined, withdrawn, expired, replaced). Newest 100, with `truncated` set when there are more. Super admin only. */
 export async function listUploadDrafts(filter: UploadListFilter): Promise<ActionResult<{ rows: UploadListRow[]; truncated: boolean }>> {
   const access = await guard()
   if ('refusal' in access) return access.refusal
@@ -146,6 +161,7 @@ export async function listUploadDrafts(filter: UploadListFilter): Promise<Action
   return toResult(await listDrafts(parsed.data))
 }
 
+/** Changes a draft's title, brand, message or linked client. Needs the draft's last `updatedAt` as `expectedUpdatedAt`; a changed draft returns `code: 'stale'`. A sent draft cannot be changed. Super admin only. */
 export async function updateDraftDetails(input: {
   draftId: string
   expectedUpdatedAt: string
@@ -174,6 +190,7 @@ export async function updateDraftDetails(input: {
   return { success: true, data: { draft: updated.data } }
 }
 
+/** Replaces the people who must sign (at most 6). Needs `expectedUpdatedAt`. Clears the owner's sign-off. A sent draft cannot be changed. Super admin only. */
 export async function saveDraftRecipients(input: {
   draftId: string
   expectedUpdatedAt: string
@@ -196,6 +213,7 @@ export async function saveDraftRecipients(input: {
   return { success: true, data: { draft: saved.data } }
 }
 
+/** Replaces the fields placed on the pages. Needs `expectedUpdatedAt`. Clears the owner's sign-off. A sent draft cannot be changed. Super admin only. */
 export async function saveDraftFields(input: {
   draftId: string
   expectedUpdatedAt: string
@@ -217,6 +235,7 @@ export async function saveDraftFields(input: {
   return { success: true, data: { draft: saved.data } }
 }
 
+/** Deletes an unsent draft and its stored files. A sent draft cannot be deleted. Super admin only. */
 export async function deleteUploadDraft(input: { draftId: string }): Promise<ActionResult> {
   const access = await guard()
   if ('refusal' in access) return access.refusal

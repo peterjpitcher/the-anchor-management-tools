@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   assertAdmin: vi.fn(),
   listUploadDrafts: vi.fn(),
   getUploadDraft: vi.fn(),
+  getNewestUploadDraftInSeries: vi.fn(),
   getMySavedSignature: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND')
@@ -28,6 +29,7 @@ vi.mock('@/lib/signing/uploads/access', () => ({
 vi.mock('@/app/actions/signing-uploads', () => ({
   listUploadDrafts: mocks.listUploadDrafts,
   getUploadDraft: mocks.getUploadDraft,
+  getNewestUploadDraftInSeries: mocks.getNewestUploadDraftInSeries,
   createUploadDraft: vi.fn(),
   deleteUploadDraft: vi.fn(),
 }))
@@ -182,7 +184,7 @@ describe('Draft page', () => {
   })
 
   it('is a 404 for a draft that does not exist', async () => {
-    mocks.getUploadDraft.mockResolvedValue({ error: 'Draft not found' })
+    mocks.getUploadDraft.mockResolvedValue({ success: false, error: 'That draft could not be found.', code: 'not_found' })
 
     await expect(UploadedDocumentPage(params('nope'))).rejects.toThrow('NEXT_NOT_FOUND')
   })
@@ -200,29 +202,29 @@ describe('Draft page', () => {
 describe('Series page', () => {
   const series = (seriesId: string): { params: Promise<{ seriesId: string }> } => ({ params: Promise.resolve({ seriesId }) })
 
-  it('redirects to the newest version in the series', async () => {
-    mocks.listUploadDrafts.mockImplementation(async (filter: string) => ({
-      success: true,
-      data: {
-        truncated: false,
-        rows:
-          filter === 'closed'
-            ? [row({ draftId: 'v1', version: 1, status: 'superseded' })]
-            : filter === 'out'
-              ? [row({ draftId: 'v2', version: 2, status: 'waiting' }), row({ draftId: 'other', seriesId: 'series-2', version: 5 })]
-              : [],
-      },
-    }))
+  it('redirects to the newest version the server names', async () => {
+    mocks.getNewestUploadDraftInSeries.mockResolvedValue({ success: true, data: { draftId: 'v2' } })
 
     await expect(UploadSeriesPage(series('series-1'))).rejects.toThrow('NEXT_REDIRECT /documents-to-sign/v2')
+    expect(mocks.getNewestUploadDraftInSeries).toHaveBeenCalledWith('series-1')
   })
 
-  it('is a 404 for a series that is not there', async () => {
+  it('is a 404 for a series the server says is not there', async () => {
+    mocks.getNewestUploadDraftInSeries.mockResolvedValue({ success: false, error: 'That draft could not be found.', code: 'not_found' })
+
     await expect(UploadSeriesPage(series('missing'))).rejects.toThrow('NEXT_NOT_FOUND')
   })
 
   it('shows an alert, not a 404, when the read failed', async () => {
-    mocks.listUploadDrafts.mockResolvedValue({ error: 'The database did not answer' })
+    mocks.getNewestUploadDraftInSeries.mockResolvedValue({ success: false, error: 'The database did not answer' })
+
+    render(await UploadSeriesPage(series('series-1')))
+
+    expect(screen.getByText('The document could not be loaded')).toBeTruthy()
+  })
+
+  it('is not a 404 whatever the wording of a read failure says', async () => {
+    mocks.getNewestUploadDraftInSeries.mockResolvedValue({ success: false, error: 'Series not found in cache' })
 
     render(await UploadSeriesPage(series('series-1')))
 

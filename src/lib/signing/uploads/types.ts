@@ -146,4 +146,4 @@ export type UploadErrorCode =
   | 'stale' | 'sent' | 'no_file' | 'not_signed_off' | 'signoff_stale'
   | 'missing_signature_field' | 'invalid_fields' | 'invalid_recipients'
   | 'no_saved_signature' | 'image_invalid' | 'image_too_large'
-  | 'forbidden'
+  | 'forbidden' | 'not_found'

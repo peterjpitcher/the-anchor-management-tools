@@ -27,6 +27,7 @@ async function guard(): Promise<Guard> {
   }
 }
 
+/** Whether the signed-in super admin has a saved signature image, when it was saved, and a ten-minute preview link. */
 export async function getMySavedSignature(): Promise<
   ActionResult<{ hasSignature: boolean; updatedAt: string | null; previewUrl: string | null }>
 > {
@@ -38,6 +39,7 @@ export async function getMySavedSignature(): Promise<
   return { success: true, data: found.data }
 }
 
+/** Saves the caller's signature image (field `file`, PNG or JPEG, up to 2 MB, re-encoded). Takes `FormData`, which MCP cannot supply, so agents cannot use it. Super admin only. */
 export async function saveMySignatureImage(formData: FormData): Promise<ActionResult<{ updatedAt: string; previewUrl: string }>> {
   const access = await guard()
   if ('refusal' in access) return access.refusal
@@ -67,6 +69,7 @@ export async function saveMySignatureImage(formData: FormData): Promise<ActionRe
   return { success: true, data: saved.data }
 }
 
+/** Removes the caller's saved signature image. Super admin only. */
 export async function removeMySignatureImage(): Promise<ActionResult> {
   const access = await guard()
   if ('refusal' in access) return access.refusal
