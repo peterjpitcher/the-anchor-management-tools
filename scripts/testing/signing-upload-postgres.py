@@ -3,9 +3,9 @@
 
 Builds the signing schema the way production got it (foundation, template drafts, deposit
 deduction kind, training kinds), then applies
-supabase/migrations/20261204100000_document_signing_uploaded_documents.sql (tables, triggers and
+supabase/migrations/20261204112959_document_signing_uploaded_documents.sql (tables, triggers and
 signing_record_upload_signature) and
-supabase/migrations/20261204100100_document_signing_uploaded_document_kind.sql (the kind and the
+supabase/migrations/20261204113020_document_signing_uploaded_document_kind.sql (the kind and the
 widened CHECKs), and checks the rules that matter: nothing is granted to anon or authenticated,
 a sent draft is frozen, a sent field can only have its value filled while its person can still
 sign, a signature is refused while a required field is empty and then writes nothing, a second
@@ -34,8 +34,8 @@ BEFORE = [
     '20261014084753_signing_deposit_deduction_agreement.sql',
     '20261103141853_training_signing_kinds.sql',
 ]
-TABLES_AND_FUNCTIONS = '20261204100000_document_signing_uploaded_documents.sql'
-KIND_AND_CHECKS = '20261204100100_document_signing_uploaded_document_kind.sql'
+TABLES_AND_FUNCTIONS = '20261204112959_document_signing_uploaded_documents.sql'
+KIND_AND_CHECKS = '20261204113020_document_signing_uploaded_document_kind.sql'
 
 UPLOAD_FN = 'signing_record_upload_signature(uuid, text, text, text, text, text, text, text, text, boolean, boolean, text, text, text, text, text, uuid, uuid)'
 LIVE_FN = 'signing_record_signature(uuid, text, text, text, text, text, text, text, text, uuid, uuid)'

@@ -61,10 +61,10 @@ const KIND_ADDITIONS: KindAddition[] = [
   kindAddition('20261103141853_training_signing_kinds.sql', false),
   // Also replaces signing_documents_subject_type_check and signing_events_event_check, each in one
   // statement that only appends (see checkHistory).
-  kindAddition('20261204100100_document_signing_uploaded_document_kind.sql', false),
+  kindAddition('20261204113020_document_signing_uploaded_document_kind.sql', false),
 ]
 /** The migration that adds the tables, columns and function for uploaded documents. */
-const UPLOADS = readFileSync(join(ROOT, 'supabase/migrations/20261204100000_document_signing_uploaded_documents.sql'), 'utf8')
+const UPLOADS = readFileSync(join(ROOT, 'supabase/migrations/20261204112959_document_signing_uploaded_documents.sql'), 'utf8')
 /** Every migration that seeds draft wording. */
 const DRAFT_SOURCES = [DRAFTS, ...KIND_ADDITIONS.filter((addition) => addition.seedsDrafts).map((addition) => addition.sql)]
 
