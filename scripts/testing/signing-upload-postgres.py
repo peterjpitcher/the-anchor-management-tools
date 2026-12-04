@@ -261,6 +261,32 @@ def main():
             assert sql(f"SELECT x || '|' || width || '|' || (x + width) FROM signing_fields WHERE id = '{noisy}'") == '0.300000|0.700000|1.000000'
             print('PASS a field must belong to its document, be a known type, sit inside the page, and floating point noise is rounded away')
 
+            # ---- send.ts: the owner and signer party rows and the field rows, with the exact columns it writes.
+            # KEEP IN STEP with partyRow() and the fieldRows loop in src/lib/signing/uploads/send.ts. One bulk
+            # insert there means one key set for every row; a column it leaves out would be NULL for that row
+            # (PostgREST) and trip NOT NULL, which is how the owner row failed on identity_check.
+            send_doc = document(status='sent')
+            owner_id = sql('SELECT gen_random_uuid()')
+            signer_id = sql('SELECT gen_random_uuid()')
+            party_columns = ('id, document_id, role, name, email, auth_user_id, hashed_token, token_expires_at, identity_check, '
+                             'identity_check_failures, signing_for_company, company_name, status, authority_confirmed, reminder_count')
+            sql(f"""INSERT INTO signing_parties ({party_columns}) VALUES
+                      ('{owner_id}', '{send_doc}', 'company', 'Peter Pitcher', NULL, NULL, NULL, NULL, 'none', 0, false, NULL, 'pending', false, 0),
+                      ('{signer_id}', '{send_doc}', 'client', 'Sam Signer', 'sam@example.com', NULL, md5(random()::text), now() + interval '30 days',
+                       'none', 0, true, 'Acme Ltd', 'pending', false, 0);""")
+            field_columns = 'id, document_id, party_id, type, label, required, page, x, y, width, height, value, filled_at'
+            sql(f"""INSERT INTO signing_fields ({field_columns}) VALUES
+                      (gen_random_uuid(), '{send_doc}', '{owner_id}', 'signature', NULL, true, 1, 0.1, 0.1, 0.2, 0.05, NULL, NULL),
+                      (gen_random_uuid(), '{send_doc}', '{owner_id}', 'text', 'Company number', true, 1, 0.1, 0.2, 0.2, 0.05, '12345678', now()),
+                      (gen_random_uuid(), '{send_doc}', '{signer_id}', 'signature', NULL, true, 2, 0.1, 0.1, 0.2, 0.05, NULL, NULL),
+                      (gen_random_uuid(), '{send_doc}', '{signer_id}', 'date_signed', NULL, false, 2, 0.4, 0.1, 0.2, 0.05, NULL, NULL);""")
+            assert count(f"SELECT count(*) FROM signing_parties WHERE document_id = '{send_doc}' AND identity_check = 'none' AND status = 'pending'") == 2
+            assert count(f"SELECT count(*) FROM signing_fields WHERE document_id = '{send_doc}'") == 4
+            # The shape that failed in production: a NULL for a NOT NULL column with a default.
+            fails(f"""INSERT INTO signing_parties ({party_columns}) VALUES
+                      (gen_random_uuid(), '{send_doc}', 'company', 'Owner', NULL, NULL, NULL, NULL, NULL, 0, false, NULL, 'pending', false, 0);""", 'identity_check')
+            print('PASS the owner and signer party rows and the field rows send.ts writes are accepted, and a NULL identity_check is refused')
+
             # ---- Fields: frozen once written
             frozen = field(shape_doc, shape_party, 'text', label='Company number')
             fails(f"DELETE FROM signing_fields WHERE id = '{frozen}';", 'a field cannot be deleted')
@@ -441,7 +467,7 @@ def main():
             # ---- Running both migrations again, now there is data, changes nothing.
             sql(migration)
             sql(kind_migration)
-            assert sql("SELECT count(*) FROM signing_documents WHERE kind = 'uploaded_document'") == '6'
+            assert sql("SELECT count(*) FROM signing_documents WHERE kind = 'uploaded_document'") == '7'
             assert live_before == sql(f"SELECT md5(pg_get_functiondef('public.{LIVE_FN}'::regprocedure)) || '|' || md5(pg_get_functiondef('public.signing_record_decline(uuid, text, text, text, text, text, text)'::regprocedure))")
             print('PASS applying both migrations again over real data changes nothing')
         finally:

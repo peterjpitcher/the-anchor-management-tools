@@ -330,26 +330,62 @@ export async function sendUploadedDocument(input: SendInput): Promise<SendOutcom
   }
 
   // ----- 5. Parties, then fields -------------------------------------------------------------
+  // ONE bulk insert, so every row carries exactly the same keys with explicit values. PostgREST
+  // fills a key that is missing from some rows with NULL, which overrides the column default and
+  // trips NOT NULL (it did, on identity_check, for the owner row). Keep this list, and the case in
+  // scripts/testing/signing-upload-postgres.py ("send.ts party and field rows"), in step.
+  const partyRow = (row: {
+    id: string
+    role: string
+    name: string
+    email: string | null
+    authUserId: string | null
+    hashedToken: string | null
+    tokenExpiresAt: string | null
+    signingForCompany: boolean
+    companyName: string | null
+  }): Record<string, unknown> => ({
+    id: row.id,
+    document_id: documentId,
+    role: row.role,
+    name: row.name,
+    email: row.email,
+    auth_user_id: row.authUserId,
+    hashed_token: row.hashedToken,
+    token_expires_at: row.tokenExpiresAt,
+    identity_check: 'none',
+    identity_check_failures: 0,
+    signing_for_company: row.signingForCompany,
+    company_name: row.companyName,
+    status: 'pending',
+    authority_confirmed: false,
+    reminder_count: 0,
+  })
   const partyRows: Array<Record<string, unknown>> = [
-    {
+    partyRow({
       id: ownerPartyId,
-      document_id: documentId,
       role: 'company',
       name: owner.typedName,
-      auth_user_id: user.userId,
-    },
-    ...[...signerParties.values()].map(({ id, recipient, rawToken }) => ({
-      id,
-      document_id: documentId,
-      role: recipient.role,
-      name: recipient.name.trim(),
-      email: recipient.email.trim(),
-      hashed_token: hashSigningToken(rawToken),
-      token_expires_at: expiresAt,
-      identity_check: 'none',
-      signing_for_company: recipient.signingForCompany,
-      company_name: recipient.signingForCompany ? (recipient.companyName?.trim() ?? null) : null,
-    })),
+      email: null,
+      authUserId: user.userId,
+      hashedToken: null,
+      tokenExpiresAt: null,
+      signingForCompany: false,
+      companyName: null,
+    }),
+    ...[...signerParties.values()].map(({ id, recipient, rawToken }) =>
+      partyRow({
+        id,
+        role: recipient.role,
+        name: recipient.name.trim(),
+        email: recipient.email.trim(),
+        authUserId: null,
+        hashedToken: hashSigningToken(rawToken),
+        tokenExpiresAt: expiresAt,
+        signingForCompany: recipient.signingForCompany,
+        companyName: recipient.signingForCompany ? (recipient.companyName?.trim() ?? null) : null,
+      })
+    ),
   ]
   const { data: insertedParties, error: partiesError } = await admin.from('signing_parties').insert(partyRows).select('*')
   if (partiesError || !insertedParties || insertedParties.length !== partyRows.length) {
@@ -373,7 +409,7 @@ export async function sendUploadedDocument(input: SendInput): Promise<SendOutcom
       document_id: documentId,
       party_id: partyId,
       type: field.type,
-      label: field.type === 'text' ? field.label : null,
+      label: field.type === 'text' ? (field.label ?? null) : null,
       required: field.required,
       page: field.page,
       x: field.x,

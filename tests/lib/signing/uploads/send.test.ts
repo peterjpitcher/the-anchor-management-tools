@@ -61,6 +61,31 @@ const baseFields = (): ReturnType<typeof f>[] => [
   f(ID(6), KEY, 'text', { label: 'VAT number', required: true }),
 ]
 
+/**
+ * What PostgREST and Postgres do to a bulk insert, which a plain array fake hides: a key missing
+ * from some rows is sent as NULL for those rows (overriding the column default), and NOT NULL
+ * then refuses it. Returns the error the database would give, or null.
+ */
+const NOT_NULL: Record<string, string[]> = {
+  signing_parties: ['id', 'document_id', 'role', 'name', 'identity_check', 'identity_check_failures', 'signing_for_company', 'status', 'authority_confirmed', 'reminder_count'],
+  signing_fields: ['id', 'document_id', 'party_id', 'type', 'required', 'page', 'x', 'y', 'width', 'height'],
+}
+function bulkInsertError(table: string, rows: Row[]): { message: string; code: string } | null {
+  const keysOf = (row: Row): string => Object.keys(row).filter((key) => row[key] !== undefined).sort().join(',')
+  const first = keysOf(rows[0])
+  for (const row of rows) {
+    if (keysOf(row) !== first) {
+      return { code: '23502', message: `${table}: rows in one bulk insert have different keys (the missing ones become NULL): ${first} vs ${keysOf(row)}` }
+    }
+    for (const column of NOT_NULL[table] ?? []) {
+      if (row[column] === null || row[column] === undefined) {
+        return { code: '23502', message: `null value in column "${column}" of relation "${table}" violates not-null constraint` }
+      }
+    }
+  }
+  return null
+}
+
 interface Fail {
   upload?: 'document' | 'image'
   documentInsert?: boolean | 'clash'
@@ -161,6 +186,8 @@ function makeWorld() {
     if (table === 'signing_parties' && op === 'insert') {
       log.push('insert:parties')
       if (fail.partiesInsert) return { data: null, error: boom }
+      const partiesRefused = bulkInsertError('signing_parties', payload as Row[])
+      if (partiesRefused) return { data: null, error: partiesRefused }
       world.parties = (payload as Row[]).map((row) => ({ email: null, ...row }))
       return { data: world.parties, error: null }
     }
@@ -170,6 +197,8 @@ function makeWorld() {
         if (fail.fieldsInsert) return { data: null, error: boom }
         // Like the table: rows stay for good (fields can never be deleted) and the id is the primary key.
         const incoming = payload as Row[]
+        const fieldsRefused = bulkInsertError('signing_fields', incoming)
+        if (fieldsRefused) return { data: null, error: fieldsRefused }
         const taken = new Set(world.fields.map((row) => row.id))
         if (incoming.some((row) => taken.has(row.id))) {
           return { data: null, error: { message: 'duplicate key value violates unique constraint "signing_fields_pkey"', code: '23505' } }
@@ -345,7 +374,7 @@ describe('a successful send', () => {
     const parties = world.writes.find((write) => write.table === 'signing_parties')?.payload as Row[]
     expect(parties).toHaveLength(2)
     expect(parties[0]).toMatchObject({ role: 'company', name: 'Peter Pitcher', auth_user_id: USER.userId })
-    expect(parties[0].hashed_token).toBeUndefined()
+    expect(parties[0]).toMatchObject({ hashed_token: null, identity_check: 'none', email: null })
     expect(parties[1]).toMatchObject({
       role: 'client',
       name: 'Sam Signer',
