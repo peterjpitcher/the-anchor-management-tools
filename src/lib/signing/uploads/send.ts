@@ -367,7 +367,9 @@ export async function sendUploadedDocument(input: SendInput): Promise<SendOutcom
     const isOwnerValue = field.recipientKey === OWNER_RECIPIENT_KEY && (field.type === 'text' || field.type === 'checkbox')
     const value = isOwnerValue ? field.value : null
     fieldRows.push({
-      id: isUuid(field.id) ? field.id : randomUUID(),
+      // A fresh id on every attempt: a voided attempt keeps its field rows for good (fields can
+      // never be deleted), so reusing the draft's ids would make every retry fail on the key.
+      id: randomUUID(),
       document_id: documentId,
       party_id: partyId,
       type: field.type,

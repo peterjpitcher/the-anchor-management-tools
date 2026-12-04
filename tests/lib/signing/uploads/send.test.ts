@@ -168,7 +168,13 @@ function makeWorld() {
       if (op === 'insert') {
         log.push('insert:fields')
         if (fail.fieldsInsert) return { data: null, error: boom }
-        world.fields = payload as Row[]
+        // Like the table: rows stay for good (fields can never be deleted) and the id is the primary key.
+        const incoming = payload as Row[]
+        const taken = new Set(world.fields.map((row) => row.id))
+        if (incoming.some((row) => taken.has(row.id))) {
+          return { data: null, error: { message: 'duplicate key value violates unique constraint "signing_fields_pkey"', code: '23505' } }
+        }
+        world.fields = [...world.fields, ...incoming]
         return { data: (payload as Row[]).map((row) => ({ id: row.id })), error: null }
       }
       log.push('select:dates')
@@ -358,8 +364,11 @@ describe('a successful send', () => {
   it('points each field at a specific party and carries the owner values only', async () => {
     await run()
     const [ownerParty, signerParty] = world.parties
-    const byId = new Map(world.fields.map((row) => [row.id, row]))
+    // Rows are minted fresh at Send, in the draft's order.
+    const draftOrder = baseFields().map((field) => field.id)
+    const byId = new Map(world.fields.map((row, index) => [draftOrder[index], row]))
     expect(world.fields).toHaveLength(6)
+    expect(world.fields.map((row) => row.id)).not.toEqual(expect.arrayContaining([ID(1)]))
     expect(byId.get(ID(1))?.party_id).toBe(ownerParty.id)
     expect(byId.get(ID(4))?.party_id).toBe(signerParty.id)
     expect(byId.get(ID(6))?.party_id).toBe(signerParty.id)
@@ -705,6 +714,18 @@ describe('a second run after a failure, and two sends at once', () => {
     expect((await run()).ok).toBe(true)
     expect(world.documents.filter((doc) => doc.status === 'sent')).toHaveLength(1)
     expect(mocks.email).toHaveBeenCalledTimes(1)
+  })
+
+  it('a retry after the fields were placed and the owner signature failed mints new field ids, so the primary key accepts it', async () => {
+    world.fail.rpcError = true
+    await run()
+    const firstIds = world.fields.map((row) => row.id)
+    expect(firstIds).toHaveLength(6)
+    world.fail.rpcError = false
+    expect((await run()).ok).toBe(true)
+    expect(world.fields).toHaveLength(12)
+    expect(new Set(world.fields.map((row) => row.id)).size).toBe(12)
+    expect(world.fields.slice(6).some((row) => firstIds.includes(row.id))).toBe(false)
   })
 
   it('a second send after success is refused as sent and creates nothing', async () => {
