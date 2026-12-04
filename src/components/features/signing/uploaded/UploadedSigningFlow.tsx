@@ -305,10 +305,13 @@ interface FieldOverlayProps {
   chrome: UploadedSigningChrome
 }
 
-/** What a text, name or date box may take of its height, and the sizes it is shrunk between. */
+/**
+ * What a text, name or date box may take of its height, and the sizes it is shrunk between. Fixed
+ * words (the date, the name, "Sign here") have no floor: they scale down with the page until they
+ * fit. Only a signer's own typed value stops at the floor and ends in an ellipsis.
+ */
 const TEXT_HEIGHT_FRACTION = 0.5
 const TEXT_MAX_SIZE = 14
-const TEXT_MIN_SIZE = 9
 const TEXT_LINE_HEIGHT = 1.2
 
 /** The date explanation, said once for the page and once for a screen reader. */
@@ -339,7 +342,7 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
         style={style}
         className={cn(frame, 'border-dashed', classes.fieldAuto)}
       >
-        <FittedText text={today} heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={TEXT_MIN_SIZE} lineHeight={TEXT_LINE_HEIGHT} />
+        <FittedText text={today} heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={0} lineHeight={TEXT_LINE_HEIGHT} />
       </div>
     )
   }
@@ -350,7 +353,7 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
           text={flow.typedName.trim() || 'Your full name: filled in from what you type below'}
           heightFraction={TEXT_HEIGHT_FRACTION}
           maxSize={TEXT_MAX_SIZE}
-          minSize={TEXT_MIN_SIZE}
+          minSize={0}
           lineHeight={TEXT_LINE_HEIGHT}
         />
       </div>
@@ -425,7 +428,7 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
       ) : flow.staged && (flow.choice === 'upload' || flow.choice === 'draw') ? (
         <FittedImage src={flow.staged.previewUrl} alt="" />
       ) : (
-        <FittedText text="Sign here *" align="center" heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={TEXT_MIN_SIZE} lineHeight={TEXT_LINE_HEIGHT} />
+        <FittedText text="Sign here *" align="center" heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={0} lineHeight={TEXT_LINE_HEIGHT} />
       )}
     </div>
   )

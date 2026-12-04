@@ -47,6 +47,17 @@ describe('FittedText', () => {
     expect(text.className).toContain('text-ellipsis')
   })
 
+  it('with no floor, fixed words keep shrinking until all of them fit (a date on a phone)', () => {
+    boxWidth = 47
+    boxHeight = 40
+    render(<FittedText text="04 Dec 2026" testId="t" heightFraction={0.5} maxSize={14} minSize={0} lineHeight={1.2} />)
+    // (47 - 2 * 2) / 4 per unit = 10.75, and a 30px box gives 4.5: never held at a 9px floor.
+    expect(Number(screen.getByTestId('t').style.fontSize.replace('px', ''))).toBeCloseTo(10.75, 2)
+    boxWidth = 20
+    const { getAllByTestId } = render(<FittedText text="04 Dec 2026" testId="u" heightFraction={0.5} maxSize={14} minSize={0} lineHeight={1.2} />)
+    expect(Number(getAllByTestId('u')[0].style.fontSize.replace('px', ''))).toBeLessThan(9)
+  })
+
   it('does not draw the measuring text into the page text', () => {
     render(<FittedText text="04 Dec 2026" testId="t" heightFraction={0.5} lineHeight={1.2} />)
     expect(screen.getAllByText('04 Dec 2026')).toHaveLength(1)

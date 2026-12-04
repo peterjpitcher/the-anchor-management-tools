@@ -246,8 +246,9 @@ function FieldPopover({ anchorRef, popoverRef, label, input, popoverClass, Butto
         left: placement?.left ?? 0,
         top: placement?.top ?? 0,
         width: placement?.width,
-        // Until it has been placed it is measured but not seen.
-        visibility: placement ? 'visible' : 'hidden',
+        // Until it has been placed it is measured but not seen. Never visibility:hidden, which
+        // would stop the input taking focus (and so the phone keyboard) when the popover opens.
+        opacity: placement ? 1 : 0,
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
