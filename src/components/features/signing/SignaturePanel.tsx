@@ -10,11 +10,10 @@ import { getSigningKind, signingKindOptions, signingRoleLabel } from '@/lib/sign
 import type { SigningDocumentSummary } from '@/lib/signing/service'
 import { SIGNING_OPEN_STATUSES } from '@/lib/signing/types'
 import {
-  SIGNING_DOCUMENT_STATUS_LABEL,
-  SIGNING_DOCUMENT_STATUS_TONE,
   SIGNING_METHOD_LABEL,
   SIGNING_PARTY_STATUS_LABEL,
   SIGNING_PARTY_STATUS_TONE,
+  signingDocumentStatusFor,
 } from './status-ui'
 
 export interface SignaturePanelProps {
@@ -126,6 +125,7 @@ export function SignaturePanel({
           <ul className="divide-y divide-border">
             {documents.map((document) => {
               const open = SIGNING_OPEN_STATUSES.includes(document.status)
+              const statusBadge = signingDocumentStatusFor(document, document.parties)
               // Some kinds are never sent a link by email (training: confirmed in the staff portal,
               // or signed in person). The server refuses a new link for them, so none is offered.
               const options = signingKindOptions(document.kind)
@@ -142,9 +142,7 @@ export function SignaturePanel({
                         {document.status === 'voided' && document.void_reason ? `. ${document.void_reason}` : ''}
                       </p>
                     </div>
-                    <Badge tone={SIGNING_DOCUMENT_STATUS_TONE[document.status]}>
-                      {SIGNING_DOCUMENT_STATUS_LABEL[document.status]}
-                    </Badge>
+                    <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
                   </div>
 
                   <ul className="space-y-2">

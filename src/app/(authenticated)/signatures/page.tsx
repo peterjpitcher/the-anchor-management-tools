@@ -1,10 +1,7 @@
 import { redirect } from 'next/navigation'
 import { Alert, Badge, Card, CardBody, CardHeader, Empty, LinkButton, PageLayout } from '@/ds'
 import { getSigningOverview, type SigningOverviewFilter } from '@/app/actions/signing'
-import {
-  SIGNING_DOCUMENT_STATUS_LABEL,
-  SIGNING_DOCUMENT_STATUS_TONE,
-} from '@/components/features/signing/status-ui'
+import { signingDocumentStatusFor } from '@/components/features/signing/status-ui'
 import { formatDateInLondon } from '@/lib/dateUtils'
 import { getSigningKind } from '@/lib/signing/kinds'
 
@@ -59,6 +56,7 @@ export default async function SignaturesPage({ searchParams }: PageProps): Promi
               <ul className="divide-y divide-border">
                 {rows.map(({ document, subjectLabel, subjectPath }) => {
                   const waitingOn = document.parties.filter((party) => party.status === 'pending').map((party) => party.name)
+                  const badge = signingDocumentStatusFor(document, document.parties)
                   return (
                     <li key={document.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                       <div className="min-w-0 break-words">
@@ -72,9 +70,7 @@ export default async function SignaturesPage({ searchParams }: PageProps): Promi
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={SIGNING_DOCUMENT_STATUS_TONE[document.status]}>
-                          {SIGNING_DOCUMENT_STATUS_LABEL[document.status]}
-                        </Badge>
+                        <Badge tone={badge.tone}>{badge.label}</Badge>
                         <LinkButton href={subjectPath} size="sm" variant="secondary">
                           Open Record
                           <span className="sr-only">: {subjectLabel}</span>

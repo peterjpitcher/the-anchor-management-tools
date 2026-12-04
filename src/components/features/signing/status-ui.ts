@@ -1,4 +1,5 @@
-import type { SigningDocumentStatus, SigningMethod, SigningPartyStatus } from '@/lib/signing/types'
+import type { SigningDocumentStatus, SigningKind, SigningMethod, SigningPartyRole, SigningPartyStatus } from '@/lib/signing/types'
+import { UPLOADED_STATUS_LABEL, UPLOADED_STATUS_TONE, uploadedDocumentStatus } from '@/lib/signing/uploads/status'
 
 type Tone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
@@ -21,6 +22,22 @@ export const SIGNING_DOCUMENT_STATUS_TONE: Record<SigningDocumentStatus, Tone> =
   voided: 'neutral',
   expired: 'neutral',
   superseded: 'neutral',
+}
+
+/**
+ * The label and tone for a document in a list or on a panel. An uploaded document is signed by
+ * the owner at Send, so the database says "partly signed" from the first moment; its status
+ * counts the outside signers only (uploadedDocumentStatus). Every other kind uses the maps above.
+ */
+export function signingDocumentStatusFor(
+  document: { kind: SigningKind; status: SigningDocumentStatus },
+  parties: Array<{ role: SigningPartyRole; status: SigningPartyStatus }>
+): { label: string; tone: Tone } {
+  if (document.kind === 'uploaded_document') {
+    const status = uploadedDocumentStatus(document, parties)
+    return { label: UPLOADED_STATUS_LABEL[status], tone: UPLOADED_STATUS_TONE[status] }
+  }
+  return { label: SIGNING_DOCUMENT_STATUS_LABEL[document.status], tone: SIGNING_DOCUMENT_STATUS_TONE[document.status] }
 }
 
 /** One signer's state within a document. */

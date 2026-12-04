@@ -1,8 +1,6 @@
 import crypto from 'crypto'
 import { COMPANY_DETAILS } from '@/lib/company-details'
-import { reportCronFailure } from '@/lib/cron/alerting'
 import { sendEmail, type EmailSendCode } from '@/lib/email/emailService'
-import { invoiceEmailRouting } from '@/lib/email/invoice-sender'
 import { getAppUrl } from '@/lib/env'
 import { logger } from '@/lib/logger'
 import { closePdfBrowser, createPdfBrowser, generatePDFFromHTML } from '@/lib/pdf-generator'
@@ -11,6 +9,18 @@ import { reportWriteError, settleWrite } from '@/lib/supabase/settle-write'
 import { buildAgreedText, buildCompanyAgreedText, isAcceptableTypedName } from './agreement-text'
 import { appendCertificate, renderCertificateHtml, type CertificateParty } from './certificate'
 import { runCompletionHook, runDeclineHook } from './completion-hooks'
+import { SigningError } from './errors'
+import {
+  alertSigningFault,
+  insertEvent,
+  isAlreadyExistsError,
+  loadDocument,
+  loadParties,
+  NO_EVIDENCE,
+  readFinalPdf,
+  emailRoutingFor,
+  type AdminClient,
+} from './internal'
 import {
   buildSigningCompletedEmail,
   buildSigningRequestEmail,
@@ -21,6 +31,11 @@ import { isUntrustedRender, readSigningRenderSpec, renderSigningPdf, type Signin
 import { fillSignatureSlots } from './signature-slots'
 import { buildSignedFills, signingReference } from './slot-fills'
 import { findSubjectClosure } from './subject-state'
+import { UPLOADED_DOCUMENT_KIND } from './uploads/types'
+import { buildUploadedFinalPdf } from './uploads/final-build'
+import { sendUploadedCopies } from './uploads/copies'
+import { buildUploadedRequestEmail } from './uploads/emails'
+import { readUploadedContext } from './uploads/context'
 import { describeSigningSubject } from './subjects'
 import { buildSigningUrl, generateSigningToken, hashSigningToken, isWellFormedSigningToken, sha256Hex } from './tokens'
 import {
@@ -37,28 +52,23 @@ import {
   type SigningPartyRow,
 } from './types'
 
+// Still importable from here: the helpers moved to errors.ts and internal.ts (they cannot import
+// this file without a cycle through the uploaded-document modules).
+export { SigningError }
+export { alertSigningFault, emailRoutingFor, insertEvent, isAlreadyExistsError, loadDocument, loadParties, NO_EVIDENCE, readFinalPdf }
+export type { AdminClient }
+
 /**
  * Sending, signing, declining and completing documents. Everything here runs with the service
  * role: the callers (server actions, the public signing endpoints, the staff portal, the cron)
  * have already decided who is asking.
  */
 
-type AdminClient = ReturnType<typeof createAdminClient>
-
 const DAY_MS = 24 * 60 * 60 * 1000
 /** A link handed over on a venue device is good for half an hour and no longer. */
 const IN_PERSON_LINK_MINUTES = 30
 /** After this many wrong dates of birth the link is locked and staff must send a new one. */
 export const MAX_IDENTITY_CHECK_FAILURES = 5
-
-const NO_EVIDENCE: SigningEvidence = { ip: null, userAgent: null, city: null, region: null, country: null }
-
-export class SigningError extends Error {
-  constructor(public readonly code: string, message: string) {
-    super(message)
-    this.name = 'SigningError'
-  }
-}
 
 function sourcePath(document: Pick<SigningDocumentRow, 'id' | 'subject_type' | 'subject_id'>): string {
   return `${document.subject_type}/${document.subject_id}/${document.id}/document.pdf`
@@ -70,48 +80,6 @@ function sourceHtmlPath(document: Pick<SigningDocumentRow, 'id' | 'subject_type'
 
 function finalPath(document: Pick<SigningDocumentRow, 'id' | 'subject_type' | 'subject_id'>): string {
   return `${document.subject_type}/${document.subject_id}/${document.id}/signed.pdf`
-}
-
-/** Raise something visible on our side. Never throws: an alert that fails must not mask the fault. */
-async function alertSigningFault(what: string, error: unknown, context: Record<string, unknown>): Promise<void> {
-  logger.error(`Signing: ${what}`, {
-    error: error instanceof Error ? error : new Error(String(error)),
-    metadata: context,
-  })
-  try {
-    await reportCronFailure(`signing: ${what}`, error, context)
-  } catch {
-    // The log line above is the record.
-  }
-}
-
-async function insertEvent(
-  admin: AdminClient,
-  input: {
-    documentId: string
-    partyId?: string | null
-    event: SigningEventName
-    actorUserId?: string | null
-    evidence?: SigningEvidence
-    meta?: Record<string, unknown>
-  }
-): Promise<void> {
-  const evidence = input.evidence ?? NO_EVIDENCE
-  const { error } = await admin.from('signing_events').insert({
-    document_id: input.documentId,
-    party_id: input.partyId ?? null,
-    event: input.event,
-    actor_user_id: input.actorUserId ?? null,
-    ip: evidence.ip,
-    user_agent: evidence.userAgent,
-    city: evidence.city,
-    region: evidence.region,
-    country: evidence.country,
-    meta: input.meta ?? {},
-  })
-  if (error) {
-    throw new Error(`Could not write signing event ${input.event}: ${error.message}`)
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -197,20 +165,12 @@ export interface CreateSigningRequestResult {
   deliveries: PartyDelivery[]
 }
 
-function emailRoutingFor(document: Pick<SigningDocumentRow, 'subject_type'>): {
-  from?: string
-  replyTo?: string
-  provider?: 'graph'
-} {
-  // Orange Jelly's own clients hear from Orange Jelly, the same identity their invoices and
-  // quotes come from (owner decision, 28 August 2026).
-  if (document.subject_type === 'invoice_vendor' || document.subject_type === 'quote') {
-    return invoiceEmailRouting()
-  }
-  return {}
-}
-
-async function sendSigningLinkEmail(input: {
+/**
+ * Emails one signer their link. Exported for the uploaded-document Send, which emails every
+ * signer after the document is written; everything else goes through createSigningRequest and
+ * resendSigningLink.
+ */
+export async function sendSigningLinkEmail(input: {
   document: SigningDocumentRow
   party: Pick<SigningPartyRow, 'id' | 'name' | 'email' | 'customer_id'>
   rawToken: string
@@ -220,15 +180,26 @@ async function sendSigningLinkEmail(input: {
   if (!input.party.email) {
     return { success: false, error: 'No email address' }
   }
-  const email = buildSigningRequestEmail({
-    brand: input.document.brand,
-    mode: input.document.mode,
-    recipientName: input.party.name,
-    title: input.document.title,
-    signingUrl: buildSigningUrl(input.rawToken),
-    expiresAt: input.expiresAt,
-    isReminder: input.isReminder,
-  })
+  const email = input.document.kind === UPLOADED_DOCUMENT_KIND
+    ? buildUploadedRequestEmail({
+        brand: input.document.brand,
+        recipientName: input.party.name,
+        title: input.document.title,
+        signingUrl: buildSigningUrl(input.rawToken),
+        expiresAt: input.expiresAt,
+        isReminder: input.isReminder,
+        senderName: readUploadedContext(input.document.context)?.sender_name ?? null,
+        message: readUploadedContext(input.document.context)?.message ?? null,
+      })
+    : buildSigningRequestEmail({
+        brand: input.document.brand,
+        mode: input.document.mode,
+        recipientName: input.party.name,
+        title: input.document.title,
+        signingUrl: buildSigningUrl(input.rawToken),
+        expiresAt: input.expiresAt,
+        isReminder: input.isReminder,
+      })
   // A signing link is never copied to anyone else: whoever holds it can sign.
   const result = await sendEmail({
     to: input.party.email,
@@ -558,22 +529,6 @@ export interface SigningPartyContext {
   document: SigningDocumentRow
 }
 
-async function loadDocument(admin: AdminClient, documentId: string): Promise<SigningDocumentRow | null> {
-  const { data, error } = await admin.from('signing_documents').select('*').eq('id', documentId).maybeSingle()
-  if (error) throw new Error(`Could not read the document: ${error.message}`)
-  return (data as SigningDocumentRow | null) ?? null
-}
-
-async function loadParties(admin: AdminClient, documentId: string): Promise<SigningPartyRow[]> {
-  const { data, error } = await admin
-    .from('signing_parties')
-    .select('*')
-    .eq('document_id', documentId)
-    .order('created_at', { ascending: true })
-  if (error) throw new Error(`Could not read the signers: ${error.message}`)
-  return (data ?? []) as SigningPartyRow[]
-}
-
 /** The party and document behind a signing link, or null when the link is not one of ours. */
 export async function getSigningPartyByToken(rawToken: string): Promise<SigningPartyContext | null> {
   if (!isWellFormedSigningToken(rawToken)) return null
@@ -716,23 +671,6 @@ export async function readSourcePdf(document: SigningDocumentRow): Promise<Buffe
   if (sha256Hex(buffer) !== document.source_sha256) {
     const mismatch = new SigningError('fingerprint_mismatch', 'The stored document does not match its fingerprint.')
     await alertSigningFault('stored document does not match its fingerprint', mismatch, { documentId: document.id })
-    throw mismatch
-  }
-  return buffer
-}
-
-/**
- * The signed copy, checked against the fingerprint recorded when it was made. A file that no
- * longer matches is never downloaded or emailed: the fault is raised instead.
- */
-async function readFinalPdf(admin: AdminClient, document: SigningDocumentRow): Promise<Buffer> {
-  if (!document.final_pdf_path) throw new SigningError('not_completed', 'This document has no signed copy yet.')
-  const { data, error } = await admin.storage.from(SIGNED_DOCUMENTS_BUCKET).download(document.final_pdf_path)
-  if (error || !data) throw new Error(`Could not read the signed copy: ${error?.message ?? 'no data'}`)
-  const buffer = Buffer.from(await data.arrayBuffer())
-  if (!document.final_sha256 || sha256Hex(buffer) !== document.final_sha256) {
-    const mismatch = new SigningError('fingerprint_mismatch', 'The signed copy does not match its fingerprint.')
-    await alertSigningFault('signed copy does not match its fingerprint', mismatch, { documentId: document.id })
     throw mismatch
   }
   return buffer
@@ -1077,11 +1015,6 @@ async function notifySender(
   return true
 }
 
-function isAlreadyExistsError(error: { message?: string; statusCode?: string | number } | null): boolean {
-  if (!error) return false
-  return String(error.statusCode ?? '') === '409' || /already exists|duplicate/i.test(error.message ?? '')
-}
-
 /**
  * Finish a fully signed document: write the signed PDF with its signing record, update the
  * record it belongs to, and send everyone their copy.
@@ -1104,64 +1037,68 @@ export async function finaliseSigningDocument(documentId: string): Promise<Signi
     let finalBuffer: Buffer
 
     const source = await readSourcePdf(document)
-    const certificateParties: CertificateParty[] = []
-    for (const party of parties) {
-      const witness = party.witnessed_by ? await lookupUser(admin, party.witnessed_by) : null
-      certificateParties.push({ ...party, witnessName: witness?.name ?? null })
-    }
-    // Where the document's HTML was kept, render it again with each signature shown in its
-    // place, so the copy people receive does not show blank signature lines. `source` (the file
-    // they were shown, already checked against its fingerprint above) is otherwise used as is.
-    const renderSpec = readSigningRenderSpec(document.context)
-    const browser = renderSpec ? await createPdfBrowser() : null
-    try {
-      let body: Buffer = source
-      let signedInPlace = false
-      if (renderSpec && browser) {
-        const { data: htmlFile, error: htmlError } = await admin.storage
-          .from(SIGNED_DOCUMENTS_BUCKET)
-          .download(renderSpec.htmlPath)
-        if (htmlError || !htmlFile) {
-          throw new Error(`Could not read the stored document source: ${htmlError?.message ?? 'no data'}`)
-        }
-        const storedHtml = Buffer.from(await htmlFile.arrayBuffer())
-        // The second render is a convenience: it shows the signatures where they belong. It is
-        // used only when it can be trusted to be the document as sent. If the stored source does
-        // not match its fingerprint, or the render overflows a page or changes the page count
-        // (a font that loaded differently, a different browser build), the signed copy is the
-        // file each signer was shown instead, which is fingerprinted, and the fault is raised.
-        let untrusted: Error | null = null
-        if (sha256Hex(storedHtml) !== renderSpec.htmlSha256) {
-          untrusted = new SigningError('fingerprint_mismatch', 'The stored document source does not match its fingerprint.')
-        } else {
-          const filled = fillSignatureSlots({
-            html: storedHtml.toString('utf-8'),
-            fills: buildSignedFills({ document, slots: renderSpec.slots, parties: certificateParties }),
-            mode: document.mode,
-            initialsText: renderSpec.hasInitials ? `Signed electronically, ref ${signingReference(document.id)}` : null,
-          })
-          try {
-            body = await renderSigningPdf({ html: filled, profile: renderSpec.profile, pages: renderSpec.pages, browser })
-            signedInPlace = true
-          } catch (renderError) {
-            if (!isUntrustedRender(renderError)) throw renderError
-            untrusted = renderError as Error
+    if (document.kind === UPLOADED_DOCUMENT_KIND) {
+      finalBuffer = await buildUploadedFinalPdf({ admin, document, parties, source })
+    } else {
+      const certificateParties: CertificateParty[] = []
+      for (const party of parties) {
+        const witness = party.witnessed_by ? await lookupUser(admin, party.witnessed_by) : null
+        certificateParties.push({ ...party, witnessName: witness?.name ?? null })
+      }
+      // Where the document's HTML was kept, render it again with each signature shown in its
+      // place, so the copy people receive does not show blank signature lines. `source` (the file
+      // they were shown, already checked against its fingerprint above) is otherwise used as is.
+      const renderSpec = readSigningRenderSpec(document.context)
+      const browser = renderSpec ? await createPdfBrowser() : null
+      try {
+        let body: Buffer = source
+        let signedInPlace = false
+        if (renderSpec && browser) {
+          const { data: htmlFile, error: htmlError } = await admin.storage
+            .from(SIGNED_DOCUMENTS_BUCKET)
+            .download(renderSpec.htmlPath)
+          if (htmlError || !htmlFile) {
+            throw new Error(`Could not read the stored document source: ${htmlError?.message ?? 'no data'}`)
+          }
+          const storedHtml = Buffer.from(await htmlFile.arrayBuffer())
+          // The second render is a convenience: it shows the signatures where they belong. It is
+          // used only when it can be trusted to be the document as sent. If the stored source does
+          // not match its fingerprint, or the render overflows a page or changes the page count
+          // (a font that loaded differently, a different browser build), the signed copy is the
+          // file each signer was shown instead, which is fingerprinted, and the fault is raised.
+          let untrusted: Error | null = null
+          if (sha256Hex(storedHtml) !== renderSpec.htmlSha256) {
+            untrusted = new SigningError('fingerprint_mismatch', 'The stored document source does not match its fingerprint.')
+          } else {
+            const filled = fillSignatureSlots({
+              html: storedHtml.toString('utf-8'),
+              fills: buildSignedFills({ document, slots: renderSpec.slots, parties: certificateParties }),
+              mode: document.mode,
+              initialsText: renderSpec.hasInitials ? `Signed electronically, ref ${signingReference(document.id)}` : null,
+            })
+            try {
+              body = await renderSigningPdf({ html: filled, profile: renderSpec.profile, pages: renderSpec.pages, browser })
+              signedInPlace = true
+            } catch (renderError) {
+              if (!isUntrustedRender(renderError)) throw renderError
+              untrusted = renderError as Error
+            }
+          }
+          if (untrusted) {
+            await alertSigningFault('the signed copy could not show the signatures in place, so the document as sent was used', untrusted, {
+              documentId,
+            })
           }
         }
-        if (untrusted) {
-          await alertSigningFault('the signed copy could not show the signatures in place, so the document as sent was used', untrusted, {
-            documentId,
-          })
-        }
+        const certificatePdf = await generatePDFFromHTML(
+          renderCertificateHtml({ document, parties: certificateParties, signedInPlace }),
+          undefined,
+          browser ? { browser } : {}
+        )
+        finalBuffer = Buffer.from(await appendCertificate(body, certificatePdf))
+      } finally {
+        if (browser) await closePdfBrowser(browser)
       }
-      const certificatePdf = await generatePDFFromHTML(
-        renderCertificateHtml({ document, parties: certificateParties, signedInPlace }),
-        undefined,
-        browser ? { browser } : {}
-      )
-      finalBuffer = Buffer.from(await appendCertificate(body, certificatePdf))
-    } finally {
-      if (browser) await closePdfBrowser(browser)
     }
 
     const { error: uploadError } = await admin.storage
@@ -1342,6 +1279,7 @@ async function listCopyRecipientsWaiting(admin: AdminClient, document: SigningDo
  * which is how a later pass knows who is left.
  */
 async function sendCompletedCopies(admin: AdminClient, document: SigningDocumentRow): Promise<CopyFailure[]> {
+  if (document.kind === UPLOADED_DOCUMENT_KIND) return sendUploadedCopies({ admin, document })
   const content = await readFinalPdf(admin, document)
   const fileName = `${document.title.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'signed-document'}.pdf`
 
