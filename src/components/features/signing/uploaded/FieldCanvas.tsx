@@ -164,7 +164,7 @@ export function FieldCanvas({
     if (drag.current?.pointerId === event.pointerId) drag.current = null
   }
 
-  function onFieldKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, field: DraftField): void {
+  function onFieldKeyDown(event: React.KeyboardEvent<HTMLElement>, field: DraftField): void {
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
       onDelete(field.id)
@@ -207,8 +207,10 @@ export function FieldCanvas({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
           >
-            <button
-              type="button"
+            {/* A drag surface, not a command: pointer down starts a move, arrow keys nudge. A div with the button role keeps it focusable and named. */}
+            <div
+              role="button"
+              tabIndex={0}
               aria-label={name}
               aria-pressed={selected}
               className={cn(
@@ -222,7 +224,7 @@ export function FieldCanvas({
               onKeyDown={(event) => onFieldKeyDown(event, field)}
             >
               <FieldBox field={field} colour={colour} selected={selected} />
-            </button>
+            </div>
             {selected ? (
               <>
                 {RESIZE_HANDLES.map((handle) => (
@@ -239,7 +241,7 @@ export function FieldCanvas({
                 ))}
                 <span className={cn('absolute right-0', field.y < 0.06 ? 'top-full mt-1' : '-top-7')}>
                   <IconButton
-                    size="xs"
+                    size="sm"
                     variant="secondary"
                     label={`Remove ${name}`}
                     icon={<Icon name="trash" size={12} />}

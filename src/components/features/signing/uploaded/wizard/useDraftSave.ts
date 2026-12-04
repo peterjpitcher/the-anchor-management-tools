@@ -24,7 +24,7 @@ interface UseDraftSaveOptions<T> {
   delayMs?: number
 }
 
-export interface DraftSave {
+export interface DraftSave<T> {
   status: SaveStatus
   error: string | null
   /** True when the screen holds changes the server does not have yet. */
@@ -42,7 +42,7 @@ export interface DraftSave {
  * A failed save never drops the edits: the value stays on screen, the status turns to `error`
  * with the reason, and the next edit or a press of Try Again saves it again.
  */
-export function useDraftSave<T>({ value, enabled = true, save, delayMs = SAVE_DELAY_MS }: UseDraftSaveOptions<T>): DraftSave {
+export function useDraftSave<T>({ value, enabled = true, save, delayMs = SAVE_DELAY_MS }: UseDraftSaveOptions<T>): DraftSave<T> {
   const [status, setStatus] = useState<SaveStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   // Bumped after a successful save so edits made while it ran are noticed and saved in turn.

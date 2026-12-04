@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Alert, Button, Card, Field, Input, Select, Spinner, Switch } from '@/ds'
+import { Alert, Button, Card, Field, Input, Select, Spinner, SubHeading, Switch } from '@/ds'
 import { checkDraftFields, SIGNER_COLOUR_CLASSES } from '@/lib/signing/uploads/fields'
 import {
   OWNER_RECIPIENT_KEY,
@@ -91,7 +91,7 @@ export function FieldPlacementStep(props: FieldPlacementStepProps): React.JSX.El
     return (
       <Card>
         <div className="flex flex-col gap-4">
-          <h2 className="text-base font-semibold text-text-strong">Step 3: Place the fields</h2>
+          <SubHeading as="h3" className="text-base">Step 3: Place the fields</SubHeading>
           <Alert tone="info" title="Placing fields needs a larger screen">
             Open this draft on a laptop or desktop computer to place the fields. Your people and file are saved.
           </Alert>
@@ -109,7 +109,7 @@ export function FieldPlacementStep(props: FieldPlacementStepProps): React.JSX.El
     <Card>
       <div className="flex flex-col gap-5">
         <div>
-          <h2 className="text-base font-semibold text-text-strong">Step 3: Place the fields</h2>
+          <SubHeading as="h3" className="text-base">Step 3: Place the fields</SubHeading>
           <p className="mt-1 text-ui text-text-muted">
             Pick who a field is for and what it is, then click on the page where it should go. Every signer needs a signature.
           </p>

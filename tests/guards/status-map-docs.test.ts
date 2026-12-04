@@ -77,6 +77,8 @@ const NOT_STATUS_ELSEWHERE: Record<string, string> = {
   LEAVE_TYPE_LABELS: 'leave kinds (holiday, cannot work), not a status',
   EVENT_BOOKER_EXCLUSION_LABELS: 'why a booker is left out of a Text bookers send, not a status',
   ONBOARDING_LEAVE_ORIGIN_LABEL: 'where a leave request came from',
+  FIELD_TYPE_LABEL: 'names of the field types placed on an uploaded document, not a status',
+  BRAND_LABEL: 'the two sender names (Orange Jelly, The Anchor) on the uploaded document wizard, not a status',
 }
 
 const STATUS_NAME = /(_TONES?|_CLASSES|_LABELS?)$|Tones?$/

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Alert, Badge, Button, Card, ConfirmDialog, Field, FileButton, FileUpload, Input, ProgressBar, Segmented } from '@/ds'
+import { Alert, Badge, Button, Card, ConfirmDialog, Field, FileButton, FileUpload, Input, ProgressBar, Segmented, SubHeading } from '@/ds'
 import { confirmDraftFileUpload, requestDraftFileUpload, updateDraftDetails } from '@/app/actions/signing-uploads'
 import { createClient } from '@/lib/supabase/client'
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/lib/signing/uploads/limits'
@@ -189,7 +189,7 @@ export function UploadStep({ draft, fieldCount, onFileReplaced, onDetailsSaved, 
     <Card>
       <div className="flex flex-col gap-5">
         <div>
-          <h2 className="text-base font-semibold text-text-strong">Step 1: Upload your PDF</h2>
+          <SubHeading as="h3" className="text-base">Step 1: Upload your PDF</SubHeading>
           <p className="mt-1 text-ui text-text-muted">
             Choose the document you want signed. You will say who signs it and where next.
           </p>

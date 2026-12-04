@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Alert, Button, Card, ConfirmDialog, Field, Input, Segmented, Select } from '@/ds'
+import { Alert, Button, Card, ConfirmDialog, Field, Input, Segmented, Select, SubHeading } from '@/ds'
 import { SIGNER_COLOUR_CLASSES } from '@/lib/signing/uploads/fields'
 import { MAX_RECIPIENTS } from '@/lib/signing/uploads/limits'
 import type { SigningBrand } from '@/lib/signing/types'
@@ -81,7 +81,7 @@ export function SignersStep({ brand, recipients, fields, onChange, onRemove, onB
     <Card>
       <div className="flex flex-col gap-5">
         <div>
-          <h2 className="text-base font-semibold text-text-strong">Step 2: Who signs?</h2>
+          <SubHeading as="h3" className="text-base">Step 2: Who signs?</SubHeading>
           <p className="mt-1 text-ui text-text-muted">
             Add everyone who has to sign. Each person gets their own link by email. You sign first.
           </p>
