@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { reportWriteError } from '@/lib/supabase/settle-write'
 import { isAcceptableTypedName } from '@/lib/signing/agreement-text'
 import type { SigningEvidence } from '@/lib/signing/types'
-import { getDraft, mapDraftRow, UPLOAD_ERROR_MESSAGES, type DraftOutcome } from './drafts'
+import { DRAFT_COLUMNS, getDraft, mapDraftRow, UPLOAD_ERROR_MESSAGES, type DraftOutcome } from './drafts'
 import { checkDraftFields, fieldsFingerprintInput } from './fields'
 import { MAX_TEXT_VALUE_LENGTH } from './limits'
 import { getSavedSignatureRecord } from './saved-signature'
@@ -23,9 +23,6 @@ import { uploadedOwnerAgreementText } from './wording'
  */
 
 const TABLE = 'signing_upload_drafts'
-/** The same column list drafts.ts reads, repeated here because that file does not export it. */
-const DRAFT_SELECT_COLUMNS =
-  'id, series_id, title, brand, message, vendor_id, original_pdf_path, original_sha256, page_count, pages, recipients, fields, owner_signed_at, owner_signature, sent_document_id, created_by, created_at, updated_at'
 const GENERIC_FAILURE = 'Something went wrong on our side and nothing was saved. Please try again.'
 
 function failCode<T = never>(code: UploadErrorCode): DraftOutcome<T> {
@@ -183,7 +180,7 @@ export async function signOffDraft(input: SignOffInput): Promise<DraftOutcome<Up
     .eq('id', input.draftId)
     .eq('updated_at', input.expectedUpdatedAt)
     .is('sent_document_id', null)
-    .select(DRAFT_SELECT_COLUMNS)
+    .select(DRAFT_COLUMNS)
     .maybeSingle()
   if (error) {
     reportWriteError(error, { table: TABLE, what: 'Recording the owner sign-off', ids: { draftId: input.draftId } })
