@@ -56,6 +56,15 @@ afterEach(() => {
 describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides) => {
   const model = (extra = {}) => signerModel({ ...overrides, ...extra })
 
+  /** Press the signature box, type the name in the chooser beside it and use it. */
+  async function signTyped(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {
+    await user.click(screen.getByRole('button', { name: /signature, required|your signature, chosen/i }))
+    const dialog = await screen.findByRole('dialog', { name: /your signature/i })
+    await user.type(within(dialog).getByRole('textbox', { name: /your full legal name/i }), name)
+    await user.click(within(dialog).getByRole('button', { name: /use this signature/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }
+
   async function open(extra = {}) {
     const user = userEvent.setup()
     const view = render(<View model={model(extra)} />)
@@ -103,8 +112,7 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     await user.type(await screen.findByRole('textbox', { name: /^VAT number/i }), 'GB123')
     await user.click(screen.getByRole('button', { name: /^done$/i }))
 
-    await user.click(screen.getByRole('button', { name: /^type it$/i }))
-    await user.type(screen.getByLabelText(/your full legal name/i), 'Sam Example')
+    await signTyped(user, 'Sam Example')
     await user.click(screen.getByRole('checkbox', { name: signerModel().agreedText }))
     await waitFor(() => expect(sign).toBeEnabled())
     expect(screen.queryByText(/still to do/i)).not.toBeInTheDocument()
@@ -292,8 +300,143 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     })
   })
 
+  describe('the signature chooser beside its box', () => {
+    let staged: string[]
+    beforeEach(() => {
+      staged = []
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === '/api/sign/tok/signature-image') {
+          staged.push(String(init?.method))
+          return respond(200, { success: true, sha256: 'a'.repeat(64) })
+        }
+        if (url.startsWith('/api/sign/tok/fields/')) return respond(200, { success: true, savedAt: '2026-12-04T10:00:00.000Z' })
+        return respond(url === '/api/sign/tok/fields' ? 200 : 404, url === '/api/sign/tok/fields' ? { success: true, fields: standardFields(), agreedText: 'x', party: {} } : { success: false })
+      })
+    })
+
+    const box = (): HTMLElement => screen.getByRole('button', { name: /signature, required|your signature, chosen/i })
+    const dialog = (): HTMLElement => screen.getByRole('dialog', { name: /your signature/i })
+
+    it('has no "Your signature" card below the document any more', async () => {
+      await open()
+      expect(screen.queryByText(/choose one way to sign/i)).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('opens beside the box when it is pressed, does not scroll to a card, and puts focus inside', async () => {
+      const { user } = await open()
+      ;(Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mockClear()
+      await user.click(box())
+      const panel = await screen.findByRole('dialog', { name: /your signature/i })
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+      expect(panel).toHaveAttribute('data-placement')
+      expect(panel.style.visibility).not.toBe('hidden')
+      const name = within(panel).getByRole('textbox', { name: /your full legal name/i })
+      await waitFor(() => expect(name).toHaveFocus())
+      expect(within(panel).getByRole('button', { name: /^type it$/i })).toHaveAttribute('aria-pressed', 'true')
+      expect(name.className).toMatch(/text-base/)
+    })
+
+    it('opens when Next reaches the signature, and keeps Tab inside', async () => {
+      const { user } = await open()
+      // Two required text boxes come first, then the signature.
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: /^next$/i }))
+        const text = screen.queryByRole('textbox', { name: /^(company|VAT) number/i })
+        if (text) await user.type(text, 'x{Enter}')
+      }
+      const panel = await screen.findByRole('dialog', { name: /your signature/i })
+      const focusable = within(panel).getAllByRole('button')
+      focusable[focusable.length - 1].focus()
+      await user.tab()
+      expect(panel.contains(document.activeElement)).toBe(true)
+      await user.tab({ shift: true })
+      expect(panel.contains(document.activeElement)).toBe(true)
+    })
+
+    it('applies a typed signature: closes, shows it in the box, and keeps the name in step with Finish and sign', async () => {
+      const { user } = await open()
+      await user.click(box())
+      const panel = dialog()
+      const use = within(panel).getByRole('button', { name: /use this signature/i })
+      expect(use).toBeDisabled()
+      await user.type(within(panel).getByRole('textbox', { name: /your full legal name/i }), 'Sam Example')
+      expect(within(panel).getByTestId('typed-signature')).toHaveTextContent('Sam Example')
+      await user.click(use)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByLabelText(/your full legal name/i)).toHaveValue('Sam Example')
+      expect(within(box()).getByTestId('typed-signature')).toHaveTextContent('Sam Example')
+      expect(screen.getByText(/2 things to complete/i)).toBeInTheDocument()
+      await waitFor(() => expect(box()).toHaveFocus())
+    })
+
+    it('applies an uploaded image after the server takes it', async () => {
+      const { user } = await open()
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement
+      await user.upload(input, new File([new Uint8Array([137, 80, 78, 71])], 'sig.png', { type: 'image/png' }))
+      const use = await within(dialog()).findByRole('button', { name: /use this signature/i })
+      await waitFor(() => expect(use).toBeEnabled())
+      expect(staged).toEqual(['POST'])
+      await user.click(use)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(box().querySelector('img')).not.toBeNull()
+    })
+
+    it('refuses an image over 2 MB with the usual message and stages nothing', async () => {
+      const { user } = await open()
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement
+      const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' })
+      await user.upload(input, big)
+      expect(await within(dialog()).findByText(/over 2 MB/i)).toBeInTheDocument()
+      expect(staged).toEqual([])
+    })
+
+    it('has a drawing area of at least 280 x 120 (jsdom cannot draw, so the pad is checked by its size classes)', async () => {
+      const { user } = await open()
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^draw it$/i }))
+      const canvas = within(dialog()).getByRole('img', { name: /drawing area/i })
+      // h-40 is 160px tall and the panel gives it its full width (min 320 less padding).
+      expect(canvas.className).toMatch(/h-40/)
+      expect(canvas.className).toMatch(/w-full/)
+      expect(dialog().getAttribute('data-placement')).not.toBeNull()
+    })
+
+    it('Escape or pressing outside closes it and leaves the earlier choice alone', async () => {
+      const { user } = await open()
+      await signTyped(user, 'Sam Example')
+      // Reopen on the current choice, switch to Upload, then cancel.
+      await user.click(box())
+      expect(within(dialog()).getByRole('button', { name: /^type it$/i })).toHaveAttribute('aria-pressed', 'true')
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(within(box()).getByTestId('typed-signature')).toHaveTextContent('Sam Example')
+      await waitFor(() => expect(box()).toHaveFocus())
+
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      await user.click(screen.getByText(/this link is personal to you/i))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(within(box()).getByTestId('typed-signature')).toHaveTextContent('Sam Example')
+    })
+
+    it('cancelling a first-time open leaves no way of signing chosen, and "still to do" says so', async () => {
+      const { user } = await open()
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^draw it$/i }))
+      await user.keyboard('{Escape}')
+      expect(screen.getByText(/still to do:.*choose how to sign/i)).toBeInTheDocument()
+    })
+  })
+
   it('the upload button opens the file chooser (a click on the hidden file input)', async () => {
-    const { user, view } = await open()
+    const { user } = await open()
+    await user.click(screen.getByRole('button', { name: /signature, required/i }))
     await user.click(screen.getByRole('button', { name: /^upload an image$/i }))
     const clicked: HTMLInputElement[] = []
     const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
@@ -304,15 +447,14 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     } finally {
       spy.mockRestore()
     }
-    const fileInput = view.container.querySelector('input[type="file"]')
+    const fileInput = document.querySelector('input[type="file"]')
     expect(fileInput).not.toBeNull()
     expect(clicked).toContain(fileInput)
   })
 
   it('previews a typed name in the handwriting font', async () => {
     const { user } = await open()
-    await user.click(screen.getByRole('button', { name: /^type it$/i }))
-    await user.type(screen.getByLabelText(/your full legal name/i), 'Sam Example')
+    await signTyped(user, 'Sam Example')
     const previews = screen.getAllByTestId('typed-signature')
     expect(previews.length).toBeGreaterThan(0)
     for (const preview of previews) {
@@ -323,9 +465,8 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
 
   it('shows the confirmation only after the server accepts the signature', async () => {
     const { user } = await open()
-    await user.click(screen.getByRole('button', { name: /^type it$/i }))
+    await signTyped(user, 'Sam Example')
     await user.click(screen.getByRole('checkbox', { name: /send me news/i }))
-    await user.type(screen.getByLabelText(/your full legal name/i), 'Sam Example')
     await user.click(screen.getByRole('checkbox', { name: signerModel().agreedText }))
     // Fill the two required boxes by the keyboard route: Enter opens the box.
     for (const name of [/company number, required/i, /VAT number, required/i]) {
@@ -354,8 +495,7 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
     completeResponse = () => {
       throw new Error('offline')
     }
-    await user.click(screen.getByRole('button', { name: /^type it$/i }))
-    await user.type(screen.getByLabelText(/your full legal name/i), 'Sam Example')
+    await signTyped(user, 'Sam Example')
     await user.click(screen.getByRole('checkbox', { name: signerModel().agreedText }))
     for (const name of [/company number, required/i, /VAT number, required/i]) {
       fireEvent.keyDown(screen.getByRole('button', { name }), { key: ' ' })

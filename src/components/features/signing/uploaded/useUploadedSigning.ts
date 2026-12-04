@@ -26,7 +26,6 @@ export const GENERIC_FAILURE =
   'Sorry, that did not go through. Please check your connection and try again, or reply to the email we sent you and we will sort it out.'
 export const NAME_INPUT_ID = 'uploaded-typed-name'
 export const FINISH_PANEL_ID = 'uploaded-finish-panel'
-export const SIGNATURE_PANEL_ID = 'uploaded-signature-panel'
 
 /** The id of the box drawn on the document for one field. */
 export function fieldElementId(fieldId: string): string {
@@ -95,7 +94,8 @@ export interface UploadedSigningFlow {
   staging: boolean
   stageError: string | null
   stageImage: (file: File) => Promise<void>
-  stageDrawing: (dataUrl: string) => Promise<void>
+  /** True when the server took the drawing. */
+  stageDrawing: (dataUrl: string) => Promise<boolean>
   clearStaged: () => void
   /** The typed, uploaded or drawn signature is ready to be sent. */
   signatureReady: boolean
@@ -108,8 +108,13 @@ export interface UploadedSigningFlow {
   scrollTarget: { id: string; n: number } | null
   highlightIds: string[]
   next: () => void
-  /** A tap on a signature box: make it the current item and bring the chooser into view. */
-  focusSignature: () => void
+  /** The signature box whose chooser is open beside it, or null. */
+  signatureOpenId: string | null
+  /** A press on a signature box (or Next reaching one): open the chooser beside that box. */
+  openSignature: (fieldId: string) => void
+  closeSignature: () => void
+  /** Put back the way of signing and image held when the chooser was opened (Escape, pressing outside). */
+  restoreSignature: (choice: SignatureChoice | null, staged: StagedSignature | null) => void
 
   /** Plain list of what still blocks Sign. */
   missing: string[]
@@ -196,6 +201,7 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
   const valuesRef = useRef<Record<string, string>>({})
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [signatureOpenId, setSignatureOpenId] = useState<string | null>(null)
 
   const [typedName, setTypedName] = useState('')
   const [jobTitle, setJobTitle] = useState(model.jobTitle ?? '')
@@ -454,6 +460,8 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       if (item && !item.done) {
         setCurrentKey(item.key)
         setEditingId(item.kind === 'field' && fields.find((field) => field.id === item.fieldId)?.type === 'text' ? item.fieldId : null)
+        // A signature opens its chooser beside the box; the page only brings the box into view.
+        setSignatureOpenId(item.kind === 'signature' ? item.fieldId : null)
         requestScroll(item.targetId)
         return
       }
@@ -461,14 +469,25 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     // Everything is filled in: the only thing left is the last panel.
     setCurrentKey(null)
     setEditingId(null)
+    setSignatureOpenId(null)
     requestScroll(FINISH_PANEL_ID)
   }, [currentKey, fields, items, requestScroll])
 
-  const focusSignature = useCallback((): void => {
+  const openSignature = useCallback((fieldId: string): void => {
     setCurrentKey('signature')
     setEditingId(null)
-    requestScroll(SIGNATURE_PANEL_ID)
-  }, [requestScroll])
+    setSignatureOpenId(fieldId)
+  }, [])
+
+  const closeSignature = useCallback((): void => {
+    setSignatureOpenId(null)
+  }, [])
+
+  const restoreSignature = useCallback((previousChoice: SignatureChoice | null, previousStaged: StagedSignature | null): void => {
+    setChoiceState(previousChoice)
+    setStaged(previousStaged)
+    setStageError(null)
+  }, [])
 
   const setChoice = useCallback(
     (next: SignatureChoice): void => {
@@ -520,8 +539,8 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
   )
 
   const stageDrawing = useCallback(
-    async (dataUrl: string): Promise<void> => {
-      if (staging) return
+    async (dataUrl: string): Promise<boolean> => {
+      if (staging) return false
       setStageError(null)
       setStaging(true)
       const result = await callApi(model.endpoints.signatureImage, {
@@ -534,9 +553,10 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       if (!result.ok || !sha256) {
         setStaged(null)
         setStageError(result.ok ? GENERIC_FAILURE : result.message)
-        return
+        return false
       }
       setStaged({ style: 'drawn', sha256, previewUrl: dataUrl })
+      return true
     },
     [model.endpoints.signatureImage, staging]
   )
@@ -673,7 +693,10 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     scrollTarget,
     highlightIds,
     next,
-    focusSignature,
+    signatureOpenId,
+    openSignature,
+    closeSignature,
+    restoreSignature,
     missing,
     missingMessage,
     canSign,

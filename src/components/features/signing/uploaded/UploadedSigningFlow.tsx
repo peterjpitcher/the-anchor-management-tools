@@ -6,16 +6,14 @@ import { MAX_TEXT_VALUE_LENGTH } from '@/lib/signing/uploads/limits'
 import type { UploadedSigningModel } from '@/lib/signing/uploads/signer-model'
 import type { PageGeometry, SignerField } from '@/lib/signing/uploads/types'
 import { cn } from '@/lib/utils'
-import { FittedImage, FittedText } from './FittedText'
+import { FittedText } from './FittedText'
 import { PdfPagesLazy } from './PdfPagesLazy'
-import { SignaturePad } from './SignaturePad'
+import { SignatureBox } from './SignatureBox'
 import type { UploadedSigningChrome } from './signing-chrome'
 import { TextFieldBox } from './TextFieldBox'
-import { TypedSignaturePreview } from './TypedSignaturePreview'
 import {
   FINISH_PANEL_ID,
   NAME_INPUT_ID,
-  SIGNATURE_PANEL_ID,
   fieldElementId,
   fieldLabelOf,
   useUploadedSigning,
@@ -184,8 +182,6 @@ function SigningSession({ model, chrome }: Props): React.JSX.Element {
           />
         ) : null}
       </div>
-
-      {flow.hasSignatureFields ? <SignaturePanel flow={flow} chrome={chrome} /> : null}
 
       <Card id={FINISH_PANEL_ID} title={t('Finish and Sign', 'Finish and sign')}>
         <form
@@ -373,8 +369,7 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
   const touch = 'min-h-touch min-w-touch cursor-pointer'
 
   function activate(): void {
-    if (field.type === 'checkbox') flow.toggleCheckbox(field.id)
-    else flow.focusSignature()
+    flow.toggleCheckbox(field.id)
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
@@ -410,121 +405,21 @@ function FieldOverlay({ field, flow, chrome }: FieldOverlayProps): React.JSX.Ele
     )
   }
 
-  // A signature: shows what will be signed once a way has been chosen, sized as the stamp will size it.
-  const showTyped = flow.choice === 'typed'
+  // A signature: pressing it opens the chooser beside it.
   return (
-    <div
+    <SignatureBox
+      field={field}
+      flow={flow}
+      chrome={chrome}
       id={id}
-      role="button"
-      aria-label={done ? 'Your signature, chosen. Tap to change it' : 'Signature, required. Tap to choose how to sign'}
-      tabIndex={0}
       style={style}
-      className={cn(frame, done ? 'border-solid' : 'border-dashed', 'justify-center', touch, tone)}
-      onClick={activate}
-      onKeyDown={onKeyDown}
-    >
-      {showTyped && flow.typedName.trim() ? (
-        <TypedSignaturePreview name={flow.typedName} fitToBox className={classes.ink} />
-      ) : flow.staged && (flow.choice === 'upload' || flow.choice === 'draw') ? (
-        <FittedImage src={flow.staged.previewUrl} alt="" />
-      ) : (
-        <FittedText text="Sign here *" align="center" heightFraction={TEXT_HEIGHT_FRACTION} maxSize={TEXT_MAX_SIZE} minSize={0} lineHeight={TEXT_LINE_HEIGHT} />
-      )}
-    </div>
-  )
-}
-
-function SignaturePanel({ flow, chrome }: { flow: FlowState; chrome: UploadedSigningChrome }): React.JSX.Element {
-  const { Alert, Button, Card, FilePicker, Note, classes } = chrome
-  const t = (titleCase: string, sentenceCase: string): string => (chrome.titleCase ? titleCase : sentenceCase)
-  const options: Array<{ value: SignatureChoice; label: string }> = [
-    { value: 'typed', label: t('Type It', 'Type it') },
-    { value: 'upload', label: t('Upload an Image', 'Upload an image') },
-    { value: 'draw', label: t('Draw It', 'Draw it') },
-  ]
-
-  return (
-    <Card id={SIGNATURE_PANEL_ID} title={t('Your Signature', 'Your signature')}>
-      <div className="flex flex-col gap-4">
-        <Note>Choose one way to sign. It is used for every place you need to sign.</Note>
-        <div role="group" aria-label="How to sign" className="flex flex-wrap gap-2">
-          {options.map((option) => (
-            <Button
-              key={option.value}
-              variant={flow.choice === option.value ? 'primary' : 'secondary'}
-              pressed={flow.choice === option.value}
-              onClick={() => flow.setChoice(option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-
-        {flow.choice === 'typed' ? (
-          <div className="flex flex-col gap-2">
-            <Note>Your name, shown like this when you sign:</Note>
-            <TypedSignaturePreview
-              name={flow.typedName}
-              placeholder="Your name"
-              className={cn('block text-4xl', classes.ink)}
-            />
-            {flow.typedName.trim().length < 2 ? (
-              <Note>Type your full legal name in the last box below and it will appear here.</Note>
-            ) : null}
-          </div>
-        ) : null}
-
-        {flow.choice === 'upload' ? (
-          <div className="flex flex-col gap-2">
-            {flow.staged?.style === 'image' ? (
-              <>
-                <img src={flow.staged.previewUrl} alt="The picture of your signature that you chose" className="max-h-24 w-auto self-start object-contain" />
-                <div>
-                  <Button variant="secondary" onClick={flow.clearStaged}>
-                    {t('Choose Another Image', 'Choose another image')}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Note>A PNG or JPEG picture of your signature, up to 2 MB.</Note>
-                <div>
-                  <FilePicker accept="image/png,image/jpeg" onFile={(file) => void flow.stageImage(file)} loading={flow.staging} disabled={flow.staging}>
-                    {t('Choose Image', 'Choose image')}
-                  </FilePicker>
-                </div>
-              </>
-            )}
-          </div>
-        ) : null}
-
-        {flow.choice === 'draw' ? (
-          flow.staged?.style === 'drawn' ? (
-            <div className="flex flex-col gap-2">
-              <img src={flow.staged.previewUrl} alt="Your drawn signature" className="max-h-24 w-auto self-start object-contain" />
-              <div>
-                <Button variant="secondary" onClick={flow.clearStaged}>
-                  {t('Draw Again', 'Draw again')}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <SignaturePad
-              Button={Button}
-              classes={classes}
-              busy={flow.staging}
-              labels={{ clear: 'Clear', undo: 'Undo', use: t('Use This Signature', 'Use this signature') }}
-              onUse={(dataUrl) => void flow.stageDrawing(dataUrl)}
-            />
-          )
-        ) : null}
-
-        {flow.stageError ? (
-          <Alert tone="danger" role="alert">
-            {flow.stageError}
-          </Alert>
-        ) : null}
-      </div>
-    </Card>
+      frame={frame}
+      tone={tone}
+      done={done}
+      touch={touch}
+      textFraction={TEXT_HEIGHT_FRACTION}
+      textMax={TEXT_MAX_SIZE}
+      textLineHeight={TEXT_LINE_HEIGHT}
+    />
   )
 }
