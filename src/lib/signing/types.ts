@@ -1,8 +1,10 @@
 /**
  * Shared types for document signing. The lists here mirror the CHECK constraints in
  * supabase/migrations/20261013080854_document_signing_foundation.sql, with the kinds added since
- * (20261014084753_signing_deposit_deduction_agreement.sql, 20261103141853_training_signing_kinds.sql);
- * the guard test tests/guards/signing.test.ts fails if the two drift apart.
+ * (20261014084753_signing_deposit_deduction_agreement.sql, 20261103141853_training_signing_kinds.sql,
+ * 20261204100100_document_signing_uploaded_document_kind.sql, which also adds the signing_upload
+ * subject type and the field_saved and signature_added events); the guard test
+ * tests/guards/signing.test.ts fails if the two drift apart.
  */
 
 export const SIGNING_KINDS = [
@@ -21,6 +23,7 @@ export const SIGNING_KINDS = [
   'deposit_deduction_agreement',
   'training_completion',
   'training_signoff',
+  'uploaded_document',
 ] as const
 export type SigningKind = (typeof SIGNING_KINDS)[number]
 
@@ -37,6 +40,7 @@ export const SIGNING_SUBJECT_TYPES = [
   'recruitment_application',
   'invoice_vendor',
   'vendor',
+  'signing_upload',
 ] as const
 export type SigningSubjectType = (typeof SIGNING_SUBJECT_TYPES)[number]
 
@@ -68,6 +72,14 @@ export type SigningPartyRole = (typeof SIGNING_PARTY_ROLES)[number]
 export const SIGNING_PARTY_STATUSES = ['pending', 'signed', 'declined'] as const
 export type SigningPartyStatus = (typeof SIGNING_PARTY_STATUSES)[number]
 
+/** How a person signed on the page of an uploaded document (signing_parties.signature_style). */
+export const SIGNING_SIGNATURE_STYLES = ['image', 'typed', 'drawn'] as const
+export type SigningSignatureStyle = (typeof SIGNING_SIGNATURE_STYLES)[number]
+
+/** The field types of an uploaded document (signing_fields.type). */
+export const SIGNING_FIELD_TYPES = ['signature', 'full_name', 'date_signed', 'text', 'checkbox'] as const
+export type SigningFieldType = (typeof SIGNING_FIELD_TYPES)[number]
+
 export const SIGNING_METHODS = ['link', 'portal', 'in_person', 'sender'] as const
 export type SigningMethod = (typeof SIGNING_METHODS)[number]
 
@@ -91,6 +103,8 @@ export const SIGNING_EVENTS = [
   'superseded',
   'expired',
   'downloaded',
+  'field_saved',
+  'signature_added',
 ] as const
 export type SigningEventName = (typeof SIGNING_EVENTS)[number]
 
@@ -186,8 +200,39 @@ export interface SigningPartyRow {
   witnessed_by: string | null
   declined_at: string | null
   decline_reason: string | null
+  /** Uploaded documents only (null for every other kind). */
+  signature_style: SigningSignatureStyle | null
+  signature_image_path: string | null
+  signature_image_sha256: string | null
+  job_title: string | null
+  company_name: string | null
+  /** True when the owner said this person signs for a company, so job title and authority are asked. */
+  signing_for_company: boolean
+  authority_confirmed: boolean
   created_at: string
   updated_at: string
+}
+
+/**
+ * One field of a sent uploaded document (signing_fields). Position and size are fractions of the
+ * displayed page from its top-left corner. The database holds them as numeric(8,6), so Supabase
+ * returns them as numbers with at most six decimal places. Only value and filled_at ever change.
+ */
+export interface SigningFieldRow {
+  id: string
+  document_id: string
+  party_id: string
+  type: SigningFieldType
+  label: string | null
+  required: boolean
+  page: number
+  x: number
+  y: number
+  width: number
+  height: number
+  value: string | null
+  filled_at: string | null
+  created_at: string
 }
 
 export interface SigningEventRow {

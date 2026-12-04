@@ -160,5 +160,9 @@ export async function findSubjectClosure(
 
     case 'invoice_vendor':
       return null
+
+    // The subject is the series of drafts. Nothing about it can close a request that was sent.
+    case 'signing_upload':
+      return null
   }
 }

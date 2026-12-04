@@ -13212,7 +13212,7 @@
   ],
   "typeRefs": {
    "SigningSubjectType": "type SigningSubjectType = (typeof SIGNING_SUBJECT_TYPES)[number]",
-   "SIGNING_SUBJECT_TYPES": "const SIGNING_SUBJECT_TYPES = [\n  'employee',\n  'private_booking',\n  'quote',\n  'recruitment_application',\n  'invoice_vendor',\n  'vendor',\n] as const"
+   "SIGNING_SUBJECT_TYPES": "const SIGNING_SUBJECT_TYPES = [\n  'employee',\n  'private_booking',\n  'quote',\n  'recruitment_application',\n  'invoice_vendor',\n  'vendor',\n  'signing_upload',\n] as const"
   },
   "doc": "",
   "readOnly": true

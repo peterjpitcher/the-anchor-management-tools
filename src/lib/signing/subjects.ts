@@ -24,6 +24,7 @@ const FALLBACK_PATHS: Record<SigningSubjectType, string> = {
   recruitment_application: '/recruitment',
   invoice_vendor: '/oj-projects/clients',
   vendor: '/private-bookings/settings',
+  signing_upload: '/documents-to-sign',
 }
 
 function fallbackFor(subjectType: SigningSubjectType): SigningSubjectDescription {
@@ -67,6 +68,15 @@ function describeInvoiceVendor(row: { name: string }): SigningSubjectDescription
 
 function describeVendor(row: { name: string }): SigningSubjectDescription {
   return { label: row.name as string, path: '/private-bookings/settings' }
+}
+
+/**
+ * An uploaded document's subject is its series, the id of the first draft, so the label is the
+ * title of the newest draft in the series and the path goes through the series route (which
+ * redirects to that draft). Without it a version 2 record would link to the version 1 page.
+ */
+function describeSigningUpload(row: { title: string }, seriesId: string): SigningSubjectDescription {
+  return { label: row.title, path: `/documents-to-sign/series/${seriesId}` }
 }
 
 export async function describeSigningSubject(document: SubjectRef): Promise<SigningSubjectDescription> {
@@ -117,6 +127,17 @@ export async function describeSigningSubject(document: SubjectRef): Promise<Sign
       if (!data) return fallback
       return describeVendor(data)
     }
+    case 'signing_upload': {
+      const { data } = await admin
+        .from('signing_upload_drafts')
+        .select('title')
+        .eq('series_id', id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (!data) return fallback
+      return describeSigningUpload(data, id)
+    }
   }
 }
 
@@ -165,6 +186,19 @@ async function describeSubjectsOfType(
     case 'vendor': {
       const { data } = await admin.from('vendors').select('id, name').in('id', ids)
       for (const row of data ?? []) out.set(row.id, describeVendor(row))
+      return out
+    }
+    case 'signing_upload': {
+      // Newest first, so the first draft seen for each series is its latest version.
+      const { data } = await admin
+        .from('signing_upload_drafts')
+        .select('series_id, title')
+        .in('series_id', ids)
+        .order('created_at', { ascending: false })
+        .limit(1000)
+      for (const row of data ?? []) {
+        if (!out.has(row.series_id)) out.set(row.series_id, describeSigningUpload(row, row.series_id))
+      }
       return out
     }
   }
