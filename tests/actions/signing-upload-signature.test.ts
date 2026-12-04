@@ -105,6 +105,31 @@ describe('saveMySignatureImage', () => {
   })
 })
 
+describe('saveMySignatureImage overlapping saves', () => {
+  it('keeps the new image when a second save of the same image got its row in first', async () => {
+    // Learn the image's path from a plain attempt, then replay it with the rival row in place.
+    fake.queue(TABLE, { data: OLD_ROW }, { data: null })
+    await saveMySignatureImage(await form(await png()))
+    const path = (fake.calls.find((c) => c.method === 'upsert')?.args[0] as { image_path: string }).image_path
+
+    fake = makeFakeAdmin()
+    mocks.createAdminClient.mockReturnValue(fake.client)
+    fake.objects.set(OLD_PATH, Buffer.from('old'))
+    const rival = { ...OLD_ROW, image_path: path, updated_at: '2026-12-04T10:00:00.000000+00:00' }
+    fake.queue(TABLE, { data: OLD_ROW }, { error: { message: 'conflict', code: '40001' } }, { data: rival })
+    const result = await saveMySignatureImage(await form(await png()))
+    expect(result.success).toBe(true)
+    expect(fake.objects.has(path)).toBe(true)
+  })
+
+  it('does not remove the previous object when a concurrent save has put it back in use', async () => {
+    fake.objects.set(OLD_PATH, Buffer.from('old'))
+    fake.queue(TABLE, { data: OLD_ROW }, { data: null }, { data: OLD_ROW })
+    expect((await saveMySignatureImage(await form(await png()))).success).toBe(true)
+    expect(fake.objects.has(OLD_PATH)).toBe(true)
+  })
+})
+
 describe('removeMySignatureImage', () => {
   it('removes the row then the object', async () => {
     fake.objects.set(OLD_PATH, Buffer.from('old'))

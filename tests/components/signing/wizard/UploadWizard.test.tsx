@@ -126,6 +126,27 @@ describe('UploadWizard', () => {
     expect(saveFields).toHaveBeenCalledWith(expect.objectContaining({ fields: [expect.objectContaining({ id: 'f1' })] }))
   })
 
+  it('saves an empty signer list when the last person is removed, and going back flushes it', async () => {
+    saveFields.mockImplementation(async (input: { fields: unknown[] }) => ({
+      success: true,
+      data: { draft: draft({ fields: input.fields as never }) },
+    }))
+    saveRecipients.mockImplementation(async (input: { recipients: unknown[] }) => ({
+      success: true,
+      data: { draft: draft({ recipients: input.recipients as never, updatedAt: '2026-12-04T10:07:00.000Z' }) },
+    }))
+    render(<UploadWizard draft={draft({ recipients: [sam], fields: [field('f1', { recipientKey: 'a' })] })} ownerHasSavedSignature />)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await screen.findByText('Step 2: Who signs?')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sam' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    // Back straight away, before the autosave timer: the empty list must still be saved.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await settle()
+    await waitFor(() => expect(saveRecipients).toHaveBeenCalledWith(expect.objectContaining({ recipients: [] })))
+    expect(await screen.findByText('Step 1: Upload your PDF')).toBeInTheDocument()
+  })
+
   it('finishes with a saved draft once step 3 is complete', async () => {
     saveFields.mockImplementation(async (input: { fields: unknown[] }) => ({
       success: true,
