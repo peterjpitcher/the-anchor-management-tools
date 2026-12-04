@@ -166,7 +166,28 @@ describe('useUploadedSigning', () => {
       taken = await hook.result.current.stageDrawing('data:image/png;base64,BBBB')
     })
     expect(taken).toBe(false)
-    expect(hook.result.current.staged).toBeNull()
+    // A refusal leaves the earlier drawing and the way of signing exactly as they were.
+    expect(hook.result.current.staged?.previewUrl).toBe('data:image/png;base64,AAAA')
+    expect(hook.result.current.choice).toBe('draw')
+    expect(hook.result.current.stageError).toBe('No.')
+  })
+
+  it('sends nothing for a picture that fails the local check, and only a taken picture becomes the signature', async () => {
+    const hook = await ready()
+    const imageCalls = (): number => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/signature-image')).length
+    expect(hook.result.current.checkImageFile(new File(['x'], 'a.gif', { type: 'image/gif' }))).toBe('Please choose a PNG or JPEG picture of your signature.')
+    expect(hook.result.current.checkImageFile(new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }))).toBe(
+      'That picture is over 2 MB. Please choose a smaller one.'
+    )
+    expect(imageCalls()).toBe(0)
+    let taken = false
+    await act(async () => {
+      taken = await hook.result.current.stageImage(new File(['x'], 'sig.png', { type: 'image/png' }))
+    })
+    expect(taken).toBe(true)
+    expect(imageCalls()).toBe(1)
+    expect(hook.result.current.choice).toBe('upload')
+    expect(hook.result.current.staged?.style).toBe('image')
   })
 
   it('opens the signature chooser by id, Next opens it when it reaches the signature, and cancel puts the old choice back', async () => {
@@ -174,10 +195,9 @@ describe('useUploadedSigning', () => {
     const previous = hook.result.current.staged
     act(() => hook.result.current.openSignature('sig'))
     expect(hook.result.current.signatureOpenId).toBe('sig')
-    act(() => hook.result.current.setChoice('upload'))
-    act(() => hook.result.current.restoreSignature(null, previous))
     act(() => hook.result.current.closeSignature())
     expect(hook.result.current.choice).toBeNull()
+    expect(hook.result.current.staged).toBe(previous)
     expect(hook.result.current.signatureOpenId).toBeNull()
 
     // Fill the two required text boxes, then Next lands on the signature and opens it.

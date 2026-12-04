@@ -9,13 +9,13 @@ import { FittedImage, FittedText } from './FittedText'
 import { SignaturePad } from './SignaturePad'
 import type { UploadedSigningChrome } from './signing-chrome'
 import { TypedSignaturePreview } from './TypedSignaturePreview'
-import type { SignatureChoice, StagedSignature, UploadedSigningFlow as FlowState } from './useUploadedSigning'
+import { readAsDataUrl, type SignatureChoice, type UploadedSigningFlow as FlowState } from './useUploadedSigning'
 
 /**
  * A signature box on the document. Pressing it (or Next reaching it) opens the chooser in a
  * popover beside the box: Type it, Upload an image or Draw it, and "Use this signature". The page
- * does not scroll away. Escape or pressing outside closes it and puts back whatever was chosen
- * before; applying keeps the choice and shows the signature in every signature box.
+ * does not scroll away. A picture or drawing is only previewed on the page until "Use this signature"
+ * sends it, so Escape or pressing outside never touches the server and the earlier choice stays.
  */
 
 export const SIGNATURE_NAME_INPUT_ID = 'uploaded-signature-name'
@@ -42,13 +42,11 @@ export function SignatureBox({ field, flow, chrome, id, style, frame, tone, done
   const { classes } = chrome
   const frameRef = useRef<HTMLDivElement>(null)
   const open = flow.signatureOpenId === field.id
-  const snapshot = useRef<{ choice: SignatureChoice | null; staged: StagedSignature | null }>({ choice: null, staged: null })
   const refocus = useRef(false)
   const wasOpen = useRef(false)
 
-  // What was chosen when the chooser opened, for Escape and pressing outside.
+  // Focus goes back to the box when the chooser closes by Use or Escape.
   useEffect(() => {
-    if (open && !wasOpen.current) snapshot.current = { choice: flow.choice, staged: flow.staged }
     if (!open && wasOpen.current && refocus.current) {
       refocus.current = false
       window.setTimeout(() => frameRef.current?.focus({ preventScroll: true }), 0)
@@ -62,8 +60,9 @@ export function SignatureBox({ field, flow, chrome, id, style, frame, tone, done
   }
 
   function cancel(returnFocus: boolean): void {
+    // A picture is on its way to the server: it is applied or refused, not abandoned half way.
+    if (flow.staging) return
     refocus.current = returnFocus
-    flow.restoreSignature(snapshot.current.choice, snapshot.current.staged)
     flow.closeSignature()
   }
 
@@ -118,10 +117,17 @@ export function SignatureBox({ field, flow, chrome, id, style, frame, tone, done
   )
 }
 
+/** A picture or drawing chosen in the chooser, kept on the page until it is applied. */
+type Pending = { kind: 'image'; file: File; previewUrl: string } | { kind: 'draw'; dataUrl: string }
+
 function SignatureChooser({ flow, chrome, onApply }: { flow: FlowState; chrome: UploadedSigningChrome; onApply: () => void }): React.JSX.Element {
   const { Alert, Button, FieldInput, FilePicker, Note, classes } = chrome
   const t = (titleCase: string, sentenceCase: string): string => (chrome.titleCase ? titleCase : sentenceCase)
   const [tab, setTab] = useState<SignatureChoice>(flow.choice ?? 'typed')
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [localError, setLocalError] = useState<string | null>(null)
+  // Replacing the held picture is only looking for another: the held one stays until a new one is applied.
+  const [replacing, setReplacing] = useState(false)
   const nameReady = flow.typedName.trim().length >= 2
   const options: Array<{ value: SignatureChoice; label: string }> = [
     { value: 'typed', label: t('Type It', 'Type it') },
@@ -139,9 +145,19 @@ function SignatureChooser({ flow, chrome, onApply }: { flow: FlowState; chrome: 
     return () => window.clearTimeout(timer)
   }, [])
 
+  // Choosing a way is only looking at it: nothing is applied, sent or lost until Use.
   function choose(next: SignatureChoice): void {
     setTab(next)
-    flow.setChoice(next)
+    setPending(null)
+    setReplacing(false)
+    setLocalError(null)
+  }
+
+  async function pickFile(file: File): Promise<void> {
+    const problem = flow.checkImageFile(file)
+    setLocalError(problem)
+    if (problem) return
+    setPending({ kind: 'image', file, previewUrl: await readAsDataUrl(file) })
   }
 
   function applyTyped(): void {
@@ -150,11 +166,24 @@ function SignatureChooser({ flow, chrome, onApply }: { flow: FlowState; chrome: 
     onApply()
   }
 
+  /** Sends what was chosen; the chooser closes only when the server has taken it. */
+  async function applyPending(): Promise<void> {
+    if (!pending) return
+    setLocalError(null)
+    const taken = pending.kind === 'image' ? await flow.stageImage(pending.file) : await flow.stageDrawing(pending.dataUrl)
+    if (taken) onApply()
+  }
+
   const renderUse = (enabled: boolean, onClick: () => void): React.JSX.Element => (
-    <Button variant="primary" disabled={!enabled} onClick={onClick}>
+    <Button variant="primary" disabled={!enabled || flow.staging} loading={flow.staging} onClick={onClick}>
       {t('Use This Signature', 'Use this signature')}
     </Button>
   )
+
+  const heldImage = flow.choice === 'upload' && flow.staged?.style === 'image' ? flow.staged : null
+  const heldDrawing = flow.choice === 'draw' && flow.staged?.style === 'drawn' ? flow.staged : null
+  const imagePreview = pending?.kind === 'image' ? pending.previewUrl : (replacing ? null : heldImage?.previewUrl) ?? null
+  const drawingPreview = pending?.kind === 'draw' ? pending.dataUrl : (replacing ? null : heldDrawing?.previewUrl) ?? null
 
   return (
     <div className="flex flex-col gap-3">
@@ -191,21 +220,21 @@ function SignatureChooser({ flow, chrome, onApply }: { flow: FlowState; chrome: 
 
       {tab === 'upload' ? (
         <div className="flex flex-col gap-2">
-          {flow.staged?.style === 'image' ? (
+          {imagePreview ? (
             <>
-              <img src={flow.staged.previewUrl} alt="The picture of your signature that you chose" className="max-h-24 w-auto self-start object-contain" />
+              <img src={imagePreview} alt="The picture of your signature that you chose" className="max-h-24 w-auto self-start object-contain" />
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" onClick={flow.clearStaged}>
+                <Button variant="secondary" onClick={() => { setPending(null); setLocalError(null); setReplacing(true) }} disabled={flow.staging}>
                   {t('Choose Another Image', 'Choose another image')}
                 </Button>
-                {renderUse(true, onApply)}
+                {renderUse(true, pending ? () => void applyPending() : onApply)}
               </div>
             </>
           ) : (
             <>
               <Note>A PNG or JPEG picture of your signature, up to 2 MB.</Note>
               <div className="flex flex-wrap items-center gap-2">
-                <FilePicker accept="image/png,image/jpeg" onFile={(file) => void flow.stageImage(file)} loading={flow.staging} disabled={flow.staging}>
+                <FilePicker accept="image/png,image/jpeg" onFile={(file) => void pickFile(file)} disabled={flow.staging}>
                   {t('Choose Image', 'Choose image')}
                 </FilePicker>
                 {renderUse(false, onApply)}
@@ -216,35 +245,33 @@ function SignatureChooser({ flow, chrome, onApply }: { flow: FlowState; chrome: 
       ) : null}
 
       {tab === 'draw' ? (
-        flow.staged?.style === 'drawn' ? (
+        drawingPreview ? (
           <div className="flex flex-col gap-2">
-            <img src={flow.staged.previewUrl} alt="Your drawn signature" className="max-h-24 w-auto self-start object-contain" />
+            <img src={drawingPreview} alt="Your drawn signature" className="max-h-24 w-auto self-start object-contain" />
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onClick={flow.clearStaged}>
+              <Button variant="secondary" onClick={() => { setPending(null); setLocalError(null); setReplacing(true) }} disabled={flow.staging}>
                 {t('Draw Again', 'Draw again')}
               </Button>
-              {renderUse(true, onApply)}
+              {renderUse(true, pending ? () => void applyPending() : onApply)}
             </div>
           </div>
         ) : (
           <SignaturePad
             Button={Button}
             classes={classes}
-            busy={flow.staging}
-            labels={{ clear: 'Clear', undo: 'Undo', use: t('Use This Signature', 'Use this signature') }}
+            busy={false}
+            labels={{ clear: 'Clear', undo: 'Undo', use: t('Finish Drawing', 'Finish drawing') }}
             onUse={(dataUrl) => {
-              // Taking the drawing is applying it: the chooser closes once the server has it.
-              void flow.stageDrawing(dataUrl).then((taken) => {
-                if (taken) onApply()
-              })
+              // Only a preview: the drawing is sent when "Use this signature" is pressed.
+              setPending({ kind: 'draw', dataUrl })
             }}
           />
         )
       ) : null}
 
-      {flow.stageError ? (
+      {localError ?? flow.stageError ? (
         <Alert tone="danger" role="alert">
-          {flow.stageError}
+          {localError ?? flow.stageError}
         </Alert>
       ) : null}
     </div>

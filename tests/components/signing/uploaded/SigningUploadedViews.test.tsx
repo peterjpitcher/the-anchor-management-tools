@@ -370,18 +370,73 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
       await waitFor(() => expect(box()).toHaveFocus())
     })
 
-    it('applies an uploaded image after the server takes it', async () => {
+    const upload = async (user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> => {
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement
+      await user.upload(input, new File([new Uint8Array([137, 80, 78, 71])], name, { type: 'image/png' }))
+    }
+
+    it('only previews a picture until Use this signature, then sends it once and closes', async () => {
       const { user } = await open()
       await user.click(box())
       await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
-      const input = document.querySelector('input[type="file"]') as HTMLInputElement
-      await user.upload(input, new File([new Uint8Array([137, 80, 78, 71])], 'sig.png', { type: 'image/png' }))
+      await upload(user, 'a.png')
       const use = await within(dialog()).findByRole('button', { name: /use this signature/i })
       await waitFor(() => expect(use).toBeEnabled())
-      expect(staged).toEqual(['POST'])
+      // Nothing has gone to the server yet.
+      expect(staged).toEqual([])
       await user.click(use)
-      expect(screen.queryByRole('dialog')).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(staged).toEqual(['POST'])
       expect(box().querySelector('img')).not.toBeNull()
+    })
+
+    it('cancelling a replacement never touches the server and keeps the applied picture', async () => {
+      const { user } = await open()
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      await upload(user, 'a.png')
+      await user.click(await within(dialog()).findByRole('button', { name: /use this signature/i }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(staged).toHaveLength(1)
+      const appliedSrc = box().querySelector('img')?.getAttribute('src')
+
+      // Reopen, pick B, then cancel both ways.
+      for (const cancel of ['escape', 'outside']) {
+        await user.click(box())
+        await user.click(within(dialog()).getByRole('button', { name: /choose another image/i }))
+        await upload(user, 'b.png')
+        await within(dialog()).findByRole('img', { name: /picture of your signature/i })
+        if (cancel === 'escape') await user.keyboard('{Escape}')
+        else await user.click(screen.getByText(/this link is personal to you/i))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(staged).toHaveLength(1)
+        expect(box().querySelector('img')?.getAttribute('src')).toBe(appliedSrc)
+      }
+
+      // Applying B sends exactly one more.
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /choose another image/i }))
+      await upload(user, 'b.png')
+      await user.click(await within(dialog()).findByRole('button', { name: /use this signature/i }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(staged).toHaveLength(2)
+    })
+
+    it('shows a refusal in the popover, keeps it open and leaves the earlier choice in place', async () => {
+      const { user } = await open()
+      await signTyped(user, 'Sam Example')
+      await user.click(box())
+      await user.click(within(dialog()).getByRole('button', { name: /^upload an image$/i }))
+      fetchMock.mockImplementation(async (url: string) =>
+        url === '/api/sign/tok/signature-image'
+          ? respond(422, { success: false, error: { code: 'INVALID', message: 'That picture could not be read.' } })
+          : respond(200, { success: true, savedAt: 'x' })
+      )
+      await upload(user, 'a.png')
+      await user.click(await within(dialog()).findByRole('button', { name: /use this signature/i }))
+      expect(await within(dialog()).findByText('That picture could not be read.')).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      expect(within(box()).getByTestId('typed-signature')).toHaveTextContent('Sam Example')
     })
 
     it('refuses an image over 2 MB with the usual message and stages nothing', async () => {

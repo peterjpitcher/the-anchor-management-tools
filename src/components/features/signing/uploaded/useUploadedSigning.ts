@@ -93,8 +93,11 @@ export interface UploadedSigningFlow {
   staged: StagedSignature | null
   staging: boolean
   stageError: string | null
-  stageImage: (file: File) => Promise<void>
-  /** True when the server took the drawing. */
+  /** Why a picture cannot be used (type, 2 MB), or null. Checked on the page; nothing is sent. */
+  checkImageFile: (file: File) => string | null
+  /** Send the picture and, only once the server has it, make it the signature. True when it did. */
+  stageImage: (file: File) => Promise<boolean>
+  /** Send the drawing and, only once the server has it, make it the signature. True when it did. */
   stageDrawing: (dataUrl: string) => Promise<boolean>
   clearStaged: () => void
   /** The typed, uploaded or drawn signature is ready to be sent. */
@@ -113,8 +116,6 @@ export interface UploadedSigningFlow {
   /** A press on a signature box (or Next reaching one): open the chooser beside that box. */
   openSignature: (fieldId: string) => void
   closeSignature: () => void
-  /** Put back the way of signing and image held when the chooser was opened (Escape, pressing outside). */
-  restoreSignature: (choice: SignatureChoice | null, staged: StagedSignature | null) => void
 
   /** Plain list of what still blocks Sign. */
   missing: string[]
@@ -151,7 +152,7 @@ async function callApi(url: string, init: RequestInit): Promise<ApiResult> {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
-function readAsDataUrl(file: File): Promise<string> {
+export function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader()
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
@@ -474,6 +475,7 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
   }, [currentKey, fields, items, requestScroll])
 
   const openSignature = useCallback((fieldId: string): void => {
+    setStageError(null)
     setCurrentKey('signature')
     setEditingId(null)
     setSignatureOpenId(fieldId)
@@ -481,12 +483,6 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
 
   const closeSignature = useCallback((): void => {
     setSignatureOpenId(null)
-  }, [])
-
-  const restoreSignature = useCallback((previousChoice: SignatureChoice | null, previousStaged: StagedSignature | null): void => {
-    setChoiceState(previousChoice)
-    setStaged(previousStaged)
-    setStageError(null)
   }, [])
 
   const setChoice = useCallback(
@@ -507,17 +503,22 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     setStageError(null)
   }, [])
 
+  const checkImageFile = useCallback((file: File): string | null => {
+    if (file.type !== 'image/png' && file.type !== 'image/jpeg') return 'Please choose a PNG or JPEG picture of your signature.'
+    if (file.size > MAX_SIGNATURE_IMAGE_BYTES) return 'That picture is over 2 MB. Please choose a smaller one.'
+    return null
+  }, [])
+
+  // The server holds one image per signer and completion reads it, so nothing is sent until the
+  // person applies it. A refusal leaves the earlier choice exactly as it was.
   const stageImage = useCallback(
-    async (file: File): Promise<void> => {
-      if (staging) return
+    async (file: File): Promise<boolean> => {
+      if (staging) return false
       setStageError(null)
-      if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-        setStageError('Please choose a PNG or JPEG picture of your signature.')
-        return
-      }
-      if (file.size > MAX_SIGNATURE_IMAGE_BYTES) {
-        setStageError('That picture is over 2 MB. Please choose a smaller one.')
-        return
+      const problem = checkImageFile(file)
+      if (problem) {
+        setStageError(problem)
+        return false
       }
       setStaging(true)
       const form = new FormData()
@@ -529,13 +530,14 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       setStaging(false)
       const sha256 = result.ok && typeof result.body.sha256 === 'string' ? result.body.sha256 : null
       if (!result.ok || !sha256) {
-        setStaged(null)
         setStageError(result.ok ? GENERIC_FAILURE : result.message)
-        return
+        return false
       }
+      setChoiceState('upload')
       setStaged({ style: 'image', sha256, previewUrl: preview })
+      return true
     },
-    [model.endpoints.signatureImage, staging]
+    [checkImageFile, model.endpoints.signatureImage, staging]
   )
 
   const stageDrawing = useCallback(
@@ -551,10 +553,10 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       setStaging(false)
       const sha256 = result.ok && typeof result.body.sha256 === 'string' ? result.body.sha256 : null
       if (!result.ok || !sha256) {
-        setStaged(null)
         setStageError(result.ok ? GENERIC_FAILURE : result.message)
         return false
       }
+      setChoiceState('draw')
       setStaged({ style: 'drawn', sha256, previewUrl: dataUrl })
       return true
     },
@@ -683,6 +685,7 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     staged,
     staging,
     stageError,
+    checkImageFile,
     stageImage,
     stageDrawing,
     clearStaged,
@@ -696,7 +699,6 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     signatureOpenId,
     openSignature,
     closeSignature,
-    restoreSignature,
     missing,
     missingMessage,
     canSign,
