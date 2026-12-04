@@ -72,6 +72,15 @@ function setup(recipients: DraftRecipient[], fields: DraftField[]) {
 }
 
 describe('FieldPlacementStep', () => {
+  it('keeps its left-hand panel in view on a large screen: sticky, no taller than the screen, scrolling inside itself', () => {
+    setup([recipient('a', { name: 'Sam', order: 1 })], [field('f1', { recipientKey: 'a' })])
+    const panel = document.body.querySelector('[class*="lg:sticky"]')
+    expect(panel).not.toBeNull()
+    for (const name of ['lg:sticky', 'lg:top-4', 'lg:self-start', 'lg:overflow-y-auto', 'lg:max-h-[calc(100dvh-2rem)]']) {
+      expect(panel?.classList.contains(name)).toBe(true)
+    }
+  })
+
   it('keeps Continue off until every signer has a signature field, and says why', () => {
     const people = [recipient('a', { name: 'Sam', order: 1 }), recipient('b', { name: 'Kim', order: 2 })]
     const { onContinue } = setup(people, [field('f1', { recipientKey: 'a' })])

@@ -64,6 +64,15 @@ beforeEach(() => {
 })
 
 describe('SignPartStep', () => {
+  it('keeps its left-hand panel in view on a large screen: sticky, no taller than the screen, scrolling inside itself', () => {
+    setup()
+    const panel = document.body.querySelector('[class*="lg:sticky"]')
+    expect(panel).not.toBeNull()
+    for (const name of ['lg:sticky', 'lg:top-4', 'lg:self-start', 'lg:overflow-y-auto', 'lg:max-h-[calc(100dvh-2rem)]']) {
+      expect(panel?.classList.contains(name)).toBe(true)
+    }
+  })
+
   it('puts his saved image in each of his signature fields, and none in the signer\'s', async () => {
     setup()
     await waitFor(() => expect(within(screen.getByTestId('page-1')).getByAltText('Your signature')).toBeInTheDocument())

@@ -205,7 +205,7 @@ function PlacementWorkspace({ draft, recipients, fields, onFieldsAction }: Field
 
   return (
     <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:self-start">
+      <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
         <Field label="Who is the field for?">
           <Select value={effectiveKey} options={people} onChange={(event) => setForKey(event.target.value)} />
         </Field>

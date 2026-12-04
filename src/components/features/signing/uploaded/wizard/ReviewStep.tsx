@@ -138,7 +138,7 @@ export function ReviewStep({ draft, onDraftChanged, onNeedsSignOff, onStale, onB
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
-          <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:self-start">
+          <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-text-muted">Sent as</span>
               <p className="text-ui text-text">{BRAND_LABEL[draft.brand]}</p>

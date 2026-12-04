@@ -243,7 +243,7 @@ export function SignPartStep({ draft, clearedNotice, forceSign = false, onSigned
         )}
 
         <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
-          <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:self-start">
+          <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
             {ownerFields.length > 0 && (
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-medium uppercase tracking-wider text-text-muted">Your boxes</span>
