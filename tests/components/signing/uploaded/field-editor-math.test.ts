@@ -48,4 +48,18 @@ describe('placePopover', () => {
     const placed = placePopover({ anchor, height: 900, viewport: VIEWPORT })
     expect(placed.top).toBe(8)
   })
+
+  it('limits the panel to the visible area less the margins, and still fits it on screen', () => {
+    const short = { left: 0, top: 0, width: 640, height: 300 }
+    const placed = placePopover({ anchor, height: 520, viewport: short })
+    expect(placed.maxHeight).toBe(300 - 16)
+    // A panel that tall is drawn at the cap, so it sits between the margins.
+    expect(placed.top).toBe(8)
+    expect(placed.top + placed.maxHeight).toBeLessThanOrEqual(300 - 8)
+  })
+
+  it('does not cap a panel that already fits', () => {
+    const placed = placePopover({ anchor, height: 100, viewport: VIEWPORT })
+    expect(placed.maxHeight).toBe(700 - 16)
+  })
 })

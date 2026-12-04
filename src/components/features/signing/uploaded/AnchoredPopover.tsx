@@ -70,7 +70,7 @@ export function AnchoredPopover({
         maxWidth,
       })
       setPlacement((previous) =>
-        previous && previous.left === next.left && previous.top === next.top && previous.width === next.width && previous.placement === next.placement
+        previous && previous.left === next.left && previous.top === next.top && previous.width === next.width && previous.placement === next.placement && previous.maxHeight === next.maxHeight
           ? previous
           : next
       )
@@ -103,12 +103,22 @@ export function AnchoredPopover({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [anchorRef])
 
-  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
-    if (event.key === 'Escape') {
+  // Escape closes it wherever focus is (a hidden file input, the page behind).
+  const escape = useRef(onEscape)
+  useEffect(() => {
+    escape.current = onEscape
+  })
+  useEffect(() => {
+    function onDocumentKeyDown(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return
       event.preventDefault()
-      onEscape()
-      return
+      escape.current()
     }
+    document.addEventListener('keydown', onDocumentKeyDown)
+    return () => document.removeEventListener('keydown', onDocumentKeyDown)
+  }, [])
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
     if (trapFocus && event.key === 'Tab') {
       const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
       if (items.length === 0) return
@@ -141,6 +151,9 @@ export function AnchoredPopover({
         // Until it has been placed it is measured but not seen. Never visibility:hidden, which
         // would stop an input taking focus (and so the phone keyboard) when the panel opens.
         opacity: placement ? 1 : 0,
+        // Never taller than the visible area: the contents scroll inside, so Use/Done stays reachable.
+        maxHeight: placement?.maxHeight,
+        overflowY: 'auto',
       }}
       onKeyDown={onKeyDown}
     >
