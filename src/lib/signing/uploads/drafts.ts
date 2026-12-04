@@ -580,7 +580,15 @@ export async function confirmFileUpload(input: { draftId: string; uploadId: stri
   // A confirm that is retried after it already landed changes nothing.
   if (draft.originalPdfPath === processedPath) return { ok: true, data: draft }
 
+  // Another confirm of this same upload may have won while this one ran. Before deleting, look at
+  // the draft as it is now: if it points at this attempt's file, the files are the winner's too
+  // and must stay. Returns the draft in that case, so the caller can report the same success.
+  const adoptedElsewhere = async (): Promise<UploadDraft | null> => {
+    const now = await getDraft(input.draftId)
+    return now.ok && now.data.originalPdfPath === processedPath ? now.data : null
+  }
   const discardAttempt = async (): Promise<void> => {
+    if (await adoptedElsewhere()) return
     await removeObjects([rawPath, processedPath])
   }
 
@@ -631,6 +639,9 @@ export async function confirmFileUpload(input: { draftId: string; uploadId: stri
 
   const updated = await applyUpdate(input.draftId, draft.updatedAt, patch, 'Attaching the uploaded file')
   if (!updated.ok) {
+    // A lost race with a confirm of this same upload is a success: the file is attached.
+    const winner = await adoptedElsewhere()
+    if (winner) return { ok: true, data: winner }
     // The draft still points at its old file, so this attempt's files are nobody's.
     await discardAttempt()
     return updated

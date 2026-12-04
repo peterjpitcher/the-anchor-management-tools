@@ -269,6 +269,29 @@ describe('confirmDraftFileUpload', () => {
     expect(mocks.logAuditEvent).not.toHaveBeenCalled()
   })
 
+  it('keeps the files and reports success when an overlapping confirm of the same upload won the race', async () => {
+    fake.objects.set(RAW, await pdfBytes())
+    const adopted = draftRow({ original_pdf_path: PROCESSED, original_sha256: 'a'.repeat(64), page_count: 1, pages: geometry, updated_at: '2026-12-04T10:00:05.000000+00:00' })
+    // Read the old draft; the conditional update matches nothing (the winner got there first);
+    // the explanation read and the re-read both see the draft already pointing at this upload.
+    fake.queue(TABLE, { data: draftRow() }, { data: null }, { data: adopted }, { data: adopted })
+    const result = await confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })
+    expect(result.success).toBe(true)
+    expect(fake.objects.has(PROCESSED)).toBe(true)
+    expect(fake.objects.has(RAW)).toBe(true)
+    expect(fake.removed).toEqual([])
+  })
+
+  it('still drops this attempt\'s files when it lost to a change that did not adopt them', async () => {
+    fake.objects.set(RAW, await pdfBytes())
+    const moved = draftRow({ updated_at: '2026-12-04T10:00:05.000000+00:00' })
+    fake.queue(TABLE, { data: draftRow() }, { data: null }, { data: moved }, { data: moved }, { data: moved })
+    const result = await confirmDraftFileUpload({ draftId: DRAFT_ID, uploadId: UPLOAD_ID })
+    expect(result).toMatchObject({ success: false, code: 'stale' })
+    expect(fake.objects.has(PROCESSED)).toBe(false)
+    expect(fake.objects.has(RAW)).toBe(false)
+  })
+
   it('removes the previous attempt\'s files once the row has moved', async () => {
     const OLD = '66666666-6666-4666-8666-666666666666'
     const oldOriginal = `signing_upload/${DRAFT_ID}/${OLD}/original.pdf`

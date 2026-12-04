@@ -95,19 +95,30 @@ export async function saveSignatureImage(
       .upsert({ user_id: userId, image_path: path, image_sha256: image.sha256, updated_at: updatedAt }, { onConflict: 'user_id' })
     if (error) {
       reportWriteError(error, { table: TABLE, what: 'Saving a signature', ids: { userId } })
-      // The row still points at the old image; the new object is nobody's.
-      if (storedNow) await removeObjects([path])
+      // The row still points at the old image; the new object is nobody's, unless a request saving
+      // this same image (the path is its fingerprint) got its row in first: then it is theirs.
+      if (storedNow) {
+        const now = await readRow(userId)
+        if (now.ok && now.row?.image_path === path) return savedResult(path, updatedAt)
+        await removeObjects([path])
+      }
       return { ok: false, message: GENERIC_FAILURE }
     }
     if (previous && previous.image_path !== path) {
-      // The row has moved: the old object can go. If it cannot, it is an orphan, already reported.
-      await removeObjects([previous.image_path])
+      // The row has moved: the old object can go, unless a concurrent save has put it back in
+      // use. If it cannot go, it is an orphan, already reported.
+      const now = await readRow(userId)
+      if (now.ok && now.row?.image_path !== previous.image_path) await removeObjects([previous.image_path])
     }
   }
 
+  return savedResult(path, sameAsBefore && previous ? previous.updated_at : updatedAt)
+}
+
+async function savedResult(path: string, updatedAt: string): Promise<SavedSignatureOutcome<{ updatedAt: string; previewUrl: string }>> {
   const previewUrl = await createReadUrl(path, SIGNATURE_PREVIEW_SECONDS)
   if (!previewUrl) return { ok: false, message: 'Your signature was saved but could not be shown. Reload the page.' }
-  return { ok: true, data: { updatedAt: sameAsBefore && previous ? previous.updated_at : updatedAt, previewUrl } }
+  return { ok: true, data: { updatedAt, previewUrl } }
 }
 
 export async function removeSignatureImage(userId: string): Promise<SavedSignatureOutcome<undefined>> {
