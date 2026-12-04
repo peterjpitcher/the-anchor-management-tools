@@ -181,6 +181,36 @@ describe('the daily signing run', () => {
     expect(run).toMatchObject({ remindersSent: 1, errors: [] })
   })
 
+  it('a part-signed uploaded document reminds only the outside people who have not signed, never the owner', async () => {
+    seed(
+      [{ id: 'upload', kind: 'uploaded_document', status: 'part_signed', title: 'Supply Agreement', sent_at: daysAgo(8), expires_at: inDays(22), created_by: 'user-1', subject_type: 'signing_upload', subject_id: 'series-1', final_pdf_path: null, completion_applied_at: null }],
+      [
+        // The owner signs at Send and is a party of role company, so he is never chased.
+        { id: 'p-owner', document_id: 'upload', status: 'signed', email: 'owner@example.com', reminder_count: 0, role: 'company' },
+        { id: 'p-owner-pending', document_id: 'upload', status: 'pending', email: 'owner2@example.com', reminder_count: 0, role: 'company' },
+        { id: 'p-signed', document_id: 'upload', status: 'signed', email: 'done@example.com', reminder_count: 0, role: 'client' },
+        { id: 'p-waiting', document_id: 'upload', status: 'pending', email: 'waiting@example.com', reminder_count: 0, role: 'supplier' },
+        { id: 'p-uptodate', document_id: 'upload', status: 'pending', email: 'ok@example.com', reminder_count: 2, role: 'customer' },
+      ]
+    )
+    const run = await runSigningReminders(NOW)
+    expect(mocks.resend.mock.calls.map((call) => call[0].partyId)).toEqual(['p-waiting'])
+    expect(mocks.resend).toHaveBeenCalledWith({ partyId: 'p-waiting', userId: null, isReminder: true })
+    expect(run).toMatchObject({ remindersSent: 1, errors: [] })
+  })
+
+  it('an uploaded document expires 30 days after it was sent, tells the owner, and chases nobody after that', async () => {
+    seed(
+      [{ id: 'upload', kind: 'uploaded_document', status: 'part_signed', title: 'Supply Agreement', sent_at: daysAgo(30), expires_at: NOW.toISOString(), created_by: 'user-1', subject_type: 'signing_upload', subject_id: 'series-1', final_pdf_path: null, completion_applied_at: null }],
+      [{ id: 'p-waiting', document_id: 'upload', status: 'pending', email: 'waiting@example.com', reminder_count: 0, role: 'client' }]
+    )
+    const run = await runSigningReminders(NOW)
+    expect(run.expired).toBe(1)
+    expect(db.rows('signing_documents')[0].status).toBe('expired')
+    expect(mocks.sendEmail.mock.calls[0][0]).toMatchObject({ to: 'sender@example.test', subject: 'Not signed: Supply Agreement (Sam Example)', commType: 'signing_staff_notice' })
+    expect(mocks.resend).not.toHaveBeenCalled()
+  })
+
   it('closes a request that has run out of time, records it and tells the sender', async () => {
     seed(
       [{ id: 'late', status: 'sent', title: 'Worker agreement', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: 'user-1', subject_type: 'employee', subject_id: 'emp-1', final_pdf_path: null, completion_applied_at: null }],
