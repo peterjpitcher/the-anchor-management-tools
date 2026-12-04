@@ -157,23 +157,35 @@ export async function writeFieldValue(input: {
   receivedAt?: string
 }): Promise<FieldWriteOutcome> {
   const filledAt = input.value === null ? null : new Date().toISOString()
-  let query = createAdminClient()
-    .from('signing_fields')
-    .update({ value: input.value, filled_at: filledAt })
-    .eq('id', input.fieldId)
-    .eq('party_id', input.partyId)
-    .eq('document_id', input.documentId)
-  if (input.receivedAt) query = query.or(`filled_at.is.null,filled_at.lte.${input.receivedAt}`)
-  const { data, error } = await query.select('id')
-  if (error) {
-    if (isFieldClosedError(error)) return { ok: false, reason: 'closed' }
-    throw new Error(`Could not save the field: ${error.message}`)
+  const base = () =>
+    createAdminClient()
+      .from('signing_fields')
+      .update({ value: input.value, filled_at: filledAt })
+      .eq('id', input.fieldId)
+      .eq('party_id', input.partyId)
+      .eq('document_id', input.documentId)
+
+  // PostgREST refuses a logic-tree (`or`) filter over a column that a mutation does not return
+  // ("column signing_fields.filled_at does not exist"), so the guard is two plain updates: first a
+  // box nobody has filled, then one last filled no later than this request arrived.
+  const attempts: Array<() => PromiseLike<{ data: unknown[] | null; error: { code?: string | null; message: string } | null }>> =
+    input.receivedAt
+      ? [
+          () => base().is('filled_at', null).select('id, filled_at'),
+          () => base().lte('filled_at', input.receivedAt as string).select('id, filled_at'),
+        ]
+      : [() => base().select('id, filled_at')]
+
+  for (const attempt of attempts) {
+    const { data, error } = await attempt()
+    if (error) {
+      if (isFieldClosedError(error)) return { ok: false, reason: 'closed' }
+      throw new Error(`Could not save the field: ${error.message}`)
+    }
+    if (data && data.length > 0) return { ok: true, filledAt }
   }
-  if (!data || data.length === 0) {
-    // The box was checked to exist just before: with a guard, nothing written means a newer write won.
-    return input.receivedAt ? { ok: true, filledAt: null, stale: true } : { ok: false, reason: 'field_not_found' }
-  }
-  return { ok: true, filledAt }
+  // The box was checked to exist just before: with a guard, nothing written means a newer write won.
+  return input.receivedAt ? { ok: true, filledAt: null, stale: true } : { ok: false, reason: 'field_not_found' }
 }
 
 export type SaveFieldResult =

@@ -185,7 +185,8 @@ class Query implements PromiseLike<Result> {
   private inserted: Row = {}
   private columns = '*'
   private orders: Array<[string, boolean]> = []
-  private notNewer: string | null = null
+  private nulls: string[] = []
+  private atMost: Array<[string, string]> = []
 
   constructor(private readonly table: keyof Tables) {}
 
@@ -207,11 +208,21 @@ class Query implements PromiseLike<Result> {
     this.filters.push([column, value])
     return this
   }
-  /** Only the `filled_at.is.null,filled_at.lte.<time>` guard of an autosave is understood. */
+  /**
+   * PostgREST fails a logic-tree filter (`or`) over a column that is not returned by a mutation
+   * ("column signing_fields.filled_at does not exist", seen in production). So the fake refuses it
+   * outright: the autosave guard must be written with `is` and `lte`, never `or`.
+   */
   or(expression: string): this {
-    const match = /^filled_at\.is\.null,filled_at\.lte\.(.+)$/.exec(expression)
-    if (!match) throw new Error(`Unsupported or(): ${expression}`)
-    this.notNewer = match[1]
+    throw new Error(`or() is not allowed on a mutation filter (PostgREST rejects it): ${expression}`)
+  }
+  is(column: string, value: null): this {
+    if (value !== null) throw new Error('Only is(column, null) is understood')
+    this.nulls.push(column)
+    return this
+  }
+  lte(column: string, value: string): this {
+    this.atMost.push([column, value])
     return this
   }
   order(column: string, options?: { ascending?: boolean }): this {
@@ -239,9 +250,11 @@ class Query implements PromiseLike<Result> {
   }
 
   private matches(row: Row): boolean {
-    if (this.notNewer !== null) {
-      const filled = row.filled_at
-      if (filled !== null && filled !== undefined && !(new Date(String(filled)).getTime() <= new Date(this.notNewer).getTime())) return false
+    for (const column of this.nulls) if (row[column] !== null && row[column] !== undefined) return false
+    for (const [column, limit] of this.atMost) {
+      const value = row[column]
+      if (value === null || value === undefined) return false
+      if (!(new Date(String(value)).getTime() <= new Date(limit).getTime())) return false
     }
     return this.filters.every(([column, value]) => row[column] === value)
   }
