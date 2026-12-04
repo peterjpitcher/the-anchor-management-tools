@@ -196,6 +196,9 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
         const popover = await screen.findByRole('dialog', { name: /company number/i })
         const input = within(popover).getByRole('textbox', { name: /^company number/i })
         expect(input).toHaveFocus()
+        // A hidden element cannot take focus in a browser (jsdom does not check), so it must not be hidden.
+        expect(popover.style.visibility).not.toBe('hidden')
+        expect(popover.style.display).not.toBe('none')
         expect(input.className).toMatch(/text-base/)
         await user.type(input, '999')
         await user.click(within(popover).getByRole('button', { name: /^done$/i }))
@@ -251,6 +254,21 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
       expect(screen.queryByRole('textbox', { name: /^company number/i })).toBeNull()
     })
 
+    it('Next puts the keyboard in the popover input of a small box', async () => {
+      const restore = drawBoxesAt(60, 20)
+      try {
+        const { user } = await open()
+        await user.click(screen.getByRole('button', { name: /^next$/i }))
+        const popover = await screen.findByRole('dialog')
+        const input = within(popover).getByRole('textbox', { name: /^company number/i })
+        expect(input).toHaveFocus()
+        expect(document.activeElement?.tagName).toBe('INPUT')
+        expect(popover.style.visibility).not.toBe('hidden')
+      } finally {
+        restore()
+      }
+    })
+
     it('shows the "could not save" notice only until a later save works', async () => {
       let fail = true
       fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -272,6 +290,23 @@ describe.each(VIEWS)('the signer page in the %s look', (_brand, View, overrides)
       await user.type(await screen.findByRole('textbox', { name: /^company number/i }), '6{Enter}')
       await waitFor(() => expect(screen.queryByText(/we could not save/i)).toBeNull())
     })
+  })
+
+  it('the upload button opens the file chooser (a click on the hidden file input)', async () => {
+    const { user, view } = await open()
+    await user.click(screen.getByRole('button', { name: /^upload an image$/i }))
+    const clicked: HTMLInputElement[] = []
+    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      clicked.push(this)
+    })
+    try {
+      await user.click(screen.getByRole('button', { name: /^choose image$/i }))
+    } finally {
+      spy.mockRestore()
+    }
+    const fileInput = view.container.querySelector('input[type="file"]')
+    expect(fileInput).not.toBeNull()
+    expect(clicked).toContain(fileInput)
   })
 
   it('previews a typed name in the handwriting font', async () => {

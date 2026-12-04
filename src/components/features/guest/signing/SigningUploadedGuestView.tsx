@@ -123,7 +123,8 @@ function ChromeFilePicker({ children, accept, onFile, disabled, loading }: Chrom
   return (
     <>
       <input
-          type="file"
+        ref={inputRef}
+        type="file"
         accept={accept}
         tabIndex={-1}
         aria-hidden="true"
