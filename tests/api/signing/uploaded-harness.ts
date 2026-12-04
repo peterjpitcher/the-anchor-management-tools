@@ -207,9 +207,9 @@ class Query implements PromiseLike<Result> {
     this.filters.push([column, value])
     return this
   }
-  /** Only the `filled_at.is.null,filled_at.lt.<time>` guard of an autosave is understood. */
+  /** Only the `filled_at.is.null,filled_at.lte.<time>` guard of an autosave is understood. */
   or(expression: string): this {
-    const match = /^filled_at\.is\.null,filled_at\.lt\.(.+)$/.exec(expression)
+    const match = /^filled_at\.is\.null,filled_at\.lte\.(.+)$/.exec(expression)
     if (!match) throw new Error(`Unsupported or(): ${expression}`)
     this.notNewer = match[1]
     return this
@@ -241,7 +241,7 @@ class Query implements PromiseLike<Result> {
   private matches(row: Row): boolean {
     if (this.notNewer !== null) {
       const filled = row.filled_at
-      if (filled !== null && filled !== undefined && !(new Date(String(filled)).getTime() < new Date(this.notNewer).getTime())) return false
+      if (filled !== null && filled !== undefined && !(new Date(String(filled)).getTime() <= new Date(this.notNewer).getTime())) return false
     }
     return this.filters.every(([column, value]) => row[column] === value)
   }

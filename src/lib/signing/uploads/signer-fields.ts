@@ -163,7 +163,7 @@ export async function writeFieldValue(input: {
     .eq('id', input.fieldId)
     .eq('party_id', input.partyId)
     .eq('document_id', input.documentId)
-  if (input.receivedAt) query = query.or(`filled_at.is.null,filled_at.lt.${input.receivedAt}`)
+  if (input.receivedAt) query = query.or(`filled_at.is.null,filled_at.lte.${input.receivedAt}`)
   const { data, error } = await query.select('id')
   if (error) {
     if (isFieldClosedError(error)) return { ok: false, reason: 'closed' }
