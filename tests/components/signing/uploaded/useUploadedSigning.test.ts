@@ -151,6 +151,65 @@ describe('useUploadedSigning', () => {
     expect(hook.result.current.missingMessage).toContain('draw your signature')
   })
 
+  it('says whether the server took a drawing, so the chooser only closes when it did', async () => {
+    const hook = await ready()
+    act(() => hook.result.current.setChoice('draw'))
+    let taken = false
+    await act(async () => {
+      taken = await hook.result.current.stageDrawing('data:image/png;base64,AAAA')
+    })
+    expect(taken).toBe(true)
+    expect(hook.result.current.staged?.style).toBe('drawn')
+
+    handlers.image = () => respond(500, { success: false, error: { code: 'SERVER_ERROR', message: 'No.' } })
+    await act(async () => {
+      taken = await hook.result.current.stageDrawing('data:image/png;base64,BBBB')
+    })
+    expect(taken).toBe(false)
+    // A refusal leaves the earlier drawing and the way of signing exactly as they were.
+    expect(hook.result.current.staged?.previewUrl).toBe('data:image/png;base64,AAAA')
+    expect(hook.result.current.choice).toBe('draw')
+    expect(hook.result.current.stageError).toBe('No.')
+  })
+
+  it('sends nothing for a picture that fails the local check, and only a taken picture becomes the signature', async () => {
+    const hook = await ready()
+    const imageCalls = (): number => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/signature-image')).length
+    expect(hook.result.current.checkImageFile(new File(['x'], 'a.gif', { type: 'image/gif' }))).toBe('Please choose a PNG or JPEG picture of your signature.')
+    expect(hook.result.current.checkImageFile(new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }))).toBe(
+      'That picture is over 2 MB. Please choose a smaller one.'
+    )
+    expect(imageCalls()).toBe(0)
+    let taken = false
+    await act(async () => {
+      taken = await hook.result.current.stageImage(new File(['x'], 'sig.png', { type: 'image/png' }))
+    })
+    expect(taken).toBe(true)
+    expect(imageCalls()).toBe(1)
+    expect(hook.result.current.choice).toBe('upload')
+    expect(hook.result.current.staged?.style).toBe('image')
+  })
+
+  it('opens the signature chooser by id, Next opens it when it reaches the signature, and cancel puts the old choice back', async () => {
+    const hook = await ready()
+    const previous = hook.result.current.staged
+    act(() => hook.result.current.openSignature('sig'))
+    expect(hook.result.current.signatureOpenId).toBe('sig')
+    act(() => hook.result.current.closeSignature())
+    expect(hook.result.current.choice).toBeNull()
+    expect(hook.result.current.staged).toBe(previous)
+    expect(hook.result.current.signatureOpenId).toBeNull()
+
+    // Fill the two required text boxes, then Next lands on the signature and opens it.
+    const second = await ready()
+    await fillTexts(second)
+    act(() => second.result.current.next())
+    expect(second.result.current.signatureOpenId).toBe('sig')
+    act(() => second.result.current.next())
+    // On to the full name: the chooser is closed again.
+    expect(second.result.current.signatureOpenId).toBeNull()
+  })
+
   it('refuses a wrong type or an oversize image without asking the server', async () => {
     const hook = await ready()
     fetchMock.mockClear()

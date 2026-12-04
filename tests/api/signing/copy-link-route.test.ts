@@ -92,13 +92,19 @@ describe('GET /api/signing/copy/[token]', () => {
       return { status: response.status, body: await response.text() }
     }
 
+    /** Changes a character in the middle of the signature to one that is certainly different, so it never stays valid by chance. */
+    function tamper(signature: string): string {
+      const at = Math.floor(signature.length / 2)
+      return `${signature.slice(0, at)}${signature[at] === 'A' ? 'B' : 'A'}${signature.slice(at + 1)}`
+    }
+
     it('an unknown, tampered, expired or made-up link', async () => {
       const good = signCopyLink(ALICE)
       const [id, expiry, signature] = good.split('.')
       const expired = signCopyLink(ALICE, new Date('2026-01-01T00:00:00.000Z'))
       const results = await Promise.all([
         refusal('not-a-token'),
-        refusal(`${id}.${expiry}.${signature.slice(0, -1)}A`),
+        refusal(`${id}.${expiry}.${tamper(signature)}`),
         refusal(`${BOB}.${expiry}.${signature}`),
         refusal(expired),
         refusal(signCopyLink(GHOST)),

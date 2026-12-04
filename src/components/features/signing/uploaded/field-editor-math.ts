@@ -29,6 +29,8 @@ export interface PopoverPlacement {
   top: number
   width: number
   placement: 'below' | 'above'
+  /** The tallest the panel may be: the visible area less the margins. Its contents scroll inside it. */
+  maxHeight: number
 }
 
 /**
@@ -42,19 +44,26 @@ export function placePopover(input: {
   viewport: Rect
   gap?: number
   margin?: number
+  /** A panel with more in it (the signature chooser) asks for a wider floor and ceiling. */
+  minWidth?: number
+  maxWidth?: number
 }): PopoverPlacement {
-  const { anchor, height, viewport } = input
+  const { anchor, viewport } = input
   const gap = input.gap ?? 6
   const margin = input.margin ?? 8
-  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, Math.max(anchor.width, POPOVER_MIN_WIDTH), viewport.width - margin * 2))
+  const minWidth = input.minWidth ?? POPOVER_MIN_WIDTH
+  const maxWidth = input.maxWidth ?? POPOVER_MAX_WIDTH
+  const width = Math.max(0, Math.min(maxWidth, Math.max(anchor.width, minWidth), viewport.width - margin * 2))
 
+  const maxHeight = Math.max(0, viewport.height - margin * 2)
+  const panelHeight = Math.min(input.height, maxHeight)
   const viewportBottom = viewport.top + viewport.height
   const spaceBelow = viewportBottom - (anchor.top + anchor.height) - gap - margin
   const spaceAbove = anchor.top - viewport.top - gap - margin
-  const placement = spaceBelow >= height || spaceBelow >= spaceAbove ? 'below' : 'above'
+  const placement = spaceBelow >= panelHeight || spaceBelow >= spaceAbove ? 'below' : 'above'
 
-  const wantedTop = placement === 'below' ? anchor.top + anchor.height + gap : anchor.top - gap - height
-  const lowest = viewportBottom - height - margin
+  const wantedTop = placement === 'below' ? anchor.top + anchor.height + gap : anchor.top - gap - panelHeight
+  const lowest = viewportBottom - panelHeight - margin
   const highest = viewport.top + margin
   const top = lowest < highest ? highest : Math.min(Math.max(wantedTop, highest), lowest)
 
@@ -62,5 +71,5 @@ export function placePopover(input: {
   const leftmost = viewport.left + margin
   const left = rightmost < leftmost ? leftmost : Math.min(Math.max(anchor.left, leftmost), rightmost)
 
-  return { left, top, width, placement }
+  return { left, top, width, placement, maxHeight }
 }

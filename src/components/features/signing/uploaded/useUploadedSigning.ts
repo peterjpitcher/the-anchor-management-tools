@@ -26,7 +26,6 @@ export const GENERIC_FAILURE =
   'Sorry, that did not go through. Please check your connection and try again, or reply to the email we sent you and we will sort it out.'
 export const NAME_INPUT_ID = 'uploaded-typed-name'
 export const FINISH_PANEL_ID = 'uploaded-finish-panel'
-export const SIGNATURE_PANEL_ID = 'uploaded-signature-panel'
 
 /** The id of the box drawn on the document for one field. */
 export function fieldElementId(fieldId: string): string {
@@ -94,8 +93,12 @@ export interface UploadedSigningFlow {
   staged: StagedSignature | null
   staging: boolean
   stageError: string | null
-  stageImage: (file: File) => Promise<void>
-  stageDrawing: (dataUrl: string) => Promise<void>
+  /** Why a picture cannot be used (type, 2 MB), or null. Checked on the page; nothing is sent. */
+  checkImageFile: (file: File) => string | null
+  /** Send the picture and, only once the server has it, make it the signature. True when it did. */
+  stageImage: (file: File) => Promise<boolean>
+  /** Send the drawing and, only once the server has it, make it the signature. True when it did. */
+  stageDrawing: (dataUrl: string) => Promise<boolean>
   clearStaged: () => void
   /** The typed, uploaded or drawn signature is ready to be sent. */
   signatureReady: boolean
@@ -108,8 +111,11 @@ export interface UploadedSigningFlow {
   scrollTarget: { id: string; n: number } | null
   highlightIds: string[]
   next: () => void
-  /** A tap on a signature box: make it the current item and bring the chooser into view. */
-  focusSignature: () => void
+  /** The signature box whose chooser is open beside it, or null. */
+  signatureOpenId: string | null
+  /** A press on a signature box (or Next reaching one): open the chooser beside that box. */
+  openSignature: (fieldId: string) => void
+  closeSignature: () => void
 
   /** Plain list of what still blocks Sign. */
   missing: string[]
@@ -146,7 +152,7 @@ async function callApi(url: string, init: RequestInit): Promise<ApiResult> {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
-function readAsDataUrl(file: File): Promise<string> {
+export function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader()
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
@@ -196,6 +202,7 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
   const valuesRef = useRef<Record<string, string>>({})
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [signatureOpenId, setSignatureOpenId] = useState<string | null>(null)
 
   const [typedName, setTypedName] = useState('')
   const [jobTitle, setJobTitle] = useState(model.jobTitle ?? '')
@@ -454,6 +461,8 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       if (item && !item.done) {
         setCurrentKey(item.key)
         setEditingId(item.kind === 'field' && fields.find((field) => field.id === item.fieldId)?.type === 'text' ? item.fieldId : null)
+        // A signature opens its chooser beside the box; the page only brings the box into view.
+        setSignatureOpenId(item.kind === 'signature' ? item.fieldId : null)
         requestScroll(item.targetId)
         return
       }
@@ -461,14 +470,20 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     // Everything is filled in: the only thing left is the last panel.
     setCurrentKey(null)
     setEditingId(null)
+    setSignatureOpenId(null)
     requestScroll(FINISH_PANEL_ID)
   }, [currentKey, fields, items, requestScroll])
 
-  const focusSignature = useCallback((): void => {
+  const openSignature = useCallback((fieldId: string): void => {
+    setStageError(null)
     setCurrentKey('signature')
     setEditingId(null)
-    requestScroll(SIGNATURE_PANEL_ID)
-  }, [requestScroll])
+    setSignatureOpenId(fieldId)
+  }, [])
+
+  const closeSignature = useCallback((): void => {
+    setSignatureOpenId(null)
+  }, [])
 
   const setChoice = useCallback(
     (next: SignatureChoice): void => {
@@ -488,17 +503,22 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     setStageError(null)
   }, [])
 
+  const checkImageFile = useCallback((file: File): string | null => {
+    if (file.type !== 'image/png' && file.type !== 'image/jpeg') return 'Please choose a PNG or JPEG picture of your signature.'
+    if (file.size > MAX_SIGNATURE_IMAGE_BYTES) return 'That picture is over 2 MB. Please choose a smaller one.'
+    return null
+  }, [])
+
+  // The server holds one image per signer and completion reads it, so nothing is sent until the
+  // person applies it. A refusal leaves the earlier choice exactly as it was.
   const stageImage = useCallback(
-    async (file: File): Promise<void> => {
-      if (staging) return
+    async (file: File): Promise<boolean> => {
+      if (staging) return false
       setStageError(null)
-      if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-        setStageError('Please choose a PNG or JPEG picture of your signature.')
-        return
-      }
-      if (file.size > MAX_SIGNATURE_IMAGE_BYTES) {
-        setStageError('That picture is over 2 MB. Please choose a smaller one.')
-        return
+      const problem = checkImageFile(file)
+      if (problem) {
+        setStageError(problem)
+        return false
       }
       setStaging(true)
       const form = new FormData()
@@ -510,18 +530,19 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       setStaging(false)
       const sha256 = result.ok && typeof result.body.sha256 === 'string' ? result.body.sha256 : null
       if (!result.ok || !sha256) {
-        setStaged(null)
         setStageError(result.ok ? GENERIC_FAILURE : result.message)
-        return
+        return false
       }
+      setChoiceState('upload')
       setStaged({ style: 'image', sha256, previewUrl: preview })
+      return true
     },
-    [model.endpoints.signatureImage, staging]
+    [checkImageFile, model.endpoints.signatureImage, staging]
   )
 
   const stageDrawing = useCallback(
-    async (dataUrl: string): Promise<void> => {
-      if (staging) return
+    async (dataUrl: string): Promise<boolean> => {
+      if (staging) return false
       setStageError(null)
       setStaging(true)
       const result = await callApi(model.endpoints.signatureImage, {
@@ -532,11 +553,12 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       setStaging(false)
       const sha256 = result.ok && typeof result.body.sha256 === 'string' ? result.body.sha256 : null
       if (!result.ok || !sha256) {
-        setStaged(null)
         setStageError(result.ok ? GENERIC_FAILURE : result.message)
-        return
+        return false
       }
+      setChoiceState('draw')
       setStaged({ style: 'drawn', sha256, previewUrl: dataUrl })
+      return true
     },
     [model.endpoints.signatureImage, staging]
   )
@@ -663,6 +685,7 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     staged,
     staging,
     stageError,
+    checkImageFile,
     stageImage,
     stageDrawing,
     clearStaged,
@@ -673,7 +696,9 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     scrollTarget,
     highlightIds,
     next,
-    focusSignature,
+    signatureOpenId,
+    openSignature,
+    closeSignature,
     missing,
     missingMessage,
     canSign,
