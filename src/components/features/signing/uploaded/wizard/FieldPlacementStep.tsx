@@ -12,13 +12,13 @@ import {
   type UploadDraft,
   type UploadFieldType,
 } from '@/lib/signing/uploads/types'
+import { FIELD_TYPE_LABEL } from '@/lib/signing/uploads/field-labels'
 import type { SigningBrand } from '@/lib/signing/types'
 import { FieldCanvas } from '../FieldCanvas'
 import { PdfPagesLazy } from '../PdfPagesLazy'
 import { usePdfBytes } from '../usePdfBytes'
 import { BRAND_LABEL } from './UploadStep'
 import {
-  FIELD_TYPE_LABEL,
   describeFieldsFor,
   recipientDisplayName,
   signerColourName,
