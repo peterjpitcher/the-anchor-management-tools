@@ -41,7 +41,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.sendEmail.mockResolvedValue({ success: true })
   state.alert.mockResolvedValue(undefined)
-  db = createFakeDb({ signing_documents: [document()], signing_parties: [party('alice'), party('bob')] })
+  db = createFakeDb({
+    signing_documents: [document() as unknown as Record<string, unknown>],
+    signing_parties: [party('alice'), party('bob')] as unknown as Array<Record<string, unknown>>,
+  })
   db.onRpc((name, args) => {
     if (name !== 'signing_record_decline') throw new Error(`unexpected rpc ${name}`)
     db.rows('signing_parties').find((row) => row.id === args.p_party_id)!.status = 'declined'

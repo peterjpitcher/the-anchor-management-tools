@@ -68,7 +68,7 @@ export async function readSignatureImageUpload(request: Request): Promise<ImageU
   if (contentType.toLowerCase().startsWith('multipart/form-data')) {
     let file: FormDataEntryValue | null
     try {
-      file = (await new Response(body, { headers: { 'content-type': contentType } }).formData()).get('file')
+      file = (await new Response(new Uint8Array(body), { headers: { 'content-type': contentType } }).formData()).get('file')
     } catch {
       return { ok: false, reason: 'image_invalid' }
     }

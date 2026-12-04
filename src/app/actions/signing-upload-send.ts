@@ -75,7 +75,7 @@ export async function signOwnerPart(input: {
       draftId: idSchema,
       expectedUpdatedAt: z.string().min(1),
       typedName: z.string().max(200),
-      agreed: z.literal(true, { error: 'Tick the box to agree before signing.' }),
+      agreed: z.literal(true, { message: 'Tick the box to agree before signing.' }),
       agreedText: z.string().min(1),
       values: z.record(z.string(), z.string()),
     })
