@@ -81,7 +81,9 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
       ),
   })
 
-  const recipientsValid = recipientsAreValid(recipients)
+  // An empty list is a complete answer for a draft (the owner removed the last person), so it
+  // saves; only a half-typed list is held back. Continuing past step 2 still needs one signer.
+  const recipientsValid = recipients.length === 0 || recipientsAreValid(recipients)
   const recipientsSave = useDraftSave<DraftRecipient[]>({
     value: recipients,
     enabled: recipientsValid && !stale,
