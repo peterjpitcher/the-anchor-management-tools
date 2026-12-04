@@ -60,7 +60,8 @@ import {
 
 const TABLE = 'signing_upload_drafts'
 
-const DRAFT_COLUMNS =
+/** The column list every read of a draft row uses (also read by owner-signoff.ts). */
+export const DRAFT_COLUMNS =
   'id, series_id, title, brand, message, vendor_id, original_pdf_path, original_sha256, page_count, pages, recipients, fields, owner_signed_at, owner_signature, sent_document_id, created_by, created_at, updated_at'
 
 /** The rows a list screen shows at most. */

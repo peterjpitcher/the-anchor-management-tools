@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getUploadDraft: vi.fn(),
   getNewestUploadDraftInSeries: vi.fn(),
   getMySavedSignature: vi.fn(),
+  getUploadedDocumentRecord: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND')
   }),
@@ -37,6 +38,14 @@ vi.mock('@/app/actions/signing-upload-signature', () => ({
   getMySavedSignature: mocks.getMySavedSignature,
   saveMySignatureImage: vi.fn(),
   removeMySignatureImage: vi.fn(),
+}))
+vi.mock('@/app/actions/signing-upload-manage', () => ({
+  getUploadedDocumentRecord: mocks.getUploadedDocumentRecord,
+}))
+vi.mock('@/components/features/signing/uploaded/UploadedDocumentRecord', () => ({
+  UploadedDocumentRecord: (props: { record: { document: { id: string } } }) => (
+    <div data-testid="record">record for {props.record.document.id}</div>
+  ),
 }))
 vi.mock('@/components/features/signing/uploaded/wizard/UploadWizard', () => ({
   UploadWizard: (props: { draft: UploadDraft; ownerHasSavedSignature: boolean }) => (
@@ -164,15 +173,25 @@ describe('Draft page', () => {
     expect(screen.getByTestId('wizard').textContent).toContain('wizard for Supply agreement, saved signature true')
   })
 
-  it('renders the read-only summary for a sent draft, with no wizard', async () => {
+  it('renders the record view for a sent draft, with no wizard', async () => {
     mocks.getUploadDraft.mockResolvedValue({ success: true, data: draft({ sentDocumentId: 'doc-9' }) })
+    mocks.getUploadedDocumentRecord.mockResolvedValue({ success: true, data: { document: { id: 'doc-9' } } })
 
     render(await UploadedDocumentPage(params('draft-1')))
 
     expect(screen.queryByTestId('wizard')).toBeNull()
-    expect(screen.getAllByText('This document has been sent').length).toBeGreaterThan(0)
-    expect(screen.getByText('Sam Example (sam@example.com)')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Download PDF' }).getAttribute('href')).toBe('/api/signing/documents/doc-9/pdf')
+    expect(screen.getByTestId('record').textContent).toContain('record for doc-9')
+    expect(mocks.getUploadedDocumentRecord).toHaveBeenCalledWith('draft-1')
+  })
+
+  it('shows an alert when the record of a sent draft cannot be loaded', async () => {
+    mocks.getUploadDraft.mockResolvedValue({ success: true, data: draft({ sentDocumentId: 'doc-9' }) })
+    mocks.getUploadedDocumentRecord.mockResolvedValue({ success: false, error: 'The record did not load' })
+
+    render(await UploadedDocumentPage(params('draft-1')))
+
+    expect(screen.getByText('The record could not be loaded')).toBeTruthy()
+    expect(screen.queryByTestId('record')).toBeNull()
   })
 
   it('shows an alert when the draft cannot be loaded', async () => {

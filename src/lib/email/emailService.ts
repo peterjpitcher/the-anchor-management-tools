@@ -142,6 +142,15 @@ export function UNSUBSCRIBE_HEADERS(unsubscribeUrl: string): Record<string, stri
 
 let cachedResendClient: Resend | null = null;
 
+/**
+ * Which provider will carry a message: the pinned one when the caller pins it, otherwise the
+ * configured one. The same decision `sendEmail` makes, exported so a caller that sizes an
+ * attachment to the provider (the signed copies) asks the one place that knows.
+ */
+export function resolveEmailProvider(pin?: EmailProvider): EmailProvider {
+  return pin ?? getEmailProvider();
+}
+
 function getEmailProvider(): EmailProvider {
   const configuredProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase();
   if (configuredProvider === 'graph' || configuredProvider === 'resend') {
@@ -278,7 +287,7 @@ export async function sendEmail(options: EmailOptions): Promise<EmailSendResult>
     return { success: false, error, code: 'recipient_suppressed' };
   }
 
-  const provider = options.provider ?? getEmailProvider();
+  const provider = resolveEmailProvider(options.provider);
   const result = provider === 'resend'
     ? await sendEmailViaResend(options)
     : await sendEmailViaGraph(options);

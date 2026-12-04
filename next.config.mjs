@@ -83,6 +83,11 @@ const nextConfig = {
     '/**': [
       './public/orange-jelly/logo-horizontal-document.png',
       './public/booking-confirmation/anchor-logo-black.png',
+      // The handwriting font stamped onto typed signatures (src/lib/signing/uploads/font.ts reads it
+      // with fs). Finishing runs from the signer's complete route, the staff download route, the
+      // signing-reminders cron and Send, so it goes into every route's bundle.
+      // tests/guards/signing-font-tracing.test.ts keeps this entry in place.
+      './public/fonts/signing/Allura-Regular.ttf',
     ],
     '/api/recruitment/applications/[id]/interview-kit': ['./public/booking-confirmation/anchor-logo-black.png'],
     '/api/recruitment/applications/[id]/trial-brief': ['./public/booking-confirmation/anchor-logo-black.png'],

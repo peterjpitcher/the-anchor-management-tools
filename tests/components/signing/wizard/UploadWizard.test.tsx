@@ -14,6 +14,12 @@ vi.mock('@/app/actions/signing-uploads', () => ({
   saveDraftRecipients: (...args: unknown[]) => saveRecipients(...args),
   saveDraftFields: (...args: unknown[]) => saveFields(...args),
 }))
+vi.mock('@/app/actions/signing-upload-signature', () => ({
+  getMySavedSignature: vi.fn(async () => ({ success: true, data: { hasSignature: true, updatedAt: null, previewUrl: 'https://example.test/sig.png' } })),
+  saveMySignatureImage: vi.fn(),
+}))
+vi.mock('@/app/actions/signing-upload-send', () => ({ signOwnerPart: vi.fn(), sendUploadedDocument: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
 vi.mock('@/components/features/signing/uploaded/usePdfBytes', () => ({
   usePdfBytes: () => ({ data: new ArrayBuffer(8), error: null, loading: false }),
@@ -40,11 +46,41 @@ afterEach(() => {
 })
 
 describe('UploadWizard', () => {
-  it('lists five steps and shows the last two as coming next, not reachable', () => {
+  it('lists the five steps by name', () => {
     render(<UploadWizard draft={draft({ recipients: [sam] })} ownerHasSavedSignature />)
-    expect(screen.getAllByText(/Sign your part \(coming next\)/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/Review and send \(coming next\)/).length).toBeGreaterThan(0)
-    expect(screen.queryByRole('button', { name: /Sign your part/ })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sign your part').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Review and send').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/coming next/)).not.toBeInTheDocument()
+  })
+
+  it('lands on the fields for an unsigned draft, and on the review once signed', () => {
+    const placed = { recipients: [sam], fields: [field('f1', { recipientKey: 'a' })] }
+    const { unmount } = render(<UploadWizard draft={draft(placed)} ownerHasSavedSignature />)
+    expect(screen.getByText('Step 3: Place the fields')).toBeInTheDocument()
+    unmount()
+    render(
+      <UploadWizard
+        draft={draft({
+          ...placed,
+          ownerSignedAt: '2026-12-04T10:05:00.000Z',
+          ownerSignature: {
+            signedAt: '2026-12-04T10:05:00.000Z',
+            typedName: 'Pat Owner',
+            agreedText: 'x',
+            ip: null,
+            userAgent: null,
+            city: null,
+            region: null,
+            country: null,
+            signatureImageSha256: null,
+            originalSha256: 'abc',
+            fieldsSha256: 'def',
+          },
+        })}
+        ownerHasSavedSignature
+      />
+    )
+    expect(screen.getByText('Step 5: Review and send')).toBeInTheDocument()
   })
 
   it('starts on the first step with something left to do', () => {
@@ -147,14 +183,13 @@ describe('UploadWizard', () => {
     expect(await screen.findByText('Step 1: Upload your PDF')).toBeInTheDocument()
   })
 
-  it('finishes with a saved draft once step 3 is complete', async () => {
+  it('moves on to signing your part once step 3 is complete', async () => {
     saveFields.mockImplementation(async (input: { fields: unknown[] }) => ({
       success: true,
       data: { draft: draft({ fields: input.fields as never }) },
     }))
-    render(<UploadWizard draft={draft({ recipients: [sam], fields: [field('f1', { recipientKey: 'a' })] })} ownerHasSavedSignature />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByText('Your draft is ready')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to Documents to Sign' })).toBeInTheDocument()
+    render(<UploadWizard draft={draft({ recipients: [sam], fields: [{ ...field('f1', { recipientKey: 'a' }), page: 1 }] })} ownerHasSavedSignature />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Step 4: Sign your part')).toBeInTheDocument()
   })
 })

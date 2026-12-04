@@ -99,14 +99,6 @@ function mapField(fields: DraftField[], id: string, update: (field: DraftField) 
   return changed ? next : fields
 }
 
-export const FIELD_TYPE_LABEL: Record<UploadFieldType, string> = {
-  signature: 'Signature',
-  full_name: 'Full name',
-  date_signed: 'Date signed',
-  text: 'Text',
-  checkbox: 'Tick box',
-}
-
 /** One line a person can read: "2 signatures, 1 name, no date field". */
 export function describeFieldsFor(fields: DraftField[], recipientKey: string): string {
   const own = fields.filter((field) => field.recipientKey === recipientKey)

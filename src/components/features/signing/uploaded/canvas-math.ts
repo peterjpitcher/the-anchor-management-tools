@@ -1,3 +1,4 @@
+import { FIELD_TYPE_LABEL } from '@/lib/signing/uploads/field-labels'
 import { clampFraction } from '@/lib/signing/uploads/geometry'
 import { DEFAULT_FIELD_SIZE, MIN_FIELD_SIZE, SIGNER_COLOURS } from '@/lib/signing/uploads/fields'
 import {
@@ -147,14 +148,6 @@ export function signerColourFor(recipientKey: string, recipients: readonly Draft
   const index = sorted.findIndex((recipient) => recipient.key === recipientKey)
   if (index < 0) return 'neutral'
   return SIGNER_COLOURS[index % (SIGNER_COLOURS.length - 1)]
-}
-
-export const FIELD_TYPE_LABEL: Record<UploadFieldType, string> = {
-  signature: 'Signature',
-  full_name: 'Name',
-  date_signed: 'Date signed',
-  text: 'Text',
-  checkbox: 'Tick box',
 }
 
 /** The short text shown inside a field box. A text field shows its own label. */

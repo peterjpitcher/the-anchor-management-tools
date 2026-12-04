@@ -1,9 +1,10 @@
 import { notFound } from 'next/navigation'
-import { Alert, Badge, Card, CardBody, CardHeader, DescriptionList, LinkButton, PageLayout } from '@/ds'
+import { Alert, PageLayout } from '@/ds'
 import { getUploadDraft } from '@/app/actions/signing-uploads'
 import { getMySavedSignature } from '@/app/actions/signing-upload-signature'
+import { getUploadedDocumentRecord } from '@/app/actions/signing-upload-manage'
+import { UploadedDocumentRecord } from '@/components/features/signing/uploaded/UploadedDocumentRecord'
 import { UploadWizard } from '@/components/features/signing/uploaded/wizard/UploadWizard'
-import { formatDateInLondon } from '@/lib/dateUtils'
 import { assertSigningUploadsAdminForPage } from '@/lib/signing/uploads/access'
 
 export const dynamic = 'force-dynamic'
@@ -13,8 +14,8 @@ type PageProps = { params: Promise<{ id: string }> }
 const BACK = { label: 'Back to Documents to Sign', href: '/documents-to-sign' } as const
 
 /**
- * One draft. Unsent: the preparation wizard. Sent: a read-only summary (Release 2 replaces
- * this branch with the full record view).
+ * One draft. Unsent: the preparation wizard. Sent: the record view (status, people, trail,
+ * downloads, withdraw, new version).
  */
 export default async function UploadedDocumentPage({ params }: PageProps): Promise<React.JSX.Element> {
   await assertSigningUploadsAdminForPage()
@@ -52,37 +53,20 @@ export default async function UploadedDocumentPage({ params }: PageProps): Promi
     )
   }
 
-  const day = (iso: string): string => formatDateInLondon(iso, { day: 'numeric', month: 'short', year: 'numeric' })
+  const recordResult = await getUploadedDocumentRecord(draft.id)
+  if (!recordResult.data) {
+    return (
+      <PageLayout title={draft.title} backButton={BACK} containerSize="lg">
+        <Alert tone="danger" title="The record could not be loaded">
+          {recordResult.error ?? 'Something went wrong on our side. Please try again.'}
+        </Alert>
+      </PageLayout>
+    )
+  }
+
   return (
     <PageLayout title={draft.title} subtitle="This document has been sent" backButton={BACK} containerSize="lg">
-      <Card>
-        <CardHeader title="Summary" action={<Badge tone="info">Sent</Badge>} />
-        <CardBody>
-          <div className="space-y-6">
-            <DescriptionList
-              items={[
-                { key: 'from', label: 'Sent from', value: draft.brand === 'guest' ? 'The Anchor' : 'Orange Jelly' },
-                { key: 'pages', label: 'Pages', value: draft.pageCount === null ? null : String(draft.pageCount) },
-                {
-                  key: 'people',
-                  label: 'Signers',
-                  value: draft.recipients.map((person) => `${person.name} (${person.email})`).join(', '),
-                  span: 2,
-                },
-                { key: 'changed', label: 'Last changed', value: day(draft.updatedAt) },
-              ]}
-            />
-            <div className="flex flex-wrap gap-2">
-              <LinkButton href={`/api/signing/documents/${draft.sentDocumentId}/pdf`} variant="secondary" download>
-                Download PDF
-              </LinkButton>
-              <LinkButton href="/signatures?show=outstanding" variant="ghost">
-                See All Signatures
-              </LinkButton>
-            </div>
-          </div>
-        </CardBody>
-      </Card>
+      <UploadedDocumentRecord record={recordResult.data} />
     </PageLayout>
   )
 }

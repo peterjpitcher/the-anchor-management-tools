@@ -7,6 +7,7 @@ import {
   signingServerError,
 } from '@/lib/signing/public-request'
 import { viewSigningDocument } from '@/lib/signing/service'
+import { pdfStreamResponse } from '@/lib/signing/uploads/stream'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -17,7 +18,7 @@ type RouteContext = { params: Promise<{ token: string }> }
  * The exact PDF sent for signature, shown in the browser. Serving it is what records that the
  * signer opened the document, which the agree button depends on.
  */
-export async function GET(request: NextRequest, context: RouteContext): Promise<NextResponse> {
+export async function GET(request: NextRequest, context: RouteContext): Promise<Response> {
   const { token } = await context.params
   try {
     const opened = await openPublicSigningRequest(request, token, { scope: 'signing-document', maxAttempts: 30 })
@@ -37,15 +38,10 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     }
 
     const pdf = await viewSigningDocument(signing, evidence)
-    return new NextResponse(new Uint8Array(pdf), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': 'inline; filename="document.pdf"',
-        'Cache-Control': 'private, no-store, max-age=0',
-        'X-Robots-Tag': 'noindex, nofollow',
-      },
-    })
+    // Streamed: Vercel caps an ordinary response at 4.5 MB, and an uploaded document can pass it.
+    const response = pdfStreamResponse(pdf, { fileName: 'document.pdf', disposition: 'inline' })
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    return response
   } catch (error) {
     if (error instanceof Error && error.name === 'SigningError' && (error as { code?: string }).code === 'not_found') {
       return linkNotValid()

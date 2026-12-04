@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { logger } from '@/lib/logger'
 import { SigningError, downloadSigningPdf, getSigningDocument } from '@/lib/signing/service'
 import { canViewSigningKind, getSigningStaffUser } from '@/lib/signing/staff'
+import { pdfStreamResponse } from '@/lib/signing/uploads/stream'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,7 +17,7 @@ type RouteContext = { params: Promise<{ id: string }> }
  * has signed, otherwise the document as it was sent. Session and permission checked here,
  * because /api is public at the middleware level.
  */
-export async function GET(_request: NextRequest, context: RouteContext): Promise<NextResponse> {
+export async function GET(_request: NextRequest, context: RouteContext): Promise<Response> {
   const { id } = await context.params
   if (!z.string().uuid().safeParse(id).success) {
     return new NextResponse('Document not found', { status: 404 })
@@ -37,14 +38,8 @@ export async function GET(_request: NextRequest, context: RouteContext): Promise
     }
 
     const { buffer, fileName } = await downloadSigningPdf({ documentId: id, userId: user.id })
-    return new NextResponse(new Uint8Array(buffer), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="${fileName}"`,
-        'Cache-Control': 'private, no-store, max-age=0',
-      },
-    })
+    // Streamed: Vercel caps an ordinary response at 4.5 MB, and an uploaded document can pass it.
+    return pdfStreamResponse(buffer, { fileName, disposition: 'attachment' })
   } catch (error) {
     if (error instanceof SigningError && error.code === 'not_found') {
       return new NextResponse('Document not found', { status: 404 })
