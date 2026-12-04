@@ -1,10 +1,12 @@
 'use client'
 
 import { useReducer, useRef, useState } from 'react'
-import { Alert, Button, LinkButton, Stepper } from '@/ds'
+import { Alert, Button, Stepper } from '@/ds'
 import { getUploadDraft, saveDraftFields, saveDraftRecipients } from '@/app/actions/signing-uploads'
 import type { ActionResult, DraftField, DraftRecipient, UploadDraft } from '@/lib/signing/uploads/types'
 import { FieldPlacementStep } from './FieldPlacementStep'
+import { ReviewStep } from './ReviewStep'
+import { SignPartStep } from './SignPartStep'
 import { SignersStep } from './SignersStep'
 import { UploadStep } from './UploadStep'
 import { useDraftSave, type SaveOutcome } from './useDraftSave'
@@ -15,7 +17,7 @@ export interface UploadWizardProps {
   ownerHasSavedSignature: boolean
 }
 
-type WizardStep = 1 | 2 | 3
+type WizardStep = 1 | 2 | 3 | 4 | 5
 
 const STALE_MESSAGE = 'Someone changed this draft. Reload it to see the latest, then make your changes again.'
 const SAVE_FAILED_MESSAGE = 'Your changes could not be saved. Check your connection and try again.'
@@ -24,13 +26,16 @@ const SAVE_FAILED_MESSAGE = 'Your changes could not be saved. Check your connect
 function firstOpenStep(draft: UploadDraft): WizardStep {
   if (!draft.originalPdfPath) return 1
   if (draft.recipients.length === 0) return 2
-  return 3
+  // A draft he has already signed goes straight to the review. Anything else starts at the fields,
+  // one Continue away from signing.
+  return draft.ownerSignedAt && draft.ownerSignature ? 5 : 3
 }
 
 /**
- * The guided screen for preparing an uploaded document: upload, who signs, place fields.
- * Steps 4 and 5 (sign your part, review and send) arrive in the next release, so they are listed
- * as "coming next" and cannot be reached.
+ * The guided screen for preparing and sending an uploaded document: upload, who signs, place
+ * fields, sign your part, review and send. Sending never happens here without the owner's
+ * sign-off on the draft as it now stands: a sign-off the database cleared (or a Send the server
+ * refused as out of date) takes him back to step 4 with a plain explanation.
  *
  * The people and fields on screen are the working copy. Each change is saved a moment later with
  * the draft's last-updated time, so a change made elsewhere is noticed (`stale`) instead of being
@@ -45,7 +50,8 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
   const [stale, setStale] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [reloadError, setReloadError] = useState<string | null>(null)
-  const [finished, setFinished] = useState(false)
+  const [clearedNotice, setClearedNotice] = useState<string | null>(null)
+  const [mustResign, setMustResign] = useState(false)
 
   // Saves go one after another, so each one carries the time the one before it produced.
   const queueRef = useRef<Promise<unknown>>(Promise.resolve())
@@ -55,10 +61,18 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
     return next
   }
 
-  function interpret(result: ActionResult<{ draft: UploadDraft }>): SaveOutcome {
+  /** Takes a draft from the server, and says so when it shows the owner's sign-off has gone. */
+  function acceptDraft(next: UploadDraft, what: string): void {
+    if (draftRef.current.ownerSignature && !next.ownerSignature) {
+      setClearedNotice(`Your signature was cleared because you changed ${what}. Sign again when you are happy with the document.`)
+    }
+    draftRef.current = next
+    setDraft(next)
+  }
+
+  function interpret(result: ActionResult<{ draft: UploadDraft }>, what: string): SaveOutcome {
     if (!result.error && result.data?.draft) {
-      draftRef.current = result.data.draft
-      setDraft(result.data.draft)
+      acceptDraft(result.data.draft, what)
       return { ok: true }
     }
     if (result.code === 'stale') {
@@ -76,7 +90,8 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
     save: (value) =>
       serial(async () =>
         interpret(
-          await saveDraftFields({ draftId: draftRef.current.id, expectedUpdatedAt: draftRef.current.updatedAt, fields: value })
+          await saveDraftFields({ draftId: draftRef.current.id, expectedUpdatedAt: draftRef.current.updatedAt, fields: value }),
+          'the fields'
         )
       ),
   })
@@ -90,15 +105,15 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
     save: (value) =>
       serial(async () =>
         interpret(
-          await saveDraftRecipients({ draftId: draftRef.current.id, expectedUpdatedAt: draftRef.current.updatedAt, recipients: value })
+          await saveDraftRecipients({ draftId: draftRef.current.id, expectedUpdatedAt: draftRef.current.updatedAt, recipients: value }),
+          'the people'
         )
       ),
   })
 
   /** The server's copy replaces what is on screen. */
-  function adoptDraft(next: UploadDraft): void {
-    draftRef.current = next
-    setDraft(next)
+  function adoptDraft(next: UploadDraft, what = 'the document'): void {
+    acceptDraft(next, what)
     setRecipients(next.recipients)
     dispatchFields({ type: 'reset', fields: next.fields })
     recipientsSave.markSaved(next.recipients)
@@ -116,7 +131,6 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
       }
       adoptDraft(result.data)
       setStale(false)
-      setFinished(false)
       setStep(firstOpenStep(result.data))
     } catch {
       setReloadError('The draft could not be reloaded. Try again.')
@@ -138,10 +152,22 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
     setStep(next)
   }
 
-  async function leaveFields(next: WizardStep | 'done'): Promise<void> {
+  async function leaveFields(next: WizardStep): Promise<void> {
     if (!(await fieldsSave.flush())) return
-    if (next === 'done') setFinished(true)
-    else setStep(next)
+    setStep(next)
+  }
+
+  /** Send or a save said the sign-off is gone or out of date: fetch the draft as it is and ask him to sign again. */
+  async function needsSignOff(message: string): Promise<void> {
+    try {
+      const result = await getUploadDraft(draftRef.current.id)
+      if (!result.error && result.data) adoptDraft(result.data)
+    } catch {
+      // The step 4 form still works against the draft on screen; a stale one is caught when he signs.
+    }
+    setMustResign(true)
+    setClearedNotice(message)
+    setStep(4)
   }
 
   function handleRemove(key: string): void {
@@ -153,10 +179,9 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
   const saving = recipientsSave.status === 'saving' || fieldsSave.status === 'saving'
   const saveError = recipientsSave.status === 'error' ? recipientsSave.error : fieldsSave.status === 'error' ? fieldsSave.error : null
   const unsavedInvalid = step === 2 && recipientsSave.dirty && !recipientsValid && recipients.length > 0
-  const showSaveLine = step >= 2 && !finished
+  const showSaveLine = step >= 2 && step <= 3
 
   const stepStatus = (index: number): 'done' | 'active' | 'upcoming' => {
-    if (finished && index <= 2) return 'done'
     if (index < step - 1) return 'done'
     if (index === step - 1) return 'active'
     return 'upcoming'
@@ -165,8 +190,8 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
     { label: 'Upload', status: stepStatus(0) },
     { label: 'Who signs', status: stepStatus(1) },
     { label: 'Place fields', status: stepStatus(2) },
-    { label: 'Sign your part (coming next)', status: 'upcoming' as const },
-    { label: 'Review and send (coming next)', status: 'upcoming' as const },
+    { label: 'Sign your part', status: stepStatus(3) },
+    { label: 'Review and send', status: stepStatus(4) },
   ]
 
   return (
@@ -221,29 +246,12 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
             </div>
           )}
 
-          {finished ? (
-            <div className="flex flex-col gap-4">
-              <Alert tone="success" title="Your draft is ready">
-                Your people and fields are saved. Signing your part and sending it to be signed come in the next update.
-              </Alert>
-              <div className="flex flex-wrap gap-3">
-                <LinkButton href="/documents-to-sign" variant="primary">
-                  Back to Documents to Sign
-                </LinkButton>
-                <Button variant="secondary" onClick={() => setFinished(false)}>
-                  Edit Fields
-                </Button>
-              </div>
-            </div>
-          ) : step === 1 ? (
+          {step === 1 ? (
             <UploadStep
               draft={draft}
               fieldCount={fields.length}
-              onFileReplaced={adoptDraft}
-              onDetailsSaved={(next) => {
-                draftRef.current = next
-                setDraft(next)
-              }}
+              onFileReplaced={(next) => adoptDraft(next, 'the file')}
+              onDetailsSaved={(next) => acceptDraft(next, 'the details')}
               onStale={() => setStale(true)}
               onContinue={goToSigners}
             />
@@ -259,7 +267,7 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
                 if (Object.keys(validateRecipients(recipients)).length === 0) void leaveSigners(3)
               }}
             />
-          ) : (
+          ) : step === 3 ? (
             <FieldPlacementStep
               draft={draft}
               recipients={recipients}
@@ -267,8 +275,33 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
               ownerHasSavedSignature={ownerHasSavedSignature}
               onFieldsAction={dispatchFields}
               onBack={() => void leaveFields(2)}
-              onContinue={() => void leaveFields('done')}
+              onContinue={() => void leaveFields(4)}
               continuing={fieldsSave.status === 'saving'}
+            />
+          ) : step === 4 ? (
+            <SignPartStep
+              key={`${draft.id}-${draft.updatedAt}`}
+              draft={draft}
+              clearedNotice={clearedNotice}
+              forceSign={mustResign}
+              onSigned={(next) => {
+                adoptDraft(next)
+                setMustResign(false)
+                setClearedNotice(null)
+                setStep(5)
+              }}
+              onStale={() => setStale(true)}
+              onBack={() => setStep(3)}
+              onContinue={() => setStep(5)}
+            />
+          ) : (
+            <ReviewStep
+              key={`${draft.id}-${draft.ownerSignedAt ?? 'unsigned'}`}
+              draft={draft}
+              onDraftChanged={(next) => acceptDraft(next, 'the details')}
+              onNeedsSignOff={(message) => void needsSignOff(message)}
+              onStale={() => setStale(true)}
+              onBack={() => setStep(4)}
             />
           )}
         </div>
