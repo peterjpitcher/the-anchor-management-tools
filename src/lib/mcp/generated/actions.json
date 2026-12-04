@@ -13195,6 +13195,205 @@
   "readOnly": false
  },
  {
+  "name": "signing-upload-signature.getMySavedSignature",
+  "module": "signing-upload-signature",
+  "export": "getMySavedSignature",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Whether the signed-in super admin has a saved signature image, when it was saved, and a ten-minute preview link.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-upload-signature.removeMySignatureImage",
+  "module": "signing-upload-signature",
+  "export": "removeMySignatureImage",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Removes the caller's saved signature image. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-upload-signature.saveMySignatureImage",
+  "module": "signing-upload-signature",
+  "export": "saveMySignatureImage",
+  "params": [
+   {
+    "name": "formData",
+    "type": "FormData",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Saves the caller's signature image (field `file`, PNG or JPEG, up to 2 MB, re-encoded). Takes `FormData`, which MCP cannot supply, so agents cannot use it. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.confirmDraftFileUpload",
+  "module": "signing-uploads",
+  "export": "confirmDraftFileUpload",
+  "params": [
+   {
+    "name": "input",
+    "type": "{ draftId: string; uploadId: string }",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Checks the PDF a browser stored (size, type, page count, password, form fields) and attaches it to the draft. Needs a prior browser upload, so agents cannot use it. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.createUploadDraft",
+  "module": "signing-uploads",
+  "export": "createUploadDraft",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  title: string\n  brand: SigningBrand\n  seriesId?: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "SigningBrand": "type SigningBrand = (typeof SIGNING_BRANDS)[number]",
+   "SIGNING_BRANDS": "const SIGNING_BRANDS = ['staff', 'guest'] as const"
+  },
+  "doc": "Starts a new draft of a document to sign (a title and a sender brand, `staff` for Orange Jelly or `guest` for The Anchor). Pass `seriesId` to start a new version of an existing document. Super admin only. Returns the new draft id.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.deleteUploadDraft",
+  "module": "signing-uploads",
+  "export": "deleteUploadDraft",
+  "params": [
+   {
+    "name": "input",
+    "type": "{ draftId: string }",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Deletes an unsent draft and its stored files. A sent draft cannot be deleted. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.getNewestUploadDraftInSeries",
+  "module": "signing-uploads",
+  "export": "getNewestUploadDraftInSeries",
+  "params": [
+   {
+    "name": "seriesId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The id of the newest draft (version) in a document series, for the series page to open.\n`code: 'not_found'` when the series has no draft; any other failure is a read error.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-uploads.getUploadDraft",
+  "module": "signing-uploads",
+  "export": "getUploadDraft",
+  "params": [
+   {
+    "name": "draftId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Reads one draft of a document to sign: file details, people, placed fields and sign-off. `code: 'not_found'` means no such draft; any other failure is a read error. Super admin only.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-uploads.listUploadDrafts",
+  "module": "signing-uploads",
+  "export": "listUploadDrafts",
+  "params": [
+   {
+    "name": "filter",
+    "type": "UploadListFilter",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "UploadListFilter": "type UploadListFilter = 'drafts' | 'out' | 'completed' | 'closed'"
+  },
+  "doc": "Lists documents to sign for one tab: `drafts`, `out` (out for signing), `completed` or `closed` (declined, withdrawn, expired, replaced). Newest 100, with `truncated` set when there are more. Super admin only.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-uploads.requestDraftFileUpload",
+  "module": "signing-uploads",
+  "export": "requestDraftFileUpload",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  draftId: string\n  fileName: string\n  fileSize: number\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Asks for a one-time upload token so a browser can send a PDF (up to 20 MB) straight to storage. Agents cannot use it: the upload is a browser-to-storage step. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.saveDraftFields",
+  "module": "signing-uploads",
+  "export": "saveDraftFields",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  draftId: string\n  expectedUpdatedAt: string\n  fields: DraftField[]\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "DraftField": "interface DraftField {\n  /** uuid made in the browser. Becomes signing_fields.id at Send. */\n  id: string\n  /** A DraftRecipient.key or OWNER_RECIPIENT_KEY. */\n  recipientKey: string\n  type: UploadFieldType\n  /** Text fields: the label shown to the filler. Others: null. */\n  label: string | null\n  required: boolean\n  page: number\n  x: number\n  y: number\n  width: number\n  height: number\n  /** Only the owner's text and tick fields carry a value in the draft (set at step 4). */\n  value: string | null\n}",
+   "UploadFieldType": "type UploadFieldType = (typeof UPLOAD_FIELD_TYPES)[number]",
+   "UPLOAD_FIELD_TYPES": "const UPLOAD_FIELD_TYPES = ['signature', 'full_name', 'date_signed', 'text', 'checkbox'] as const"
+  },
+  "doc": "Replaces the fields placed on the pages. Needs `expectedUpdatedAt`. Clears the owner's sign-off. A sent draft cannot be changed. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.saveDraftRecipients",
+  "module": "signing-uploads",
+  "export": "saveDraftRecipients",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  draftId: string\n  expectedUpdatedAt: string\n  recipients: DraftRecipient[]\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "DraftRecipient": "interface DraftRecipient {\n  /** Stable uuid made in the browser when the person is added. Fields point at it. */\n  key: string\n  name: string\n  email: string\n  role: UploadSignerRole\n  signingForCompany: boolean\n  /** Required when signingForCompany is true. */\n  companyName: string | null\n  /** 1-based position in the list. Used for colours and display; signing is parallel. */\n  order: number\n  /** Set when picked from the linked client's contacts (Release 3). */\n  contactId?: string | null\n}",
+   "UploadSignerRole": "type UploadSignerRole = (typeof UPLOAD_SIGNER_ROLES)[number]",
+   "UPLOAD_SIGNER_ROLES": "const UPLOAD_SIGNER_ROLES = ['client', 'supplier', 'customer'] as const"
+  },
+  "doc": "Replaces the people who must sign (at most 6). Needs `expectedUpdatedAt`. Clears the owner's sign-off. A sent draft cannot be changed. Super admin only.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-uploads.updateDraftDetails",
+  "module": "signing-uploads",
+  "export": "updateDraftDetails",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  draftId: string\n  expectedUpdatedAt: string\n  title?: string\n  brand?: SigningBrand\n  message?: string | null\n  vendorId?: string | null\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "SigningBrand": "type SigningBrand = (typeof SIGNING_BRANDS)[number]",
+   "SIGNING_BRANDS": "const SIGNING_BRANDS = ['staff', 'guest'] as const"
+  },
+  "doc": "Changes a draft's title, brand, message or linked client. Needs the draft's last `updatedAt` as `expectedUpdatedAt`; a changed draft returns `code: 'stale'`. A sent draft cannot be changed. Super admin only.",
+  "readOnly": false
+ },
+ {
   "name": "signing.getSigningDocumentsForSubject",
   "module": "signing",
   "export": "getSigningDocumentsForSubject",

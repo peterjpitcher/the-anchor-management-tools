@@ -1153,6 +1153,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/signing/uploads/[draftId]/file",
+  "module": "api/signing/uploads/[draftId]/file/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/table-bookings/leads/opt-out",
   "module": "api/table-bookings/leads/opt-out/route",
   "methods": [
