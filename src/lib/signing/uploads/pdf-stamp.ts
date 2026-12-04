@@ -319,7 +319,9 @@ export async function stampFields(input: StampInput): Promise<Buffer> {
       if (!script) {
         // A missing font throws here: a typed signature is never silently left off.
         const bytes = await readSignatureFont()
-        const font = await document.embedFont(bytes, { subset: true })
+        // Not subset: pdf-lib's subsetting of this font draws only one letter of a name (found by
+        // looking at a rendered page, 4 December 2026). The whole font is about 240 KB.
+        const font = await document.embedFont(bytes, { subset: false })
         script = { font, canDraw: encodableBy(font) }
       }
       return script

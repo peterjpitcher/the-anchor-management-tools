@@ -97,8 +97,6 @@ async function main(): Promise<void> {
   ]
   // The second signer's signature field uses the typed style: give one of them a typed signature.
   parties[2] = { ...parties[2], signature_style: 'typed', signature_image_path: null, signature_image_sha256: null }
-  rows[4] = { ...rows[4], value: 'typed' }
-  rows[8] = { ...rows[8], value: 'typed' }
 
   // A stand-in for the database and storage, serving only this fixture.
   const admin = {

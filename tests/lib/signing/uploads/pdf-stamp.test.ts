@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 import sharp from 'sharp'
+import { SIGNATURE_FONT_EXPECTED_BYTES } from '@/lib/signing/uploads/limits'
 import { stampFields, type PlacedField, type Stamp } from '@/lib/signing/uploads/pdf-stamp'
 import { expectedBox, makeFixturePdf, marksOutside, marksTouching, readMarks, type PageSpec } from './pdf-probe'
 
@@ -16,6 +17,16 @@ async function baseFonts(bytes: Buffer): Promise<string> {
     }
   }
   return names.join(' ')
+}
+
+/** The size of the largest embedded stream once decoded: the whole script font when it is not subsetted. */
+async function largestDecodedStream(bytes: Buffer): Promise<number> {
+  const document = await PDFDocument.load(bytes)
+  let largest = 0
+  for (const [, object] of document.context.enumerateIndirectObjects()) {
+    if (object instanceof PDFRawStream) largest = Math.max(largest, decodePDFRawStream(object).decode().length)
+  }
+  return largest
 }
 
 const FIELD: PlacedField = { page: 1, x: 0.2, y: 0.3, width: 0.4, height: 0.05 }
@@ -90,6 +101,16 @@ describe.each(CASES)('stampFields on $name', ({ spec }) => {
     expect(marks[0].text).toBe('Alice Example')
     // The embedded font is the handwriting font, not Helvetica.
     expect(await baseFonts(stamped)).toContain('Allura')
+  })
+
+  it('embeds the whole handwriting font, because a subset of it drew only one letter of a name (seen in a render, 4 December 2026)', async () => {
+    const { pdf, geometry } = await makeFixturePdf([spec])
+    const stamped = await stampFields({
+      pdf,
+      pages: geometry,
+      stamps: [{ field: SIGNATURE_FIELD, value: { kind: 'typed_signature', name: 'Tom Baker' } }],
+    })
+    expect(await largestDecodedStream(stamped)).toBeGreaterThanOrEqual(SIGNATURE_FONT_EXPECTED_BYTES)
   })
 })
 
