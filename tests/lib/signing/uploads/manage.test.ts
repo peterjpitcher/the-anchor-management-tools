@@ -188,6 +188,11 @@ describe('startVersion', () => {
       expect.stringContaining(`signing_upload/${OLD_DRAFT}/`),
       expect.stringMatching(new RegExp(`^signing_upload/${NEW_DRAFT}/[0-9a-f-]{36}/original\\.pdf$`))
     )
+    // The raw upload goes too: Send reads it beside the original to fingerprint what was uploaded.
+    expect(state.copyObject).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^signing_upload/${OLD_DRAFT}/[0-9a-f-]{36}/uploaded\\.pdf$`)),
+      expect.stringMatching(new RegExp(`^signing_upload/${NEW_DRAFT}/[0-9a-f-]{36}/uploaded\\.pdf$`))
+    )
     const patch = state.update.mock.calls[0][0] as Record<string, unknown> & { fields: Array<{ id: string; value: string | null }> }
     expect(patch.recipients).toEqual(oldDraft().recipients)
     expect(patch.fields.map((f) => f.id)).not.toContain('f-old-1')
@@ -218,6 +223,15 @@ describe('startVersion', () => {
     state.copyObject.mockResolvedValue(false)
     const result = await startVersion({ documentId: DOC, userId: 'u1' })
     expect(result).toMatchObject({ ok: false })
+    expect(state.deleteDraft).toHaveBeenCalledWith(NEW_DRAFT)
+    expect(state.update).not.toHaveBeenCalled()
+  })
+
+  it('removes the copied original and the draft when the raw upload cannot be copied', async () => {
+    state.copyObject.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const result = await startVersion({ documentId: DOC, userId: 'u1' })
+    expect(result).toMatchObject({ ok: false })
+    expect(state.removeObjects).toHaveBeenCalled()
     expect(state.deleteDraft).toHaveBeenCalledWith(NEW_DRAFT)
     expect(state.update).not.toHaveBeenCalled()
   })

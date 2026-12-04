@@ -26,7 +26,7 @@ import type {
   UploadedRecordVersion,
 } from './record-types'
 import { uploadedDocumentStatus } from './status'
-import { copyObject, originalPdfPath, removeObjects } from './storage'
+import { copyObject, originalPdfPath, removeObjects, uploadedPdfPath, uploadFolderOf } from './storage'
 import { UPLOADED_DOCUMENT_KIND, type DraftField, type UploadDraft, type UploadErrorCode } from './types'
 
 /**
@@ -319,9 +319,19 @@ export async function startVersion(input: { documentId: string; userId: string }
     await deleteDraft(next.id)
   }
 
+  // Send reads the raw upload (`uploaded.pdf`) from the folder beside the processed original, to
+  // put its fingerprint on the record, so both files move to the new draft's folder.
+  const previousFolder = uploadFolderOf(previous.originalPdfPath, previous.id)
+  if (!previousFolder) return fail('The original file of this document is missing.', 'no_file')
   const uploadId = randomUUID()
   const copiedTo = originalPdfPath(next.id, uploadId)
+  const rawCopiedTo = uploadedPdfPath(next.id, uploadId)
   if (!(await copyObject(previous.originalPdfPath, copiedTo))) {
+    await undo()
+    return fail(GENERIC_FAILURE)
+  }
+  if (!(await copyObject(`${previousFolder}/uploaded.pdf`, rawCopiedTo))) {
+    await removeObjects([copiedTo])
     await undo()
     return fail(GENERIC_FAILURE)
   }
@@ -347,7 +357,7 @@ export async function startVersion(input: { documentId: string; userId: string }
       what: 'Filling a new version from the last one',
       ids: { draftId: next.id },
     })
-    await removeObjects([copiedTo])
+    await removeObjects([copiedTo, rawCopiedTo])
     await undo()
     return fail(GENERIC_FAILURE)
   }
