@@ -161,6 +161,7 @@ const nextConfig = {
     'microsoft-graph-client',
     'officeparser',
     'pdf-lib',
+    '@pdf-lib/fontkit',
     'file-type',
     'fs',
     'path',

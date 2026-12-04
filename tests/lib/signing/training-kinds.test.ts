@@ -19,7 +19,10 @@ import { SIGNING_KINDS, type SigningKind } from '@/lib/signing/types'
  */
 
 const TRAINING_KINDS: SigningKind[] = ['training_completion', 'training_signoff']
-const OLDER_KINDS = SIGNING_KINDS.filter((kind) => !TRAINING_KINDS.includes(kind))
+// uploaded_document is newer still (it has its own wording, and a super admin lock): it is not one
+// of the thirteen kinds that must behave exactly as they always did.
+const NEWER_KINDS: SigningKind[] = ['uploaded_document']
+const OLDER_KINDS = SIGNING_KINDS.filter((kind) => !TRAINING_KINDS.includes(kind) && !NEWER_KINDS.includes(kind))
 
 const TRAINING_CONTEXT = {
   training: {

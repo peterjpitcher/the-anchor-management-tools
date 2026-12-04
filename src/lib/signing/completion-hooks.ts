@@ -367,6 +367,7 @@ export const SIGNING_COMPLETION_HOOKS: Record<SigningKind, SigningCompletionHook
   private_booking_waiver: signBookingWaiver,
   quote_acceptance: acceptQuote,
   client_agreement: recordOnly,
+  uploaded_document: recordOnly,
   supplier_confirmation: recordOnly,
   deposit_deduction_agreement: noteDeductionAgreed,
   training_completion: completeTraining,
