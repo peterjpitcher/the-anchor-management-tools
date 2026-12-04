@@ -2,6 +2,7 @@ import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
 import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib'
 import { fractionToPdfRect, type PdfRect } from './geometry'
+import { containImage, fitTypedSignature } from './fit'
 import { readSignatureFont } from './font'
 import type { PageGeometry } from './types'
 
@@ -52,7 +53,6 @@ export interface StampInput {
 /** The smallest a printed value is shrunk to before it is clipped with an ellipsis. */
 export const MIN_TEXT_SIZE = 6
 const MAX_TEXT_SIZE = 11
-const MAX_SIGNATURE_TEXT_SIZE = 30
 const ELLIPSIS = '...'
 const PADDING = 1.5
 const INK = rgb(0.05, 0.05, 0.15)
@@ -201,6 +201,17 @@ function centredBaseline(font: PDFFont, size: number, boxHeight: number): number
   return (boxHeight - ascent) / 2 + descent
 }
 
+/**
+ * Vertical offset that centres the font's whole line (ascender to descender) on the box. This is
+ * how a browser centres a line of text, so the signer's preview and the stamp agree. A script font
+ * draws its ink around the middle of that line, which a cap-height centring would push to the top.
+ */
+function lineBoxBaseline(font: PDFFont, size: number, boxHeight: number): number {
+  const ascent = font.heightAtSize(size, { descender: false })
+  const total = font.heightAtSize(size, { descender: true })
+  return (boxHeight - total) / 2 + (total - ascent)
+}
+
 function stampWrapped(page: PDFPage, rect: PdfRect, value: string, font: PDFFont): void {
   const maxWidth = Math.max(1, rect.width - PADDING * 2)
   const available = Math.max(1, rect.height - PADDING * 2)
@@ -240,12 +251,11 @@ async function stampTypedSignature(page: PDFPage, rect: PdfRect, name: string, f
   const { font, canDraw } = await fonts.script()
   const value = drawable(name, canDraw)
   if (value.length === 0) return
-  // The script font's ascenders and descenders are tall: size the line from its own metrics so
-  // the whole of it, not just the letter bodies, sits inside the box.
-  const lineHeightPerPoint = font.heightAtSize(1, { descender: true }) || 1
-  const start = Math.max(1, Math.min(MAX_SIGNATURE_TEXT_SIZE, (rect.height - PADDING * 2) / lineHeightPerPoint, rect.height * 0.65))
-  const fitted = fitOneLine(font, value, start, Math.max(1, rect.width - PADDING * 2))
-  drawLine(page, rect, font, fitted.text, fitted.size, PADDING, centredBaseline(font, fitted.size, rect.height))
+  // Sized by the one set of rules the signer's page uses too (fit.ts): about 75% of the box
+  // height, shrunk only as far as the whole name needs to fit the width.
+  const widthPerUnit = font.widthOfTextAtSize(value, 1)
+  const size = fitTypedSignature({ boxWidth: rect.width, boxHeight: rect.height, widthPerUnit })
+  drawLine(page, rect, font, value, size, (rect.width - widthPerUnit * size) / 2, lineBoxBaseline(font, size, rect.height))
 }
 
 function stampTick(page: PDFPage, rect: PdfRect): void {
@@ -366,9 +376,7 @@ export async function stampFields(input: StampInput): Promise<Buffer> {
           }
           embeddedImages.set(key, image)
         }
-        const scale = Math.min(Math.max(1, rect.width - PADDING * 2) / image.width, Math.max(1, rect.height - PADDING * 2) / image.height)
-        const width = image.width * scale
-        const height = image.height * scale
+        const { width, height } = containImage({ boxWidth: rect.width, boxHeight: rect.height, imageWidth: image.width, imageHeight: image.height })
         const at = pointIn(rect, (rect.width - width) / 2, (rect.height - height) / 2)
         page.drawImage(image, { x: at.x, y: at.y, width, height, rotate: degrees(rect.rotate) })
         break
