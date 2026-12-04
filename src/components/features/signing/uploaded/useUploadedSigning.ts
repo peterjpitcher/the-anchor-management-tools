@@ -216,6 +216,11 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
 
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const saveSequence = useRef(new Map<string, number>())
+  // The save in flight for each box. A box has at most one: the next waits for it, so the server
+  // sees one person's saves for a box in the order they were made.
+  const inFlight = useRef(new Map<string, Promise<void>>())
+  // Set from the moment Sign is pressed. No new save starts, and nothing is sent late.
+  const completing = useRef(false)
   const fieldsUrl = model.endpoints.fields
 
   // The person's own fields, asked for only once the document has been served to them.
@@ -257,20 +262,33 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
 
   const saveNow = useCallback(
     async (fieldId: string): Promise<void> => {
+      if (completing.current) return
       const timer = timers.current.get(fieldId)
       if (timer) clearTimeout(timer)
       timers.current.delete(fieldId)
-      const sequence = (saveSequence.current.get(fieldId) ?? 0) + 1
-      saveSequence.current.set(fieldId, sequence)
-      setSaveStates((previous) => ({ ...previous, [fieldId]: 'saving' }))
-      const result = await callApi(`${fieldsUrl}/${encodeURIComponent(fieldId)}`, {
-        method: 'PUT',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ value: valuesRef.current[fieldId] ?? '' }),
-      })
-      // A newer save for the same box has started: its answer is the one that counts.
-      if (saveSequence.current.get(fieldId) !== sequence) return
-      setSaveStates((previous) => ({ ...previous, [fieldId]: result.ok ? 'saved' : 'error' }))
+      const previous = inFlight.current.get(fieldId)
+      const run = (async (): Promise<void> => {
+        if (previous) await previous
+        // Sign was pressed while this one waited its turn: the signature carries every value.
+        if (completing.current) return
+        const sequence = (saveSequence.current.get(fieldId) ?? 0) + 1
+        saveSequence.current.set(fieldId, sequence)
+        setSaveStates((state) => ({ ...state, [fieldId]: 'saving' }))
+        const result = await callApi(`${fieldsUrl}/${encodeURIComponent(fieldId)}`, {
+          method: 'PUT',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ value: valuesRef.current[fieldId] ?? '' }),
+        })
+        // A newer save for the same box has started: its answer is the one that counts.
+        if (saveSequence.current.get(fieldId) !== sequence) return
+        setSaveStates((state) => ({ ...state, [fieldId]: result.ok ? 'saved' : 'error' }))
+      })()
+      inFlight.current.set(fieldId, run)
+      try {
+        await run
+      } finally {
+        if (inFlight.current.get(fieldId) === run) inFlight.current.delete(fieldId)
+      }
     },
     [fieldsUrl]
   )
@@ -509,9 +527,15 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       setError(missingMessage || 'Please complete everything above, then sign.')
       return
     }
-    // Every value goes with the signature, so a save still on its way is not needed.
+    // Every value goes with the signature, so a save still on its way is not needed. Stop new
+    // saves, drop the waiting ones and let every request already sent settle first: an older
+    // answer landing after the final values would be the one the signature froze. (They are not
+    // aborted: an aborted request may still be running on the server, and we would not know.)
+    completing.current = true
+    setBusy(true)
     for (const timer of timers.current.values()) clearTimeout(timer)
     timers.current.clear()
+    await Promise.allSettled([...inFlight.current.values()])
 
     const sent: Record<string, string> = {}
     for (const field of fields) {
@@ -520,7 +544,6 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
     }
     const style = hasSignatureFields ? styleFor(choice) : null
 
-    setBusy(true)
     setError(null)
     setHighlightIds([])
     const result = await callApi(model.endpoints.complete, {
@@ -538,6 +561,8 @@ export function useUploadedSigning(model: UploadedSigningModel): UploadedSigning
       }),
     })
     setBusy(false)
+    // A refusal leaves the person on the form, so autosave works again.
+    if (!result.ok) completing.current = false
     if (result.ok) {
       setCompleted(result.body.completed === true)
       setPhase('signed')

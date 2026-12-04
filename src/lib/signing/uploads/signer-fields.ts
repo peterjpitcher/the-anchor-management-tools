@@ -135,32 +135,44 @@ export function isFieldClosedError(error: { code?: string | null; message?: stri
   return error.code === '23001' || /signing_fields: the value cannot change/i.test(error.message ?? '')
 }
 
-export type FieldWriteOutcome = { ok: true; filledAt: string | null } | { ok: false; reason: 'field_not_found' | 'closed' }
+export type FieldWriteOutcome =
+  | { ok: true; filledAt: string | null; stale?: boolean }
+  | { ok: false; reason: 'field_not_found' | 'closed' }
 
 /**
  * Writes one value. The party and document are in the update's own filter, so even a field id
  * that exists elsewhere matches nothing. Zero rows back is a refusal, never a success. Any
  * database fault other than the trigger's refusal is thrown for the route to report.
+ *
+ * `receivedAt` is for an autosave: the moment the request reached us. A box that was written
+ * after that moment (by a newer save, or by the final values at signing) is left alone and the
+ * answer says `stale`, so a slow older save cannot overwrite what the signature is about to
+ * record. Without it the write is unconditional (the final values at signing).
  */
 export async function writeFieldValue(input: {
   documentId: string
   partyId: string
   fieldId: string
   value: string | null
+  receivedAt?: string
 }): Promise<FieldWriteOutcome> {
   const filledAt = input.value === null ? null : new Date().toISOString()
-  const { data, error } = await createAdminClient()
+  let query = createAdminClient()
     .from('signing_fields')
     .update({ value: input.value, filled_at: filledAt })
     .eq('id', input.fieldId)
     .eq('party_id', input.partyId)
     .eq('document_id', input.documentId)
-    .select('id')
+  if (input.receivedAt) query = query.or(`filled_at.is.null,filled_at.lt.${input.receivedAt}`)
+  const { data, error } = await query.select('id')
   if (error) {
     if (isFieldClosedError(error)) return { ok: false, reason: 'closed' }
     throw new Error(`Could not save the field: ${error.message}`)
   }
-  if (!data || data.length === 0) return { ok: false, reason: 'field_not_found' }
+  if (!data || data.length === 0) {
+    // The box was checked to exist just before: with a guard, nothing written means a newer write won.
+    return input.receivedAt ? { ok: true, filledAt: null, stale: true } : { ok: false, reason: 'field_not_found' }
+  }
   return { ok: true, filledAt }
 }
 
@@ -172,7 +184,8 @@ export async function saveSignerField(
   context: SigningPartyContext,
   fieldId: string,
   value: unknown,
-  evidence: SigningEvidence
+  evidence: SigningEvidence,
+  receivedAt: string = new Date().toISOString()
 ): Promise<SaveFieldResult> {
   // A junk id never reaches the database, so it cannot become a Postgres error we then alert on.
   if (!isUuid(fieldId)) return { ok: false, reason: 'field_not_found' }
@@ -198,8 +211,11 @@ export async function saveSignerField(
     partyId: context.party.id,
     fieldId,
     value: checked.value,
+    receivedAt,
   })
   if (!written.ok) return written
+  // A newer write already holds the box. Nothing changed, so nothing is recorded.
+  if (written.stale) return { ok: true, savedAt: new Date().toISOString() }
 
   // The trail records that a box was filled, never what was typed.
   await insertEvent(admin, {

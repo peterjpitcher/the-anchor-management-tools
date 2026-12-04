@@ -278,6 +278,50 @@ describe('useUploadedSigning', () => {
     expect(body).toMatchObject({ job_title: 'Director', company_name: 'Example Ltd', authority_confirmed: true })
   })
 
+  it('waits for a save already in flight before it completes, and starts no new save once Sign is pressed', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const order: string[] = []
+    handlers.put = async () => {
+      order.push('put-start')
+      await gate
+      order.push('put-end')
+      return respond(200, { success: true, savedAt: '2026-12-04T10:00:00.000Z' })
+    }
+    handlers.complete = () => {
+      order.push('complete')
+      return respond(201, { success: true, signed: true, completed: false })
+    }
+    const hook = await readyToSign()
+    // Saves are on their way (a tick box saves at once) and a text box has one waiting on a timer.
+    act(() => {
+      hook.result.current.setValue('company', '1111')
+    })
+    await waitFor(() => expect(order).toContain('put-start'))
+    const startedBefore = order.filter((entry) => entry === 'put-start').length
+    let signing: Promise<void> = Promise.resolve()
+    act(() => {
+      signing = hook.result.current.submit()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    // Complete has not been sent: an older answer could still land after it.
+    expect(order).not.toContain('complete')
+    expect(hook.result.current.busy).toBe(true)
+    release()
+    await act(async () => {
+      await signing
+    })
+    expect(order[order.length - 1]).toBe('complete')
+    expect(order.indexOf('complete')).toBe(order.length - 1)
+    // Everything sent had settled before complete, and nothing new started after Sign was pressed.
+    expect(order.filter((entry) => entry === 'put-end')).toHaveLength(startedBefore)
+    expect(order.filter((entry) => entry === 'put-start')).toHaveLength(startedBefore)
+  })
+
   it('does not show signed when the server refuses, and keeps everything typed', async () => {
     handlers.complete = () =>
       respond(422, {

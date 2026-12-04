@@ -52,6 +52,16 @@ export function signatureImagePath(seriesId: string, documentId: string, partyId
   return `${SIGNED_DOCUMENTS_UPLOAD_PREFIX}/${requireUuid(seriesId, 'series')}/${requireUuid(documentId, 'document')}/signatures/${requireUuid(partyId, 'party')}.png`
 }
 
+/**
+ * The signature image a signer's signature is recorded against: the fingerprint is in the name, so
+ * the file at this path can never change. `signatureImagePath` is only scratch space the signer
+ * can still replace until they sign.
+ */
+export function recordedSignatureImagePath(seriesId: string, documentId: string, partyId: string, sha256: string): string {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('A signature image fingerprint is a 64-character SHA-256')
+  return `${SIGNED_DOCUMENTS_UPLOAD_PREFIX}/${requireUuid(seriesId, 'series')}/${requireUuid(documentId, 'document')}/signatures/${requireUuid(partyId, 'party')}-${sha256}.png`
+}
+
 /** The finished copy. Release 2. */
 export function signedPdfPath(seriesId: string, documentId: string): string {
   return `${SIGNED_DOCUMENTS_UPLOAD_PREFIX}/${requireUuid(seriesId, 'series')}/${requireUuid(documentId, 'document')}/signed.pdf`

@@ -19,6 +19,8 @@ export interface World {
   rpcCalls: Array<{ name: string; params: Record<string, unknown> }>
   /** Overrides what the signing function answers. Return undefined to use the built-in behaviour. */
   rpcOverride: ((params: Record<string, unknown>) => unknown) | null
+  /** Runs after each signing_fields update has been applied (to simulate a write landing in between). */
+  afterFieldUpdate: ((fieldId: string) => void) | null
   fail: {
     fieldsSelect: boolean
     fieldsUpdate: boolean
@@ -146,6 +148,7 @@ export const world: World = {
   storage: new Map(),
   rpcCalls: [],
   rpcOverride: null,
+  afterFieldUpdate: null,
   fail: {
     fieldsSelect: false,
     fieldsUpdate: false,
@@ -162,6 +165,7 @@ export function resetWorld(): void {
   world.storage = new Map()
   world.rpcCalls = []
   world.rpcOverride = null
+  world.afterFieldUpdate = null
   for (const key of Object.keys(world.fail) as Array<keyof World['fail']>) world.fail[key] = false
 }
 
@@ -181,6 +185,7 @@ class Query implements PromiseLike<Result> {
   private inserted: Row = {}
   private columns = '*'
   private orders: Array<[string, boolean]> = []
+  private notNewer: string | null = null
 
   constructor(private readonly table: keyof Tables) {}
 
@@ -200,6 +205,13 @@ class Query implements PromiseLike<Result> {
   }
   eq(column: string, value: unknown): this {
     this.filters.push([column, value])
+    return this
+  }
+  /** Only the `filled_at.is.null,filled_at.lt.<time>` guard of an autosave is understood. */
+  or(expression: string): this {
+    const match = /^filled_at\.is\.null,filled_at\.lt\.(.+)$/.exec(expression)
+    if (!match) throw new Error(`Unsupported or(): ${expression}`)
+    this.notNewer = match[1]
     return this
   }
   order(column: string, options?: { ascending?: boolean }): this {
@@ -227,6 +239,10 @@ class Query implements PromiseLike<Result> {
   }
 
   private matches(row: Row): boolean {
+    if (this.notNewer !== null) {
+      const filled = row.filled_at
+      if (filled !== null && filled !== undefined && !(new Date(String(filled)).getTime() < new Date(this.notNewer).getTime())) return false
+    }
     return this.filters.every(([column, value]) => row[column] === value)
   }
 
@@ -251,6 +267,7 @@ class Query implements PromiseLike<Result> {
         }
       }
       for (const hit of hits) Object.assign(hit, this.patch)
+      if (this.table === 'signing_fields') for (const hit of hits) world.afterFieldUpdate?.(String(hit.id))
       return { data: hits.map((hit) => this.project(hit)), error: null }
     }
     if (this.table === 'signing_fields' && world.fail.fieldsSelect) return { data: null, error: { message: 'select failed' } }

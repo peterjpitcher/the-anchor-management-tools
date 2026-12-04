@@ -22,6 +22,8 @@ const REFUSALS = {
 
 /** Saves one text box or tick box of the signer's own. Signature, name and date are never written here. */
 export async function PUT(request: NextRequest, context: RouteContext): Promise<NextResponse> {
+  // When the request reached us: a box written after this moment is newer than this save.
+  const receivedAt = new Date().toISOString()
   const { token, fieldId } = await context.params
   try {
     const opened = await openPublicSigningRequest(request, token, { scope: 'signing-field-save', maxAttempts: 240 })
@@ -34,7 +36,7 @@ export async function PUT(request: NextRequest, context: RouteContext): Promise<
       return signingError('VALIDATION_ERROR', 'That answer is not allowed in this box. Please check it and try again.', 400)
     }
 
-    const result = await saveSignerField(opened.request.context, fieldId, parsed.data.value, opened.request.evidence)
+    const result = await saveSignerField(opened.request.context, fieldId, parsed.data.value, opened.request.evidence, receivedAt)
     if (!result.ok) {
       const refusal = REFUSALS[result.reason]
       return signingError(refusal.code, refusal.message, refusal.status, { reason: result.reason })

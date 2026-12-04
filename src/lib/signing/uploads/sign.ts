@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { normaliseSignatureImage, SignatureImageError } from './images'
 import { MAX_FIELDS, MAX_SIGNATURE_IMAGE_BYTES } from './limits'
 import { validateFieldValue, writeFieldValue } from './signer-fields'
-import { readObject, signatureImagePath, writeObject } from './storage'
+import { readObject, recordedSignatureImagePath, signatureImagePath, writeObject } from './storage'
 import { UPLOADED_DOCUMENT_KIND, type SignatureStyle, type UploadFieldType } from './types'
 import { uploadedSignerAgreementText } from './wording'
 
@@ -100,8 +100,9 @@ export type StageImageResult =
   | { ok: false; reason: 'image_invalid' | 'image_too_large' | 'wrong_kind' }
 
 /**
- * Re-encodes the image and stores it at the party's own signature path, replacing an earlier one
- * while the person is still pending. The route has already checked the link is open. A failed
+ * Re-encodes the image and stores it at the party's own staging path, replacing an earlier one
+ * while the person is still pending. The staging path is scratch space: completion copies what it
+ * fingerprints to a path that can never change, and records that one. The route has already checked the link is open. A failed
  * storage write is thrown: the signer is told it did not save, and we are alerted.
  */
 export async function stageSignerSignatureImage(
@@ -162,6 +163,24 @@ function cleanOptional(value: string | null | undefined, max: number): string | 
   return trimmed === '' ? null : trimmed.slice(0, max)
 }
 
+/** The ids of the submitted boxes whose stored value is not the submitted one. */
+async function findDrift(
+  admin: ReturnType<typeof createAdminClient>,
+  documentId: string,
+  partyId: string,
+  expected: Map<string, string | null>
+): Promise<string[]> {
+  if (expected.size === 0) return []
+  const { data, error } = await admin
+    .from('signing_fields')
+    .select('id, value')
+    .eq('document_id', documentId)
+    .eq('party_id', partyId)
+  if (error) throw new Error(`Could not read the fields back: ${error.message}`)
+  const stored = new Map(((data ?? []) as Array<{ id: string; value: string | null }>).map((row) => [row.id, row.value ?? null]))
+  return [...expected.entries()].filter(([id, value]) => (stored.get(id) ?? null) !== value).map(([id]) => id)
+}
+
 export async function completeUploadedSigning(input: {
   context: SigningPartyContext
   body: CompleteUploadedSigningBody
@@ -205,31 +224,48 @@ export async function completeUploadedSigning(input: {
   const own = new Map(((ownRows ?? []) as OwnField[]).map((field) => [field.id, field]))
 
   const writes: Array<{ id: string; value: string | null }> = []
+  const expected = new Map<string, string | null>()
   for (const [fieldId, raw] of Object.entries(body.values)) {
     const field = own.get(fieldId)
     if (!field) return { ok: false, reason: 'field_not_found' }
     const checked = validateFieldValue(field.type, raw)
     if (!checked.ok) return { ok: false, reason: checked.reason }
+    expected.set(fieldId, checked.value)
     if (checked.value !== field.value) writes.push({ id: fieldId, value: checked.value })
   }
 
-  // The staged image is read and fingerprinted here, never trusted from the request.
+  // The staged image is read and fingerprinted here, never trusted from the request. What is
+  // recorded is a copy of exactly those bytes at a path named after their fingerprint, written
+  // once and never replaced: the staging path can still be overwritten by another tab, and a
+  // recorded image that changed afterwards would stop the finished copy from ever being built.
   let imagePath: string | null = null
   let imageSha256: string | null = null
   const style = body.signature?.style ?? null
   if (style === 'image' || style === 'drawn') {
-    const path = signatureImagePath(document.subject_id, document.id, party.id)
-    const stored = await readObject(path)
+    const stored = await readObject(signatureImagePath(document.subject_id, document.id, party.id))
     if (!stored.ok) {
       if (stored.reason === 'missing') return { ok: false, reason: 'signature_image_missing' }
       throw new Error('Could not read the staged signature image')
     }
-    imagePath = path
-    imageSha256 = sha256Hex(stored.bytes)
+    const sha256 = sha256Hex(stored.bytes)
+    const recorded = recordedSignatureImagePath(document.subject_id, document.id, party.id, sha256)
+    // The same bytes already there (a second attempt) are the same file: that is success.
+    const written = await writeObject(recorded, stored.bytes, { contentType: 'image/png', upsert: false })
+    if (!written.ok && !written.alreadyExists) throw new Error('Could not keep the signature image')
+    imagePath = recorded
+    imageSha256 = sha256
   }
 
   for (const write of writes) {
     const outcome = await writeFieldValue({ documentId: document.id, partyId: party.id, fieldId: write.id, value: write.value })
+    if (!outcome.ok) return { ok: false, reason: outcome.reason === 'closed' ? 'document_not_open' : outcome.reason }
+  }
+
+  // An autosave that was already on its way when Sign was pressed may have landed since. The
+  // signing function signs what is stored, so put right anything that drifted, as late as we can.
+  const drifted = await findDrift(admin, document.id, party.id, expected)
+  for (const fieldId of drifted) {
+    const outcome = await writeFieldValue({ documentId: document.id, partyId: party.id, fieldId, value: expected.get(fieldId) ?? null })
     if (!outcome.ok) return { ok: false, reason: outcome.reason === 'closed' ? 'document_not_open' : outcome.reason }
   }
 
@@ -266,6 +302,21 @@ export async function completeUploadedSigning(input: {
   if (!result.ok) {
     const fieldIds = Array.isArray(result.field_ids) ? result.field_ids.filter((id): id is string => typeof id === 'string') : undefined
     return { ok: false, reason: result.reason ?? 'refused', ...(fieldIds ? { fieldIds } : {}) }
+  }
+
+  // The values are closed now. If what is stored is not what the person submitted (an older save
+  // landed in the last instant before the signature), it cannot be corrected: say so loudly.
+  try {
+    const late = await findDrift(admin, document.id, party.id, expected)
+    if (late.length > 0) {
+      await alertSigningFault(
+        'a signed value differs from what the signer submitted',
+        new Error('an autosave landed between the final write and the signature'),
+        { documentId: document.id, partyId: party.id, fieldIds: late }
+      )
+    }
+  } catch (checkError) {
+    await alertSigningFault('could not check the signed values', checkError, { documentId: document.id, partyId: party.id })
   }
 
   if (result.completed) {

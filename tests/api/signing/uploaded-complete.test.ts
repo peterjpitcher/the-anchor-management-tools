@@ -20,11 +20,14 @@ import { POST as legacySignPost } from '@/app/api/sign/[token]/sign/route'
 import { getSigningPartyByToken } from '@/lib/signing/service'
 import { sha256Hex } from '@/lib/signing/tokens'
 import { completeUploadedSigning } from '@/lib/signing/uploads/sign'
+import { saveSignerField } from '@/lib/signing/uploads/signer-fields'
 import { uploadedSignerAgreementText } from '@/lib/signing/uploads/wording'
 import { IDS, TOKENS, request, resetWorld, rowOf, throttleOk, world } from './uploaded-harness'
 
 const AGREED = uploadedSignerAgreementText('Retainer agreement')
 const imagePath = (partyId: string): string => `signing_upload/${IDS.series}/${IDS.doc}/signatures/${partyId}.png`
+const recordedPath = (partyId: string, bytes: Buffer): string =>
+  `signing_upload/${IDS.series}/${IDS.doc}/signatures/${partyId}-${sha256Hex(bytes)}.png`
 const EVIDENCE = { ip: '203.0.113.9', userAgent: 'test-agent', city: null, region: null, country: null }
 
 function body(extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -221,6 +224,54 @@ describe('POST /api/sign/[token]/complete', () => {
     })
   })
 
+  describe('an older autosave landing while the person signs', () => {
+    it('is put right before the signing function runs, so the signature carries the final value', async () => {
+      let landed = false
+      world.afterFieldUpdate = (fieldId) => {
+        // The older save (value A) lands just after completion wrote value B.
+        if (fieldId === IDS.aText && !landed) {
+          landed = true
+          rowOf('signing_fields', IDS.aText).value = 'older answer'
+        }
+      }
+      let storedAtSigning: unknown = null
+      world.rpcOverride = () => {
+        storedAtSigning = rowOf('signing_fields', IDS.aText).value
+        return undefined
+      }
+      const response = await complete(TOKENS.a, body())
+      expect(response.status).toBe(201)
+      expect(landed).toBe(true)
+      expect(storedAtSigning).toBe('12345678')
+      expect(mocks.alert).not.toHaveBeenCalled()
+    })
+
+    it('raises an alert naming the box when it lands after the check, because it can no longer be corrected', async () => {
+      world.rpcOverride = () => {
+        rowOf('signing_fields', IDS.aText).value = 'older answer'
+        return undefined
+      }
+      const response = await complete(TOKENS.a, body())
+      expect(response.status).toBe(201)
+      expect(mocks.alert).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(mocks.alert.mock.calls[0])).toContain(IDS.aText)
+    })
+
+    it('is refused by the save itself when it started before the box was last written', async () => {
+      const started = new Date(Date.now() - 1000).toISOString()
+      rowOf('signing_fields', IDS.aText).value = '12345678'
+      rowOf('signing_fields', IDS.aText).filled_at = new Date().toISOString()
+      const found = await getSigningPartyByToken(TOKENS.a)
+      const result = await saveSignerField(found!, IDS.aText, 'older answer', EVIDENCE, started)
+      expect(result.ok).toBe(true)
+      expect(rowOf('signing_fields', IDS.aText).value).toBe('12345678')
+      // A save that started after the last write does go through.
+      const later = await saveSignerField(found!, IDS.aText, 'newer answer', EVIDENCE, new Date(Date.now() + 1000).toISOString())
+      expect(later.ok).toBe(true)
+      expect(rowOf('signing_fields', IDS.aText).value).toBe('newer answer')
+    })
+  })
+
   describe('signature images', () => {
     const stored = Buffer.from('already re-encoded png bytes')
 
@@ -230,9 +281,37 @@ describe('POST /api/sign/[token]/complete', () => {
       expect(response.status).toBe(201)
       expect(world.rpcCalls[0].params).toMatchObject({
         p_signature_style: 'drawn',
-        p_signature_image_path: imagePath(IDS.signerA),
+        p_signature_image_path: recordedPath(IDS.signerA, stored),
         p_signature_image_sha256: sha256Hex(stored),
       })
+    })
+
+    it('records an immutable copy: a later upload to the staging path cannot change what was signed', async () => {
+      world.storage.set(imagePath(IDS.signerA), stored)
+      expect((await complete(TOKENS.a, body({ signature: { style: 'drawn' } }))).status).toBe(201)
+      const recorded = String(world.rpcCalls[0].params.p_signature_image_path)
+      expect(recorded).not.toBe(imagePath(IDS.signerA))
+      // A second tab overwrites the staging path afterwards.
+      world.storage.set(imagePath(IDS.signerA), Buffer.from('a different picture'))
+      const kept = world.storage.get(recorded)
+      expect(kept).toEqual(stored)
+      expect(sha256Hex(kept as Buffer)).toBe(world.rpcCalls[0].params.p_signature_image_sha256)
+    })
+
+    it('treats the recorded copy already being there (a second attempt) as success, without rewriting it', async () => {
+      world.storage.set(imagePath(IDS.signerA), stored)
+      world.storage.set(recordedPath(IDS.signerA, stored), stored)
+      const response = await complete(TOKENS.a, body({ signature: { style: 'image' } }))
+      expect(response.status).toBe(201)
+      expect(world.rpcCalls[0].params.p_signature_image_path).toBe(recordedPath(IDS.signerA, stored))
+    })
+
+    it('signs nothing, and says so, when the recorded copy cannot be written', async () => {
+      world.storage.set(imagePath(IDS.signerA), stored)
+      world.fail.upload = true
+      const response = await complete(TOKENS.a, body({ signature: { style: 'image' } }))
+      expect(response.status).toBe(500)
+      expect(world.rpcCalls).toHaveLength(0)
     })
 
     it("never uses another signer's staged image", async () => {
@@ -246,7 +325,7 @@ describe('POST /api/sign/[token]/complete', () => {
     it('ignores a path or fingerprint sent in the request', async () => {
       world.storage.set(imagePath(IDS.signerA), stored)
       await complete(TOKENS.a, body({ signature: { style: 'image', path: 'signing_upload/other', sha256: 'a'.repeat(64) } }))
-      expect(world.rpcCalls[0].params.p_signature_image_path).toBe(imagePath(IDS.signerA))
+      expect(world.rpcCalls[0].params.p_signature_image_path).toBe(recordedPath(IDS.signerA, stored))
       expect(world.rpcCalls[0].params.p_signature_image_sha256).toBe(sha256Hex(stored))
     })
 
