@@ -320,6 +320,61 @@ describe('nextStepFor: a confirmed booking', () => {
   it('a confirmed booking with its date still to be confirmed waits on the customer', () => {
     expect(nextStepFor(input({ facts: { ...confirmed, dateTbd: true } })).key).toBe('date_tbd')
   })
+  describe('rooms and guests on an upcoming confirmed booking', () => {
+    it('no room: add it, staff, with the Add Room button and wording that fits a confirmed booking', () => {
+      const next = nextStepFor(input({ facts: { ...confirmed, rooms: [] } }))
+      expect(next).toMatchObject({ key: 'add_room', headline: 'Add the room', waitingOn: 'staff', action: { kind: 'add_room', label: 'Add Room' } })
+      expect(next.detail).toContain('confirmed')
+      expect(next.detail).not.toContain('before this booking can be confirmed')
+    })
+
+    it('no guest count: add it, staff', () => {
+      expect(nextStepFor(input({ facts: { ...confirmed, guestCount: null } }))).toMatchObject({
+        key: 'add_guest_count',
+        headline: 'Add the guest count',
+        waitingOn: 'staff',
+        action: { kind: 'set_guest_count', label: 'Add Guest Count' },
+      })
+    })
+
+    it('neither: one step for both', () => {
+      expect(nextStepFor(input({ facts: { ...confirmed, rooms: [], guestCount: null } }))).toMatchObject({
+        key: 'add_room_and_guests',
+        headline: 'Add the room and the guest count',
+        action: { kind: 'add_room' },
+      })
+    })
+
+    it('more guests than the room holds: staff, no button', () => {
+      expect(nextStepFor(input({ facts: { ...confirmed, guestCount: 120 } }))).toMatchObject({
+        key: 'over_capacity',
+        headline: 'More guests than the room holds',
+        waitingOn: 'staff',
+        action: null,
+      })
+    })
+
+    it('a manager\'s capacity override that covers the guests clears it', () => {
+      const override = { maxGuests: 130, layout: null, spaceIds: [DINING.id], reason: 'Wedding', grantedAt: '2026-11-01T10:00:00Z', grantedBy: null }
+      expect(nextStepFor(input({ facts: { ...confirmed, guestCount: 120, override } })).key).toBe('all_set')
+    })
+
+    it('a past confirmed booking keeps its balance and close-out steps', () => {
+      expect(nextStepFor(input({ facts: { ...confirmed, eventDate: PAST, rooms: [] } })).key).toBe('close_out')
+      expect(nextStepFor(input({ facts: { ...confirmed, eventDate: PAST, rooms: [] }, balanceOutstanding: 50 })).key).toBe('record_balance')
+    })
+
+    it('an event today is still upcoming', () => {
+      expect(nextStepFor(input({ facts: { ...confirmed, eventDate: TODAY, rooms: [] } })).key).toBe('add_room')
+    })
+
+    it('priority: a stale contract, then the rooms, then the balance', () => {
+      const base = { facts: { ...confirmed, rooms: [] as HireRoom[] }, balanceOutstanding: 400, balanceDueDate: PAST }
+      expect(nextStepFor(input({ ...base, contractOutOfDate: true })).key).toBe('send_updated_contract')
+      expect(nextStepFor(input(base)).key).toBe('add_room')
+      expect(nextStepFor(input({ ...base, facts: confirmed })).key).toBe('record_balance')
+    })
+  })
 })
 
 describe('who needs to act', () => {

@@ -226,7 +226,7 @@ function nextStepOfRow(
   nextSteps: ListNextSteps | null,
   booking: { id: string; status?: string | null },
 ): PrivateBookingWithDetails['next_step'] {
-  if (!nextSteps || (booking.status !== 'draft' && booking.status !== 'confirmed')) return null;
+  if (!nextSteps || (booking.status !== 'draft' && booking.status !== 'confirmed' && booking.status !== 'cancelled')) return null;
   const next = nextSteps.steps.get(booking.id);
   return next ? { key: next.key, headline: next.headline, waitingOn: next.waitingOn } : null;
 }
