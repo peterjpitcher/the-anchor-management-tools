@@ -20,9 +20,37 @@ export interface PdfPagesProps {
   onLoadError?: (message: string) => void
 }
 
-/** True while the element is inside the root margin. Without IntersectionObserver every page counts as visible. */
+/**
+ * The scroll area the pages sit in, if they have one of their own right now. The wizard marks
+ * its document side `data-document-pane`, but that side only scrolls on a large screen: on a
+ * small one it is as tall as the whole document and the window scrolls, so it must not count.
+ */
+function scrollPaneOf(element: HTMLElement): HTMLElement | null {
+  const pane = element.closest<HTMLElement>('[data-document-pane]')
+  if (!pane) return null
+  const overflowY = window.getComputedStyle(pane).overflowY
+  return overflowY === 'auto' || overflowY === 'scroll' ? pane : null
+}
+
+/**
+ * True while the element is inside the root margin. Without IntersectionObserver every page counts as visible.
+ *
+ * Where the pages sit in a scroll area of their own, that area is the root: a margin measured
+ * from the window stops at the area's edge, so pages would only draw once they were already on
+ * show. Everywhere else the root is the window. The choice is made again when the window is
+ * resized, because the scroll area comes and goes with the screen width.
+ */
 function useNearViewport(ref: React.RefObject<HTMLElement | null>, rootMargin: string): boolean {
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
+  const [root, setRoot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const choose = (): void => setRoot(scrollPaneOf(element))
+    choose()
+    window.addEventListener('resize', choose)
+    return () => window.removeEventListener('resize', choose)
+  }, [ref])
   useEffect(() => {
     const element = ref.current
     if (!element || typeof IntersectionObserver === 'undefined') return
@@ -31,11 +59,11 @@ function useNearViewport(ref: React.RefObject<HTMLElement | null>, rootMargin: s
         const last = entries[entries.length - 1]
         if (last) setNear(last.isIntersecting)
       },
-      { rootMargin }
+      { root, rootMargin }
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [ref, rootMargin])
+  }, [ref, root, rootMargin])
   return near
 }
 

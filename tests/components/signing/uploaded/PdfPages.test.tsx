@@ -106,6 +106,36 @@ describe('PdfPages', () => {
     expect(margins).toContain('1131px 0px')
   })
 
+  it('measures from the document\'s own scroll area only while that area scrolls, and follows a resize', () => {
+    render(<PdfPages data={DATA} pages={PAGES} width={800} />)
+    expect(observed.every((o) => (o.options?.root ?? null) === null)).toBe(true)
+    cleanup()
+
+    // A marked pane that does not scroll (a small screen): the window stays the root, so pages are still drawn lazily.
+    render(
+      <div data-document-pane data-testid="pane">
+        <PdfPages data={DATA} pages={PAGES} width={800} />
+      </div>
+    )
+    const pane = screen.getByTestId('pane')
+    expect(observed.length).toBeGreaterThan(0)
+    expect(observed.every((o) => (o.options?.root ?? null) === null)).toBe(true)
+
+    // The screen grows and the pane starts to scroll: every observer moves to it.
+    pane.style.overflowY = 'auto'
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(observed.length).toBeGreaterThan(0)
+    expect(observed.every((o) => o.options?.root === pane)).toBe(true)
+
+    pane.style.overflowY = 'visible'
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(observed.every((o) => (o.options?.root ?? null) === null)).toBe(true)
+  })
+
   it('draws every page when the browser has no IntersectionObserver', () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     render(<PdfPages data={DATA} pages={PAGES} width={800} />)

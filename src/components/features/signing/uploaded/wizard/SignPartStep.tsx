@@ -13,6 +13,7 @@ import { uploadedOwnerAgreementText } from '@/lib/signing/uploads/wording'
 import { cn } from '@/lib/utils'
 import { fractionToPixels } from '../canvas-math'
 import { PdfPagesLazy } from '../PdfPagesLazy'
+import { WORKSPACE_DOCUMENT_PANE, WORKSPACE_GRID, WORKSPACE_SETTINGS_PANE } from './workspace-layout'
 import { usePdfBytes } from '../usePdfBytes'
 
 const MAX_PAGE_WIDTH = 880
@@ -242,8 +243,8 @@ export function SignPartStep({ draft, clearedNotice, forceSign = false, onSigned
           </Alert>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
-          <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
+        <div className={`${WORKSPACE_GRID} lg:grid-cols-[20rem_minmax(0,1fr)]`}>
+          <div className={WORKSPACE_SETTINGS_PANE}>
             {ownerFields.length > 0 && (
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-medium uppercase tracking-wider text-text-muted">Your boxes</span>
@@ -365,7 +366,7 @@ export function SignPartStep({ draft, clearedNotice, forceSign = false, onSigned
             </Button>
           </div>
 
-          <div ref={column.ref} className="min-w-0">
+          <div className={WORKSPACE_DOCUMENT_PANE} data-document-pane><div ref={column.ref}>
             {bytes.error ? (
               <Alert tone="danger" title="The document could not be shown">
                 {bytes.error}
@@ -424,7 +425,7 @@ export function SignPartStep({ draft, clearedNotice, forceSign = false, onSigned
                 )}
               />
             )}
-          </div>
+          </div></div>
         </div>
 
         <div className="flex justify-start">
