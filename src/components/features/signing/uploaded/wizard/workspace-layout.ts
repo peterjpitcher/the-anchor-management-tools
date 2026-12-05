@@ -7,8 +7,15 @@
  * the sticky column's scroll box, and the card itself never scrolls.
  */
 
-/** The grid that holds both sides. Add the column widths beside it. */
-export const WORKSPACE_GRID = 'grid gap-6 lg:h-[calc(100dvh-9rem)] lg:min-h-[30rem] lg:grid-rows-[minmax(0,1fr)]'
+/**
+ * The grid that holds both sides. Add the column widths beside it.
+ *
+ * 20rem (the app sets 1rem to 14px) is what sits below the workspace on step 3 at its fullest (two notices and the Back and
+ * Continue row, measured on production). Leaving that much means the page never scrolls further
+ * than the workspace's own top edge, so with the page at its foot the settings, the document,
+ * the notices and Continue are all on screen together.
+ */
+export const WORKSPACE_GRID = 'grid gap-6 lg:h-[calc(100dvh-20rem)] lg:min-h-[30rem] lg:grid-rows-[minmax(0,1fr)]'
 
 /** The settings side. */
 export const WORKSPACE_SETTINGS_PANE = 'flex min-h-0 flex-col gap-5 lg:overflow-y-auto lg:pr-2'
