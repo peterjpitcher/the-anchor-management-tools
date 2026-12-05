@@ -416,6 +416,7 @@ export function WaiverRiskPanel({
               <div className="space-y-3">
                 <Field label="Risk decision">
                   <Select
+                    id="risk-decision-select"
                     value={riskDecision}
                     onChange={(e) => setRiskDecision(e.target.value as RiskStatus)}
                     options={[

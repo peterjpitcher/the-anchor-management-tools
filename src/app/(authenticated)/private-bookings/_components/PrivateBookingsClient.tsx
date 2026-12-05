@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { toast, Icon } from '@/ds'
 import { formatDateFull, formatTime12Hour } from '@/lib/dateUtils'
 import {
@@ -65,6 +65,13 @@ import {
   privateBookingStatusTone,
 } from '../_shared/status-ui'
 import { privateBookingsNav } from '../_shared/nav'
+import {
+  DEFAULT_LIST_FILTERS,
+  parseListFilters,
+  sameListFilters,
+  serialiseListFilters,
+  type ListFilters,
+} from '../_shared/list-filters'
 
 /* ---------- Constants ---------- */
 
@@ -115,17 +122,15 @@ interface PrivateBookingsClientProps {
   }
   initialBookings: PrivateBookingDashboardItem[]
   initialTotalCount: number
+  /** Bookings waiting on staff or a manager, across every page; null when it could not be worked out. */
+  initialAttentionCount?: number | null
+  /** The filters the server rendered the first page with, read from the address. */
+  initialFilters?: ListFilters
   pageSize: number
   initialError?: string | null
 }
 
-type FetchParams = {
-  status: BookingStatus | 'all'
-  dateFilter: 'all' | 'upcoming' | 'past'
-  search: string
-  page: number
-  includeCancelled: boolean
-}
+type FetchParams = ListFilters
 
 type CancellationPreview = Awaited<ReturnType<typeof getCancellationPreview>>
 
@@ -172,6 +177,20 @@ function HireAttentionBadges({
 }
 
 /**
+ * What the booking needs next, as one line in the row (next-step.ts). Red-toned when staff or a
+ * manager have to act; plain when the customer is the one being waited on.
+ */
+function NextStepLine({ next, className = 'mt-1' }: { next: PrivateBookingDashboardItem['next_step']; className?: string }): React.ReactElement | null {
+  if (!next || next.waitingOn === 'nobody') return null
+  const mine = next.waitingOn === 'staff' || next.waitingOn === 'manager'
+  return (
+    <div className={`${className} text-meta font-medium truncate ${mine ? 'text-warning-fg' : 'text-text-muted'}`} title={next.headline}>
+      {next.headline}
+    </div>
+  )
+}
+
+/**
  * The Contract column (review BK-006, owner decision D25): accepted, sent, or not sent. Not sent is
  * red once the deposit is confirmed, paid or waived, because the booking cannot be confirmed until
  * the contract has been sent or recorded as accepted another way.
@@ -193,10 +212,13 @@ export default function PrivateBookingsClient({
   permissions,
   initialBookings,
   initialTotalCount,
+  initialAttentionCount = null,
+  initialFilters = DEFAULT_LIST_FILTERS,
   pageSize,
   initialError,
 }: PrivateBookingsClientProps) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { hasPermission } = usePermissions()
   const canViewReports = hasPermission('reports', 'view')
   const canViewSmsQueue =
@@ -208,15 +230,17 @@ export default function PrivateBookingsClient({
   /* --- Data state --- */
   const [bookings, setBookings] = useState<PrivateBookingDashboardItem[]>(initialBookings)
   const [totalCount, setTotalCount] = useState(initialTotalCount)
+  const [attentionCount, setAttentionCount] = useState<number | null>(initialAttentionCount)
   const [loadError, setLoadError] = useState<string | null>(initialError ?? null)
 
   /* --- Filter state --- */
-  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all')
-  const [dateFilter, setDateFilter] = useState<'all' | 'upcoming' | 'past'>('upcoming')
-  const [includeCancelled, setIncludeCancelled] = useState(true)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [searchDraft, setSearchDraft] = useState('')
-  const [currentPage, setCurrentPage] = useState(1)
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>(initialFilters.status)
+  const [dateFilter, setDateFilter] = useState<'all' | 'upcoming' | 'past'>(initialFilters.dateFilter)
+  const [includeCancelled, setIncludeCancelled] = useState(initialFilters.includeCancelled)
+  const [needsAttention, setNeedsAttention] = useState(initialFilters.needsAttention)
+  const [searchTerm, setSearchTerm] = useState(initialFilters.search)
+  const [searchDraft, setSearchDraft] = useState(initialFilters.search)
+  const [currentPage, setCurrentPage] = useState(initialFilters.page)
   const [isPending, startTransition] = useTransition()
 
   /* --- Action state --- */
@@ -266,7 +290,7 @@ export default function PrivateBookingsClient({
   const totalPages = Math.max(1, Math.ceil(totalCount / effectivePageSize))
   const visibleBookings = bookings.filter((b) => !hiddenIds.has(b.id))
   const hiddenCount = bookings.filter((b) => hiddenIds.has(b.id)).length
-  const canToggleCancelled = dateFilter === 'upcoming' && statusFilter === 'all'
+  const canToggleCancelled = dateFilter === 'upcoming' && statusFilter === 'all' && !needsAttention
   const loading = isPending
   const debouncedSearch = useDebouncedValue(searchDraft, 300)
 
@@ -276,6 +300,10 @@ export default function PrivateBookingsClient({
       setSearchTerm(params.search)
       setCurrentPage(params.page)
       setLoadError(null)
+      // The filters are kept in the address (replaced, not pushed, so Back leaves the list rather
+      // than stepping through every filter change). Next's router does not re-run the page for it.
+      const query = serialiseListFilters(params)
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
 
       startTransition(async () => {
         const result = await fetchPrivateBookings({
@@ -283,6 +311,7 @@ export default function PrivateBookingsClient({
           dateFilter: params.dateFilter,
           includeCancelled: params.includeCancelled,
           search: params.search,
+          needsAttention: params.needsAttention,
           page: params.page,
           pageSize: effectivePageSize,
         })
@@ -295,6 +324,7 @@ export default function PrivateBookingsClient({
 
         setBookings(result.data)
         setTotalCount(result.totalCount)
+        setAttentionCount(result.attentionCount ?? null)
       })
     },
     [effectivePageSize, bookings.length],
@@ -308,10 +338,29 @@ export default function PrivateBookingsClient({
         search: overrides.search ?? searchTerm,
         page: overrides.page ?? currentPage,
         includeCancelled: overrides.includeCancelled ?? includeCancelled,
+        needsAttention: overrides.needsAttention ?? needsAttention,
       })
     },
-    [statusFilter, dateFilter, searchTerm, currentPage, includeCancelled, runFetch],
+    [statusFilter, dateFilter, searchTerm, currentPage, includeCancelled, needsAttention, runFetch],
   )
+
+  /* --- Back from a booking: the address is the truth ---
+     Going Back restores the address a person left, but Next may hand this page the first page it
+     rendered earlier. If the address asks for other filters than the ones on screen, fetch them. */
+  const checkedAddress = useRef(false)
+  useEffect(() => {
+    if (checkedAddress.current) return
+    checkedAddress.current = true
+    const fromAddress = parseListFilters(searchParams)
+    if (sameListFilters(fromAddress, initialFilters)) return
+    setStatusFilter(fromAddress.status)
+    setDateFilter(fromAddress.dateFilter)
+    setIncludeCancelled(fromAddress.includeCancelled)
+    setNeedsAttention(fromAddress.needsAttention)
+    setSearchDraft(fromAddress.search)
+    runFetch(fromAddress)
+    // Read once, on arrival.
+  }, [])
 
   /* --- Debounced search effect --- */
   useEffect(() => {
@@ -324,7 +373,16 @@ export default function PrivateBookingsClient({
   const handleStatusChange = (value: string) => {
     const v = value as BookingStatus | 'all'
     setStatusFilter(v)
-    fetchWithState({ status: v, page: 1 })
+    setNeedsAttention(false)
+    fetchWithState({ status: v, page: 1, needsAttention: false })
+  }
+
+  // Needs Attention is a view of its own beside the status filters: it shows what is waiting on
+  // staff or a manager whatever its status or date, soonest event first.
+  const handleNeedsAttentionToggle = () => {
+    const next = !needsAttention
+    setNeedsAttention(next)
+    fetchWithState({ needsAttention: next, page: 1 })
   }
 
   const handleDateFilterChange = (value: string) => {
@@ -338,7 +396,8 @@ export default function PrivateBookingsClient({
     setDateFilter('upcoming')
     setSearchDraft('')
     setIncludeCancelled(true)
-    fetchWithState({ status: 'all', dateFilter: 'upcoming', includeCancelled: true, search: '', page: 1 })
+    setNeedsAttention(false)
+    fetchWithState({ status: 'all', dateFilter: 'upcoming', includeCancelled: true, search: '', page: 1, needsAttention: false })
   }
 
   const handleDeleteBooking = async (bookingId: string) => {
@@ -464,7 +523,7 @@ export default function PrivateBookingsClient({
     />
   )
 
-  const activeFilterCount = [statusFilter !== 'all', dateFilter !== 'upcoming', Boolean(searchDraft)].filter(Boolean).length
+  const activeFilterCount = [statusFilter !== 'all', dateFilter !== 'upcoming', Boolean(searchDraft), needsAttention].filter(Boolean).length
 
   return (
     <PageLayout
@@ -618,7 +677,7 @@ export default function PrivateBookingsClient({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => runFetch({ status: statusFilter, dateFilter, search: searchTerm, page: currentPage, includeCancelled })}
+              onClick={() => runFetch({ status: statusFilter, dateFilter, search: searchTerm, page: currentPage, includeCancelled, needsAttention })}
             >
               Try Again
             </Button>
@@ -631,10 +690,24 @@ export default function PrivateBookingsClient({
         <Segmented
           aria-label="Status"
           options={statusOptions}
-          value={statusFilter}
+          value={needsAttention ? '' : statusFilter}
           onChange={handleStatusChange}
           className="max-w-full overflow-x-auto"
         />
+
+        <Button
+          variant={needsAttention ? 'primary' : 'secondary'}
+          aria-pressed={needsAttention}
+          onClick={handleNeedsAttentionToggle}
+          disabled={loading}
+        >
+          Needs Attention
+          {attentionCount !== null && (
+            <Badge tone={needsAttention ? 'neutral' : attentionCount > 0 ? 'warning' : 'neutral'} size="sm" className="ml-1">
+              {attentionCount}
+            </Badge>
+          )}
+        </Button>
 
         <Field label="Search" className="hidden sm:flex w-72">
           <SearchInput
@@ -649,6 +722,7 @@ export default function PrivateBookingsClient({
             value={dateFilter}
             onChange={(e) => handleDateFilterChange(e.target.value)}
             options={DATE_FILTER_OPTIONS}
+            disabled={needsAttention}
           />
         </Field>
 
@@ -691,6 +765,7 @@ export default function PrivateBookingsClient({
               value={dateFilter}
               onChange={(e) => handleDateFilterChange(e.target.value)}
               options={DATE_FILTER_OPTIONS}
+              disabled={needsAttention}
             />
           </Field>
 
@@ -735,11 +810,13 @@ export default function PrivateBookingsClient({
         {visibleBookings.length === 0 ? (
           <Empty
             size="sm"
-            title={statusFilter !== 'all' || dateFilter !== 'all' || searchDraft ? 'No bookings match these filters' : 'No bookings yet'}
+            title={needsAttention ? 'Nothing needs attention' : statusFilter !== 'all' || dateFilter !== 'all' || searchDraft ? 'No bookings match these filters' : 'No bookings yet'}
             description={
-              statusFilter !== 'all' || dateFilter !== 'all' || searchDraft
-                ? 'Try another search, status or date.'
-                : 'Create your first private booking with New Booking.'
+              needsAttention
+                ? 'Every booking is either waiting on the customer or has nothing left to do.'
+                : statusFilter !== 'all' || dateFilter !== 'all' || searchDraft
+                  ? 'Try another search, status or date.'
+                  : 'Create your first private booking with New Booking.'
             }
           />
         ) : (
@@ -830,6 +907,7 @@ export default function PrivateBookingsClient({
                           </div>
                         )}
                         <HireAttentionBadges attention={booking.hire_attention ?? null} />
+                        <NextStepLine next={booking.next_step ?? null} />
                       </TableCell>
 
                       <TableCell>
@@ -986,6 +1064,7 @@ export default function PrivateBookingsClient({
                     </div>
                   )}
                   <HireAttentionBadges attention={booking.hire_attention ?? null} className="mb-3" includeContract />
+                  <NextStepLine next={booking.next_step ?? null} className="mb-3" />
 
                   <div className="flex justify-end items-center gap-2 pt-2 border-t border-border flex-wrap" onClick={(e) => e.stopPropagation()}>
                     <Link

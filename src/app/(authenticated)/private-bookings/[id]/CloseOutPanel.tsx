@@ -79,7 +79,8 @@ export function CloseOutPanel({
 
   return (
     <Alert tone="info" title="Close out this hire">
-      <div className="space-y-4">
+      {/* id and tabIndex: the Next step bar scrolls here and moves focus to it. */}
+      <div id="close-out-panel" tabIndex={-1} className="space-y-4 outline-hidden">
         <p>
           The event has happened. Record how it was settled, then close the booking. The guest is
           not sent anything.
