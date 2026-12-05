@@ -1800,6 +1800,22 @@
     "type": "number | null"
    },
    {
+    "name": "till_snapshot",
+    "type": "Json | null"
+   },
+   {
+    "name": "till_taken_over_at",
+    "type": "string | null"
+   },
+   {
+    "name": "till_taken_over_by",
+    "type": "string | null"
+   },
+   {
+    "name": "till_takeover_reason",
+    "type": "string | null"
+   },
+   {
     "name": "total_counted_amount",
     "type": "number"
    },

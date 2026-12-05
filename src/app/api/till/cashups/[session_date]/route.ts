@@ -51,6 +51,7 @@ const ROUTE = '/api/till/cashups/{session_date}'
 
 interface SessionRow extends ExistingCashup {
   till_reference: string | null
+  till_taken_over_at: string | null
   updated_at: string
 }
 
@@ -83,7 +84,7 @@ async function readSiteId(db: Db): Promise<string> {
 async function readSession(db: Db, siteId: string, sessionDate: string): Promise<SessionRow | null> {
   const { data, error } = await db
     .from('cashup_sessions')
-    .select('id, status, source, voided_at, till_reference, updated_at')
+    .select('id, status, source, voided_at, till_reference, till_taken_over_at, updated_at')
     .eq('site_id', siteId)
     .eq('session_date', sessionDate)
     .maybeSingle()
@@ -183,19 +184,29 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ ses
       return response
     }
     const internalError = (message: string) => refuse(createErrorResponse(message, 'INTERNAL_ERROR', 500))
-    const notWritable = (decision: Extract<ReturnType<typeof writeDecision>, { action: 'refuse' }>) =>
-      refuse(createErrorResponse('This cash-up cannot be written', 'CASHUP_NOT_WRITABLE', 409, refusalDetails(decision)))
+    const notWritable = (decision: Extract<ReturnType<typeof writeDecision>, { action: 'refuse' }>, held: SessionRow | null) => {
+      // A manager took this day over by hand (A16): the till may not overwrite it. The answer is
+      // unchanged; the log says why, so the refused cash-up fault is easy to trace.
+      if (decision.reason === 'manual_session' && held?.till_taken_over_at) {
+        logger.warn('The till sent a cash-up day that was taken over by hand', {
+          metadata: { session_date: sessionDate, session_id: held.id },
+        })
+      }
+      return refuse(createErrorResponse('This cash-up cannot be written', 'CASHUP_NOT_WRITABLE', 409, refusalDetails(decision)))
+    }
 
     let siteId: string
     let decision: ReturnType<typeof writeDecision>
+    let heldRow: SessionRow | null = null
     try {
       siteId = await readSiteId(db)
-      decision = writeDecision(await readSession(db, siteId, sessionDate))
+      heldRow = await readSession(db, siteId, sessionDate)
+      decision = writeDecision(heldRow)
     } catch (error) {
       logFailure('Failed to read the cash-up row before a till write', error)
       return internalError('Could not process the cash-up')
     }
-    if (decision.action === 'refuse') return notWritable(decision)
+    if (decision.action === 'refuse') return notWritable(decision, heldRow)
 
     const callRpc = (existingId: string | null) =>
       db.rpc('till_upsert_cashup_session', toRpcArgs(body, { existingId, siteId, sessionDate }) as never)
@@ -214,13 +225,15 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ ses
       // A row made, or changed, between the read and the write. Take the reason from what is
       // there now: it may be hand-entered, voided, approved, or another till write that won.
       let again: ReturnType<typeof writeDecision>
+      let againRow: SessionRow | null = null
       try {
-        again = writeDecision(await readSession(db, siteId, sessionDate))
+        againRow = await readSession(db, siteId, sessionDate)
+        again = writeDecision(againRow)
       } catch (error) {
         logFailure('Failed to re-read the cash-up row after a refused till write', error)
         return internalError('Could not process the cash-up')
       }
-      if (again.action === 'refuse') return notWritable(again)
+      if (again.action === 'refuse') return notWritable(again, againRow)
       if (again.action === 'create') {
         // The row that stopped us has gone again. Nothing is written; the till retries.
         logFailure('The till cash-up write was refused for a row that is no longer there', outcome.error)

@@ -887,6 +887,21 @@
   "readOnly": false
  },
  {
+  "name": "cashing-up.takeOverTillCashup",
+  "module": "cashing-up",
+  "export": "takeOverTillCashup",
+  "params": [
+   {
+    "name": "{ sessionId, reason }",
+    "type": "{ sessionId: string; reason: string }",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Take a day the till sent over by hand (A16): it becomes a normal draft the manager can edit,\nsubmit and approve. The till's figures are kept on the row. Needs `cashing_up` `manage`, and\n`approve` as well for an approved day (as voiding one does). The database function does the work\nunder a row lock and is granted to the service role only, so it is called with the admin client\nafter the checks here.",
+  "readOnly": false
+ },
+ {
   "name": "cashing-up.unlockSessionAction",
   "module": "cashing-up",
   "export": "unlockSessionAction",

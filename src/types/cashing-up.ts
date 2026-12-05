@@ -4,6 +4,28 @@ export type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';
 export type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';
 export type CashupInsightsPeriod = '30d' | '90d' | '180d' | '365d' | '12m';
 
+/** What the till sent, kept once when a manager took the day over by hand (A16). */
+export interface TillCashupSnapshot {
+  taken_at_status: CashupStatus;
+  notes: string | null;
+  total_expected_amount: number;
+  total_counted_amount: number;
+  total_variance_amount: number;
+  approved_by_user_id: string | null;
+  voided_at: string | null;
+  voided_by: string | null;
+  void_reason: string | null;
+  payment_breakdowns: Array<{
+    payment_type_code: string;
+    payment_type_label: string;
+    expected_amount: number;
+    counted_amount: number;
+    variance_amount: number;
+  }>;
+  cash_counts: Array<{ denomination: number; quantity: number; total_amount: number }>;
+  sales_breakdowns: Array<{ sales_category: CashupSalesCategory; amount: number }>;
+}
+
 export interface CashupSession {
   id: string;
   site_id: string;
@@ -27,6 +49,11 @@ export interface CashupSession {
   till_float_amount?: number | null;
   /** The till's discretionary service charge for the day, in pounds, kept apart from sales. */
   till_service_charge_amount?: number | null;
+  /** Set when a manager took a till-sent day over by hand (A16): when, who, why, and what the till sent. */
+  till_taken_over_at?: string | null;
+  till_taken_over_by?: string | null;
+  till_takeover_reason?: string | null;
+  till_snapshot?: TillCashupSnapshot | null;
   created_at: string;
   created_by_user_id: string;
   updated_at: string;

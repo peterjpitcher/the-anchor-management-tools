@@ -15,7 +15,7 @@ const WILDCARD_KEY = 'anch_test_wildcard_key'
 
 type KeyRow = { id: string; name: string; permissions: string[]; rate_limit: number; is_active: boolean; expires_at: null }
 type IdemRow = { key: string; request_hash: string; response: unknown; expires_at: string }
-type SessionRow = { id: string; status: string; source: string | null; voided_at: string | null; till_reference: string | null; updated_at: string }
+type SessionRow = { id: string; status: string; source: string | null; voided_at: string | null; till_reference: string | null; till_taken_over_at?: string | null; updated_at: string }
 type Outcome = { data: unknown; error: unknown }
 
 const state = vi.hoisted(() => ({
@@ -336,6 +336,38 @@ describe('PUT refusals: nothing is written', () => {
     expect(state.audit).not.toHaveBeenCalled()
     // The claim is given back, so the same message is judged afresh next time.
     expect(state.idem.size).toBe(0)
+  })
+})
+
+describe('PUT for a day a manager took over by hand (A16)', () => {
+  it('answers 409 manual_session, never calls the RPC and logs a warning naming the day', async () => {
+    state.sessionReads = [row({ source: 'manual', status: 'draft', till_taken_over_at: '2026-11-29T10:00:00+00:00' })]
+    const res = await put()
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('CASHUP_NOT_WRITABLE')
+    expect(body.error.details.reason).toBe('manual_session')
+    expect(state.rpcCalls).toHaveLength(0)
+    expect(state.logWarn).toHaveBeenCalledWith(
+      'The till sent a cash-up day that was taken over by hand',
+      { metadata: { session_date: '2026-11-28', session_id: FIXTURE_SESSION_ID } },
+    )
+  })
+
+  it('answers the same 409 with no warning for a plain hand-entered day', async () => {
+    state.sessionReads = [row({ source: 'manual', till_taken_over_at: null })]
+    const res = await put()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.details.reason).toBe('manual_session')
+    expect(state.logWarn).not.toHaveBeenCalled()
+  })
+
+  it('warns too when the takeover is found on the re-read after a refused write', async () => {
+    state.sessionReads = [null, row({ source: 'manual', status: 'draft', till_taken_over_at: '2026-11-29T10:00:00+00:00' })]
+    state.rpcResults = [{ data: null, error: RACE }]
+    const res = await put()
+    expect(res.status).toBe(409)
+    expect(state.logWarn).toHaveBeenCalledTimes(1)
   })
 })
 
