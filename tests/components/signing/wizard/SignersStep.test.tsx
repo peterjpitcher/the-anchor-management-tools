@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+const contactsMock = vi.hoisted(() => vi.fn())
+vi.mock('@/app/actions/signing-upload-client', () => ({
+  listClientsForSigning: vi.fn(),
+  getClientContactsForSigning: contactsMock,
+  listUploadedDocumentsForClient: vi.fn(),
+}))
 import { SignersStep } from '@/components/features/signing/uploaded/wizard/SignersStep'
 import { removeRecipient } from '@/components/features/signing/uploaded/wizard/wizard-state'
 import type { DraftField, DraftRecipient } from '@/lib/signing/uploads/types'
@@ -10,10 +16,12 @@ function Harness({
   initial,
   initialFields = [],
   onContinue = () => undefined,
+  vendorId = null,
 }: {
   initial: DraftRecipient[]
   initialFields?: DraftField[]
   onContinue?: () => void
+  vendorId?: string | null
 }) {
   const [recipients, setRecipients] = useState(initial)
   const [fields, setFields] = useState(initialFields)
@@ -23,6 +31,7 @@ function Harness({
         brand="staff"
         recipients={recipients}
         fields={fields}
+        vendorId={vendorId}
         onChange={setRecipients}
         onRemove={(key) => {
           const next = removeRecipient(recipients, fields, key)
@@ -112,5 +121,57 @@ describe('SignersStep', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     expect(screen.getByTestId('field-count')).toHaveTextContent('1')
     expect(screen.getByText('Signer 1')).toBeInTheDocument()
+  })
+
+  describe('with a linked client', () => {
+    const contacts = [
+      { id: 'c1', name: 'Pat Primary', email: 'pat@client.test', role: 'Director', isPrimary: true },
+      { id: 'c2', name: null, email: 'accounts@client.test', role: null, isPrimary: false },
+    ]
+
+    beforeEach(() => {
+      contactsMock.mockReset()
+      contactsMock.mockResolvedValue({ success: true, data: contacts })
+    })
+
+    it('does not ask for contacts, or show a picker, when no client is linked', () => {
+      render(<Harness initial={[recipient('a', { order: 1 })]} />)
+      expect(contactsMock).not.toHaveBeenCalled()
+      expect(screen.queryByLabelText('Pick From Client Contacts')).not.toBeInTheDocument()
+    })
+
+    it('fills the name and email of the signer from the picked contact', async () => {
+      render(<Harness vendorId="v1" initial={[recipient('a', { order: 1, name: '', email: '' })]} />)
+      expect(contactsMock).toHaveBeenCalledWith('v1')
+      const picker = await screen.findByLabelText('Pick From Client Contacts')
+      fireEvent.change(picker, { target: { value: 'c1' } })
+      expect(screen.getByLabelText(/Full name/)).toHaveValue('Pat Primary')
+      expect(screen.getByLabelText(/Email address/)).toHaveValue('pat@client.test')
+    })
+
+    it('keeps the typed name when the contact has none, and still takes the email', async () => {
+      render(<Harness vendorId="v1" initial={[recipient('a', { order: 1, name: 'Typed Name', email: '' })]} />)
+      fireEvent.change(await screen.findByLabelText('Pick From Client Contacts'), { target: { value: 'c2' } })
+      expect(screen.getByLabelText(/Full name/)).toHaveValue('Typed Name')
+      expect(screen.getByLabelText(/Email address/)).toHaveValue('accounts@client.test')
+    })
+
+    it('still lets the signer be typed by hand, and typing an email unlinks the contact', async () => {
+      render(<Harness vendorId="v1" initial={[recipient('a', { order: 1, name: '', email: '' })]} />)
+      const picker = await screen.findByLabelText('Pick From Client Contacts')
+      fireEvent.change(picker, { target: { value: 'c1' } })
+      fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: 'someone@else.test' } })
+      expect(screen.getByLabelText(/Email address/)).toHaveValue('someone@else.test')
+      expect(screen.getByLabelText('Pick From Client Contacts')).toHaveValue('')
+    })
+
+    it('says so when the contacts could not be loaded, and typing still works', async () => {
+      contactsMock.mockResolvedValue({ success: false, error: 'boom' })
+      render(<Harness vendorId="v1" initial={[recipient('a', { order: 1 })]} />)
+      expect(await screen.findByText(/contacts for this client could not be loaded/)).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByLabelText('Pick From Client Contacts')).not.toBeInTheDocument())
+      fireEvent.change(screen.getByLabelText(/Full name/), { target: { value: 'Typed' } })
+      expect(screen.getByLabelText(/Full name/)).toHaveValue('Typed')
+    })
   })
 })

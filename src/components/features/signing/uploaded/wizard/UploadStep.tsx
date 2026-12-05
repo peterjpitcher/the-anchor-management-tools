@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/lib/signing/uploads/limits'
 import type { ActionResult, UploadDraft, UploadErrorCode } from '@/lib/signing/uploads/types'
 import type { SigningBrand } from '@/lib/signing/types'
+import { ClientPicker } from './ClientPicker'
 
 const BUCKET = 'signed-documents'
 const MAX_PDF_MB = Math.round(MAX_PDF_BYTES / (1024 * 1024))
@@ -219,6 +220,8 @@ export function UploadStep({ draft, fieldCount, onFileReplaced, onDetailsSaved, 
             This sets the name, colours and logo on the email and the signing page.
           </p>
         </div>
+
+        <ClientPicker draft={draft} onSaved={onDetailsSaved} onStale={onStale} />
 
         {error && (
           <Alert tone="danger" title="This file was not uploaded">

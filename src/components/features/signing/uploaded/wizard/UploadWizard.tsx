@@ -260,6 +260,7 @@ export function UploadWizard({ draft: initialDraft, ownerHasSavedSignature }: Up
               brand={draft.brand}
               recipients={recipients}
               fields={fields}
+              vendorId={draft.vendorId}
               onChange={setRecipients}
               onRemove={handleRemove}
               onBack={() => void leaveSigners(1)}

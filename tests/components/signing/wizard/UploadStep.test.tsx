@@ -13,6 +13,11 @@ vi.mock('@/app/actions/signing-uploads', () => ({
   confirmDraftFileUpload: (...args: unknown[]) => confirm(...args),
   updateDraftDetails: (...args: unknown[]) => update(...args),
 }))
+vi.mock('@/app/actions/signing-upload-client', () => ({
+  listClientsForSigning: vi.fn(async () => ({ success: true, data: [] })),
+  getClientContactsForSigning: vi.fn(async () => ({ success: true, data: [] })),
+  listUploadedDocumentsForClient: vi.fn(),
+}))
 vi.mock('@/lib/supabase/client', () => ({
   createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl: (...args: unknown[]) => uploadToSignedUrl(...args) }) } }),
 }))

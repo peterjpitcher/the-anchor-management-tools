@@ -1,7 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Button, Card, ConfirmDialog, Field, Input, Segmented, Select, SubHeading } from '@/ds'
+import { getClientContactsForSigning } from '@/app/actions/signing-upload-client'
+import type { ClientContactForSigning } from '@/lib/signing/uploads/client-link'
 import { SIGNER_COLOUR_CLASSES } from '@/lib/signing/uploads/fields'
 import { MAX_RECIPIENTS } from '@/lib/signing/uploads/limits'
 import type { SigningBrand } from '@/lib/signing/types'
@@ -36,6 +38,8 @@ interface SignersStepProps {
   recipients: DraftRecipient[]
   /** Only used to say how many fields go when someone is removed. */
   fields: DraftField[]
+  /** The client the document is linked to, if any. Its contacts can be picked as signers. */
+  vendorId?: string | null
   onChange: (recipients: DraftRecipient[]) => void
   /** Removes the person and their fields. The wizard owns both lists. */
   onRemove: (key: string) => void
@@ -44,10 +48,53 @@ interface SignersStepProps {
 }
 
 /** Step 2: who signs. The owner is always first and fixed; outside signers are added here. */
-export function SignersStep({ brand, recipients, fields, onChange, onRemove, onBack, onContinue }: SignersStepProps): React.JSX.Element {
+export function SignersStep({ brand, recipients, fields, vendorId, onChange, onRemove, onBack, onContinue }: SignersStepProps): React.JSX.Element {
   const [touched, setTouched] = useState<Set<string>>(new Set())
   const [attempted, setAttempted] = useState(false)
   const [removing, setRemoving] = useState<DraftRecipient | null>(null)
+
+  const [contacts, setContacts] = useState<ClientContactForSigning[]>([])
+  const [contactsError, setContactsError] = useState(false)
+
+  useEffect(() => {
+    setContacts([])
+    setContactsError(false)
+    if (!vendorId) return
+    let cancelled = false
+    void getClientContactsForSigning(vendorId)
+      .then((result) => {
+        if (cancelled) return
+        if (result.error || !result.data) {
+          setContactsError(true)
+          return
+        }
+        setContacts(result.data)
+      })
+      .catch(() => {
+        if (!cancelled) setContactsError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [vendorId])
+
+  const contactOptions = contacts.map((contact) => ({
+    value: contact.id,
+    label: `${contact.name?.trim() || contact.email}${contact.role ? `, ${contact.role}` : ''} (${contact.email})`,
+  }))
+
+  function pickContact(recipient: DraftRecipient, contactId: string): void {
+    const contact = contacts.find((entry) => entry.id === contactId)
+    if (!contact) return
+    onChange(
+      updateRecipient(recipients, recipient.key, {
+        // A contact with no name keeps whatever name was already typed.
+        name: contact.name?.trim() || recipient.name,
+        email: contact.email,
+        contactId: contact.id,
+      })
+    )
+  }
 
   const errors = validateRecipients(recipients)
   const atMaximum = recipients.length >= MAX_RECIPIENTS
@@ -95,6 +142,10 @@ export function SignersStep({ brand, recipients, fields, onChange, onRemove, onB
           </div>
         </div>
 
+        {vendorId && contactsError && (
+          <Alert tone="warning">The contacts for this client could not be loaded. You can still type each signer in.</Alert>
+        )}
+
         {recipients.length === 0 && (
           <Alert tone="info">Add at least one person who has to sign.</Alert>
         )}
@@ -115,6 +166,17 @@ export function SignersStep({ brand, recipients, fields, onChange, onRemove, onB
                   </Button>
                 </div>
 
+                {contactOptions.length > 0 && (
+                  <Field label="Pick From Client Contacts" hint="Fills in the name and email address below.">
+                    <Select
+                      value={recipient.contactId ?? ''}
+                      placeholder="Choose a contact"
+                      options={contactOptions}
+                      onChange={(event) => pickContact(recipient, event.target.value)}
+                    />
+                  </Field>
+                )}
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Full name" required error={shown(recipient.key, 'name')}>
                     <Input
@@ -129,7 +191,7 @@ export function SignersStep({ brand, recipients, fields, onChange, onRemove, onB
                       type="email"
                       value={recipient.email}
                       autoComplete="off"
-                      onChange={(event) => onChange(updateRecipient(recipients, recipient.key, { email: event.target.value }))}
+                      onChange={(event) => onChange(updateRecipient(recipients, recipient.key, { email: event.target.value, contactId: null }))}
                       onBlur={() => touch(recipient.key, 'email')}
                     />
                   </Field>
