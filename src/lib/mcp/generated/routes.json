@@ -1486,6 +1486,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/report-emails/send",
+  "module": "api/till/report-emails/send/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/staff",
   "module": "api/till/staff/route",
   "methods": [

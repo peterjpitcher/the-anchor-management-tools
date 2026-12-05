@@ -300,6 +300,21 @@ describe('a good request', () => {
     expect(state.sendSMS).not.toHaveBeenCalled()
   })
 
+  it.each(['raised', 'cleared'] as const)('report_email_failed %s: one email, no text, sms not_needed', async (alertState) => {
+    const res = await POST(
+      makeRequest({ check: 'report_email_failed', state: alertState, minutes: 0, date: null, raised_at: RAISED_AT })
+    )
+    expect(res.status).toBe(202)
+    expect((await res.json()).data).toEqual({
+      check: 'report_email_failed',
+      state: alertState,
+      email: 'sent',
+      sms: 'not_needed',
+    })
+    expect(state.reportPaymentAlert).toHaveBeenCalledTimes(1)
+    expect(state.sendSMS).not.toHaveBeenCalled()
+  })
+
   it('cashup_refused cleared: subject tag TILL ALERT CLEARED and one text', async () => {
     const res = await POST(makeRequest(REFUSED_CLEARED))
     expect(res.status).toBe(202)

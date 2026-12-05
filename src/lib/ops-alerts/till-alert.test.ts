@@ -24,7 +24,7 @@ function fixtureDate(check: (typeof TILL_ALERT_CHECKS)[number]): string | null {
 
 describe('the till alert text', () => {
   it('covers every check and state', () => {
-    expect(combinations).toHaveLength(14)
+    expect(combinations).toHaveLength(16)
     expect(TILL_ALERT_SCOPE).toBe('write:till_alerts')
   })
 
@@ -81,6 +81,16 @@ describe('the till alert text', () => {
     expect(TEXTED_CHECKS).not.toContain('voucher_undo_waiting')
     expect(buildTillAlertText('voucher_undo_waiting', 'raised', 10, null)).toContain('put back in the management app')
     expect(buildTillAlertText('voucher_undo_waiting', 'cleared', 0, null)).toContain('voucher undos have reached')
+  })
+
+  it('report_email_failed is email only, with the wording from the A15 spec', () => {
+    expect(TEXTED_CHECKS).not.toContain('report_email_failed')
+    expect(buildTillAlertText('report_email_failed', 'raised', 0, null)).toBe(
+      "Till alert: a till report email could not be sent. Owner: duty manager. First: open the till's Sync status page and press Retry, or check the management app's email log."
+    )
+    expect(buildTillAlertText('report_email_failed', 'cleared', 0, null)).toBe(
+      'Till alert cleared: till report emails are sending again.'
+    )
   })
 
   it('tags the subject, never with the PayPal default', () => {
