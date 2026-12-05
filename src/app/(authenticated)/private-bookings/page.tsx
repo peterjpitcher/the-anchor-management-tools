@@ -11,9 +11,9 @@ interface PrivateBookingsPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>
 }
 
-export default async function PrivateBookingsPage({ searchParams }: PrivateBookingsPageProps = {}) {
+export default async function PrivateBookingsPage({ searchParams }: PrivateBookingsPageProps) {
   // The filters live in the address, so Back from a booking returns to the same view.
-  const filters = parseListFilters((await searchParams) ?? {})
+  const filters = parseListFilters(searchParams ? await searchParams : {})
 
   const permissionsResult = await getCurrentUserModuleActions('private_bookings')
 

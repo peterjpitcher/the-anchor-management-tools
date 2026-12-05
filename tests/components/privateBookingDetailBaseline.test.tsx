@@ -193,8 +193,11 @@ async function renderPage(initialBooking: PrivateBookingWithDetails, extra: Reco
       {...extra}
     />,
   )
-  // The workflow panels load their own data; wait for the last one.
+  // The workflow panels load their own data in turn, and under load (or another zone's timing) a
+  // snapshot taken after the first one lands misses the rest. Wait for the last panel on the page.
   await waitFor(() => expect(screen.getByRole('heading', { level: 3, name: 'Suppliers' })).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('heading', { level: 3, name: 'No history yet' })).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('heading', { level: 3, name: 'No payments yet' })).toBeInTheDocument())
   return view
 }
 
