@@ -38,7 +38,8 @@ export default async function VoucherTypesPage() {
     <PageLayout {...layoutProps}>
       <p className="text-sm text-text-muted">
         Types and terms change by migration only; each card keeps the definition it was printed
-        with.
+        with. The till rules below are the one thing set here: they apply to every voucher of the type,
+        printed or not.
       </p>
 
       <Section title="Voucher Types">
@@ -73,6 +74,17 @@ export default async function VoucherTypesPage() {
                     className="text-sm text-text [&_p]:mb-2 [&_strong]:font-semibold"
                     dangerouslySetInnerHTML={{ __html: type.entitlementHtml }}
                   />
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                    <p className="text-sm text-text" data-testid={`till-rules-${type.id}`}>
+                      <span className="font-medium">Till rules: </span>
+                      {type.tillRules
+                        ? type.tillRules.text ?? 'Set, but the words are missing. Open the rules and save them again.'
+                        : 'None. Only the printed terms apply.'}
+                    </p>
+                    <LinkButton href={`/vouchers/types/${encodeURIComponent(type.id)}/rules`} variant="secondary" size="sm">
+                      Till rules
+                    </LinkButton>
+                  </div>
                 </CardBody>
               </Card>
             ))}

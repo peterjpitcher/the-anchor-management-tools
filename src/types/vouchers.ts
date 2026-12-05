@@ -1,6 +1,8 @@
 // Voucher system domain types (spec: tasks/voucher-system-spec-2026-07-30.md, sections 2.1-2.7 and 4)
 // DB rows are snake_case, domain types are camelCase, mapped manually (no fromDb helper in this repo).
 
+import { rulesFromRow, type VoucherTillRules } from '@/lib/vouchers/till-rules'
+
 export type VoucherStatus =
   | 'generated'
   | 'issued'
@@ -55,6 +57,7 @@ export type VoucherErrorCode =
   | 'RENDER_FAILED'
   | 'ALREADY_ISSUED'
   | 'NOT_REDEEMED'
+  | 'TRANSACTION_MISMATCH'
   | 'NOT_EXPIRED'
   | 'BATCH_NOT_READY'
   | 'REPLACEMENT_NOT_AVAILABLE'
@@ -88,6 +91,13 @@ export interface VoucherTypeRow {
   discount_kind: VoucherDiscountKind
   percent_off: number | null
   digital_only: boolean
+  // The till's rules for this type (A14, migration 20261205100000). Empty or null: no rule of that kind.
+  till_product_ids: string[]
+  till_category_codes: string[]
+  till_weekdays: number[]
+  till_time_from: string | null
+  till_time_to: string | null
+  till_rules_text: string | null
   created_at: string
   updated_at: string
 }
@@ -201,6 +211,8 @@ export interface VoucherType {
   percentOff: number | null
   // Issued only by the return-visit emails, never printed.
   digitalOnly: boolean
+  // What the till enforces and the card prints; null when the type has no rules (the printed terms only).
+  tillRules: VoucherTillRules | null
   createdAt: string
   updatedAt: string
 }
@@ -315,6 +327,7 @@ export function mapVoucherTypeRow(row: VoucherTypeRow): VoucherType {
     discountKind: row.discount_kind,
     percentOff: row.percent_off,
     digitalOnly: row.digital_only,
+    tillRules: rulesFromRow(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

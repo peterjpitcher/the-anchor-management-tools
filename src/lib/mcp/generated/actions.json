@@ -14758,5 +14758,20 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": false
+ },
+ {
+  "name": "vouchers.updateVoucherTypeTillRules",
+  "module": "vouchers",
+  "export": "updateVoucherTypeTillRules",
+  "params": [
+   {
+    "name": "input",
+    "type": "unknown",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Sets the till's rules on one voucher type: which products and categories the voucher may come\noff, and when. The words the card prints are written here from the till's own names, never taken\nfrom the browser. Fails closed: with the till's product list unreadable, nothing is saved. An\nempty set of rules clears them (the printed terms only).",
+  "readOnly": false
  }
 ]

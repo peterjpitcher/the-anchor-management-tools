@@ -1,0 +1,207 @@
+// The till's rules on a voucher type (A14): which products or categories the voucher may come
+// off, and on which days and at what times. They are held on `voucher_types` (till_* columns),
+// chosen in AMS from the till's own product list, enforced by the till, and printed in words on
+// the card and in the email. Empty lists and null times mean "no rule of that kind".
+
+import { z } from 'zod'
+
+/** What the database check allows for the stored words: 1 to 300 characters. */
+export const TILL_RULES_TEXT_MAX = 300
+
+/**
+ * The most the words made from the rules run to. Shorter than the database allows because the
+ * words are printed on the card, under "Before you order", beside the booking box and the two QR
+ * codes: 160 characters is four lines there, and a longer list is cut to "and 4 more items".
+ */
+export const TILL_RULES_WORDS_MAX = 160
+
+/** Shown when the till's product list cannot be read: the rules are never changed against nothing. */
+export const TILL_PRODUCT_LIST_UNREADABLE =
+  "The till's product list could not be read, so the rules cannot be changed now."
+
+const MAX_PRODUCTS = 500
+const MAX_CATEGORIES = 100
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time such as 12:00')
+
+function unique<T>(values: T[]): boolean {
+  return new Set(values).size === values.length
+}
+
+export const tillRulesInputSchema = z
+  .object({
+    productIds: z
+      .array(z.string().uuid())
+      .max(MAX_PRODUCTS)
+      .refine(unique, 'A product is chosen twice'),
+    categoryCodes: z
+      .array(z.string().trim().min(1).max(80))
+      .max(MAX_CATEGORIES)
+      .refine(unique, 'A category is chosen twice'),
+    weekdays: z
+      .array(z.number().int().min(0).max(6))
+      .max(7)
+      .refine(unique, 'A day is chosen twice'),
+    timeFrom: clockTime.nullable(),
+    timeTo: clockTime.nullable(),
+  })
+  .refine((rules) => (rules.timeFrom === null) === (rules.timeTo === null), {
+    message: 'Give both ends of the time window, or neither',
+    path: ['timeTo'],
+  })
+
+export type TillRulesInput = z.infer<typeof tillRulesInputSchema>
+
+/** What the till reads on a voucher item. `null` on the item means the type has no rules. */
+export interface VoucherTillRules {
+  productIds: string[]
+  categoryCodes: string[]
+  /** 0 Sunday to 6 Saturday. */
+  weekdays: number[]
+  /** `HH:MM` on the London clock, both or neither. */
+  timeFrom: string | null
+  timeTo: string | null
+  /** The words printed on the card, written when the rules are saved. */
+  text: string | null
+}
+
+/** The rule columns of `voucher_types`, as the database returns them. */
+export interface VoucherTypeRulesRow {
+  till_product_ids?: string[] | null
+  till_category_codes?: string[] | null
+  till_weekdays?: number[] | null
+  till_time_from?: string | null
+  till_time_to?: string | null
+  till_rules_text?: string | null
+}
+
+/** The rule columns to select, for every query that reads them. */
+export const VOUCHER_TYPE_RULE_COLUMNS =
+  'till_product_ids, till_category_codes, till_weekdays, till_time_from, till_time_to, till_rules_text'
+
+/** `HH:MM:SS` from a Postgres time column becomes `HH:MM`. */
+function clock(value: string | null | undefined): string | null {
+  if (!value) return null
+  const match = /^(\d{2}:\d{2})/.exec(value)
+  return match ? match[1] : null
+}
+
+/** True when no rule of any kind is set. */
+export function hasNoRules(rules: Pick<VoucherTillRules, 'productIds' | 'categoryCodes' | 'weekdays' | 'timeFrom' | 'timeTo'>): boolean {
+  return (
+    rules.productIds.length === 0 &&
+    rules.categoryCodes.length === 0 &&
+    rules.weekdays.length === 0 &&
+    rules.timeFrom === null &&
+    rules.timeTo === null
+  )
+}
+
+/** The rules on a voucher type row, or null when it has none (the printed terms only). */
+export function rulesFromRow(row: VoucherTypeRulesRow | null | undefined): VoucherTillRules | null {
+  if (!row) return null
+  const rules: VoucherTillRules = {
+    productIds: [...(row.till_product_ids ?? [])],
+    categoryCodes: [...(row.till_category_codes ?? [])],
+    weekdays: [...(row.till_weekdays ?? [])].sort((a, b) => a - b),
+    timeFrom: clock(row.till_time_from),
+    timeTo: clock(row.till_time_to),
+    text: row.till_rules_text?.trim() ? row.till_rules_text.trim() : null,
+  }
+  return hasNoRules(rules) ? null : rules
+}
+
+/** The names the words use. A product or category not in these maps is counted, not named. */
+export interface RuleNames {
+  products: Record<string, string>
+  categories: Record<string, string>
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// Monday first, so Monday to Friday and Saturday and Sunday read as runs.
+const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
+
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+function daysInWords(weekdays: number[]): string {
+  if (weekdays.length === 0) return 'Any day'
+  if (weekdays.length === 7) return 'Any day'
+  const chosen = new Set(weekdays)
+  const runs: number[][] = []
+  for (const day of DISPLAY_ORDER) {
+    if (!chosen.has(day)) continue
+    const last = runs[runs.length - 1]
+    const previous = last ? last[last.length - 1] : null
+    if (last && previous !== null && DISPLAY_ORDER.indexOf(day) === DISPLAY_ORDER.indexOf(previous) + 1) {
+      last.push(day)
+    } else {
+      runs.push([day])
+    }
+  }
+  const parts = runs.flatMap((run) =>
+    run.length >= 3
+      ? [`${WEEKDAY_NAMES[run[0]]} to ${WEEKDAY_NAMES[run[run.length - 1]]}`]
+      : run.map((day) => WEEKDAY_NAMES[day])
+  )
+  return joinList(parts)
+}
+
+function timesInWords(from: string | null, to: string | null): string {
+  if (from === null || to === null) return 'any time'
+  return `${from} to ${to}`
+}
+
+function itemsInWords(rules: VoucherTillRules, names: RuleNames, limit: number): string | null {
+  const named: string[] = []
+  let others = 0
+  for (const code of rules.categoryCodes) {
+    const name = names.categories[code]
+    if (name) named.push(name)
+    else others += 1
+  }
+  for (const id of rules.productIds) {
+    const name = names.products[id]
+    if (name) named.push(name)
+    else others += 1
+  }
+  if (named.length === 0 && others === 0) return null
+
+  const build = (shown: string[], hidden: number): string => {
+    const list = [...shown]
+    if (hidden > 0) list.push(hidden === 1 ? '1 more item' : `${hidden} more items`)
+    return `Only on: ${joinList(list)}.`
+  }
+
+  let shown = named
+  let hidden = others
+  let text = build(shown, hidden)
+  while (text.length > limit && shown.length > 0) {
+    shown = shown.slice(0, -1)
+    hidden += 1
+    text = build(shown, hidden)
+  }
+  return text
+}
+
+/**
+ * The rules as a short sentence for the card, the email and the types page, for example
+ * "Only on: Starters and Mains. Monday to Friday, 12:00 to 15:00.". Names come from the till's
+ * product list. Always at most TILL_RULES_WORDS_MAX (160) characters (a long list is cut to "and 4 more items").
+ * Returns null when there are no rules.
+ */
+export function rulesInWords(
+  rules: Pick<VoucherTillRules, 'productIds' | 'categoryCodes' | 'weekdays' | 'timeFrom' | 'timeTo'>,
+  names: RuleNames
+): string | null {
+  if (hasNoRules(rules)) return null
+  const full: VoucherTillRules = { ...rules, text: null }
+  const when = `${daysInWords(rules.weekdays)}, ${timesInWords(rules.timeFrom, rules.timeTo)}.`
+  const itemLimit = TILL_RULES_WORDS_MAX - when.length - 1
+  const items = itemsInWords(full, names, itemLimit)
+  const sentence = [items ?? 'Any item.', when].join(' ')
+  return sentence.length <= TILL_RULES_WORDS_MAX ? sentence : sentence.slice(0, TILL_RULES_WORDS_MAX)
+}
