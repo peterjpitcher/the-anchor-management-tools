@@ -26,10 +26,12 @@ import {
   unlockSessionAction,
   upsertAndSubmitSessionAction,
   upsertSessionAction,
+  takeOverTillCashup,
   voidCashupSession,
 } from '@/app/actions/cashing-up'
 import { getMissingCashupDatesAction } from '@/app/actions/missing-cashups'
 import { format, parseISO } from 'date-fns'
+import { formatDateTimeInLondon } from '@/lib/dateUtils'
 import type { CashupSalesCategory, CashupSession, CashupStatus, UpsertCashupSessionDTO } from '@/types/cashing-up'
 import { CASHING_UP_DAILY_SUBTITLE, cashingUpLayout } from '../../_shared/nav'
 import {
@@ -93,6 +95,10 @@ interface Props {
 
 const fmt = (num: number): string =>
   num.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/** A counted figure the till sent, from the snapshot kept when the day was taken over (A16). */
+const tillSnapshotCounted = (session: CashupSessionWithVoid, code: 'CASH' | 'CARD'): number =>
+  Number(session.till_snapshot?.payment_breakdowns?.find((row) => row.payment_type_code === code)?.counted_amount ?? 0)
 
 const dayName = (dateStr: string): string => {
   const d = new Date(dateStr + 'T12:00:00')
@@ -186,11 +192,17 @@ export function DailyClient({
   const [voidReasonInput, setVoidReasonInput] = useState('')
   const [voiding, setVoiding] = useState(false)
   const isVoided = Boolean(voidedAt)
+  const [showTakeOverConfirm, setShowTakeOverConfirm] = useState(false)
+  const [takeOverReasonInput, setTakeOverReasonInput] = useState('')
+  const [takingOver, setTakingOver] = useState(false)
+  const [takeOverError, setTakeOverError] = useState<string | null>(null)
   // A day the till (OJ-EPOS) sent is read-only here, whatever its status and whatever `?edit=1`
   // says: the till's drawer count includes the float, so a save from this screen would change the
   // cash figure by the float and wipe the till's rows. The service refuses it too. To correct the
-  // day, void it. Approve, lock, unlock and void work as for any day.
+  // day, a manager takes it over by hand (A16): it then becomes a normal hand-entered draft, with
+  // the till's figures kept in `till_snapshot`. Approve, lock, unlock and void work as for any day.
   const isTillSent = existingSession?.source === 'oj_epos'
+  const takenOver = Boolean(existingSession?.till_taken_over_at)
   const isReadOnlyStatus = currentStatus !== null && currentStatus !== 'draft'
   const isLockedStatus = currentStatus === 'locked'
   const fieldsDisabled = isTillSent || isLockedStatus || isVoided || (isReadOnlyStatus && !editMode)
@@ -486,6 +498,42 @@ export function DailyClient({
     }
   }, [router, sessionId, voidReasonInput])
 
+  const handleTakeOver = useCallback(async () => {
+    if (!sessionId) return
+
+    const reason = takeOverReasonInput.trim()
+    if (!reason) {
+      setTakeOverError('Give a reason for taking this day over by hand.')
+      return
+    }
+
+    setTakingOver(true)
+    setTakeOverError(null)
+    try {
+      const result = await takeOverTillCashup({ sessionId, reason })
+      if (result.success) {
+        toast.success('Day taken over by hand')
+        setShowTakeOverConfirm(false)
+        setTakeOverReasonInput('')
+        router.refresh()
+      } else {
+        // The dialog stays open with the reason typed.
+        setTakeOverError(result.error || 'Failed to take this day over')
+      }
+    } catch {
+      setTakeOverError('Failed to take this day over')
+    } finally {
+      setTakingOver(false)
+    }
+  }, [router, sessionId, takeOverReasonInput])
+
+  const closeTakeOverDialog = useCallback(() => {
+    if (takingOver) return
+    setShowTakeOverConfirm(false)
+    setTakeOverReasonInput('')
+    setTakeOverError(null)
+  }, [takingOver])
+
   const handleDeleteSession = useCallback(async () => {
     if (!sessionId) return
 
@@ -555,7 +603,7 @@ export function DailyClient({
           Unlock
         </Button>
       )}
-      {sessionId && currentStatus !== 'locked' && !isTillSent && (
+      {sessionId && currentStatus !== 'locked' && !isTillSent && !takenOver && (
         <Button
           variant="danger"
           size="sm"
@@ -563,6 +611,15 @@ export function DailyClient({
           loading={saving}
         >
           Delete
+        </Button>
+      )}
+      {sessionId && isTillSent && currentStatus !== 'locked' && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setShowTakeOverConfirm(true)}
+        >
+          Take over by hand
         </Button>
       )}
       {sessionId && !isVoided && (
@@ -663,7 +720,23 @@ export function DailyClient({
           {(existingSession.till_service_charge_amount ?? 0) > 0 && (
             <p>Service charge £{fmt(existingSession.till_service_charge_amount ?? 0)}, kept apart from sales.</p>
           )}
-          <p>To correct this day, void it.</p>
+          <p>To correct this day, take it over by hand.</p>
+        </Alert>
+      )}
+
+      {/* A day a manager took over by hand: an ordinary hand-entered day, with what the till sent kept. */}
+      {takenOver && existingSession && (
+        <Alert tone="info" title="Taken over from the till">
+          <p>
+            Taken over by hand on{' '}
+            {formatDateTimeInLondon(existingSession.till_taken_over_at as string, { dateStyle: 'medium', timeStyle: 'short' })}
+            {' '}because: {existingSession.till_takeover_reason}.
+          </p>
+          <p>
+            The till sent: cash counted £{fmt(tillSnapshotCounted(existingSession, 'CASH'))}, card counted £
+            {fmt(tillSnapshotCounted(existingSession, 'CARD'))}, till reference {existingSession.till_reference ?? 'unknown'},
+            {' '}close {existingSession.till_close_no ?? 'unknown'}.
+          </p>
         </Alert>
       )}
 
@@ -1015,6 +1088,47 @@ export function DailyClient({
         onConfirm={handleDeleteSession}
         onClose={() => setShowDeleteConfirm(false)}
       />
+      {/* Take over by hand: the void dialog's pattern, with a required reason */}
+      <Modal
+        open={showTakeOverConfirm}
+        onClose={closeTakeOverDialog}
+        title="Take over this day by hand"
+        description="The till's figures are kept for the record. The day becomes a draft you can edit here, then submit and approve as usual. If the till sends this day again, it will be refused and the duty manager alerted."
+        width="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={closeTakeOverDialog} disabled={takingOver}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={takingOver}
+              disabled={!takeOverReasonInput.trim()}
+              onClick={handleTakeOver}
+            >
+              Take over
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {isVoided && (
+            <Alert tone="warning">
+              This day is voided. Taking it over un-voids it, so it counts in the totals again, with the till&apos;s figures until you change them.
+            </Alert>
+          )}
+          <Field label="Reason" required>
+            <Textarea
+              value={takeOverReasonInput}
+              onChange={(e) => setTakeOverReasonInput(e.target.value)}
+              rows={3}
+              placeholder="Why is this day being taken over by hand?"
+              disabled={takingOver}
+            />
+          </Field>
+          {takeOverError && <Alert tone="danger">{takeOverError}</Alert>}
+        </div>
+      </Modal>
       {/* Void dialog: ConfirmDialog pattern with a required reason field */}
       <Modal
         open={showVoidConfirm}

@@ -18,19 +18,41 @@ import { CHART_SERIES } from '@/lib/brand/palette';
  * The refusal sits in the service so every save path meets it (the actions and the import).
  */
 export const TILL_SENT_CASHUP_MESSAGE =
-  'This cash-up was sent by the till and cannot be changed here. To correct it, void it.';
+  'This cash-up was sent by the till and cannot be changed here. To correct it, take it over by hand.';
 export const TILL_SENT_CASHUP_DELETE_MESSAGE =
   'This cash-up was sent by the till and cannot be deleted here. To correct it, void it.';
+export const TILL_TAKEN_OVER_DELETE_MESSAGE =
+  'This day came from the till and was taken over by hand. It cannot be deleted. To correct it, edit it or void it.';
+
+/** The sentences for the `TILL_CASHUP_TAKEOVER:<reason>` errors of till_cashup_take_over (A16). */
+export const TILL_TAKEOVER_MESSAGES: Record<string, string> = {
+  reason_required: 'Give a reason for taking this day over by hand.',
+  not_till_sent: 'This day was not sent by the till.',
+  locked: 'Unlock this day first.',
+  changed: 'This day changed while you were taking it over. Refresh the page and try again.',
+};
 
 /**
  * Throws `message` when the row `id` was sent by the till. A failed read throws too, so a save is
  * never let through on a row whose source is unknown. A row that is not there passes: the write
  * that follows reports it in its own words.
  */
-async function refuseTillSent(supabase: SupabaseClient, id: string, message: string): Promise<void> {
-  const result = await supabase.from('cashup_sessions').select('source').eq('id', id).maybeSingle();
+async function refuseTillSent(
+  supabase: SupabaseClient,
+  id: string,
+  message: string,
+  takenOverMessage?: string,
+): Promise<void> {
+  const result = await supabase
+    .from('cashup_sessions')
+    .select(takenOverMessage ? 'source, till_taken_over_at' : 'source')
+    .eq('id', id)
+    .maybeSingle();
   if (result?.error) throw result.error;
-  if (result?.data?.source === 'oj_epos') throw new Error(message);
+  const row = result?.data as { source?: string; till_taken_over_at?: string | null } | null | undefined;
+  if (row?.source === 'oj_epos') throw new Error(message);
+  // A taken-over day holds the till's record in its snapshot, so it is never deleted (A16).
+  if (takenOverMessage && row?.till_taken_over_at) throw new Error(takenOverMessage);
 }
 
 const SALES_CATEGORIES: CashupSalesCategory[] = ['drinks_sales', 'food_sales', 'other_sales'];
@@ -518,6 +540,39 @@ export class CashingUpService {
     return this.getSession(supabase, sessionId);
   }
 
+  /**
+   * A manager takes a till-sent day over by hand (A16): one database function under a row lock turns
+   * it into a manual draft and keeps the till's figures in `till_snapshot`. `expectedStatus` is the
+   * status the caller's permission checks were made on; if the day moved since, the function refuses.
+   * Call it with the admin client: the function is granted to the service role only.
+   */
+  static async takeOverTillSession(
+    supabase: SupabaseClient,
+    id: string,
+    userId: string,
+    reason: string,
+    expectedStatus: string,
+  ) {
+    const { data: sessionId, error } = await supabase.rpc('till_cashup_take_over', {
+      p_session_id: id,
+      p_user_id: userId,
+      p_reason: reason,
+      p_expected_status: expectedStatus,
+    });
+
+    if (error) {
+      const match = /TILL_CASHUP_TAKEOVER:([a-z_]+)/.exec(error.message ?? '');
+      const sentence = match ? TILL_TAKEOVER_MESSAGES[match[1]] : undefined;
+      if (sentence) throw new Error(sentence);
+      throw error;
+    }
+    if (!sessionId) {
+      throw new Error('Failed to take the cash-up over by hand');
+    }
+
+    return this.getSession(supabase, sessionId);
+  }
+
   static async submitSession(supabase: SupabaseClient, id: string, userId: string) {
     const { data: updatedRow, error } = await supabase
       .from('cashup_sessions')
@@ -585,7 +640,7 @@ export class CashingUpService {
   }
 
   static async deleteSession(supabase: SupabaseClient, id: string) {
-    await refuseTillSent(supabase, id, TILL_SENT_CASHUP_DELETE_MESSAGE);
+    await refuseTillSent(supabase, id, TILL_SENT_CASHUP_DELETE_MESSAGE, TILL_TAKEN_OVER_DELETE_MESSAGE);
     const { data: deletedRow, error } = await supabase
       .from('cashup_sessions')
       .delete()

@@ -1895,6 +1895,10 @@ export type Database = {
           till_float_amount: number | null
           till_reference: string | null
           till_service_charge_amount: number | null
+          till_snapshot: Json | null
+          till_taken_over_at: string | null
+          till_taken_over_by: string | null
+          till_takeover_reason: string | null
           total_counted_amount: number
           total_expected_amount: number
           total_variance_amount: number
@@ -1920,6 +1924,10 @@ export type Database = {
           till_float_amount?: number | null
           till_reference?: string | null
           till_service_charge_amount?: number | null
+          till_snapshot?: Json | null
+          till_taken_over_at?: string | null
+          till_taken_over_by?: string | null
+          till_takeover_reason?: string | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -1945,6 +1953,10 @@ export type Database = {
           till_float_amount?: number | null
           till_reference?: string | null
           till_service_charge_amount?: number | null
+          till_snapshot?: Json | null
+          till_taken_over_at?: string | null
+          till_taken_over_by?: string | null
+          till_takeover_reason?: string | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -25587,6 +25599,15 @@ export type Database = {
       }
       table_names_in_order: { Args: { p_ids: string[] }; Returns: string[] }
       tables_are_connected: { Args: { p_ids: string[] }; Returns: boolean }
+      till_cashup_take_over: {
+        Args: {
+          p_expected_status: string
+          p_reason: string
+          p_session_id: string
+          p_user_id: string
+        }
+        Returns: string
+      }
       till_upsert_cashup_session: {
         Args: {
           p_cash_counts: Json
