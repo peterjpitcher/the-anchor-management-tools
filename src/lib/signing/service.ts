@@ -511,13 +511,25 @@ export async function recordSigningLinkSent(input: {
   to: string
   userId: string | null
 }): Promise<void> {
-  await insertEvent(createAdminClient(), {
+  const admin = createAdminClient()
+  await insertEvent(admin, {
     documentId: input.documentId,
     partyId: input.partyId,
     event: 'sent',
     actorUserId: input.userId,
     meta: { to: input.to },
   })
+  // The caller's email may have gone to a different address from the one the request was made
+  // with (a booking's contact address is unusable, so the email went to the customer's own). The
+  // signer's address follows the link: reminders, the completed copy and the certificate's
+  // "link sent to" all read it. Only while they have yet to sign; a signed party is never edited.
+  const { error } = await admin
+    .from('signing_parties')
+    .update({ email: input.to })
+    .eq('id', input.partyId)
+    .eq('status', 'pending')
+    .neq('email', input.to)
+  if (error) throw new Error(`Could not record the address the link went to: ${error.message}`)
 }
 
 // ---------------------------------------------------------------------------
