@@ -24,6 +24,7 @@ import {
   signerColourName,
   type FieldsAction,
 } from './wizard-state'
+import { WORKSPACE_DOCUMENT_PANE, WORKSPACE_GRID, WORKSPACE_SETTINGS_PANE } from './workspace-layout'
 
 const DESKTOP_QUERY = '(min-width: 1024px)'
 const OTHER_LABEL = '__other__'
@@ -204,8 +205,8 @@ function PlacementWorkspace({ draft, recipients, fields, onFieldsAction }: Field
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
+    <div className={`${WORKSPACE_GRID} lg:grid-cols-[18rem_minmax(0,1fr)]`}>
+      <div className={WORKSPACE_SETTINGS_PANE}>
         <Field label="Who is the field for?">
           <Select value={effectiveKey} options={people} onChange={(event) => setForKey(event.target.value)} />
         </Field>
@@ -311,7 +312,7 @@ function PlacementWorkspace({ draft, recipients, fields, onFieldsAction }: Field
         </div>
       </div>
 
-      <div ref={column.ref} className="min-w-0">
+      <div className={WORKSPACE_DOCUMENT_PANE} data-document-pane><div ref={column.ref}>
         {bytes.error ? (
           <Alert tone="danger" title="The document could not be shown">
             {bytes.error}
@@ -342,7 +343,7 @@ function PlacementWorkspace({ draft, recipients, fields, onFieldsAction }: Field
             )}
           />
         )}
-      </div>
+      </div></div>
     </div>
   )
 }

@@ -20,7 +20,13 @@ export interface PdfPagesProps {
   onLoadError?: (message: string) => void
 }
 
-/** True while the element is inside the root margin. Without IntersectionObserver every page counts as visible. */
+/**
+ * True while the element is inside the root margin. Without IntersectionObserver every page counts as visible.
+ *
+ * Where the pages sit in a scroll area of their own (the wizard marks it `data-document-pane`),
+ * that area is the root: a margin measured from the window stops at the area's edge, so pages
+ * would only draw once they were already on show. Everywhere else the root is the window.
+ */
 function useNearViewport(ref: React.RefObject<HTMLElement | null>, rootMargin: string): boolean {
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
   useEffect(() => {
@@ -31,7 +37,7 @@ function useNearViewport(ref: React.RefObject<HTMLElement | null>, rootMargin: s
         const last = entries[entries.length - 1]
         if (last) setNear(last.isIntersecting)
       },
-      { rootMargin }
+      { root: element.closest('[data-document-pane]'), rootMargin }
     )
     observer.observe(element)
     return () => observer.disconnect()

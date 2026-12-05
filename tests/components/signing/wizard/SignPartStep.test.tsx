@@ -64,13 +64,20 @@ beforeEach(() => {
 })
 
 describe('SignPartStep', () => {
-  it('keeps its left-hand panel in view on a large screen: sticky, no taller than the screen, scrolling inside itself', () => {
+  it('gives the side panel and the document their own scroll areas on a large screen, inside a workspace one screen tall', () => {
+    // Sticky never worked inside the Card, which clips its content: see workspace-layout.ts.
     setup()
-    const panel = document.body.querySelector('[class*="lg:sticky"]')
-    expect(panel).not.toBeNull()
-    for (const name of ['lg:sticky', 'lg:top-4', 'lg:self-start', 'lg:overflow-y-auto', 'lg:max-h-[calc(100dvh-2rem)]']) {
-      expect(panel?.classList.contains(name)).toBe(true)
+    const documentPane = document.body.querySelector('[data-document-pane]')
+    const workspace = documentPane?.parentElement
+    const sidePane = workspace?.firstElementChild
+    expect(documentPane).not.toBeNull()
+    expect(sidePane).not.toBe(documentPane)
+    for (const pane of [sidePane, documentPane]) {
+      expect(pane?.classList.contains('lg:overflow-y-auto')).toBe(true)
+      expect(pane?.classList.contains('min-h-0')).toBe(true)
     }
+    expect(workspace?.classList.contains('lg:h-[calc(100dvh-9rem)]')).toBe(true)
+    expect(document.body.querySelector('[class*="lg:sticky"]')).toBeNull()
   })
 
   it('puts his saved image in each of his signature fields, and none in the signer\'s', async () => {

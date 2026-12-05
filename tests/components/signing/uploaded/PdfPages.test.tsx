@@ -106,6 +106,21 @@ describe('PdfPages', () => {
     expect(margins).toContain('1131px 0px')
   })
 
+  it('measures from the document\'s own scroll area when it has one, and from the window otherwise', () => {
+    render(<PdfPages data={DATA} pages={PAGES} width={800} />)
+    expect(observed.every((o) => (o.options?.root ?? null) === null)).toBe(true)
+    cleanup()
+    observed.length = 0
+
+    render(
+      <div data-document-pane data-testid="pane">
+        <PdfPages data={DATA} pages={PAGES} width={800} />
+      </div>
+    )
+    expect(observed.length).toBeGreaterThan(0)
+    expect(observed.every((o) => o.options?.root === screen.getByTestId('pane'))).toBe(true)
+  })
+
   it('draws every page when the browser has no IntersectionObserver', () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     render(<PdfPages data={DATA} pages={PAGES} width={800} />)
