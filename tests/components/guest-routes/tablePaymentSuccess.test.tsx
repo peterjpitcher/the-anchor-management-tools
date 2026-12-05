@@ -1,5 +1,5 @@
 import { act, render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { TablePaymentClient } from '@/app/g/[token]/table-payment/TablePaymentClient'
 
 /**
@@ -110,10 +110,18 @@ function expectSuccessPresentation(
 }
 
 beforeEach(() => {
+  // Pin the clock before the fixture food deadline (Saturday 5 December 2026, noon London) so the
+  // tests do not depend on today's date. The "already passed" test sets its own deadline off this.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-20T12:00:00.000Z'))
   paypal.props = null
   previewRow.current = { ...READY_PREVIEW }
   throttle.allowed = true
   foodDeadline.closesAtIso = '2026-12-05T12:00:00.000Z'
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 async function renderPage(
