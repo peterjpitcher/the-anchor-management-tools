@@ -13,6 +13,10 @@ export interface ClientPickerProps {
   onSaved: (draft: UploadDraft) => void
   /** Someone else changed the draft first. */
   onStale: () => void
+  /** Told when this picker starts and stops saving, so the step can hold its own save back. */
+  onSavingChange?: (saving: boolean) => void
+  /** True while the step is saving the title or brand: two saves on one `updatedAt` would clash. */
+  disabled?: boolean
 }
 
 const NO_CLIENT = 'No client'
@@ -22,7 +26,7 @@ const NO_CLIENT = 'No client'
  * made. A linked client makes that client's contacts available as signers in step 2 and lists the
  * document on the client's page.
  */
-export function ClientPicker({ draft, onSaved, onStale }: ClientPickerProps): React.JSX.Element {
+export function ClientPicker({ draft, onSaved, onStale, onSavingChange, disabled }: ClientPickerProps): React.JSX.Element {
   const [clients, setClients] = useState<ClientOption[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -57,6 +61,7 @@ export function ClientPicker({ draft, onSaved, onStale }: ClientPickerProps): Re
   async function choose(value: string): Promise<void> {
     setSaveError(null)
     setSaving(true)
+    onSavingChange?.(true)
     try {
       const result = await updateDraftDetails({
         draftId: draft.id,
@@ -76,6 +81,7 @@ export function ClientPicker({ draft, onSaved, onStale }: ClientPickerProps): Re
       setSaveError('The client could not be saved. Try again.')
     } finally {
       setSaving(false)
+      onSavingChange?.(false)
     }
   }
 
@@ -85,7 +91,7 @@ export function ClientPicker({ draft, onSaved, onStale }: ClientPickerProps): Re
         <Select
           value={linkedId}
           options={options}
-          disabled={saving || clients === null || Boolean(draft.sentDocumentId)}
+          disabled={disabled || saving || clients === null || Boolean(draft.sentDocumentId)}
           onChange={(event) => void choose(event.target.value)}
         />
       </Field>

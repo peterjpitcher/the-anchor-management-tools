@@ -72,6 +72,8 @@ export function UploadStep({ draft, fieldCount, onFileReplaced, onDetailsSaved, 
   const [error, setError] = useState<string | null>(null)
   const [titleError, setTitleError] = useState<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
+  // The client picker saves on its own; Continue waits for it so both never use the same updatedAt.
+  const [clientSaving, setClientSaving] = useState(false)
   const [pendingReplacement, setPendingReplacement] = useState<File | null>(null)
 
   const hasFile = Boolean(draft.originalPdfPath)
@@ -221,7 +223,7 @@ export function UploadStep({ draft, fieldCount, onFileReplaced, onDetailsSaved, 
           </p>
         </div>
 
-        <ClientPicker draft={draft} onSaved={onDetailsSaved} onStale={onStale} />
+        <ClientPicker draft={draft} onSaved={onDetailsSaved} onStale={onStale} onSavingChange={setClientSaving} disabled={saving || uploading} />
 
         {error && (
           <Alert tone="danger" title="This file was not uploaded">
@@ -268,7 +270,7 @@ export function UploadStep({ draft, fieldCount, onFileReplaced, onDetailsSaved, 
         )}
 
         <div className="flex justify-end">
-          <Button onClick={() => void handleContinue()} disabled={!hasFile || uploading} loading={saving}>
+          <Button onClick={() => void handleContinue()} disabled={!hasFile || uploading || clientSaving} loading={saving}>
             Continue
           </Button>
         </div>

@@ -13,8 +13,9 @@ vi.mock('@/app/actions/signing-uploads', () => ({
   confirmDraftFileUpload: (...args: unknown[]) => confirm(...args),
   updateDraftDetails: (...args: unknown[]) => update(...args),
 }))
+const clients = vi.fn()
 vi.mock('@/app/actions/signing-upload-client', () => ({
-  listClientsForSigning: vi.fn(async () => ({ success: true, data: [] })),
+  listClientsForSigning: (...args: unknown[]) => clients(...args),
   getClientContactsForSigning: vi.fn(async () => ({ success: true, data: [] })),
   listUploadedDocumentsForClient: vi.fn(),
 }))
@@ -51,6 +52,7 @@ function setup(over: Partial<React.ComponentProps<typeof UploadStep>> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clients.mockResolvedValue({ success: true, data: [{ id: 'v1', name: 'Acme Ltd' }] })
   order.length = 0
   request.mockImplementation(async () => {
     order.push('request')
@@ -157,5 +159,34 @@ describe('UploadStep', () => {
     await waitFor(() => expect(props.onContinue).toHaveBeenCalled())
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ title: 'New title', brand: 'staff', expectedUpdatedAt: draft().updatedAt }))
     expect(props.onDetailsSaved).toHaveBeenCalled()
+  })
+
+  it('holds Continue back while the client save is pending, so two saves never overlap', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    let inFlight = 0
+    let mostInFlight = 0
+    update.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1
+          mostInFlight = Math.max(mostInFlight, inFlight)
+          finish = (value) => {
+            inFlight -= 1
+            resolve(value)
+          }
+        })
+    )
+    const props = setup({ draft: draft() })
+    await screen.findByRole('option', { name: 'Acme Ltd' })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'v1' } })
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(continueButton).toBeDisabled())
+    fireEvent.click(continueButton)
+    expect(update).toHaveBeenCalledTimes(1)
+
+    finish({ success: true, data: { draft: draft({ vendorId: 'v1' }) } })
+    await waitFor(() => expect(continueButton).toBeEnabled())
+    expect(props.onDetailsSaved).toHaveBeenCalledTimes(1)
+    expect(mostInFlight).toBe(1)
   })
 })
