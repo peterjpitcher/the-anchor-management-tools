@@ -346,6 +346,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/staff/[id]/pin/route': () => import('@/app/api/till/staff/[id]/pin/route'),
   'api/till/staff/clocked-in/route': () => import('@/app/api/till/staff/clocked-in/route'),
   'api/till/tables/route': () => import('@/app/api/till/tables/route'),
+  'api/till/trading-days/route': () => import('@/app/api/till/trading-days/route'),
   'api/training/export/route': () => import('@/app/api/training/export/route'),
   'api/training/external/[assignmentId]/route': () => import('@/app/api/training/external/[assignmentId]/route'),
   'api/training/images/[versionId]/[...src]/route': () => import('@/app/api/training/images/[versionId]/[...src]/route'),
