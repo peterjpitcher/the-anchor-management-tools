@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the till cash-up migrations in an isolated socket-only PostgreSQL database.
 
-supabase/migrations/20261203130000_cashup_sessions_till_columns.sql marks the cash-ups the new till
-(OJ-EPOS) writes, and supabase/migrations/20261203130100_till_upsert_cashup_session.sql is the till's
+supabase/migrations/20261205100100_cashup_sessions_till_columns.sql marks the cash-ups the new till
+(OJ-EPOS) writes, and supabase/migrations/20261205100200_till_upsert_cashup_session.sql is the till's
 one-transaction write (spec part 2 sections 15.6 and 15.8). The harness builds the minimum of the
 cash-up schema (sites, employees, cashup_sessions with the void columns and the unique index on site
 and date, and the three child tables), loads upsert_cashup_session_atomic by cutting its
@@ -34,8 +34,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-COLUMNS = ROOT / 'supabase/migrations/20261203130000_cashup_sessions_till_columns.sql'
-WRAPPER = ROOT / 'supabase/migrations/20261203130100_till_upsert_cashup_session.sql'
+COLUMNS = ROOT / 'supabase/migrations/20261205100100_cashup_sessions_till_columns.sql'
+WRAPPER = ROOT / 'supabase/migrations/20261205100200_till_upsert_cashup_session.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'
