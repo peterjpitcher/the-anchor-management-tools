@@ -19,6 +19,11 @@ vi.mock('@/app/actions/signing-upload-signature', () => ({
   saveMySignatureImage: vi.fn(),
 }))
 vi.mock('@/app/actions/signing-upload-send', () => ({ signOwnerPart: vi.fn(), sendUploadedDocument: vi.fn() }))
+vi.mock('@/app/actions/signing-upload-client', () => ({
+  listClientsForSigning: vi.fn(async () => ({ success: true, data: [] })),
+  getClientContactsForSigning: vi.fn(async () => ({ success: true, data: [] })),
+  listUploadedDocumentsForClient: vi.fn(),
+}))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
 vi.mock('@/components/features/signing/uploaded/usePdfBytes', () => ({

@@ -67,6 +67,7 @@ import { invoiceStatusLabel, invoiceStatusTone } from '@/lib/invoices/status-ui'
 import { ojProjectsLayout } from '../../_shared/nav'
 import { OJ_MONEY_TEXT, ojActive, ojBalanceText, ojBalanceTone } from '../../_shared/status-ui'
 import { ClientAgreementPanel } from '@/components/features/signing/CommercialSigningPanels'
+import { UploadedDocumentsPanel } from '@/components/features/signing/uploaded/UploadedDocumentsPanel'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
 const LAYOUT = ojProjectsLayout('clients')
@@ -1039,6 +1040,9 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
                 defaultSignerEmail={drawerVendor.email}
               />
             ) : null}
+
+            {/* Uploaded PDFs linked to this client. Draws nothing for anyone who is not a super admin. */}
+            {drawerVendor ? <UploadedDocumentsPanel key={`uploaded-${drawerVendor.id}`} vendorId={drawerVendor.id} /> : null}
 
             {/* Recurring charges */}
             <Section
