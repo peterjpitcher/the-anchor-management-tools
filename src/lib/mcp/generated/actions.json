@@ -13195,6 +13195,45 @@
   "readOnly": false
  },
  {
+  "name": "signing-upload-client.getClientContactsForSigning",
+  "module": "signing-upload-client",
+  "export": "getClientContactsForSigning",
+  "params": [
+   {
+    "name": "vendorId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "A client's contacts that have an email address, the primary contact first, to offer as signers. Read only. Super admin only.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-upload-client.listClientsForSigning",
+  "module": "signing-upload-client",
+  "export": "listClientsForSigning",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Active clients, by name, for the client picker on a document. Read only. Super admin only.",
+  "readOnly": true
+ },
+ {
+  "name": "signing-upload-client.listUploadedDocumentsForClient",
+  "module": "signing-upload-client",
+  "export": "listUploadedDocumentsForClient",
+  "params": [
+   {
+    "name": "vendorId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The uploaded documents linked to one client, newest first (at most 50), drafts included. Read only. Super admin only.",
+  "readOnly": true
+ },
+ {
   "name": "signing-upload-manage.getUploadedDocumentRecord",
   "module": "signing-upload-manage",
   "export": "getUploadedDocumentRecord",

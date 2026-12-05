@@ -134,6 +134,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'signing-deductions': () => import('@/app/actions/signing-deductions'),
   'signing-recruitment': () => import('@/app/actions/signing-recruitment'),
   'signing-staff': () => import('@/app/actions/signing-staff'),
+  'signing-upload-client': () => import('@/app/actions/signing-upload-client'),
   'signing-upload-manage': () => import('@/app/actions/signing-upload-manage'),
   'signing-upload-send': () => import('@/app/actions/signing-upload-send'),
   'signing-upload-signature': () => import('@/app/actions/signing-upload-signature'),
