@@ -101,6 +101,32 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('confirmIfReady confirms a ready draft', () => {
+  it('judges the deposit again inside the confirming update, so a deposit deleted in between cannot confirm', async () => {
+    // The fake database does not parse `or` filters, so this pins the filter itself: the update
+    // that confirms must carry the settled-deposit condition as well as "still a draft".
+    const orFilters: Array<{ table: string; filter: string }> = []
+    const from = state.db.from.bind(state.db)
+    state.db.from = (table: string) => {
+      const builder = from(table)
+      const or = builder.or.bind(builder)
+      builder.or = (filter: string) => {
+        orFilters.push({ table, filter })
+        return or(filter)
+      }
+      return builder
+    }
+
+    const result = await confirmIfReady('booking-1', 'contract_signed')
+
+    expect(result.confirmed).toBe(true)
+    expect(orFilters).toContainEqual({
+      table: 'private_bookings',
+      filter: 'deposit_paid_date.not.is.null,deposit_waived.eq.true',
+    })
+    // With no acting user the audit row says the app did it.
+    expect(auditRows('auto_confirmed')[0]).toMatchObject({ performed_by: null, metadata: { cause: 'contract_signed', actor: 'system' } })
+  })
+
   it('confirms it, audits the cause, and sends the confirmation and syncs the calendar', async () => {
     const result = await confirmIfReady('booking-1', 'contract_signed', { performedByUserId: 'user-1' })
 
