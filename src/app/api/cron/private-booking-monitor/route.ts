@@ -3,6 +3,7 @@ import { authorizeCronRequest } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { sendPrivateBookingMessage } from '@/lib/private-bookings/messenger'
+import { shouldHoldMoneyReminder } from '@/lib/private-bookings/reminder-day-guard'
 import { loadPrivateBookingPaymentStatement } from '@/lib/private-bookings/payment-statement-loader'
 import type { PrivateBookingPaymentStatement } from '@/lib/private-bookings/payment-statement'
 import { BALANCE_REMINDER_EMAIL_AUTO_MARKER } from '@/lib/private-bookings/balance-reminders'
@@ -30,9 +31,7 @@ import {
   depositReminder3DayMessage,
   depositReminder1DayMessage,
   balanceReminder21DayMessage,
-  balanceReminder16DayMessage,
   balanceReminder15DayMessage,
-  balanceReminderDueMessage,
   eventReminder1DayMessage,
   reviewRequestMessage,
 } from '@/lib/private-bookings/messages'
@@ -493,6 +492,15 @@ export async function GET(request: Request) {
       stats.postEventFollowupSent +
       stats.reviewRequestsSent
     const canSendMoreSms = () => totalSmsSent() < MAX_PRIVATE_BOOKING_SMS_PER_RUN
+
+    // One automatic reminder a day to a booking (owner decision, 5 December 2026). A deposit and a
+    // balance reminder cannot both be due for one booking (a deposit reminder needs an unpaid
+    // draft, the balance pass needs a paid one), but this makes it certain: a booking reminded
+    // earlier in this run, or whose record shows a money reminder already today, waits. A signing
+    // reminder never holds these back, and a record that cannot be read does not either.
+    const remindedThisRun = new Set<string>()
+    const holdForEarlierReminder = async (bookingId: string): Promise<boolean> =>
+      remindedThisRun.has(bookingId) || (await shouldHoldMoneyReminder({ bookingId, now }))
     const abortState = {
       safetyAborts: 0,
       aborted: false,
@@ -691,6 +699,8 @@ export async function GET(request: Request) {
           }
 
           if ((count ?? 0) === 0) {
+            if (await holdForEarlierReminder(booking.id)) continue
+
             const reservation = await reserveCronSmsSend(supabase, {
               bookingId: booking.id,
               triggerType,
@@ -740,6 +750,7 @@ export async function GET(request: Request) {
               console.error(`Failed to queue 7-day reminder for booking ${booking.id}:`, result.error)
             } else if (result.sent) {
               stats.remindersSent++
+              remindedThisRun.add(booking.id)
             }
 
             maybeAbortFromSmsResult(result, {
@@ -787,6 +798,8 @@ export async function GET(request: Request) {
           }
 
           if ((count ?? 0) === 0) {
+            if (await holdForEarlierReminder(booking.id)) continue
+
             const reservation = await reserveCronSmsSend(supabase, {
               bookingId: booking.id,
               triggerType,
@@ -835,6 +848,7 @@ export async function GET(request: Request) {
               console.error(`Failed to queue 3-day reminder for booking ${booking.id}:`, result.error)
             } else if (result.sent) {
               stats.remindersSent++
+              remindedThisRun.add(booking.id)
             }
 
             maybeAbortFromSmsResult(result, {
@@ -881,6 +895,8 @@ export async function GET(request: Request) {
           }
 
           if ((count ?? 0) === 0) {
+            if (await holdForEarlierReminder(booking.id)) continue
+
             const reservation = await reserveCronSmsSend(supabase, {
               bookingId: booking.id,
               triggerType,
@@ -928,6 +944,7 @@ export async function GET(request: Request) {
               console.error(`Failed to queue 1-day reminder for booking ${booking.id}:`, result.error)
             } else if (result.sent) {
               stats.remindersSent++
+              remindedThisRun.add(booking.id)
             }
 
             maybeAbortFromSmsResult(result, {
@@ -949,12 +966,11 @@ export async function GET(request: Request) {
 
     if (!abortState.aborted && PRIVATE_BOOKING_UPCOMING_EVENT_SMS_ENABLED) {
       // --- PASS 3: BALANCE & FINAL DETAILS REMINDERS (Confirmed) ---
-      // SOP §13: reminders fire 7 days, 2 days and 1 day before the balance &
-      // final-details due date (event − 14 days), and on the day itself —
-      // i.e. 21/16/15/14 days before the event. Bookings created inside the
-      // window get the next relevant reminder immediately. Once the deadline
-      // has passed there is NO automated chasing — overdue balances surface
-      // in the weekly digest and dashboard for General Manager review.
+      // Two reminders (owner decision, 5 December 2026): about a week before the balance &
+      // final-details due date (event minus 14 days) and the day before it. Bookings
+      // created inside the window get the next relevant reminder immediately. Once the
+      // deadline has passed there is NO automated chasing: overdue balances surface in the
+      // weekly digest and dashboard for General Manager review.
 
       const todayLondonIso = getLondonRunKey(now)
       const dueWindowEnd = new Date(now);
@@ -1027,36 +1043,17 @@ export async function GET(request: Request) {
           const eventDateReadable = formatLondonDate(booking.event_date);
           const dueDateReadable = formatLondonDate(booking.balance_due_date)
 
-          let messageBody: string
-          if (triggerType === 'balance_reminder_21day') {
-            messageBody = balanceReminder21DayMessage({
-              customerFirstName: booking.customer_first_name,
-              eventDate: eventDateReadable,
-              balanceAmount: balanceDue,
-              balanceDueDate: dueDateReadable,
-            })
-          } else if (triggerType === 'balance_reminder_16day') {
-            messageBody = balanceReminder16DayMessage({
-              customerFirstName: booking.customer_first_name,
-              eventDate: eventDateReadable,
-              balanceAmount: balanceDue,
-              balanceDueDate: dueDateReadable,
-            })
-          } else if (triggerType === 'balance_reminder_15day') {
-            messageBody = balanceReminder15DayMessage({
-              customerFirstName: booking.customer_first_name,
-              eventDate: eventDateReadable,
-              balanceAmount: balanceDue,
-              balanceDueDate: dueDateReadable,
-            })
-          } else {
-            messageBody = balanceReminderDueMessage({
-              customerFirstName: booking.customer_first_name,
-              eventDate: eventDateReadable,
-              balanceAmount: balanceDue,
-              balanceDueDate: dueDateReadable,
-            })
+          // Two stages only (owner decision, 5 December 2026): the first reminder and the day before.
+          const balanceMessageInput = {
+            customerFirstName: booking.customer_first_name,
+            eventDate: eventDateReadable,
+            balanceAmount: balanceDue,
+            balanceDueDate: dueDateReadable,
           }
+          const messageBody =
+            triggerType === 'balance_reminder_21day'
+              ? balanceReminder21DayMessage(balanceMessageInput)
+              : balanceReminder15DayMessage(balanceMessageInput)
 
           // Check duplicate via the sms queue (legacy dedup).
           const { count, error: duplicateCheckError } = await supabase
@@ -1106,6 +1103,8 @@ export async function GET(request: Request) {
           }
           const emailStraightAway = statement !== null
 
+          if (await holdForEarlierReminder(booking.id)) continue
+
           const reservation = await reserveCronSmsSend(supabase, {
             bookingId: booking.id,
             triggerType,
@@ -1114,10 +1113,9 @@ export async function GET(request: Request) {
           if (!reservation.reserved) continue
 
           // With a usable address and a statement that adds up, the email goes now and the text is
-          // queued for approval only if the email fails. Otherwise all four wait for approval, and
+          // queued for approval only if the email fails. Otherwise both wait for approval, and
           // Send Now chooses the channel.
-          const balanceStage =
-            triggerType === 'balance_reminder_21day' ? '21day' : triggerType === 'balance_reminder_16day' ? '16day' : triggerType === 'balance_reminder_15day' ? '15day' : 'due'
+          const balanceStage = triggerType === 'balance_reminder_21day' ? '21day' : '15day'
           const result = await sendPrivateBookingMessage({
             sms: {
               booking_id: booking.id,
@@ -1151,6 +1149,7 @@ export async function GET(request: Request) {
             console.error(`Failed to queue balance reminder for booking ${booking.id}:`, result.error);
           } else if (result.sent) {
             stats.balanceRemindersSent++;
+            remindedThisRun.add(booking.id);
           }
 
           maybeAbortFromSmsResult(result, {
@@ -1222,7 +1221,9 @@ export async function GET(request: Request) {
           if (!reservation.reserved) continue
 
           const rawFirstName = booking.customer_first_name || booking.customer_name?.split(' ')[0]
-          const guestPart = booking.guest_count ? `for your ${booking.guest_count} guests` : ''
+          const guestPart = booking.guest_count
+            ? `for your ${booking.guest_count} ${booking.guest_count === 1 ? 'guest' : 'guests'}`
+            : ''
 
           const messageBody = eventReminder1DayMessage({
             customerFirstName: rawFirstName,

@@ -173,29 +173,24 @@ describe('getBookingScheduledSms', () => {
     expect(twentyOne?.preview_body).toContain('£1,200')
   })
 
-  it('returns balance_reminder_16day when the balance is due in 2 days', async () => {
+  it('returns balance_reminder_15day when the balance is due tomorrow', async () => {
     process.env.PRIVATE_BOOKING_UPCOMING_EVENT_SMS_ENABLED = 'true'
-    mockSupabase({ booking: confirmedBooking({ balance_due_date: '2026-05-03' }) })
+    mockSupabase({ booking: confirmedBooking({ balance_due_date: '2026-05-02' }) })
 
     const result = await getBookingScheduledSms(BOOKING_ID, NOW)
 
-    const sixteen = result.find(
-      (r) => r.trigger_type === 'balance_reminder_16day',
-    )
-    expect(sixteen).toBeDefined()
-    expect(sixteen?.suppression_reason).toBeNull()
+    const dayBefore = result.find((r) => r.trigger_type === 'balance_reminder_15day')
+    expect(dayBefore).toBeDefined()
+    expect(dayBefore?.suppression_reason).toBeNull()
   })
 
-  it('returns balance_reminder_due on the balance due date itself', async () => {
+  it('lists no balance reminder two days before the due date or on the day itself (retired stages)', async () => {
     process.env.PRIVATE_BOOKING_UPCOMING_EVENT_SMS_ENABLED = 'true'
-    mockSupabase({ booking: confirmedBooking({ balance_due_date: '2026-05-01' }) })
-
-    const result = await getBookingScheduledSms(BOOKING_ID, NOW)
-
-    const due = result.find((r) => r.trigger_type === 'balance_reminder_due')
-    expect(due).toBeDefined()
-    expect(due?.suppression_reason).toBeNull()
-    expect(due?.preview_body).toContain('today')
+    for (const dueDate of ['2026-05-03', '2026-05-01']) {
+      mockSupabase({ booking: confirmedBooking({ balance_due_date: dueDate }) })
+      const result = await getBookingScheduledSms(BOOKING_ID, NOW)
+      expect(result.filter((r) => r.trigger_type.startsWith('balance_reminder_')), dueDate).toEqual([])
+    }
   })
 
   it('uses remaining balance after partial payments in balance reminders', async () => {
