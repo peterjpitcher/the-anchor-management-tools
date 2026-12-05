@@ -47,6 +47,7 @@ import {
 } from '@/services/private-bookings/scheduled-sms'
 import { settleWrite } from '@/lib/supabase/settle-write'
 import { runHireAttentionCheck } from '@/services/private-bookings/attention'
+import { confirmIfReady } from '@/services/private-bookings/confirmation'
 
 // The daily private hire monitor has taken up to 9.2 seconds against the 15-second project
 // default, and a run cut off skips that day's reminders and chasers until tomorrow (BK-212).
@@ -479,6 +480,8 @@ export async function GET(request: Request) {
       reviewRequestsSent: 0,
       postEventInspectionsFlagged: 0,
       hiresNeedingAttention: 0,
+      draftsRechecked: 0,
+      draftsAutoConfirmed: 0,
       hireAttentionEmailSent: false,
       smsCapReached: false
     }
@@ -1601,6 +1604,43 @@ export async function GET(request: Request) {
           stats.postEventInspectionsFlagged++
         }
       }
+    }
+
+    // --- PASS 7: RE-CHECK PAID OR WAIVED DRAFTS (safety net) ---
+    // A draft with its deposit settled is confirmed the moment its last blocker clears
+    // (confirmation.ts), by whatever clears it. This catches the ones that slipped past: a change
+    // made some other way, or a re-check that failed on the day. confirmIfReady never throws, and
+    // nothing here can fail the run. Capped at 100 a day.
+    try {
+      const recheckToday = getLondonRunKey(now)
+      const { data: settledDrafts, error: settledDraftsError } = await supabase
+        .from('private_bookings')
+        .select('id')
+        .eq('status', 'draft')
+        .or('deposit_paid_date.not.is.null,deposit_waived.eq.true')
+        .gte('event_date', recheckToday)
+        .or('date_tbd.is.null,date_tbd.eq.false')
+        .order('event_date', { ascending: true })
+        .limit(100)
+      if (settledDraftsError) {
+        logger.error('Settled drafts re-check query failed', {
+          error: new Error(settledDraftsError.message),
+          metadata: { runKey },
+        })
+      } else {
+        const draftsToCheck = (settledDrafts ?? []) as Array<{ id: string }>
+        for (const draft of draftsToCheck) {
+          if (deadline.timeIsUp('draft_recheck', () => draftsToCheck.length - draftsToCheck.indexOf(draft))) break
+          stats.draftsRechecked++
+          const outcome = await confirmIfReady(draft.id, 'daily_recheck')
+          if (outcome.confirmed) stats.draftsAutoConfirmed++
+        }
+      }
+    } catch (recheckError) {
+      logger.error('Settled drafts re-check threw', {
+        error: recheckError instanceof Error ? recheckError : new Error(String(recheckError)),
+        metadata: { runKey },
+      })
     }
 
     // --- DAILY CHECK: PRIVATE HIRES NEEDING ATTENTION (manager email) ---

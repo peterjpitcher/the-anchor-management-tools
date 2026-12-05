@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { logAuditEvent } from '@/app/actions/audit'
+import { recheckConfirmation } from './confirmation-trigger'
 import { contractTermsChanges, contractTermsOf, type ContractTermsItem } from '@/lib/private-bookings/contract-terms'
 
 /**
@@ -202,6 +203,9 @@ export async function sendPrivateBookingContractForSignature(input: {
       food_agreement_signing_document_id: signing.waiver?.documentId ?? null,
     },
   })
+
+  // A draft held back only for its contract may be ready now. Never fails the send.
+  if (!updateError) await recheckConfirmation(bookingId, 'contract_sent', { performedByUserId: userId })
 
   return {
     version,

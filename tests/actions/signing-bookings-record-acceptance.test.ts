@@ -12,9 +12,12 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   revalidate: vi.fn(),
   logError: vi.fn(),
+  confirmIfReady: vi.fn(),
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }))
+// The re-check that confirms a paid draft is tested in privateBookingConfirmIfReady.test.ts.
+vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady: mocks.confirmIfReady }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: mocks.audit }))
 vi.mock('@/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: mocks.logError } }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }))
@@ -522,5 +525,30 @@ describe('what the panel is told about the contract', () => {
     mocks.canSend.mockImplementation(async (kind: string) => kind === 'private_booking_waiver')
 
     expect((await getBookingSigningState(BOOKING)).data).toMatchObject({ canSend: true, canRecordAcceptance: false })
+  })
+})
+
+describe('the re-check that confirms a paid draft once its contract is recorded as accepted', () => {
+  it('asks once the acceptance is recorded, naming who recorded it', async () => {
+    await recordContractAcceptedAnotherWay(input())
+
+    expect(mocks.confirmIfReady).toHaveBeenCalledWith(BOOKING, 'contract_accepted_another_way', { performedByUserId: STAFF.id })
+  })
+
+  it('does not ask when nothing was recorded', async () => {
+    seed(bookingRow({ contract_accepted_at: '2026-10-05T10:00:00.000Z', contract_acceptance_method: 'signed_paper' }))
+
+    await recordContractAcceptedAnotherWay(input())
+
+    expect(mocks.confirmIfReady).not.toHaveBeenCalled()
+  })
+
+  it('still reports success when the re-check rejects', async () => {
+    mocks.confirmIfReady.mockRejectedValueOnce(new Error('database down'))
+
+    const result = await recordContractAcceptedAnotherWay(input())
+
+    expect(result).toMatchObject({ success: true })
+    expect(saved().contract_accepted_at).toBe('2026-10-09T11:00:00.000Z')
   })
 })

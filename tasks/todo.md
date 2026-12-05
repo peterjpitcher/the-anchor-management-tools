@@ -1037,3 +1037,12 @@ Branch `claude/blissful-torvalds-a636ff`, rebased on 14 October onto `origin/mai
 - [x] 2 Nov, later: owner decisions 1 to 6 recorded in spec section 11 (all diners; timing from research + own data; phone-only out; no-shows in; 10% then 25% digital vouchers via the voucher feature; walk-in capture in). Best-practice research (section 5) and voucher feature discovery (section 6) added. Spec is v2.
 - [x] Voucher questions A to D answered 2 Nov (food only, 70% GP basis, 3-day reminder, 1-in-5 holdout); design brief written: docs/design/brief-return-visit-voucher-email.md
 - [ ] Owner to get the voucher card designed from the brief, then hand spec + design to a build agent. Still no code, no migration, nothing sent.
+
+## Private bookings rebuild (5 December 2026), owner approved all nine items
+Owner answers: 1 to 9 yes. Item 2 read as: keep manager approval for parties under 30 ("we need to make sure it's financially viable").
+- [ ] R1 One confirm rule (src/services/private-bookings/confirmation.ts): paid, waived and Change Status paths all use it; re-checked when the contract is accepted or sent, risk is approved, a room or guest count changes; daily sweep as a safety net. A deposit taken before the contract went out waits for acceptance, not just sending.
+- [ ] R2 One confirmation email (confirmation, contract link and calendar invite together); fix "Provisional booking hold" sent beside "confirmed" and "hold cancelled" sent for a confirmed booking.
+- [ ] R3 Reminder rules: balance reminders cut to two (7 days before and the day before the due date); contract reminders stop once the deposit is paid; never two automatic reminders on one day; enquiry acknowledgement by email when an address is given.
+- [ ] R4 Next step bar on the booking and a "needs attention" filter and count on the list, both reading the confirm rule.
+- [ ] R5 Remove the Items tab; merge Messages and Communications.
+- [ ] R6 Short new booking form with the rest under "more details".
