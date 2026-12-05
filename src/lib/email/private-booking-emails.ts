@@ -1364,17 +1364,26 @@ type MessageEmailSpec = {
   signing?: { sentence: string; buttons: Array<{ label: string; url: string }>; note: string };
   /** Files the email carries. */
   attachments?: PrivateBookingEmailAttachment[];
+  /**
+   * Leave out the booking's own reference, event, date, time and guests, for a message sent before
+   * any of them are settled (the acknowledgement of a website enquiry).
+   */
+  omitBookingDetails?: boolean;
 };
 
 function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent {
   const name = getSmartFirstName(spec.firstName);
   const times = formatEventTimes(spec.booking);
   const rows: Array<[string, string]> = [
-    ['Booking reference', formatPrivateBookingReference(spec.booking.id)],
-    ...(spec.booking.event_type ? ([['Event', spec.booking.event_type]] as Array<[string, string]>) : []),
-    ['Date', formatPrivateBookingEventDate(spec.booking)],
-    ...(times ? ([['Time', times]] as Array<[string, string]>) : []),
-    ...(spec.booking.guest_count ? ([['Guests', String(spec.booking.guest_count)]] as Array<[string, string]>) : []),
+    ...(spec.omitBookingDetails
+      ? []
+      : ([
+          ['Booking reference', formatPrivateBookingReference(spec.booking.id)],
+          ...(spec.booking.event_type ? ([['Event', spec.booking.event_type]] as Array<[string, string]>) : []),
+          ['Date', formatPrivateBookingEventDate(spec.booking)],
+          ...(times ? ([['Time', times]] as Array<[string, string]>) : []),
+          ...(spec.booking.guest_count ? ([['Guests', String(spec.booking.guest_count)]] as Array<[string, string]>) : []),
+        ] as Array<[string, string]>)),
     ...(spec.rows ?? []),
   ];
   const contactHtml = CONTACT_LINE_HTML;
@@ -1419,9 +1428,9 @@ function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent
   <h2 style="font-family: ${FONT_FAMILY}; margin-top: 0; color: ${GUEST.green};">${escapeHtml(spec.heading)}</h2>
   <p style="font-family: ${FONT_FAMILY};">Hi ${escapeHtml(name)},</p>
   ${spec.paragraphs.map((paragraph) => `<p style="font-family: ${FONT_FAMILY};">${escapeHtml(paragraph)}</p>`).join('\n  ')}
-  <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
+  ${rows.length > 0 ? `<table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
     ${rows.map(([label, value]) => row(escapeHtml(label), escapeHtml(value))).join('')}
-  </table>${sectionsHtml}${linkHtml}${signingHtml}
+  </table>` : ''}${sectionsHtml}${linkHtml}${signingHtml}
   ${(spec.notes ?? []).map((note) => `<p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">${escapeHtml(note)}</p>`).join('\n  ')}
   <p style="font-family: ${FONT_FAMILY};">${contactHtml}</p>
   <p style="font-family: ${FONT_FAMILY}; margin-bottom: 0;">Kind regards,<br><strong>The Anchor Events Team</strong><br><span style="color: ${GUEST.textMuted};">Orange Jelly Limited, trading as The Anchor</span></p>
@@ -1885,6 +1894,26 @@ export function buildBalanceReminderEmail(input: {
     ],
     sections: statement ? [statement.section] : [],
     notes: statement?.heldDeposit ? [DEPOSIT_TERMS_NOTE] : [],
+  });
+}
+
+/**
+ * The acknowledgement of a website enquiry that asked for a call back, by email. Same facts as the
+ * text (buildEnquiryAckText in src/lib/private-bookings/enquiry-texts.ts): we have the request, we
+ * will call back, and the number to ring if they need us sooner. It names no day and promises no
+ * time, as the text does not. Nothing about the booking is listed: the enquiry is still a draft.
+ */
+export function buildEnquiryAcknowledgementEmail(input: {
+  bookingId: string;
+  firstName: string | null | undefined;
+}): PrivateBookingEmailContent {
+  return composeMessageEmail({
+    booking: { id: input.bookingId },
+    firstName: input.firstName,
+    subject: "We've got your enquiry",
+    heading: 'Thanks for getting in touch',
+    paragraphs: ["Thanks, we've got your request and we'll call you back.", `Need us sooner? Call us on ${VENUE_PHONE_DISPLAY}.`],
+    omitBookingDetails: true,
   });
 }
 

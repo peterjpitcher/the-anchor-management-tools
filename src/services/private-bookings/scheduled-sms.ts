@@ -9,9 +9,7 @@ import {
   depositReminder3DayMessage,
   depositReminder1DayMessage,
   balanceReminder21DayMessage,
-  balanceReminder16DayMessage,
   balanceReminder15DayMessage,
-  balanceReminderDueMessage,
   eventReminder1DayMessage,
   reviewRequestMessage,
 } from '@/lib/private-bookings/messages'
@@ -58,11 +56,16 @@ export type DepositReminderTrigger =
   | 'deposit_reminder_3day'
   | 'deposit_reminder_1day'
 
+/**
+ * The two balance reminders that are scheduled: the first, about a week before the due date, and
+ * the day before. The 2-days-before (`balance_reminder_16day`) and on-the-day
+ * (`balance_reminder_due`) stages were retired on 5 December 2026 (owner decision): customers were
+ * getting too many reminders, bunched together. Their names stay in balance-reminders.ts so rows
+ * already stored under them are still recognised and are never sent.
+ */
 export type BalanceReminderTrigger =
   | 'balance_reminder_21day'
-  | 'balance_reminder_16day'
   | 'balance_reminder_15day'
-  | 'balance_reminder_due'
 
 /**
  * Deposit/hold-expiry reminder windows, keyed off whole days until
@@ -84,19 +87,20 @@ export function classifyDepositReminderWindow(
 
 /**
  * Balance & final-details reminder schedule, keyed off calendar days until
- * `balance_due_date` (SOP §13: 7, 2 and 1 days before the deadline and on the
- * day itself). Shared by the cron (Pass 3) and the preview below. Returns
- * null outside 0-7 days — past-due balances are never auto-chased; they
- * surface in the weekly digest and dashboard for manager review.
+ * `balance_due_date`: two reminders, the first about a week before the deadline
+ * (3 to 7 days, sent once) and one the day before (owner decision, 5 December
+ * 2026: two reminders, not four). Shared by the cron (Pass 3) and the preview
+ * below. Returns null on the day itself, two days before, and outside 1-7 days:
+ * past-due balances are never auto-chased; they surface in the weekly digest
+ * and dashboard for manager review.
  */
 export function classifyBalanceReminderWindow(
   daysUntilDue: number,
 ): BalanceReminderTrigger | null {
-  if (daysUntilDue < 0 || daysUntilDue > 7) return null
+  if (daysUntilDue < 1 || daysUntilDue > 7) return null
   if (daysUntilDue >= 3) return 'balance_reminder_21day'
-  if (daysUntilDue === 2) return 'balance_reminder_16day'
-  if (daysUntilDue === 1) return 'balance_reminder_15day'
-  return 'balance_reminder_due'
+  if (daysUntilDue === 2) return null
+  return 'balance_reminder_15day'
 }
 
 /**
@@ -283,8 +287,8 @@ export async function getBookingScheduledSms(
   }
 
   // --- Balance & final-details + event reminders (confirmed) ---
-  // SOP §13: keyed to the due date (event − 14 days) — 7/2/1 days before the
-  // deadline and on the day. No previews once the deadline has passed
+  // Keyed to the due date (event minus 14 days): about a week before it and the
+  // day before it. No previews once the deadline has passed
   // (overdue balances are a manager-review matter, not auto-chased).
   if (booking.status === 'confirmed' && booking.event_date) {
     const event = new Date(booking.event_date)
@@ -320,36 +324,16 @@ export async function getBookingScheduledSms(
     if (balanceOutstanding > 0 && balanceTrigger) {
       const customerFirstName = booking.customer_first_name ?? booking.customer_name ?? null
       const triggerType: string = balanceTrigger
-      let body: string
-      if (balanceTrigger === 'balance_reminder_21day') {
-        body = balanceReminder21DayMessage({
-          customerFirstName,
-          eventDate: eventDateReadable,
-          balanceAmount: balanceOutstanding,
-          balanceDueDate: balanceDueDateReadable,
-        })
-      } else if (balanceTrigger === 'balance_reminder_16day') {
-        body = balanceReminder16DayMessage({
-          customerFirstName,
-          eventDate: eventDateReadable,
-          balanceAmount: balanceOutstanding,
-          balanceDueDate: balanceDueDateReadable,
-        })
-      } else if (balanceTrigger === 'balance_reminder_15day') {
-        body = balanceReminder15DayMessage({
-          customerFirstName,
-          eventDate: eventDateReadable,
-          balanceAmount: balanceOutstanding,
-          balanceDueDate: balanceDueDateReadable,
-        })
-      } else {
-        body = balanceReminderDueMessage({
-          customerFirstName,
-          eventDate: eventDateReadable,
-          balanceAmount: balanceOutstanding,
-          balanceDueDate: balanceDueDateReadable,
-        })
+      const balanceInput = {
+        customerFirstName,
+        eventDate: eventDateReadable,
+        balanceAmount: balanceOutstanding,
+        balanceDueDate: balanceDueDateReadable,
       }
+      const body =
+        balanceTrigger === 'balance_reminder_21day'
+          ? balanceReminder21DayMessage(balanceInput)
+          : balanceReminder15DayMessage(balanceInput)
 
       const suppression = decideSuppression({
         triggerType,
@@ -372,7 +356,7 @@ export async function getBookingScheduledSms(
     if (daysUntilEvent === 1) {
       const triggerType = 'event_reminder_1d'
       const guestPart = booking.guest_count
-        ? `for your ${booking.guest_count} guests`
+        ? `for your ${booking.guest_count} ${booking.guest_count === 1 ? 'guest' : 'guests'}`
         : ''
       const body = eventReminder1DayMessage({
         customerFirstName: booking.customer_first_name ?? booking.customer_name ?? null,

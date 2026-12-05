@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   alert: vi.fn(),
   closure: vi.fn(),
+  stopReason: vi.fn(),
+  hold: vi.fn(),
 }))
 
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
@@ -19,7 +21,10 @@ vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: mocks.alert }))
 vi.mock('@/lib/signing/subjects', () => ({ describeSigningSubject: async () => ({ label: 'Sam Example', path: '/employees/emp-1' }) }))
 vi.mock('@/lib/signing/service', () => ({ resendSigningLink: mocks.resend, finaliseSigningDocument: mocks.finalise }))
 // Whether the record behind a document still needs signing. Tested on its own in subject-state.test.ts.
-vi.mock('@/lib/signing/subject-state', () => ({ findSubjectClosure: mocks.closure }))
+vi.mock('@/lib/signing/subject-state', () => ({ findSubjectClosure: mocks.closure, findReasonToStopReminders: mocks.stopReason }))
+// One automatic reminder a day: the guard has its own tests (tests/lib/privateBookingReminderDayGuard.test.ts)
+// and the private booking cases of the run are in tests/lib/signing/reminders-private-booking.test.ts.
+vi.mock('@/lib/private-bookings/reminder-day-guard', () => ({ shouldHoldSigningReminder: mocks.hold }))
 
 import { GET } from '@/app/api/cron/signing-reminders/route'
 import { remindersDue, runSigningReminders } from '@/lib/signing/reminders'
@@ -45,6 +50,8 @@ beforeEach(() => {
   mocks.sendEmail.mockResolvedValue({ success: true })
   mocks.alert.mockResolvedValue(undefined)
   mocks.closure.mockResolvedValue(null)
+  mocks.stopReason.mockResolvedValue(null)
+  mocks.hold.mockResolvedValue({ hold: false, reason: null })
 })
 
 describe('reminder timing', () => {

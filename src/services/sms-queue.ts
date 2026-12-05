@@ -14,6 +14,7 @@ import type { ApprovedMessageEmailOutcome } from '@/lib/private-bookings/approve
 import { shouldAutoSendPrivateBookingSms } from '@/lib/private-bookings/sms-approval';
 import {
   HISTORIC_BALANCE_REMINDER_REFUSAL,
+  RETIRED_BALANCE_REMINDER_REFUSAL,
   isHistoricBalanceReminderRow,
 } from '@/lib/private-bookings/balance-reminders';
 import { settleWrite } from '@/lib/supabase/settle-write';
@@ -729,7 +730,11 @@ export class SmsQueueService {
     if (bookingError) {
       throw new Error('Could not check this queued message, so it was not sent. Please try again.');
     }
-    if (queuedPrivateBookingTextStaleReason(queued, booking as BookingForStaleness, getTodayIsoDate())) {
+    const staleReason = queuedPrivateBookingTextStaleReason(queued, booking as BookingForStaleness, getTodayIsoDate());
+    if (staleReason === 'stage_retired') {
+      throw new Error(RETIRED_BALANCE_REMINDER_REFUSAL);
+    }
+    if (staleReason) {
       throw new Error(STALE_QUEUED_TEXT_REFUSAL);
     }
   }
