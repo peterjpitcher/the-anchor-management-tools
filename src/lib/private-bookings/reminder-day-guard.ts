@@ -23,6 +23,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
  *   the channel, so it covers email and text reminders alike;
  * - private_booking_audit, action email_sent: the booking timeline line every email-first send
  *   writes, which also covers a reminder a member of staff approved from the queue;
+ * - private_booking_audit, action sms_sent under a reminder's template key: the text that goes by
+ *   itself when yesterday's reminder email bounced (delayed-fallback/run.ts). Its reservation and
+ *   email line are dated yesterday, so without this the text would not count as today's reminder.
+ *   A text staff write by hand carries no reminder template key and is not counted;
  * - signing_events, event reminded: one line for each signing reminder, including one whose
  *   outcome was unknown (it may have gone).
  */
@@ -81,7 +85,7 @@ export async function readAutomaticReminderToday(input: {
       .from('private_booking_audit')
       .select('id')
       .eq('booking_id', input.bookingId)
-      .eq('action', 'email_sent')
+      .in('action', ['email_sent', 'sms_sent'])
       .in('new_value', MONEY_REMINDER_TEMPLATE_KEYS)
       .gte('performed_at', since)
     if (emailedError) throw new Error(`reminder emails: ${emailedError.message}`)

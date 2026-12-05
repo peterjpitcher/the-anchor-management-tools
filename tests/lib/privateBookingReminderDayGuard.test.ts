@@ -95,6 +95,26 @@ describe('has an automatic reminder gone to this booking today?', () => {
     expect((await shouldHoldSigningReminder({ bookingId: BOOKING, now: NOW, client })).hold).toBe(true)
   })
 
+  it('the text that replaces a bounced reminder email counts on the day the text goes', async () => {
+    // Yesterday's email bounced: its reservation and email line are dated yesterday, the text today.
+    const { client } = setup({
+      private_booking_send_idempotency: [reserved('balance_reminder_21day', LAST_NIGHT_BEFORE_MIDNIGHT)],
+      private_booking_audit: [
+        { id: 'a1', booking_id: BOOKING, action: 'email_sent', new_value: 'private_booking_balance_reminder_21day', performed_at: LAST_NIGHT_BEFORE_MIDNIGHT },
+        { id: 'a2', booking_id: BOOKING, action: 'sms_sent', new_value: 'private_booking_balance_reminder_21day', performed_at: TODAY_9AM },
+      ],
+    })
+    expect(await shouldHoldSigningReminder({ bookingId: BOOKING, now: NOW, client })).toEqual({ hold: true, reason: 'reminder_already_sent_today' })
+    expect(await shouldHoldMoneyReminder({ bookingId: BOOKING, now: NOW, client })).toBe(true)
+  })
+
+  it('a text staff sent by hand today is not a reminder', async () => {
+    const { client } = setup({
+      private_booking_audit: [{ id: 'a1', booking_id: BOOKING, action: 'sms_sent', new_value: 'manual', performed_at: TODAY_9AM }],
+    })
+    expect(await shouldHoldSigningReminder({ bookingId: BOOKING, now: NOW, client })).toEqual({ hold: false, reason: null })
+  })
+
   it('a confirmation or receipt email today is not a reminder', async () => {
     const { client } = setup({
       private_booking_audit: [
