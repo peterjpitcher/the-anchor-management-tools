@@ -230,6 +230,9 @@ export async function confirmIfReady(
       .update({ status: 'confirmed', cancellation_reason: null, hold_expiry: null, updated_at: now })
       .eq('id', bookingId)
       .eq('status', 'draft')
+      // The deposit is judged again inside the update itself: a cash deposit deleted between the
+      // check above and this write must not leave an unpaid booking confirmed.
+      .or('deposit_paid_date.not.is.null,deposit_waived.eq.true')
       .select()
     if (error) {
       logger.error('Could not confirm a private booking that is ready', {
@@ -250,7 +253,10 @@ export async function confirmIfReady(
         old_value: 'draft',
         new_value: 'confirmed',
         performed_by: options.performedByUserId ?? null,
-        metadata: { cause },
+        // No acting user means the app did this itself (a signature, a payment, the daily check).
+        // This table's convention for that is a null performed_by, as the signing hooks write, so
+        // the metadata names the actor.
+        metadata: options.performedByUserId ? { cause } : { cause, actor: 'system' },
       })
       if (auditError) throw new Error(auditError.message)
     } catch (auditFailure) {
