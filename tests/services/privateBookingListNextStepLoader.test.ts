@@ -93,3 +93,32 @@ describe('the list loader and cancelled bookings that still owe a refund', () =>
     expect(tables.filter((table) => table === 'private_bookings')).toHaveLength(2)
   })
 })
+
+describe('the list loader and how far back it looks', () => {
+  function seedOld() {
+    return createFakeSupabase({
+      private_bookings: [
+        booking('confirmed-2025', { event_date: '2025-07-19' }),
+        booking('draft-2025', { status: 'draft', event_date: '2025-07-19' }),
+        booking('draft-no-date', { status: 'draft', event_date: null, date_tbd: true, contract_sent_at: null, contract_accepted_at: null }),
+        booking('completed-2025', { status: 'completed', event_date: '2025-07-19' }),
+      ],
+      private_booking_items: [{ id: 'i1', booking_id: 'confirmed-2025', item_type: 'space', space_id: DINING.id }],
+      private_booking_audit: [],
+      venue_spaces: [DINING],
+      payment_refunds: [],
+    })
+  }
+
+  it('keeps a confirmed booking that was never closed out, however old', async () => {
+    const loaded = await loadListNextSteps({ todayIso: TODAY, db: seedOld() as never })
+    expect(loaded.steps.get('confirmed-2025')).toMatchObject({ key: 'close_out', waitingOn: 'staff' })
+  })
+
+  it('keeps a draft with no date yet, and drops a draft more than a year old and anything completed', async () => {
+    const loaded = await loadListNextSteps({ todayIso: TODAY, db: seedOld() as never })
+    expect(loaded.steps.has('draft-no-date')).toBe(true)
+    expect(loaded.steps.has('draft-2025')).toBe(false)
+    expect(loaded.steps.has('completed-2025')).toBe(false)
+  })
+})
