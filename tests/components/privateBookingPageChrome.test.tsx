@@ -157,9 +157,7 @@ describe('private booking detail page chrome', () => {
     expect(screen.getAllByRole('heading', { level: 1, name: 'Jane Doe' }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
       'Overview',
-      'Items',
       'Messages',
-      'Communications',
     ])
     // Sending a message is the Messages tab, so no button on the page repeats it.
     expect(
@@ -263,7 +261,7 @@ describe('private booking detail page chrome', () => {
 
     // With no booking the page fetches it again; the header is the same while it does.
     expect(screen.getAllByRole('heading', { level: 1, name: 'Private Booking' }).length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('tab')).toHaveLength(4)
+    expect(screen.getAllByRole('tab')).toHaveLength(2)
     expect(await screen.findByText('We could not load this booking.')).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1, name: 'Private Booking' }).length).toBeGreaterThan(0)
   })

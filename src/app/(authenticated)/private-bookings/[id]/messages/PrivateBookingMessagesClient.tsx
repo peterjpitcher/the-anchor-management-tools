@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { getPrivateBooking, sendPrivateBookingEmail, sendPrivateBookingSms } from '@/app/actions/privateBookingActions'
 import {
   STAFF_BOOKING_EMAIL_DEFAULT_SUBJECT,
@@ -24,6 +24,7 @@ import {
   PageLayout,
   PageLoading,
   Radio,
+  Section,
   Textarea,
   toast,
 } from '@/ds'
@@ -127,6 +128,8 @@ interface PrivateBookingMessagesClientProps {
   canSendSms: boolean
   /** P7: an email choice beside the text, while the option is on; email is the default when usable. */
   emailOption?: { enabled: boolean; usable: boolean }
+  /** What the system sent or has scheduled (server-rendered). Shown below the thread as #system. */
+  systemSection?: ReactNode
 }
 
 export default function PrivateBookingMessagesClient({
@@ -134,7 +137,8 @@ export default function PrivateBookingMessagesClient({
   initialBooking,
   initialError,
   canSendSms,
-  emailOption
+  emailOption,
+  systemSection
 }: PrivateBookingMessagesClientProps) {
   const router = useRouter()
   const [booking, setBooking] = useState<PrivateBookingWithDetails | null>(() =>
@@ -544,6 +548,17 @@ export default function PrivateBookingMessagesClient({
           </Card>
         </div>
       </div>
+
+      {systemSection && (
+        <Section
+          id="system"
+          title="Sent and scheduled by the system"
+          description="Texts and emails the system has sent about this booking, and reminders still to come."
+          className="mt-8 scroll-mt-24"
+        >
+          <div className="space-y-6">{systemSection}</div>
+        </Section>
+      )}
     </PageLayout>
   )
 }

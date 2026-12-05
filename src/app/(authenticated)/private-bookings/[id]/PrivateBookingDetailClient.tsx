@@ -37,6 +37,7 @@ import {
   getVenueSpaces,
   getCateringPackages,
   getVendors,
+  getVendorRate,
   applyBookingDiscount,
   cancelPrivateBooking,
   addPrivateBookingNote,
@@ -1096,6 +1097,14 @@ function StatusModal({
 }
 
 // Add Item Modal Component
+// Pulls the first number out of a stored rate such as "£1,250.00" or "50/hr"; "" when there is none.
+const sanitizeMoneyString = (value: unknown): string => {
+  if (value === null || value === undefined) return "";
+  const normalised = String(value).trim().replace(/,/g, "");
+  const match = normalised.match(/-?\d+(?:\.\d+)?/);
+  return match ? match[0] : "";
+};
+
 interface AddItemModalProps {
   open: boolean;
   onClose: () => void;
@@ -1143,6 +1152,36 @@ function AddItemModal({
 
     loadOptions();
   }, [itemType]);
+
+  // Vendor rate fallback: when the vendor record carried no usable rate, look it up. Only
+  // fills an empty field, so a price staff have typed is never overwritten.
+  useEffect(() => {
+    if (itemType !== "vendor" || !selectedItem || !("typical_rate" in selectedItem)) {
+      return;
+    }
+
+    let cancelled = false;
+    const hydrateRate = async () => {
+      const vendor = selectedItem as Vendor;
+      const normalized =
+        vendor.typical_rate_normalized ?? sanitizeMoneyString(vendor.typical_rate);
+
+      if (normalized) {
+        setCustomPrice((current) => (current !== "" ? current : normalized));
+        return;
+      }
+
+      const rateResult = await getVendorRate(vendor.id);
+      if (cancelled) return;
+      const remoteRate = rateResult.data?.typical_rate_normalized ?? null;
+      setCustomPrice((current) => (current !== "" ? current : (remoteRate ?? "")));
+    };
+
+    hydrateRate();
+    return () => {
+      cancelled = true;
+    };
+  }, [itemType, selectedItem]);
 
   // Set quantity to 1 for total_value items
   useEffect(() => {
@@ -1314,6 +1353,15 @@ function AddItemModal({
                       : vendors;
                 const item = items.find((i) => i.id === e.target.value);
                 setSelectedItem(item || null);
+
+                // Picking a vendor fills Unit Price from its typical rate. A vendor with no
+                // rate leaves the field for staff to type.
+                if (!item) {
+                  setCustomPrice("");
+                } else if (itemType === "vendor" && "typical_rate" in item) {
+                  const rate = sanitizeMoneyString(item.typical_rate);
+                  if (rate) setCustomPrice(rate);
+                }
               }}
               required
             >
