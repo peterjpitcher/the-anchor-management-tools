@@ -289,9 +289,6 @@ export async function startPrivateBookingContractSend(input: {
       : []),
   ]
 
-  // A draft held back only for its contract may be ready now. Never fails the send.
-  if (!updateError) await recheckConfirmation(bookingId, 'contract_sent', { performedByUserId: userId })
-
   return {
     sentTo: initialSentTo,
     contractVersion: version,
