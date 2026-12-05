@@ -61,7 +61,7 @@ describe('ReviewStep', () => {
       expect(pane?.classList.contains('lg:overflow-y-auto')).toBe(true)
       expect(pane?.classList.contains('min-h-0')).toBe(true)
     }
-    expect(workspace?.classList.contains('lg:h-[calc(100dvh-9rem)]')).toBe(true)
+    expect(workspace?.classList.contains('lg:h-[calc(100dvh-20rem)]')).toBe(true)
     expect(document.body.querySelector('[class*="lg:sticky"]')).toBeNull()
   })
 
