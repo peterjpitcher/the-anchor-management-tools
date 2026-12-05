@@ -77,7 +77,6 @@ vi.mock('@/lib/email/private-booking-emails', async () => {
     // The emails that have always gone alongside the texts, so the tests can see whether they still do.
     sendBookingCancelledEmail: vi.fn(async () => undefined),
     sendDepositReceivedEmail: vi.fn(async () => undefined),
-    sendBookingConfirmationEmail: vi.fn(async () => undefined),
     sendBookingCalendarInvite: vi.fn(async () => undefined),
     sendBalancePaidEmail: vi.fn(async () => undefined),
   }
@@ -89,7 +88,6 @@ import { SmsQueueService } from '@/services/sms-queue'
 import {
   sendBookingCalendarInvite,
   sendBookingCancelledEmail,
-  sendBookingConfirmationEmail,
   sendDepositReceivedEmail,
 } from '@/lib/email/private-booking-emails'
 import { toLocalIsoDate } from '@/lib/dateUtils'
@@ -210,16 +208,18 @@ describe('private booking call sites, email first', () => {
     })
   })
 
-  it('a waived deposit: the confirmation says confirmed, not provisional, and the calendar invite still goes', async () => {
+  it('a waived deposit: one confirmation email, confirmed not provisional, with the calendar invite inside it', async () => {
     seed(bookingRow({ status: 'draft', deposit_amount: 250 }))
 
     await updateDepositAmount('booking-1', 0, 'user-1', { waived: true, waivedReason: 'Regular customer' })
 
-    expect(sendBookingConfirmationEmail).not.toHaveBeenCalled()
-    expect(sendBookingCalendarInvite).toHaveBeenCalledTimes(1)
+    // The invite is no longer a second email: it travels inside the confirmation.
+    expect(sendBookingCalendarInvite).not.toHaveBeenCalled()
     expect(mockedQueueAndSend).not.toHaveBeenCalled()
+    expect(mockedSendEmail).toHaveBeenCalledTimes(1)
     const email = mockedSendEmail.mock.calls[0][0]
     expect(email.commType).toBe('private_booking_confirmed')
+    expect(email.attachments).toEqual([expect.objectContaining({ name: 'booking.ics' })])
     expect(email.subject).toContain('Booking confirmed')
     expect(email.text).toContain('There is no deposit to pay for this booking.')
     expect(email.text).not.toMatch(/provisional/i)
@@ -272,7 +272,6 @@ describe('a failed settings read can no longer bring back the old text and email
 
     expect(emailFirstFlagReads()).toBe(0)
     expect(mockedSendEmail).toHaveBeenCalledTimes(1)
-    expect(sendBookingConfirmationEmail).not.toHaveBeenCalled()
     expect(mockedQueueAndSend).not.toHaveBeenCalled()
   })
 })

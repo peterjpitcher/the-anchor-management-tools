@@ -43,7 +43,6 @@ vi.mock('@/lib/email/private-booking-emails', async () => {
   const actual = await vi.importActual<typeof import('@/lib/email/private-booking-emails')>('@/lib/email/private-booking-emails')
   return {
     ...actual,
-    sendBookingConfirmationEmail: vi.fn(async () => undefined),
     sendBookingCalendarInvite: vi.fn(async () => undefined),
     sendDepositReceivedEmail: vi.fn(async () => undefined),
   }

@@ -65,7 +65,6 @@ import {
   buildDepositReminderEmail,
   buildHoldExtendedEmail,
   buildPrivateBookingCreatedEmail,
-  sendBookingConfirmationEmail,
 } from '@/lib/email/private-booking-emails'
 import { loadPrivateBookingMessageContext } from '@/lib/private-bookings/message-context'
 import { renderPrivateBookingMessage, type CatalogueBooking } from '@/lib/private-bookings/message-catalogue'
@@ -329,41 +328,6 @@ describe('private booking guest portal link', () => {
 
   // Private booking emails skip assertCleanRender: they end with the SOP small print, not the
   // sign-off (see tests/lib/privateBookingLegacyEmails.fixtures.test.ts).
-  it('provisional hold email, sent while the deposit is due', async () => {
-    await sendBookingConfirmationEmail({
-      id: BOOKING_ID,
-      customer_id: 'customer-2',
-      contact_email: 'alex@example.com',
-      customer_first_name: 'Alex',
-      customer_last_name: 'Smith',
-      customer_name: 'Alex Smith',
-      event_date: '2026-11-14',
-      event_type: 'Birthday party',
-      start_time: '19:00:00',
-      end_time: '23:30:00',
-      end_time_next_day: false,
-      guest_count: 40,
-      deposit_amount: 250,
-      total_amount: 1440,
-      hold_expiry: '2026-10-08T10:00:00.000Z',
-      deposit_paid_date: null,
-      deposit_waived: false,
-      date_tbd: false,
-      internal_notes: null,
-    })
-
-    const email = onlyEmail()
-    expect(email.to).toBe('alex@example.com')
-    expect(email.subject).toContain('Provisional booking hold: Birthday party on')
-    expect(email.subject).toContain('14 November 2026')
-    expect(email.text).toContain(`Open your booking and pay the deposit: ${SHORT_PORTAL_LINK}`)
-    expect(email.text).toContain('Deposit due: £250.00')
-    expect(email.html).toContain(`<a href="${SHORT_PORTAL_LINK}"`)
-    expectShortPortalLinkOnly(email.text ?? '')
-    expectShortPortalLinkOnly(email.html ?? '')
-    expectCleanEmail(email)
-  })
-
   it('every deposit email that falls back to the booking page carries it', () => {
     const emails = {
       pencilledIn: buildPrivateBookingCreatedEmail({

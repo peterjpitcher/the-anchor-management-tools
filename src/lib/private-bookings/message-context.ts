@@ -102,6 +102,7 @@ export function cancellationFromFacts(facts: Record<string, unknown> | null | un
     refundAmount: toNumber(facts.refund_amount),
     retainedAmount: toNumber(facts.retained_amount),
     deductionAmount: toNumber(facts.deduction_amount),
+    ...(facts.was_confirmed === 1 ? { wasConfirmed: true } : {}),
   }
 }
 
@@ -121,5 +122,6 @@ export function cancellationFromQueueMetadata(metadata: Record<string, unknown> 
     deductionAmount: metadata.deduction_amount !== undefined
       ? toNumber(metadata.deduction_amount)
       : metadata.financial_outcome === 'deposit_partial_refund' ? retained : 0,
+    ...(metadata.was_confirmed === true ? { wasConfirmed: true } : {}),
   }
 }

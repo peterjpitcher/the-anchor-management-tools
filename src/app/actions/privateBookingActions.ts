@@ -887,7 +887,11 @@ export async function getCancellationPreview(
 
     // The same rule cancelBooking sends by (BK-065), so the preview is the message.
     const decisions = { retainedAmount: retention?.retainedAmount ?? null, costsKept: costs?.amount ?? null }
-    const variant = chooseCancellationVariant(outcome, { customerFirstName, eventDate: eventDateReadable }, decisions)
+    const variant = chooseCancellationVariant(
+      outcome,
+      { customerFirstName, eventDate: eventDateReadable, wasConfirmed: booking?.status === 'confirmed' },
+      decisions,
+    )
     const base = refundBeforeCosts(outcome, decisions)
     const previewBody = variant.messageBody
     const previewRefund = variant.refundAmount

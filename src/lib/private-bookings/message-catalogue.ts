@@ -99,6 +99,8 @@ export type CancellationAmounts = {
   retainedAmount: number
   deductionAmount: number
   retentionReason?: string | null
+  /** The booking was confirmed when it was cancelled, so no wording calls it a hold. */
+  wasConfirmed?: boolean
 }
 
 export type CatalogueContext = {
@@ -109,6 +111,11 @@ export type CatalogueContext = {
   reviewLink?: string | null
   /** The guest's booking page, for the deposit request (buildPrivateBookingPortalUrl). */
   paymentLink?: string | null
+  /**
+   * The contract Confirm deposit sends inside the deposit request email. Only the sender passes it:
+   * a rebuild for the text fallback never carries a signing link.
+   */
+  contractEmail?: Parameters<typeof buildDepositRequestEmail>[0]['contract']
   /**
    * The payments made, for a balance reminder email (loaded only when asked for). paymentStatementUnavailable means it was asked for and could not
    * be read or did not add up: the reminder then has no email version, so the text goes instead.
@@ -180,7 +187,13 @@ function isoDate(value: string | null | undefined): string | null {
 export function buildPrivateBookingMessageFacts(
   triggerType: string,
   booking: Partial<CatalogueBooking>,
-  extras: { balanceAmount?: number | null; cancellation?: CancellationAmounts | null; includeBalanceDueDate?: boolean } = {}
+  extras: {
+    balanceAmount?: number | null
+    cancellation?: CancellationAmounts | null
+    includeBalanceDueDate?: boolean
+    /** A deposit that landed on a booking already confirmed: its text only says thank you. */
+    alreadyConfirmed?: boolean
+  } = {}
 ): FallbackBookingFacts {
   const facts: FallbackBookingFacts = { event_date: isoDate(booking.event_date) }
   const statesDeposit =
@@ -195,6 +208,7 @@ export function buildPrivateBookingMessageFacts(
     // "Deposit received" stays true only while the deposit is recorded. Staff deleting it clears
     // this date (and puts the booking back to draft), so a later bounce sees a changed booking.
     facts.deposit_paid_date = isoDate(booking.deposit_paid_date)
+    if (extras.alreadyConfirmed) facts.already_confirmed = 1
   }
   if (triggerType === 'balance_due_date_changed' || triggerType.startsWith('balance_reminder_')) {
     facts.balance_due_date = isoDate(booking.balance_due_date)
@@ -216,6 +230,7 @@ export function buildPrivateBookingMessageFacts(
     facts.refund_amount = extras.cancellation.refundAmount
     facts.retained_amount = extras.cancellation.retainedAmount
     facts.deduction_amount = extras.cancellation.deductionAmount
+    if (extras.cancellation.wasConfirmed) facts.was_confirmed = 1
   }
   return facts
 }
@@ -361,7 +376,15 @@ export function renderPrivateBookingMessage(triggerType: string, ctx: CatalogueC
         ...base,
         templateKey: 'private_booking_deposit_request',
         smsBody: depositRequestMessage({ customerFirstName: b.customer_first_name, eventDate, depositAmount, holdExpiry, paymentLink }),
-        email: () => buildDepositRequestEmail({ booking: b, firstName: b.customer_first_name, depositAmount, holdExpiry, paymentLink }),
+        email: () =>
+          buildDepositRequestEmail({
+            booking: b,
+            firstName: b.customer_first_name,
+            depositAmount,
+            holdExpiry,
+            paymentLink,
+            ...(ctx.contractEmail ? { contract: ctx.contractEmail } : {}),
+          }),
         facts: facts(),
       }
     }
@@ -400,7 +423,9 @@ export function renderPrivateBookingMessage(triggerType: string, ctx: CatalogueC
       }
     }
 
-    case 'deposit_received':
+    case 'deposit_received': {
+      // Stored when the message first went: a deposit on a booking already confirmed.
+      const alreadyConfirmed = ctx.storedFacts?.already_confirmed === 1
       return {
         ...base,
         templateKey: 'private_booking_deposit_received',
@@ -410,9 +435,11 @@ export function renderPrivateBookingMessage(triggerType: string, ctx: CatalogueC
           // A booking still in draft after its deposit was taken is one the SOP gate held back,
           // so the rebuilt text must not call the date theirs either (review PB-2).
           bookingConfirmed: b.status !== 'draft',
+          alreadyConfirmed,
         }),
-        facts: facts(),
+        facts: facts({ alreadyConfirmed }),
       }
+    }
 
     case 'booking_confirmed':
       return {
@@ -563,7 +590,7 @@ export function renderPrivateBookingMessage(triggerType: string, ctx: CatalogueC
       const common = { customerFirstName: firstNameChain(b), eventDate: smsEventDateTbdAware(b) }
       const smsBody =
         variant === 'private_booking_cancelled_hold'
-          ? bookingCancelledHoldMessage(common)
+          ? bookingCancelledHoldMessage({ ...common, wasConfirmed: cancellation.wasConfirmed === true })
           : variant === 'private_booking_cancelled_refundable'
             ? bookingCancelledRefundableMessage({ ...common, refundAmount: cancellation.refundAmount })
             : variant === 'private_booking_cancelled_partial_refund'
@@ -586,6 +613,7 @@ export function renderPrivateBookingMessage(triggerType: string, ctx: CatalogueC
             retainedAmount: cancellation.retainedAmount,
             deductionAmount: cancellation.deductionAmount,
             retentionReason: cancellation.retentionReason ?? null,
+            bookingWasConfirmed: cancellation.wasConfirmed === true,
           }),
         facts: facts({ cancellation }),
         expectCancelled: true,

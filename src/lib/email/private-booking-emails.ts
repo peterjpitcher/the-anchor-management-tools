@@ -244,163 +244,6 @@ function privateBookingEmailLog(
 }
 
 /**
- * Send the confirmation email when a booking status changes to 'confirmed'.
- *
- * The copy follows the deposit, not the status change. This email used to call every confirmation
- * a "Provisional Booking Hold" that "is not confirmed until we receive your deposit", which was
- * sent to guests whose deposit was already paid or had been waived to zero (review PB-3): a guest
- * who had paid £250 on the Thursday was asked for it again on the Friday.
- *
- * Fire-and-forget: never throws; errors are logged only.
- */
-export async function sendBookingConfirmationEmail(booking: {
-  id: string;
-  customer_id?: string | null;
-  contact_email?: string | null;
-  customer_first_name?: string | null;
-  customer_last_name?: string | null;
-  customer_name?: string | null;
-  event_date: string;
-  event_type?: string | null;
-  start_time?: string | null;
-  end_time?: string | null;
-  end_time_next_day?: boolean | null;
-  guest_count?: number | null;
-  deposit_amount?: number | null;
-  total_amount?: number | null;
-  hold_expiry?: string | null;
-  deposit_paid_date?: string | null;
-  deposit_waived?: boolean | null;
-  date_tbd?: boolean | null;
-  internal_notes?: string | null;
-  contract_sent_at?: string | null;
-  contract_accepted_at?: string | null;
-}): Promise<void> {
-  if (!booking.contact_email) return;
-
-  try {
-    const firstName =
-      booking.customer_first_name ||
-      booking.customer_name?.split(' ')[0] ||
-      'there';
-
-    const eventLabel = booking.event_type || 'your event';
-    // A booking with no date yet holds the placeholder it was created with (review PB-1).
-    const dateKnown = hasFirmDate(booking);
-    const dateFormatted = dateKnown ? formatDate(booking.event_date) : 'Date to be confirmed';
-    const depositState = resolveConfirmationDepositState(booking);
-    const depositAmount = Number(booking.deposit_amount ?? 0);
-    const totalAmount = Number(booking.total_amount ?? 0);
-    // Only assert a concrete deposit deadline while it is still a live deadline: a past expiry, or
-    // a deposit already paid, would state something untrue. With no deadline the email says
-    // nothing about one, rather than pointing at "the hold expiry date we've given you", which a
-    // website enquiry was never given (review PB-13).
-    const holdExpiryIsLive =
-      Boolean(booking.hold_expiry) &&
-      depositState === 'due' &&
-      new Date(booking.hold_expiry as string).getTime() > Date.now();
-    const holdExpiryFormatted = holdExpiryIsLive ? formatDate(booking.hold_expiry as string) : null;
-    // Short, and ending 30 days after the event (BK-172, BK-204).
-    const paymentLink = depositState === 'due' ? await privateBookingPortalLink(booking) : null;
-
-    const heading = depositState === 'due' ? 'Provisional booking hold' : 'Booking confirmed';
-    const subject =
-      depositState === 'due'
-        ? `Provisional booking hold: ${eventLabel} on ${dateFormatted}`
-        : `Booking confirmed: ${eventLabel} on ${dateFormatted}`;
-
-    const paragraphs =
-      depositState === 'due'
-        ? [
-            'We have placed a provisional hold for your event at The Anchor.',
-            'Your date is on temporary hold. The hold is provisional only, and your booking is not confirmed until we receive your deposit in cleared funds.',
-          ]
-        : depositState === 'paid'
-          ? [
-              'We have received your deposit, so your booking at The Anchor is confirmed.',
-              "We'll be in touch closer to the date with final details.",
-            ]
-          : [
-              'Your booking at The Anchor is confirmed. There is no deposit to pay on this booking.',
-              "We'll be in touch closer to the date with final details.",
-            ];
-
-    // No date means no time either: the stored 12:00 was never chosen (review PB-21).
-    const timeRange = dateKnown ? formatTimeRange(booking) : null;
-    const rows: DetailRow[] = [['Event', eventLabel], ['Date', dateFormatted]];
-    if (timeRange) rows.push(['Time', timeRange]);
-    if (booking.guest_count != null) rows.push(['Guests', String(booking.guest_count)]);
-    if (depositState === 'due' && depositAmount > 0) rows.push(['Deposit due', formatCurrency(depositAmount)]);
-    if (holdExpiryFormatted) rows.push(['Deposit due by', holdExpiryFormatted]);
-    if (depositState === 'paid' && depositAmount > 0) rows.push(['Deposit paid', formatCurrency(depositAmount)]);
-    // One row, not two: "Total event cost" and "Event balance due" printed the same figure twice.
-    if (totalAmount > 0) rows.push(['Total event cost', formatCurrency(totalAmount)]);
-
-    const notes: string[] = [];
-    if (depositState === 'due') {
-      if (holdExpiryFormatted) {
-        notes.push(`Unless we agree otherwise in writing, the hold may be released if the deposit is not received in cleared funds by ${holdExpiryFormatted}.`);
-      }
-      notes.push(depositAcceptsTermsNote(booking));
-    }
-    if (depositState !== 'none') notes.push(DEPOSIT_TERMS_NOTE);
-    if (totalAmount > 0) notes.push('Your event balance is separate from the deposit and payable nearer the time.');
-
-    const buttonHtml = paymentLink
-      ? `
-  <p style="font-family: ${FONT_FAMILY};">
-    <a href="${escapeHtml(paymentLink)}" style="font-family: ${FONT_FAMILY}; display: inline-block; padding: 12px 24px; background-color: ${GUEST.buttonBg}; color: ${GUEST.buttonText}; text-decoration: none; border-radius: 4px; font-weight: bold;">Open your booking and pay the deposit</a>
-  </p>
-  <p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">Or copy this link into your browser:<br><a href="${escapeHtml(paymentLink)}" style="color: ${GUEST.green}; word-break: break-all;">${escapeHtml(paymentLink)}</a></p>`
-      : '';
-
-    const html = `
-<div style="${EMAIL_CONTAINER_STYLE}">
-  ${preheader(depositState === 'due' ? `Your date is held. ${depositAmount > 0 ? formatCurrency(depositAmount) : 'The'} deposit confirms it.` : `Your booking on ${dateFormatted} is confirmed.`)}
-  <h2 style="font-family: ${FONT_FAMILY}; margin-top: 0; color: ${GUEST.green};">${heading}</h2>
-  <p style="font-family: ${FONT_FAMILY};">Hi ${escapeHtml(firstName)},</p>
-  ${paragraphs.map((paragraph) => `<p style="font-family: ${FONT_FAMILY};">${escapeHtml(paragraph)}</p>`).join('\n  ')}
-  <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-    ${rowsHtml(rows)}
-  </table>${buttonHtml}
-  ${notes.map((note) => `<p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">${escapeHtml(note)}</p>`).join('\n  ')}
-  <p style="font-family: ${FONT_FAMILY};">${CONTACT_LINE_HTML}</p>
-  <p style="font-family: ${FONT_FAMILY}; margin-bottom: 0;">Kind regards,<br><strong>The Anchor Events Team</strong><br><span style="color: ${GUEST.textMuted};">Orange Jelly Limited, trading as The Anchor</span></p>
-  <hr style="margin: 24px 0; border: none; border-top: 1px solid ${GUEST.border};">
-  ${EMAIL_FOOTER_HTML}
-</div>`;
-
-    const text = legacyEmailText({
-      heading,
-      firstName,
-      paragraphs,
-      rows,
-      links: paymentLink ? [['Open your booking and pay the deposit', paymentLink]] : [],
-      notes: [...notes, CONTACT_LINE_TEXT],
-    });
-
-    const result = await sendEmail({
-      to: booking.contact_email,
-      subject,
-      html,
-      text,
-      ...privateBookingEmailLog(booking, 'private_booking_provisional_hold'),
-    });
-    if (!result.success) {
-      logger.error('Private booking provisional hold email send failed', {
-        error: new Error(result.error || 'Unknown email error'),
-        metadata: { bookingId: booking.id },
-      });
-    }
-  } catch (e) {
-    logger.error('Unexpected error sending provisional booking hold email', {
-      error: e instanceof Error ? e : new Error(String(e)),
-      metadata: { bookingId: booking.id },
-    });
-  }
-}
-
-/**
  * Send the deposit received email (booking and damage deposit).
  *
  * `bookingConfirmed` is false when the SOP gate has held the booking back as a draft needing GM
@@ -688,7 +531,7 @@ export async function sendBookingCalendarInvite(booking: {
           content: Buffer.from(ics),
           // PUBLISH, not REQUEST: an invite with no ATTENDEE is not a meeting request, and clients
           // showed guests RSVP buttons that replied to a mailbox nobody reads (review PB-12).
-          contentType: 'text/calendar; charset=utf-8; method=PUBLISH',
+          contentType: CALENDAR_INVITE_CONTENT_TYPE,
         },
       ],
       ...privateBookingEmailLog(booking, 'private_booking_calendar_invite'),
@@ -1396,7 +1239,15 @@ export type PrivateBookingEmailContent = {
   text: string;
   /** Files the message carries, such as the .ics that cancels the guest's calendar entry. */
   attachments?: Array<{ name: string; content: Buffer; contentType: string }>;
+  /**
+   * Strings the stored copy of the email must not hold, such as the personal signing links in a
+   * deposit request that carries the contract (the same protection sendContractEmailToCustomer gives).
+   */
+  logRedactions?: string[];
 };
+
+/** What a private booking email attaches: a calendar invite, a withdrawal or a contract. */
+export type PrivateBookingEmailAttachment = { name: string; content: Buffer; contentType: string };
 
 /** The booking fields the email versions read. */
 export type PrivateBookingMessageEmailBooking = {
@@ -1414,7 +1265,48 @@ export type PrivateBookingMessageEmailBooking = {
   /** Whether the contract has reached the guest, for the terms wording (review BK-006). */
   contract_sent_at?: string | null;
   contract_accepted_at?: string | null;
+  /** Raises the invite's SEQUENCE on every save, so a re-sent invite replaces the earlier one. */
+  updated_at?: string | null;
 };
+
+/**
+ * PUBLISH, not REQUEST: an invite with no ATTENDEE is not a meeting request, and clients showed
+ * guests RSVP buttons that replied to a mailbox nobody reads (review PB-12).
+ */
+const CALENDAR_INVITE_CONTENT_TYPE = 'text/calendar; charset=utf-8; method=PUBLISH';
+
+/** The sentence that goes with an invite carried inside another email. */
+const CALENDAR_INVITE_LINE = 'Your calendar invite is attached: open it to add the date to your calendar.';
+
+/**
+ * The calendar invite a confirmation, a deposit receipt or a date change carries (owner decision,
+ * 5 December 2026: one email, not a confirmation and an invite in the same minute). It is the same
+ * .ics the standalone invite email attaches (sendBookingCalendarInvite): same generator, same
+ * SEQUENCE rule, same file name and content type. Null for a booking with no firm date, which has
+ * nothing to put in a calendar.
+ */
+export function buildConfirmedBookingInviteAttachment(
+  booking: PrivateBookingMessageEmailBooking,
+): PrivateBookingEmailAttachment | null {
+  const ics = generateBookingCalendarInvite(
+    {
+      id: booking.id,
+      event_date: booking.event_date ?? '',
+      start_time: booking.start_time ?? null,
+      end_time: booking.end_time ?? null,
+      end_time_next_day: booking.end_time_next_day ?? null,
+      event_type: booking.event_type ?? null,
+      guest_count: booking.guest_count ?? null,
+      date_tbd: booking.date_tbd ?? null,
+      internal_notes: booking.internal_notes ?? null,
+      // Whoever asks for this invite is telling the guest the booking is confirmed.
+      status: 'confirmed',
+    },
+    { sequence: bookingCalendarInviteSequence(booking.updated_at) },
+  );
+  if (!ics) return null;
+  return { name: 'booking.ics', content: Buffer.from(ics), contentType: CALENDAR_INVITE_CONTENT_TYPE };
+}
 
 /** The reference printed on the contract (src/lib/contract-template.ts), so the two always match. */
 export function formatPrivateBookingReference(bookingId: string): string {
@@ -1465,6 +1357,13 @@ type MessageEmailSpec = {
   notes?: string[];
   /** Further titled tables after the main one, such as the payments already made. */
   sections?: Array<{ heading: string; rows: Array<[string, string]> }>;
+  /**
+   * Documents to read and sign, shown as their own block after the main button, so a guest can see
+   * which button pays and which signs. Each link is personal to the guest.
+   */
+  signing?: { sentence: string; buttons: Array<{ label: string; url: string }>; note: string };
+  /** Files the email carries. */
+  attachments?: PrivateBookingEmailAttachment[];
 };
 
 function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent {
@@ -1500,6 +1399,20 @@ function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent
   <p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">Or copy this link into your browser:<br><a href="${escapeHtml(spec.link.url)}" style="color: ${GUEST.green}; word-break: break-all;">${escapeHtml(spec.link.url)}</a></p>`
     : '';
 
+  const signing = spec.signing ?? null;
+  const signingHtml = signing
+    ? `
+  <h3 style="font-family: ${FONT_FAMILY}; margin: 28px 0 0 0; font-size: 16px; color: ${GUEST.green};">Your contract</h3>
+  <p style="font-family: ${FONT_FAMILY};">${escapeHtml(signing.sentence)}</p>
+  ${signing.buttons
+    .map(
+      (button) =>
+        `<p style="margin: 14px 0;"><a href="${escapeHtml(button.url)}" style="display: inline-block; padding: 13px 22px; border-radius: 8px; background: ${GUEST.buttonBg}; color: ${GUEST.buttonText}; font-family: ${FONT_FAMILY}; font-size: 16px; font-weight: bold; text-decoration: none;">${escapeHtml(button.label)}</a></p>`
+    )
+    .join('\n  ')}
+  <p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">${escapeHtml(signing.note)}</p>`
+    : '';
+
   const html = `
 <div style="${EMAIL_CONTAINER_STYLE}">
   ${preheader(spec.preheader ?? spec.paragraphs[0] ?? spec.heading)}
@@ -1508,7 +1421,7 @@ function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent
   ${spec.paragraphs.map((paragraph) => `<p style="font-family: ${FONT_FAMILY};">${escapeHtml(paragraph)}</p>`).join('\n  ')}
   <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
     ${rows.map(([label, value]) => row(escapeHtml(label), escapeHtml(value))).join('')}
-  </table>${sectionsHtml}${linkHtml}
+  </table>${sectionsHtml}${linkHtml}${signingHtml}
   ${(spec.notes ?? []).map((note) => `<p style="font-family: ${FONT_FAMILY}; font-size: 13px; color: ${GUEST.textMuted};">${escapeHtml(note)}</p>`).join('\n  ')}
   <p style="font-family: ${FONT_FAMILY};">${contactHtml}</p>
   <p style="font-family: ${FONT_FAMILY}; margin-bottom: 0;">Kind regards,<br><strong>The Anchor Events Team</strong><br><span style="color: ${GUEST.textMuted};">Orange Jelly Limited, trading as The Anchor</span></p>
@@ -1526,6 +1439,15 @@ function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent
     '',
     ...sections.flatMap((section) => [section.heading, ...section.rows.map(([label, value]) => `${label}: ${value}`), '']),
     ...(spec.link ? [`${spec.link.label}: ${spec.link.url}`, ''] : []),
+    ...(signing
+      ? [
+          'Your contract',
+          signing.sentence,
+          ...signing.buttons.map((button) => `${button.label}: ${button.url}`),
+          signing.note,
+          '',
+        ]
+      : []),
     ...(spec.notes ?? []).flatMap((note) => [note, '']),
     contactText,
     '',
@@ -1538,7 +1460,16 @@ function composeMessageEmail(spec: MessageEmailSpec): PrivateBookingEmailContent
     `Questions or complaints: ${VENUE_EMAIL} or write to us at the address above.`,
   ].join('\n');
 
-  return { subject: spec.subject, html, text };
+  const logRedactions = (signing?.buttons ?? [])
+    .map((button) => signingTokenFromUrl(button.url))
+    .filter((token): token is string => Boolean(token));
+  return {
+    subject: spec.subject,
+    html,
+    text,
+    ...(spec.attachments && spec.attachments.length > 0 ? { attachments: spec.attachments } : {}),
+    ...(logRedactions.length > 0 ? { logRedactions } : {}),
+  };
 }
 
 /** The SSOT §16 wording for the private hire deposit, without the default amount. */
@@ -1617,8 +1548,16 @@ export function buildDepositRequestEmail(input: {
   holdExpiry: string | null;
   /** The guest's booking page, where one button pays the deposit by PayPal. */
   paymentLink: string;
+  /**
+   * The contract for signature, when Confirm deposit sends it in this same email (owner decision,
+   * 5 December 2026: one email, not a contract and a deposit request in the same minute). The
+   * signing links are personal to the guest, and the PDFs are attached as the contract email did.
+   */
+  contract?: { signingUrl: string; foodAgreementSigningUrl?: string | null; attachments?: PrivateBookingEmailAttachment[] };
 }): PrivateBookingEmailContent {
   const deposit = money(input.depositAmount);
+  const contract = input.contract ?? null;
+  const withFood = Boolean(contract?.foodAgreementSigningUrl);
   return composeMessageEmail({
     booking: input.booking,
     firstName: input.firstName,
@@ -1637,6 +1576,23 @@ export function buildDepositRequestEmail(input: {
       ['How to pay', 'Cash at the bar, or PayPal'],
     ],
     link: { label: 'Pay the deposit by PayPal', url: input.paymentLink },
+    ...(contract
+      ? {
+          signing: {
+            sentence: withFood
+              ? "We've attached your contract and the self-catering and outside food agreement that goes with it: please read each one and sign it online with its own button below."
+              : "We've attached your contract: please read it and sign it online with the button below.",
+            buttons: [
+              { label: 'Read and sign your contract', url: contract.signingUrl },
+              ...(withFood ? [{ label: 'Read and sign the food agreement', url: contract.foodAgreementSigningUrl as string }] : []),
+            ],
+            note: withFood
+              ? 'These links are personal to you, so please do not forward them.'
+              : 'This link is personal to you, so please do not forward it.',
+          },
+          ...(contract.attachments && contract.attachments.length > 0 ? { attachments: contract.attachments } : {}),
+        }
+      : {}),
     notes: [
       'The button opens your booking page, where you can pay securely by PayPal.',
       DEPOSIT_TERMS_NOTE,
@@ -1758,7 +1714,13 @@ export function buildDateChangedEmail(input: {
   firstName: string | null | undefined;
   /** Included, exactly as the text prints it, when the deadline moved with the event. */
   balanceDueDate: string | null;
+  /**
+   * True for a confirmed booking: the email then carries the new calendar invite, so the guest is
+   * not also sent a separate invite email. Its SEQUENCE rises with the booking's updated_at.
+   */
+  attachCalendarInvite?: boolean;
 }): PrivateBookingEmailContent {
+  const invite = input.attachCalendarInvite ? buildConfirmedBookingInviteAttachment(input.booking) : null;
   return composeMessageEmail({
     booking: input.booking,
     firstName: input.firstName,
@@ -1768,8 +1730,10 @@ export function buildDateChangedEmail(input: {
       `Your booking has moved to ${formatPrivateBookingEventDate(input.booking)}.`,
       ...(input.balanceDueDate ? [`Your balance and final details are now due by ${input.balanceDueDate}.`] : []),
       "It's all sorted our end.",
+      ...(invite ? ['Your calendar invite for the new date is attached: open it to update your calendar.'] : []),
     ],
     rows: input.balanceDueDate ? [['Balance and final details due by', input.balanceDueDate]] : [],
+    ...(invite ? { attachments: [invite] } : {}),
   });
 }
 
@@ -1996,6 +1960,12 @@ export function buildCancellationEmail(input: {
   deductionAmount: number;
   /** The manager's recorded reason, shown with a retention when there is one. */
   retentionReason?: string | null;
+  /**
+   * True when the booking was confirmed at the moment it was cancelled. A confirmed booking is
+   * never called a hold, even when no money was paid (a waived deposit), and its guest was sent a
+   * calendar invite, so the cancellation takes it out of their diary.
+   */
+  bookingWasConfirmed?: boolean;
 }): PrivateBookingEmailContent {
   const date = onEventDate(input.booking);
   const refund = money(input.refundAmount);
@@ -2004,7 +1974,11 @@ export function buildCancellationEmail(input: {
 
   switch (input.variant) {
     case 'private_booking_cancelled_hold':
-      paragraphs = [`Your hold ${date} is cancelled.`, 'No money changed hands.', "Just get in touch if you'd like another date."];
+      paragraphs = [
+        input.bookingWasConfirmed ? `Your booking ${date} is cancelled.` : `Your hold ${date} is cancelled.`,
+        'No money changed hands.',
+        "Just get in touch if you'd like another date.",
+      ];
       break;
     case 'private_booking_cancelled_refundable':
       paragraphs = [
@@ -2052,7 +2026,9 @@ export function buildCancellationEmail(input: {
       break;
   }
 
-  const isHold = input.variant === 'private_booking_cancelled_hold';
+  // A hold is a draft that was never confirmed. A confirmed booking cancelled with nothing paid is
+  // still a booking.
+  const isHold = input.variant === 'private_booking_cancelled_hold' && input.bookingWasConfirmed !== true;
   const content = composeMessageEmail({
     booking: input.booking,
     firstName: input.firstName,
@@ -2126,8 +2102,15 @@ export function buildDepositReceivedMessageEmail(input: {
   balanceDueDate?: string | null;
   /** False when the booking is still a draft because the SOP gate blocked its confirmation. */
   bookingConfirmed?: boolean;
+  /**
+   * True when the booking was already confirmed before this deposit was recorded (a manager
+   * confirmed it with the deposit still to pay). The guest has been told, so this is a short
+   * thank-you that does not announce a confirmation, and it carries no calendar invite.
+   */
+  alreadyConfirmed?: boolean;
 }): PrivateBookingEmailContent {
   const confirmed = input.bookingConfirmed !== false;
+  const alreadyConfirmed = confirmed && input.alreadyConfirmed === true;
   const dueDate = input.balanceDueDate
     ? formatDateInLondon(input.balanceDueDate, { day: 'numeric', month: 'long', year: 'numeric' })
     : null;
@@ -2137,6 +2120,25 @@ export function buildDepositReceivedMessageEmail(input: {
   if (dueDate) rows.push(['Balance and final guest numbers due', dueDate]);
 
   const date = isDateOnly(input.booking) ? 'Your date' : formatPrivateBookingEventDate(input.booking);
+  // Only a payment that has just confirmed the booking carries the invite (the confirmation
+  // email's own rule): the guest of an already confirmed booking was sent theirs when it confirmed.
+  const invite = confirmed && !alreadyConfirmed ? buildConfirmedBookingInviteAttachment(input.booking) : null;
+
+  if (alreadyConfirmed) {
+    return composeMessageEmail({
+      booking: input.booking,
+      firstName: input.firstName,
+      subject: 'Deposit received, thank you',
+      heading: 'Deposit received',
+      paragraphs: ['Thank you. We have received your deposit.', "We'll be in touch closer to the time."],
+      rows,
+      notes: [
+        DEPOSIT_TERMS_NOTE,
+        ...(dueDate ? ['Your event balance is payable separately, by the balance due date shown above.'] : []),
+      ],
+    });
+  }
+
   return composeMessageEmail({
     booking: input.booking,
     firstName: input.firstName,
@@ -2149,6 +2151,7 @@ export function buildDepositReceivedMessageEmail(input: {
           'Thank you. We have received your deposit.',
           `${date} is yours, and your private event booking at The Anchor is confirmed.`,
           "We'll be in touch closer to the time.",
+          ...(invite ? [CALENDAR_INVITE_LINE] : []),
         ]
       : [
           'Thank you. We have received your deposit.',
@@ -2161,6 +2164,7 @@ export function buildDepositReceivedMessageEmail(input: {
       ...(dueDate ? ['Your event balance is payable separately, by the balance due date shown above.'] : []),
       cancellationPolicyNote(input.booking),
     ],
+    ...(invite ? { attachments: [invite] } : {}),
   });
 }
 
@@ -2179,10 +2183,13 @@ export function resolveConfirmationDepositState(booking: {
 }
 
 /**
- * Mirrors bookingConfirmedMessage, and replaces the confirmation email that has always gone with it
- * (sendBookingConfirmationEmail). That email called every confirmation a "Provisional Booking Hold"
- * that "is not confirmed until we receive your deposit", even when the deposit had been waived or
- * paid. This one says provisional only while a deposit is still owed.
+ * Mirrors bookingConfirmedMessage. This is the one "your booking is confirmed" email: the
+ * automatic confirmation and a manager's Change Status both send it (the older confirmation email,
+ * which called every confirmation a "Provisional Booking Hold", is gone). It carries the calendar
+ * invite, so the guest gets one email rather than a confirmation and an invite in the same minute.
+ *
+ * A booking a manager confirmed while its deposit is still owed says so plainly: confirmed, deposit
+ * still to pay. It is never called a hold, because the system treats it as confirmed.
  */
 export function buildBookingConfirmedMessageEmail(input: {
   booking: PrivateBookingMessageEmailBooking;
@@ -2199,6 +2206,9 @@ export function buildBookingConfirmedMessageEmail(input: {
   const totalRows: Array<[string, string]> =
     input.totalAmount != null && input.totalAmount > 0 ? [['Total event cost', money(input.totalAmount)]] : [];
   const dateTbd = isDateOnly(input.booking);
+  const invite = buildConfirmedBookingInviteAttachment(input.booking);
+  const inviteLine = invite ? [CALENDAR_INVITE_LINE] : [];
+  const attachments = invite ? { attachments: [invite] } : {};
 
   if (input.depositState === 'due') {
     const now = input.now ?? new Date();
@@ -2213,13 +2223,14 @@ export function buildBookingConfirmedMessageEmail(input: {
       // The event type lives in the table below, not the subject: with a long one this ran to 79
       // characters and was cut off in the inbox list (review PB-BR-5).
       subject: dateTbd
-        ? 'Provisional booking hold at The Anchor'
-        : `Provisional booking hold: ${formatPrivateBookingEventDate(input.booking)}`,
-      heading: 'Provisional booking hold',
+        ? 'Booking confirmed at The Anchor: deposit still to pay'
+        : `Booking confirmed: deposit still to pay (${formatPrivateBookingEventDate(input.booking)})`,
+      heading: 'Booking confirmed',
       paragraphs: [
-        'We have placed a provisional hold for your event at The Anchor.',
-        "Your booking isn't confirmed until we receive your deposit in cleared funds.",
+        'Your booking at The Anchor is confirmed.',
+        'Your deposit is still to pay.',
         ...(paymentLink ? ['You can pay it in cash at the bar, or by PayPal using the button below.'] : []),
+        ...inviteLine,
       ],
       rows: [
         ...(input.depositAmount != null && input.depositAmount > 0 ? ([['Deposit due', money(input.depositAmount)]] as Array<[string, string]>) : []),
@@ -2236,6 +2247,7 @@ export function buildBookingConfirmedMessageEmail(input: {
         depositAcceptsTermsNote(input.booking),
         DEPOSIT_TERMS_NOTE,
       ],
+      ...attachments,
     });
   }
 
@@ -2250,12 +2262,14 @@ export function buildBookingConfirmedMessageEmail(input: {
       `You're all confirmed for ${dateTbd ? 'your booking at The Anchor (date to be confirmed)' : formatPrivateBookingEventDate(input.booking)}.`,
       input.depositState === 'paid' ? 'We have received your deposit.' : 'There is no deposit to pay for this booking.',
       "We can't wait.",
+      ...inviteLine,
     ],
     rows: totalRows,
     notes: [
       ...(input.depositState === 'paid' ? [DEPOSIT_TERMS_NOTE] : []),
       ...(totalRows.length > 0 ? ['Your event balance is payable separately, nearer the time.'] : []),
     ],
+    ...attachments,
   });
 }
 

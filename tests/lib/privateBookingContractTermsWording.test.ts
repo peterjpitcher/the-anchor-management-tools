@@ -16,7 +16,6 @@ import {
   buildBookingConfirmedMessageEmail,
   buildDepositReceivedMessageEmail,
   buildDepositRequestEmail,
-  sendBookingConfirmationEmail,
   sendDepositPaymentLinkEmail,
   sendDepositReceivedEmail,
 } from '@/lib/email/private-booking-emails'
@@ -113,17 +112,6 @@ describe('the email versions sent today', () => {
 })
 
 describe('the older emails, still sent while email first is off', () => {
-  it('the booking confirmation with a deposit still due', async () => {
-    await sendBookingConfirmationEmail(booking(NO_CONTRACT))
-    expect(sentText()).toContain(STANDARD_ACCEPTS)
-    expect(sentText()).not.toContain('your contract')
-
-    vi.clearAllMocks()
-    mockedSendEmail.mockResolvedValue({ success: true, messageId: 'm-2' })
-    await sendBookingConfirmationEmail(booking(SENT))
-    expect(sentText()).toContain(CONTRACT_ACCEPTS)
-  })
-
   it('the deposit received email', async () => {
     await sendDepositReceivedEmail({ ...booking(NO_CONTRACT), bookingConfirmed: true })
     expect(sentText()).toContain(

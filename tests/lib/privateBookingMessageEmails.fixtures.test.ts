@@ -331,7 +331,7 @@ describe('waived-deposit wording (was "Provisional Booking Hold" for every confi
     expect(email.text).not.toMatch(/provisional/i)
   })
 
-  it('an unpaid deposit keeps the provisional hold, with the deadline while it is live', () => {
+  it('an unpaid deposit says confirmed with the deposit still to pay, never a hold, with the deadline while it is live', () => {
     expect(resolveConfirmationDepositState({ deposit_amount: 250 })).toBe('due')
     const email = buildBookingConfirmedMessageEmail({
       booking: b,
@@ -341,7 +341,10 @@ describe('waived-deposit wording (was "Provisional Booking Hold" for every confi
       holdExpiry: '2026-09-25T22:30:00.000Z',
       now: new Date('2026-09-11T10:00:00.000Z'),
     })
-    expect(email.subject).toContain('Provisional booking hold')
+    expect(email.subject).toBe('Booking confirmed: deposit still to pay (Saturday, 3 October 2026)')
+    expect(email.subject).not.toMatch(/provisional|hold/i)
+    expect(email.text).toContain('Your booking at The Anchor is confirmed.')
+    expect(email.text).toContain('Your deposit is still to pay.')
     expect(email.text).toContain('Deposit due: £250')
     // 22:30 UTC on 25 September is 23:30 in London: still the 25th.
     expect(email.text).toContain('Deposit due by: 25 September 2026')

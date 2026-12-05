@@ -12,6 +12,7 @@ import {
 import { privateBookingPortalLink } from '@/lib/private-bookings/portal-link'
 import { resolveConfirmationHoldExpiry } from '@/lib/private-bookings/deposit-confirmation'
 import { contractSentOrAccepted } from './readiness'
+import type { PendingContractSend } from './contract-send'
 
 type AdminClient = ReturnType<typeof createAdminClient>
 type ConfirmationBooking = CatalogueBooking & { deposit_confirmed_at: string | null }
@@ -189,9 +190,11 @@ async function restoreUnconfirmed(db: AdminClient, before: ConfirmationBooking, 
  * Confirm deposit (owner decision, 11 September 2026).
  *
  * Records the confirmed amount, who confirmed it and when, sets the hold expiry
- * (resolveConfirmationHoldExpiry: a future hold is kept, otherwise the creation rule), sends the
- * contract for signature first when it has not been sent or accepted yet (owner decision D25,
- * review BK-006), and sends the guest one deposit request through the private booking messenger:
+ * (resolveConfirmationHoldExpiry: a future hold is kept, otherwise the creation rule), makes the
+ * contract's signing requests when it has not been sent or accepted yet (owner decision D25, review
+ * BK-006), and sends the guest one deposit request through the private booking messenger, with the
+ * contract's signing links inside it (owner decision, 5 December 2026: one email, not two). If that
+ * email does not go, the contract goes in its own email, as it always did:
  * by email when the booking has a usable address (its contact email, then the customer's),
  * otherwise by text, and by text if the email fails. The email says the deposit can be paid in cash at the bar or by PayPal, with
  * the link to the guest's booking page where one button pays it.
@@ -215,8 +218,11 @@ export async function confirmDeposit(input: {
    * calling action checks it.
    */
   canSendContract?: boolean
-  /** Sends the contract for signature. Defaults to the shared signing feature; tests pass a fake. */
-  sendContract?: (bookingId: string) => Promise<unknown>
+  /**
+   * Creates the contract's signing requests without emailing them (see PendingContractSend).
+   * Defaults to the shared signing feature; tests pass a fake.
+   */
+  startContract?: (bookingId: string) => Promise<PendingContractSend>
 }): Promise<ConfirmDepositOutcome> {
   const db = input.client ?? createAdminClient()
   const now = input.now ?? new Date()
@@ -307,13 +313,18 @@ export async function confirmDeposit(input: {
   }
 
   let contract: ContractStep = contractSentOrAccepted(booking) ? 'already_sent' : 'not_sent_no_email'
+  // The contract's signing requests, made but not yet emailed: its links travel inside the deposit
+  // request, so the guest gets one email about the deposit, not a contract and a request in the same
+  // minute (owner decision, 5 December 2026). Created before the request is built, so the request can
+  // truthfully say paying accepts the terms set out in the contract.
+  let pending: PendingContractSend | null = null
   if (needsContract) {
-    const sendContract = input.sendContract ?? (async (bookingId: string) => {
-      const { sendPrivateBookingContractForSignature } = await import('./contract-send')
-      return sendPrivateBookingContractForSignature({ bookingId, userId: input.confirmedBy, via: 'confirm_deposit' })
+    const startContract = input.startContract ?? (async (bookingId: string) => {
+      const { startPrivateBookingContractSend } = await import('./contract-send')
+      return startPrivateBookingContractSend({ bookingId, userId: input.confirmedBy, via: 'confirm_deposit' })
     })
     try {
-      await sendContract(booking.id)
+      pending = await startContract(booking.id)
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       logger.error('Confirm deposit: the contract could not be sent', {
@@ -339,13 +350,34 @@ export async function confirmDeposit(input: {
       })
       return { status: 'not_sent', reason: `the contract could not be sent (${reason})`, restored: false, contract: 'failed', message: staffMessage }
     }
-    contract = 'sent'
   }
-  const contractPrefix = contract === 'sent' ? `${CONTRACT_SENT_SENTENCE} ` : ''
-  const contractSuffix = contract === 'not_sent_no_email' ? ` ${NO_EMAIL_FOR_CONTRACT}` : ''
 
   const confirmed = claimed as ConfirmationBooking
-  const message = renderPrivateBookingMessage('deposit_request', { booking: confirmed, now, paymentLink })
+  // The request that carries the contract says so (and that paying accepts it), which the claimed
+  // row, read before the contract existed, does not know yet.
+  const renderBooking: ConfirmationBooking = pending ? { ...confirmed, contract_sent_at: confirmedAt } : confirmed
+  let message: ReturnType<typeof renderPrivateBookingMessage> = null
+  try {
+    message = renderPrivateBookingMessage('deposit_request', {
+      booking: renderBooking,
+      now,
+      paymentLink,
+      ...(pending
+        ? {
+            contractEmail: {
+              signingUrl: pending.links.contractUrl,
+              foodAgreementSigningUrl: pending.links.foodAgreementUrl,
+              attachments: pending.attachments,
+            },
+          }
+        : {}),
+    })
+  } catch (error) {
+    logger.error('Confirm deposit: the deposit request could not be built', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { bookingId: confirmed.id },
+    })
+  }
   let result: Record<string, unknown>
   if (!message) {
     result = { error: 'the deposit request could not be written' }
@@ -385,6 +417,45 @@ export async function confirmDeposit(input: {
     }
   }
 
+  // What became of the contract. If the one email carrying the deposit request and the contract
+  // went, the signing requests are recorded as sent now, to the address it went to. If it did not
+  // (the request went by text, or reached nobody), the contract goes in its own email, as it always
+  // has, so the guest is never left without it.
+  let combinedEmail = false
+  let contractWarning = ''
+  if (pending) {
+    const emailTo = result.channel === 'email' && typeof result.emailTo === 'string' ? result.emailTo : null
+    if (emailTo) {
+      combinedEmail = true
+      contract = 'sent'
+      try {
+        await pending.complete(emailTo)
+      } catch (error) {
+        // The guest has the contract. What failed is the record of it, so staff are told to check.
+        logger.error('Confirm deposit: the contract email went but recording it failed', {
+          error: error instanceof Error ? error : new Error(String(error)),
+          metadata: { bookingId: confirmed.id },
+        })
+        contractWarning = ' The contract went in that email, but recording it failed: check the Signatures panel.'
+      }
+    } else {
+      try {
+        await pending.sendOwnEmail()
+        contract = 'sent'
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        logger.error('Confirm deposit: the contract could not be sent', {
+          error: error instanceof Error ? error : new Error(reason),
+          metadata: { bookingId: confirmed.id },
+        })
+        contract = 'failed'
+        contractWarning = ` The contract could not be sent (${reason}): send it from the Signatures panel.`
+      }
+    }
+  }
+  const contractPrefix = contract === 'sent' && !combinedEmail ? `${CONTRACT_SENT_SENTENCE} ` : ''
+  const contractSuffix = contract === 'not_sent_no_email' ? ` ${NO_EMAIL_FOR_CONTRACT}` : ''
+
   const channel = reachedChannel(result)
   const emailError = typeof result.emailError === 'string' ? result.emailError : null
   const deadline = describeDeadline(holdExpiry)
@@ -392,11 +463,13 @@ export async function confirmDeposit(input: {
   if (channel) {
     const how =
       channel === 'email'
-        ? 'The deposit request was emailed to the guest.'
+        ? combinedEmail
+          ? 'The deposit request and the contract were emailed to the guest in one email.'
+          : 'The deposit request was emailed to the guest.'
         : emailError
           ? `The email failed (${emailError}), so the deposit request was sent by text instead.`
           : 'The guest has no usable email address, so the deposit request was sent by text.'
-    const staffMessage = `Deposit confirmed at ${formatPrivateBookingAmount(amount)}${deadline}. ${contractPrefix}${how}${contractSuffix}`
+    const staffMessage = `Deposit confirmed at ${formatPrivateBookingAmount(amount)}${deadline}. ${contractPrefix}${how}${contractWarning}${contractSuffix}`
     await writeTimelineRow(db, {
       bookingId: confirmed.id,
       action: 'deposit_confirmed',
@@ -416,8 +489,8 @@ export async function confirmDeposit(input: {
       ? `${CONTRACT_SENT_SENTENCE} The deposit request was not sent: ${reason}. The deposit is still to be confirmed. Check the guest's email address and mobile number, then confirm again.`
       : `${CONTRACT_SENT_SENTENCE} The deposit request did not reach the guest: ${reason}. The booking could not be put back to "deposit to be confirmed", so it now shows the deposit as confirmed. Contact the guest yourself.`
     : restored
-      ? `Nothing was sent: ${reason}. The deposit is still to be confirmed. Check the guest's email address and mobile number, then confirm again.`
-      : `Nothing reached the guest: ${reason}. The booking could not be put back to "deposit to be confirmed", so it now shows the deposit as confirmed. Contact the guest yourself.`
+      ? `Nothing was sent: ${reason}. The deposit is still to be confirmed. Check the guest's email address and mobile number, then confirm again.${contractWarning}`
+      : `Nothing reached the guest: ${reason}. The booking could not be put back to "deposit to be confirmed", so it now shows the deposit as confirmed. Contact the guest yourself.${contractWarning}`
   await writeTimelineRow(db, {
     bookingId: confirmed.id,
     action: 'deposit_confirmation_failed',
