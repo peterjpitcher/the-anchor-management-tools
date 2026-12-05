@@ -105,6 +105,13 @@ const nextConfig = {
         source: '/:path*',
         headers: securityHeaders,
       },
+      {
+        // Listed after the catch-all so it wins for this key. Emails load this one logo from
+        // mail clients on another origin, which same-origin refuses (a broken image in
+        // Outlook). A public brand mark with nothing private in it; no other path is loosened.
+        source: '/orange-jelly/logo-horizontal.png',
+        headers: [{ key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' }],
+      },
     ]
   },
   async redirects() {
