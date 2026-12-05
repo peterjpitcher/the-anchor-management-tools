@@ -97,6 +97,12 @@ export async function attemptPrivateBookingEmail(input: {
   windowKey: string
   facts?: FallbackBookingFacts
   performedBy?: string | null
+  /**
+   * Whether a later bounce may text the guest instead (default true). Off for a message the
+   * bounce fallback has no text to rebuild, such as the acknowledgement of a website enquiry:
+   * a bounce there would only raise an alert for a message that cannot be rebuilt.
+   */
+  delayedFallbackAllowed?: boolean
   client?: AdminClient
 }): Promise<PrivateBookingEmailAttempt> {
   const client = input.client ?? createAdminClient()
@@ -111,7 +117,7 @@ export async function attemptPrivateBookingEmail(input: {
     templateKey: input.templateKey,
     policy: 'email_first',
     category: 'transactional',
-    delayedFallbackAllowed: true,
+    delayedFallbackAllowed: input.delayedFallbackAllowed ?? true,
     metadata: {
       source: 'private_booking_messenger',
       private_booking_id: input.booking.id,

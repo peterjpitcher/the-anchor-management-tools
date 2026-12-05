@@ -35,13 +35,16 @@ describe('classifyDepositReminderWindow', () => {
 })
 
 describe('classifyBalanceReminderWindow', () => {
-  it('should match the SOP §13 schedule (7/2/1 days before the deadline and on the day)', () => {
+  it('has two stages: about a week before the deadline and the day before (5 December 2026)', () => {
     expect(classifyBalanceReminderWindow(7)).toBe('balance_reminder_21day')
     expect(classifyBalanceReminderWindow(5)).toBe('balance_reminder_21day')
     expect(classifyBalanceReminderWindow(3)).toBe('balance_reminder_21day')
-    expect(classifyBalanceReminderWindow(2)).toBe('balance_reminder_16day')
     expect(classifyBalanceReminderWindow(1)).toBe('balance_reminder_15day')
-    expect(classifyBalanceReminderWindow(0)).toBe('balance_reminder_due')
+  })
+
+  it('has no stage two days before the deadline or on the day itself (both retired)', () => {
+    expect(classifyBalanceReminderWindow(2)).toBeNull()
+    expect(classifyBalanceReminderWindow(0)).toBeNull()
   })
 
   it('should never chase past-due balances and ignore deadlines beyond 7 days', () => {

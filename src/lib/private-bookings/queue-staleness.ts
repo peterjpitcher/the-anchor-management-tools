@@ -1,3 +1,5 @@
+import { isRetiredBalanceReminderTrigger } from './balance-reminders'
+
 /**
  * Whether a private booking text still waiting in the approval queue is past its date (BK-064,
  * customer bookings review of 24 October 2026).
@@ -8,10 +10,12 @@
  * - a balance reminder's deadline (metadata.balance_due_date) has passed;
  * - a deposit reminder's hold date (metadata.hold_expiry_date) has passed;
  * - a balance, deposit, event-day or setup reminder is for an event that has already happened;
- * - the booking has been cancelled, for anything other than the cancellation or expiry notice.
+ * - the booking has been cancelled, for anything other than the cancellation or expiry notice;
+ * - it is a balance reminder of a stage retired on 5 December 2026 (2 days before, on the day).
  *
  * An unknown date never makes a text stale, so a row with no metadata is left for staff to judge.
- * Kept free of imports so the queue service and the daily sweep read the one rule.
+ * Imports only balance-reminders.ts, which has none, so the queue service and the daily sweep read
+ * the one rule.
  */
 
 export type QueuedTextForStaleness = {
@@ -29,6 +33,7 @@ export type QueuedTextStaleReason =
   | 'hold_date_passed'
   | 'event_passed'
   | 'booking_cancelled'
+  | 'stage_retired'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -69,6 +74,9 @@ export function queuedPrivateBookingTextStaleReason(
     const event = isoDateOf(booking?.event_date)
     if (event && event < todayIso) return 'event_passed'
   }
+
+  // Last, so a row that is also past its date keeps the reason it always had.
+  if (isRetiredBalanceReminderTrigger(trigger)) return 'stage_retired'
 
   return null
 }

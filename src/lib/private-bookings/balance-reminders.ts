@@ -39,3 +39,18 @@ export function isHistoricBalanceReminderRow(row: {
 
 export const HISTORIC_BALANCE_REMINDER_REFUSAL =
   'This balance reminder was queued before balance reminders moved to email, so it will not be sent. Reject it to clear it from the queue.'
+
+/**
+ * The two balance reminder stages retired on 5 December 2026 (owner decision): 2 days before the
+ * due date and the day itself. Nothing schedules them any more, but a row stored under one of them
+ * (a queued text, a past send) keeps its name, and a queued one must never go out: the text queue
+ * refuses it and the daily sweep cancels it (see queue-staleness.ts and queue-cleanup.ts).
+ */
+const RETIRED_BALANCE_REMINDER_TRIGGERS = new Set<string>(['balance_reminder_16day', 'balance_reminder_due'])
+
+export function isRetiredBalanceReminderTrigger(triggerType: string | null | undefined): boolean {
+  return typeof triggerType === 'string' && RETIRED_BALANCE_REMINDER_TRIGGERS.has(triggerType)
+}
+
+export const RETIRED_BALANCE_REMINDER_REFUSAL =
+  'This balance reminder is no longer sent (balance reminders now go a week before the due date and the day before), so it will not be sent. Reject it to clear it from the queue.'

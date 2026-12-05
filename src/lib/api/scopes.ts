@@ -49,7 +49,8 @@ const SCOPE_DEFINITIONS = [
   // POST /api/mcp: the agent bridge, which acts as the owner's own account and can therefore do
   // anything he can in the app. Never granted by the '*' wildcard: it has to be ticked by name.
   { value: 'mcp:full', label: 'Agent Access (MCP): act as the owner, full access', usedByRoutes: true },
-  // GET /api/till/trading-days: opening hours and daily sales targets for the till (OJ-EPOS).
+  // GET /api/till/trading-days: opening hours and daily sales targets for the till (OJ-EPOS). Held
+  // by name on the till's key only; the '*' wildcard does not open it.
   { value: 'read:till_trading_days', label: 'Till: Read Opening Hours and Sales Targets', usedByRoutes: true },
   // GET /api/till/tables: the pub's tables and their areas, for the till (OJ-EPOS). Held by name
   // on the till's key only; the '*' wildcard does not open it.

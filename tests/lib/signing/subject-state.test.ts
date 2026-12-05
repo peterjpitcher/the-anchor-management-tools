@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({ client: null as unknown }))
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => state.client }))
 
-import { findSubjectClosure } from '@/lib/signing/subject-state'
+import { findReasonToStopReminders, findSubjectClosure } from '@/lib/signing/subject-state'
 
 type SubjectDocument = Parameters<typeof findSubjectClosure>[0]
 
@@ -588,5 +588,47 @@ describe('when the record cannot be read', () => {
 
     await expect(findSubjectClosure(contract())).rejects.toThrow('Could not read the booking')
     expect(await findSubjectClosure(contract())).toBe('The booking was cancelled')
+  })
+})
+
+// Softer than a closure: it only stops the chasing, and the request itself stands (5 December 2026).
+describe('whether a request is still worth chasing', () => {
+  const stopFor = (document: SubjectDocument) => findReasonToStopReminders(document)
+
+  it('stops chasing a contract accepted by any method, and a booking that has finished', async () => {
+    for (const method of ['e_signature', 'deposit_payment', 'signed_paper', 'written_confirmation']) {
+      useDb({ private_bookings: [{ id: BOOKING, status: 'confirmed', contract_accepted_at: '2026-10-18T10:00:00.000Z', contract_acceptance_method: method }] })
+      expect(await stopFor(contract()), method).toBe('The contract has already been accepted')
+    }
+    useDb({ private_bookings: [{ id: BOOKING, status: 'completed', contract_accepted_at: null }] })
+    expect(await stopFor(contract())).toBe('The booking is complete')
+    useDb({ private_bookings: [{ id: BOOKING, status: 'cancelled', contract_accepted_at: null }] })
+    expect(await stopFor(contract())).toBe('The booking was cancelled')
+  })
+
+  it('keeps chasing a contract nothing has accepted, whatever else has happened to the booking', async () => {
+    useDb({ private_bookings: [{ id: BOOKING, status: 'confirmed', contract_accepted_at: null, deposit_paid_date: '2026-10-01' }] })
+    expect(await stopFor(contract())).toBeNull()
+  })
+
+  it('keeps chasing a food agreement a contract acceptance has nothing to do with', async () => {
+    useDb({ private_bookings: [{ id: BOOKING, status: 'confirmed', contract_accepted_at: '2026-10-18T10:00:00.000Z' }] })
+    expect(await stopFor(waiver())).toBeNull()
+    useDb({ private_bookings: [{ id: BOOKING, status: 'completed' }] })
+    expect(await stopFor(waiver())).toBe('The booking is complete')
+  })
+
+  it('never stops anything else, and reads nothing for it', async () => {
+    forbidReads()
+    expect(await stopFor(workerAgreement())).toBeNull()
+    expect(await stopFor(quoteAcceptance())).toBeNull()
+    // A deduction agreement follows a finished event by design.
+    expect(await stopFor({ kind: 'deposit_deduction_agreement', subject_type: 'private_booking', subject_id: BOOKING, context: {} })).toBeNull()
+  })
+
+  it('throws when the booking cannot be read, so the caller skips today instead of chasing blind', async () => {
+    const db = useDb({ private_bookings: [{ id: BOOKING, status: 'confirmed' }] })
+    db.failNext({ table: 'private_bookings', operation: 'select', message: 'timeout' })
+    await expect(stopFor(contract())).rejects.toThrow('Could not read the booking: timeout')
   })
 })
