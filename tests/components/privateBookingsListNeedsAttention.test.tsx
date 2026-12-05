@@ -101,6 +101,14 @@ describe('the bookings list: needs attention', () => {
     expect(screen.getAllByText('Waiting for the customer to pay the deposit').length).toBeGreaterThan(0)
   })
 
+  it('shows a cancelled booking that still owes a refund as "Process the refund", and says nothing for one owed nothing', () => {
+    const owes = row('b3', 'Rae Refundowed', { key: 'refund_owed', headline: 'Process the refund', waitingOn: 'staff' }, { status: 'cancelled' })
+    const nothing = row('b4', 'Nan Nothingowed', { key: 'cancelled', headline: 'Nothing to do', waitingOn: 'nobody' }, { status: 'cancelled' })
+    renderList({ initialBookings: [owes, nothing], initialTotalCount: 2 })
+    expect(screen.getAllByText('Process the refund').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Nothing to do')).toBeNull()
+  })
+
   it('shows no count when it could not be worked out, rather than a wrong one', () => {
     renderList({ initialAttentionCount: null })
     expect(screen.getByRole('button', { name: 'Needs Attention' })).toBeInTheDocument()

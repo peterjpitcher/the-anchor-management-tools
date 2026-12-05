@@ -329,6 +329,42 @@ function confirmedStep(input: NextStepInput): NextStep {
   }
 
   const eventPassed = eventDay < todayIso
+
+  // An upcoming hire still needs its room and guest count, however it got confirmed (the list's
+  // hire_attention badges flag the same three). hireRoomProblems respects a manager's capacity
+  // override, as attention.ts does. A past hire goes straight to the money and the close-out.
+  if (!eventPassed) {
+    const roomProblems = hireRoomProblems(facts, input.rooms)
+    const blockers = roomProblems.map((problem) => ({ code: problem.code, message: problem.message }))
+    const noRoom = roomProblems.some((problem) => problem.code === 'no_room')
+    const noGuests = roomProblems.some((problem) => problem.code === 'no_guest_count')
+    if (noRoom || noGuests) {
+      const both = noRoom && noGuests
+      return step(
+        both ? 'add_room_and_guests' : noRoom ? 'add_room' : 'add_guest_count',
+        both ? 'Add the room and the guest count' : noRoom ? 'Add the room' : 'Add the guest count',
+        both
+          ? 'This booking is confirmed but has no room or guest count, so the rest of the pub is not held and nobody can check the room is big enough.'
+          : noRoom
+            ? 'This booking is confirmed but has no room, so the rest of the pub is not held for it.'
+            : 'This booking is confirmed but has no guest count, so nobody can check the room is big enough.',
+        'staff',
+        noRoom ? { kind: 'add_room', label: 'Add Room' } : { kind: 'set_guest_count', label: 'Add Guest Count' },
+        blockers,
+      )
+    }
+    if (roomProblems.some((problem) => problem.code === 'over_capacity')) {
+      return step(
+        'over_capacity',
+        'More guests than the room holds',
+        'This booking is confirmed with more guests than its rooms hold. Add another room, lower the guest count, or ask a manager to allow it.',
+        'staff',
+        null,
+        blockers,
+      )
+    }
+  }
+
   const balance = input.balanceOutstanding
   if (balance !== null && balance > 0.004) {
     const due = isoDay(input.balanceDueDate)
@@ -474,6 +510,8 @@ interface CandidateRow {
   contract_accepted_at: string | null
   date_tbd: boolean | null
   internal_notes: string | null
+  refund_due_amount: number | string | null
+  refund_due_by: string | null
   items: ContractTermsItem[] | null
   payments: Array<{ amount: number | string | null }> | null
 }
@@ -510,20 +548,46 @@ export async function loadListNextSteps(
           `id, status, event_date, start_time, end_time, end_time_next_day, guest_count, hold_expiry,
            deposit_amount, balance_due_date, discount_type, discount_amount, invoice_id, contract_terms,
            contract_version, contract_sent_at, contract_accepted_at, date_tbd, internal_notes,
+           refund_due_amount, refund_due_by,
            items:private_booking_items(space_id, quantity, unit_price, line_total, vat_rate, discount_type, discount_value),
            payments:private_booking_payments(amount)`,
         )
-        .in('status', ['draft', 'confirmed'])
-        .gte('event_date', since)
+        // Live bookings from a year back, plus any cancelled booking that still has a refund
+        // promised (attention.ts reads the same set); not every cancelled booking ever.
+        .or(
+          `and(status.in.(draft,confirmed),event_date.gte.${since}),and(status.eq.cancelled,refund_due_amount.gt.0)`,
+        )
         .order('event_date', { ascending: true })
         .order('id', { ascending: true })
         .range(from, to),
     { label: 'live private bookings for the next step' },
   )
+  const candidates = rows.filter((row) =>
+    row.status === 'cancelled'
+      ? Number(row.refund_due_amount ?? 0) > 0
+      : (row.status === 'draft' || row.status === 'confirmed') && Boolean(row.event_date) && String(row.event_date).slice(0, 10) >= since,
+  )
+
+  // The completed refunds recorded against the cancelled ones: one read for all of them, the
+  // same read and rule (refundStillOwed) that attention.ts uses for the to-do list.
+  const refundedById = new Map<string, number>()
+  const cancelledIds = candidates.filter((row) => row.status === 'cancelled').map((row) => row.id)
+  for (let start = 0; start < cancelledIds.length; start += IDS_PER_READ) {
+    const { data: refunds, error: refundsError } = await db
+      .from('payment_refunds')
+      .select('source_id, amount')
+      .eq('source_type', 'private_booking')
+      .eq('status', 'completed')
+      .in('source_id', cancelledIds.slice(start, start + IDS_PER_READ))
+    if (refundsError) throw new Error(`Could not read the refunds recorded: ${refundsError.message}`)
+    for (const refund of (refunds ?? []) as Array<{ source_id: string; amount: number | string }>) {
+      refundedById.set(refund.source_id, (refundedById.get(refund.source_id) ?? 0) + (Number(refund.amount) || 0))
+    }
+  }
 
   const facts = new Map<string, HireReadinessFacts>()
   let rooms: HireRoom[] | undefined
-  const ids = rows.map((row) => row.id)
+  const ids = candidates.map((row) => row.id)
   // One read for a normal day; a long list is split so no request line gets too long. An empty
   // list still reads the rooms once, as the facts loader does.
   const chunks: string[][] = []
@@ -537,7 +601,7 @@ export async function loadListNextSteps(
 
   const steps = new Map<string, NextStep>()
   const eventDates = new Map<string, string | null>()
-  for (const row of rows) {
+  for (const row of candidates) {
     const one = facts.get(row.id)
     if (!one) continue
     eventDates.set(row.id, row.event_date ? String(row.event_date).slice(0, 10) : null)
@@ -575,15 +639,15 @@ export async function loadListNextSteps(
           ? null
           : balanceOutstandingFromItems({ items, discountType: row.discount_type, discountAmount: row.discount_amount, paid }),
         balanceDueDate: row.balance_due_date,
-        refundOwed: 0,
-        refundDueBy: null,
+        refundOwed: row.status === 'cancelled' ? refundStillOwed(row, refundedById.get(row.id) ?? 0) : 0,
+        refundDueBy: row.refund_due_by,
       }),
     )
   }
 
-  if (steps.size !== rows.length) {
+  if (steps.size !== candidates.length) {
     logger.warn('Some live private bookings had no readiness facts, so they have no next step', {
-      metadata: { bookings: rows.length, withNextStep: steps.size },
+      metadata: { bookings: candidates.length, withNextStep: steps.size },
     })
   }
 
