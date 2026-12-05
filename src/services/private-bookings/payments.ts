@@ -27,12 +27,11 @@ import {
   normalizeSmsSafetyMeta,
   toNumber,
 } from './types';
-import { getBookingConflictSummary } from './conflicts'
 import {
-  hireConfirmationProblems,
-  loadOneHireReadiness,
-  type HireProblem,
-} from './readiness';
+  evaluateConfirmation,
+  GATE_CHECK_FAILED_REASON,
+  type ConfirmationBlocker,
+} from './confirmation'
 import {
   bookingConfirmedMessage,
   depositReceivedMessage,
@@ -72,18 +71,16 @@ type FinalizeDepositPaymentResult = {
   paidAfterClose?: boolean
 }
 
-/** Why a paid deposit left the booking a draft, when the confirmation checks themselves failed. */
-export const GATE_CHECK_FAILED_REASON =
-  'The checks before confirming could not run, so the booking was left as a draft. Check its rooms, guest count and contract, then confirm it by hand.'
+export { GATE_CHECK_FAILED_REASON }
 
-/** A room problem as the reason a paid deposit did not confirm the booking. */
-function depositGateReason(problem: HireProblem): string {
-  if (problem.code === 'no_room') return 'No room booked. Add the room the party will use, then confirm the booking.'
-  if (problem.code === 'no_guest_count') return 'No guest count set. Add the number of guests, then confirm the booking.'
-  if (problem.code === 'contract_not_sent') {
+/** A blocker as the reason a paid deposit did not confirm the booking. */
+function depositGateReason(blocker: ConfirmationBlocker): string {
+  if (blocker.code === 'no_room') return 'No room booked. Add the room the party will use, then confirm the booking.'
+  if (blocker.code === 'no_guest_count') return 'No guest count set. Add the number of guests, then confirm the booking.'
+  if (blocker.code === 'contract_not_sent') {
     return 'Contract not sent. Send the contract, or record that the customer accepted it another way, then confirm the booking.'
   }
-  return problem.message
+  return blocker.message
 }
 
 /** What to tell the staff member who recorded a deposit that did not confirm the booking. */
@@ -178,7 +175,9 @@ async function sendDepositReceivedSideEffects(input: {
   const bookingId = booking.id
   const smsSideEffects: PrivateBookingSmsSideEffectSummary[] = []
 
-  if (booking.customer_id) {
+  // Only a booking that actually became confirmed counts as confirmed: a deposit held at the gate
+  // used to log a confirmation that never happened.
+  if (booking.customer_id && bookingConfirmed) {
     try {
       const adminClient = createAdminClient();
       await recordAnalyticsEvent(adminClient, {
@@ -590,35 +589,10 @@ async function finalizeDepositPaymentWithClient(
   // room confirmed itself. The money is never held up: only the status is.
   let confirmationBlockedReasons: string[] = []
   if (booking.status === 'draft') {
-    try {
-      const conflicts = await getBookingConflictSummary(bookingId)
-      if (conflicts.length > 0) {
-        const first = conflicts[0]
-        confirmationBlockedReasons.push(
-          `Space conflict: ${first.space_name} is held by ${first.customer_name || 'another booking'} (${first.booking_status})`
-        )
-      }
-
-      const { facts, rooms } = await loadOneHireReadiness(bookingId)
-      for (const problem of hireConfirmationProblems(facts, rooms)) {
-        confirmationBlockedReasons.push(depositGateReason(problem))
-      }
-
-      const riskStatus = (booking as { risk_status?: string | null }).risk_status
-      if (riskStatus === 'high' || riskStatus === 'gm_approval_required') {
-        confirmationBlockedReasons.push(
-          riskStatus === 'high'
-            ? 'Risk review outstanding: high-risk booking has not been approved (outside food, high-power equipment or other §18 trigger)'
-            : 'General Manager approval required before confirmation (SOP §6.7)'
-        )
-      }
-    } catch (gateError) {
-      logger.error('Deposit confirmation gate check failed: the booking stays a draft', {
-        error: gateError instanceof Error ? gateError : new Error(String(gateError)),
-        metadata: { bookingId },
-      })
-      confirmationBlockedReasons = [GATE_CHECK_FAILED_REASON]
-    }
+    // One rule decides (confirmation.ts). It never throws: a check that cannot run comes back as
+    // the single check_failed blocker, which keeps the booking a draft.
+    const evaluation = await evaluateConfirmation(bookingId, undefined, { mode: 'payment' })
+    confirmationBlockedReasons = evaluation.blockers.map(depositGateReason)
   }
   const confirmationBlocked = confirmationBlockedReasons.length > 0
 
@@ -1121,16 +1095,8 @@ export async function updateDepositAmount(
     // A check that cannot run keeps it a draft too.
     let confirmationBlockedReasons: string[] = []
     if (booking.status === 'draft') {
-      try {
-        const { facts, rooms } = await loadOneHireReadiness(bookingId, db)
-        confirmationBlockedReasons = hireConfirmationProblems(facts, rooms).map(depositGateReason)
-      } catch (gateError) {
-        logger.error('Deposit waiver confirmation check failed: the booking stays a draft', {
-          error: gateError instanceof Error ? gateError : new Error(String(gateError)),
-          metadata: { bookingId },
-        })
-        confirmationBlockedReasons = [GATE_CHECK_FAILED_REASON]
-      }
+      const evaluation = await evaluateConfirmation(bookingId, db, { mode: 'waiver' })
+      confirmationBlockedReasons = evaluation.blockers.map(depositGateReason)
     }
 
     const shouldConfirm = booking.status === 'draft' && confirmationBlockedReasons.length === 0

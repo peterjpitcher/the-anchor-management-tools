@@ -11,6 +11,7 @@ import {
   loadOneHireReadiness,
   type HireReadinessView,
 } from '@/services/private-bookings/readiness'
+import { evaluateConfirmation } from '@/services/private-bookings/confirmation'
 import { loadHireNightView, type HireNightView } from '@/services/private-bookings/night-clashes'
 import { loadKitchenLoadFor } from '@/services/kitchen-load'
 import type { KitchenLoadSummary } from '@/components/kitchen/KitchenLoadEditor'
@@ -146,6 +147,22 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
     try {
       const { facts, rooms } = await loadOneHireReadiness(bookingData.id)
       hireReadiness = buildHireReadinessView(facts, rooms)
+      // A paid draft shows what blocks it now, not what blocked it when the deposit landed: the
+      // contract may have been signed or the risk approved since. The reasons stored at payment
+      // time stay as the fallback when the live check cannot run.
+      if (hireReadiness.paidNotConfirmed) {
+        const live = await evaluateConfirmation(bookingData.id, undefined, { mode: 'recheck' })
+        if (!live.blockers.some((blocker) => blocker.code === 'check_failed')) {
+          hireReadiness = {
+            ...hireReadiness,
+            paidNotConfirmed: {
+              ...hireReadiness.paidNotConfirmed,
+              reasons: live.blockers.map((blocker) => blocker.message),
+              live: true,
+            },
+          }
+        }
+      }
     } catch (error) {
       console.error('Failed to load private hire readiness', error)
       hireReadinessError = true

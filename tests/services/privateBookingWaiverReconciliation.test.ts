@@ -20,6 +20,10 @@ const state = vi.hoisted(() => ({ client: null as unknown }))
 vi.mock('@/services/private-bookings/readiness', async (importOriginal) =>
   (await import('../helpers/readyHire')).readyHireReadiness(importOriginal))
 
+// The re-check after a guest count or time edit reads the booking's rooms, which these tests use
+// as the sign that the waiver was reconciled. It is tested in privateBookingConfirmIfReady.test.ts.
+vi.mock('@/services/private-bookings/confirmation-trigger', () => ({ recheckConfirmation: vi.fn(async () => undefined) }))
+
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => state.client }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => state.client }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn(() => Promise.resolve()) }))

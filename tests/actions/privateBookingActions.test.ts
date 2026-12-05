@@ -89,6 +89,10 @@ vi.mock('@/services/private-bookings/night-clashes', () => ({
   hireNightWarning: vi.fn(async () => null),
 }))
 
+// The re-check that confirms a paid draft is tested in privateBookingConfirmIfReady.test.ts.
+const confirmIfReady = vi.hoisted(() => vi.fn(async () => ({ confirmed: false, blockers: [] })))
+vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady }))
+
 vi.mock('@/services/private-bookings', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/services/private-bookings')
   return {
@@ -1627,6 +1631,64 @@ describe('privateBookingActions', () => {
 
       mockedDeleteItem.mockResolvedValue({ success: true, bookingId: 'booking-1' })
       await expect(deleteBookingItem('item-1')).resolves.toEqual({ success: true })
+    })
+  })
+
+  describe('the re-check that confirms a paid draft once its rooms change', () => {
+    const spaceItem = {
+      booking_id: 'booking-1',
+      item_type: 'space' as const,
+      space_id: 'space-1',
+      description: 'The Main Area',
+      quantity: 1,
+      unit_price: 50,
+    }
+
+    beforeEach(() => {
+      confirmIfReady.mockClear()
+    })
+
+    it('asks after a room is added, and not for a line that is not a room', async () => {
+      mockedAddItem.mockResolvedValue({ success: true })
+
+      await addBookingItem(spaceItem)
+      expect(confirmIfReady).toHaveBeenCalledWith('booking-1', 'room_added', { performedByUserId: MOCK_USER.id })
+
+      confirmIfReady.mockClear()
+      await addBookingItem({ ...spaceItem, item_type: 'other', space_id: undefined })
+      expect(confirmIfReady).not.toHaveBeenCalled()
+    })
+
+    it('asks after an item is changed and after one is removed', async () => {
+      mockedUpdateItem.mockResolvedValue({ success: true, bookingId: 'booking-1' })
+      mockedDeleteItem.mockResolvedValue({ success: true, bookingId: 'booking-1' })
+
+      await updateBookingItem('item-1', { quantity: 3 })
+      expect(confirmIfReady).toHaveBeenCalledWith('booking-1', 'item_changed', { performedByUserId: MOCK_USER.id })
+
+      await deleteBookingItem('item-1')
+      expect(confirmIfReady).toHaveBeenCalledWith('booking-1', 'item_removed', { performedByUserId: MOCK_USER.id })
+    })
+
+    it('does not ask when the change failed', async () => {
+      mockedAddItem.mockRejectedValue(new Error('No room for that'))
+
+      const result = await addBookingItem(spaceItem)
+
+      expect(result).toEqual({ error: 'No room for that' })
+      expect(confirmIfReady).not.toHaveBeenCalled()
+    })
+
+    it('still returns success from all three when the re-check rejects', async () => {
+      confirmIfReady.mockRejectedValue(new Error('database down'))
+      mockedAddItem.mockResolvedValue({ success: true })
+      mockedUpdateItem.mockResolvedValue({ success: true, bookingId: 'booking-1' })
+      mockedDeleteItem.mockResolvedValue({ success: true, bookingId: 'booking-1' })
+
+      await expect(addBookingItem(spaceItem)).resolves.toEqual({ success: true })
+      await expect(updateBookingItem('item-1', { quantity: 3 })).resolves.toEqual({ success: true })
+      await expect(deleteBookingItem('item-1')).resolves.toEqual({ success: true })
+      confirmIfReady.mockReset()
     })
   })
 })

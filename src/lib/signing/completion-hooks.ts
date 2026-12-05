@@ -1,6 +1,7 @@
 import { formatDateInLondon } from '@/lib/dateUtils'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { contractTermsChanges, contractTermsOf, type ContractTermsItem } from '@/lib/private-bookings/contract-terms'
+import { recheckConfirmation } from '@/services/private-bookings/confirmation-trigger'
 import { quoteContentFingerprint, type QuoteContentForFingerprint } from './documents/quote-fingerprint'
 import type { SigningDocumentRow, SigningKind, SigningPartyRow } from './types'
 
@@ -212,10 +213,15 @@ const acceptBookingContract: SigningCompletionHook = async (document) => {
       `Could not record the accepted contract: ${auditError.message}${undoError ? ` (and the acceptance could not be put back: ${undoError.message})` : ''}`
     )
   }
+
+  // The acceptance stands. A draft held back for it may be ready now; this never throws, so a
+  // failure here cannot make the signing hook run again.
+  await recheckConfirmation(document.subject_id, 'contract_signed')
 }
 
 const signBookingWaiver: SigningCompletionHook = async (document) => {
   await markWaiverSigned(createAdminClient(), document)
+  await recheckConfirmation(document.subject_id, 'food_agreement_signed')
 }
 
 /**

@@ -202,6 +202,11 @@ export interface HireReadinessFacts {
   depositWaived: boolean
   /** The reasons recorded when a paid deposit could not confirm the booking, latest first. */
   lastConfirmationBlock: { reasons: string[]; at: string | null } | null
+  /** Read for the one confirmation rule (confirmation.ts); unset on facts built by hand. */
+  riskStatus?: string | null
+  eventDate?: string | null
+  dateTbd?: boolean
+  internalNotes?: string | null
 }
 
 /** The rooms problems for the facts as loaded, or with a guest count or layout about to be saved. */
@@ -267,7 +272,15 @@ export interface HireReadinessView {
   status: string | null
   roomProblems: HireProblem[]
   /** Set when the deposit is paid and the booking is still a draft. */
-  paidNotConfirmed: { reasons: string[]; recordedAt: string | null } | null
+  paidNotConfirmed: {
+    reasons: string[]
+    recordedAt: string | null
+    /**
+     * True when `reasons` are what blocks the booking now (the one confirmation rule asked again),
+     * not what was recorded when the deposit landed. The stored reasons are the fallback.
+     */
+    live?: boolean
+  } | null
   roomNames: string[]
   /** What the booked rooms hold for the layout, or null when no room or no capacity is known. */
   roomCapacity: number | null
@@ -361,7 +374,7 @@ export async function loadHireReadinessFacts(
     options.rooms ? Promise.resolve(options.rooms) : loadVenueRooms(db),
     (async () => db
       .from('private_bookings')
-      .select('id, status, guest_count, layout, contract_sent_at, contract_accepted_at, deposit_paid_date, deposit_confirmed_at, deposit_waived')
+      .select('id, status, guest_count, layout, contract_sent_at, contract_accepted_at, deposit_paid_date, deposit_confirmed_at, deposit_waived, risk_status, event_date, date_tbd, internal_notes')
       .in('id', ids))(),
     (async () => db
       .from('private_booking_items')
@@ -424,6 +437,10 @@ export async function loadHireReadinessFacts(
       depositConfirmedAt: (booking.deposit_confirmed_at as string | null) ?? null,
       depositWaived: booking.deposit_waived === true,
       lastConfirmationBlock: blockByBooking.get(id) ?? null,
+      riskStatus: (booking.risk_status as string | null | undefined) ?? null,
+      eventDate: (booking.event_date as string | null | undefined) ?? null,
+      dateTbd: booking.date_tbd === true,
+      internalNotes: (booking.internal_notes as string | null | undefined) ?? null,
     })
   }
 

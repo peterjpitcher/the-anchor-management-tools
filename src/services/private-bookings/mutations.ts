@@ -55,12 +55,14 @@ import {
 } from './conflicts';
 import { hireNightWarning } from './night-clashes';
 import {
-  describeConfirmationBlockers,
-  hireConfirmationProblems,
   hireRoomProblems,
   loadOneHireReadiness,
   type HireProblem,
 } from './readiness';
+import { evaluateConfirmation, type ConfirmationBlocker } from './confirmation';
+import { recheckConfirmation } from './confirmation-trigger';
+import { checkUserPermission } from '@/app/actions/rbac';
+import type { ActionType } from '@/types/rbac';
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection';
 import { cancelPendingQueuedSms } from '@/lib/private-bookings/queue-cleanup';
 import {
@@ -386,33 +388,49 @@ async function assertSpaceAvailabilityAndCapacity(input: {
 }
 
 /**
- * Owner decisions D24 and D25 (24 October 2026, reviews BK-007 and BK-006): a private hire is
- * confirmed only when it has a room, a guest count, and room for its guests in the layout booked
- * (or a manager's override for the capacity), and once its contract has been sent or recorded as
- * accepted another way. A hire with no room took nothing off sale, so diners could book the Main
- * Bar on a night the pub was full of a party; and hires were confirmed with no contract ever sent.
- * Checked on the state about to be saved, so a guest count changed in the same edit counts.
+ * Owner decisions D24 and D25 (24 October 2026, reviews BK-007 and BK-006) and the one
+ * confirmation rule (5 December 2026, confirmation.ts): a private hire is confirmed only when it
+ * has a room, a guest count, room for its guests in the layout booked (or a manager's override for
+ * the capacity), a contract sent or recorded as accepted another way, and no outstanding risk
+ * review. Checked on the state about to be saved, so a guest count changed in the same edit counts.
+ *
+ * A risk that needs a manager's approval is approved by a manager confirming: the user holding
+ * `gm_override` is the approver, and the caller saves `risk_status = 'approved'` in the same update.
+ * Anyone else is refused, and a rejected risk is always refused. The diary clash is checked by the
+ * caller against the dates being saved, so it is left out here.
  *
  * Fails closed: if the booking cannot be read, it is not confirmed.
  */
 async function assertHireReadyToConfirm(
   id: string,
   pending: { guestCount?: unknown; layout?: unknown },
-): Promise<void> {
-  let problems: HireProblem[]
-  try {
-    const { facts, rooms } = await loadOneHireReadiness(id)
-    problems = hireConfirmationProblems(facts, rooms, pending)
-  } catch (error) {
-    logger.error('Could not check a private hire before confirming it', {
-      error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { bookingId: id },
-    })
+  performedByUserId?: string,
+): Promise<{ approvesRiskFrom: string | null }> {
+  const evaluation = await evaluateConfirmation(id, undefined, { mode: 'manual', pending, checkSpaceConflicts: false })
+  if (evaluation.blockers.some((blocker) => blocker.code === 'check_failed')) {
     throw new Error("Could not check the booking's rooms, guest count and contract, so it was not confirmed. Please try again.")
   }
-  if (problems.length > 0) {
-    throw new Error(describeConfirmationBlockers(problems))
+
+  const riskBlockers: ConfirmationBlocker[] = evaluation.blockers.filter(
+    (blocker) => blocker.code === 'risk_review' || blocker.code === 'gm_approval' || blocker.code === 'risk_rejected',
+  )
+  const others = evaluation.blockers.filter((blocker) => !riskBlockers.includes(blocker))
+  if (others.length > 0) {
+    throw new Error(`This booking cannot be confirmed yet. ${others.map((blocker) => blocker.message).join(' ')}`)
   }
+
+  const risk = riskBlockers[0]
+  if (!risk) return { approvesRiskFrom: null }
+  if (risk.code === 'risk_rejected') throw new Error(risk.message)
+
+  // Server-side, on the acting user: hiding the control would never be enough.
+  const mayApprove = performedByUserId
+    ? await checkUserPermission('private_bookings', 'gm_override' as ActionType, performedByUserId)
+    : false
+  if (!mayApprove) {
+    throw new Error(`This booking needs a manager's approval before it can be confirmed: ${risk.message}`)
+  }
+  return { approvesRiskFrom: risk.code === 'risk_review' ? 'high' : 'gm_approval_required' }
 }
 
 /**
@@ -994,10 +1012,15 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     }
   }
 
+  let riskApprovedByConfirming: { approvesRiskFrom: string | null } = { approvesRiskFrom: null };
   if (input.status === 'confirmed' && currentBooking.status !== 'confirmed') {
     await assertDepositConfirmedBeforeBookingConfirmation(id, currentBooking, input)
     // D24 and D25: a room that fits the guests, judged on what this edit will save, and a contract.
-    await assertHireReadyToConfirm(id, { guestCount: input.guest_count, layout: input.layout })
+    riskApprovedByConfirming = await assertHireReadyToConfirm(
+      id,
+      { guestCount: input.guest_count, layout: input.layout },
+      performedByUserId,
+    )
   }
 
   // SOP §12: bar tab rules on the edit path — merge partial input with the
@@ -1297,6 +1320,13 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
       : null;
   }
 
+  // A manager confirming a booking that needed their approval is their approval of the risk. Set
+  // after the immutability check above on purpose: it is a consequence of the confirmation, not
+  // an edit the user made.
+  if (riskApprovedByConfirming.approvesRiskFrom) {
+    updatePayload.risk_status = 'approved';
+  }
+
   // SOP §6/§28: when the event timing moves on a real-dated booking with space
   // items, re-check conflicts against other holds/confirmed bookings.
   const startTimeChanged = input.start_time !== undefined &&
@@ -1380,6 +1410,26 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     } catch (reinstateAuditFailure) {
       logger.error('Failed to audit a reinstated private booking (non-blocking)', {
         error: reinstateAuditFailure instanceof Error ? reinstateAuditFailure : new Error(String(reinstateAuditFailure)),
+        metadata: { bookingId: id },
+      });
+    }
+  }
+
+  if (riskApprovedByConfirming.approvesRiskFrom) {
+    try {
+      const { error: riskAuditError } = await createAdminClient().from('private_booking_audit').insert({
+        booking_id: id,
+        action: 'risk_approved_by_confirming',
+        field_name: 'risk_status',
+        old_value: riskApprovedByConfirming.approvesRiskFrom,
+        new_value: 'approved',
+        performed_by: performedByUserId ?? null,
+        metadata: { reason: 'The risk was approved by confirming the booking' },
+      });
+      if (riskAuditError) throw new Error(riskAuditError.message);
+    } catch (riskAuditFailure) {
+      logger.error('Failed to audit a risk approved by confirming (non-blocking)', {
+        error: riskAuditFailure instanceof Error ? riskAuditFailure : new Error(String(riskAuditFailure)),
         metadata: { bookingId: id },
       });
     }
@@ -1906,6 +1956,12 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     } catch (error) {
       logger.error('Calendar sync exception:', { error: error instanceof Error ? error : new Error(String(error)) });
     }
+  }
+
+  // A draft that stays a draft after its guests, layout, date or times changed may now fit its
+  // rooms, or clear the diary. Asked once the save and its messages are done; never fails the save.
+  if (updatedBooking.status === 'draft' && (guestCountChanged || layoutChanged || timingChanged)) {
+    await recheckConfirmation(id, 'booking_edited', { performedByUserId });
   }
 
   if (smsSideEffects.length > 0) {

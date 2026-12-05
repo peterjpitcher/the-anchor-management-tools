@@ -18,6 +18,9 @@ vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }))
+// The re-check that confirms a paid draft is tested in privateBookingConfirmIfReady.test.ts.
+const confirmIfReady = vi.hoisted(() => vi.fn(async () => ({ confirmed: false, blockers: [] })))
+vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady }))
 
 import { allowPrivateBookingOverCapacity } from '@/app/actions/privateBookingWorkflow'
 import { createClient } from '@/lib/supabase/server'
@@ -113,5 +116,36 @@ describe('allowing more guests than the rooms hold', () => {
 
     expect(result.error).toContain('Could not record the override')
     expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+})
+
+describe('the re-check that confirms a paid draft once more guests are allowed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    signIn()
+    grant('gm_override')
+    seed()
+  })
+
+  it('asks once the override is recorded', async () => {
+    await allowPrivateBookingOverCapacity({ bookingId: BOOKING_ID, maxGuests: '70', reason: REASON })
+
+    expect(confirmIfReady).toHaveBeenCalledWith(BOOKING_ID, 'capacity_override', { performedByUserId: 'manager-1' })
+  })
+
+  it('does not ask when nothing was recorded', async () => {
+    grant('edit')
+
+    await allowPrivateBookingOverCapacity({ bookingId: BOOKING_ID, maxGuests: '70', reason: REASON })
+
+    expect(confirmIfReady).not.toHaveBeenCalled()
+  })
+
+  it('still reports success when the re-check rejects', async () => {
+    confirmIfReady.mockRejectedValueOnce(new Error('database down'))
+
+    const result = await allowPrivateBookingOverCapacity({ bookingId: BOOKING_ID, maxGuests: '70', reason: REASON })
+
+    expect(result).toEqual({ success: true })
   })
 })

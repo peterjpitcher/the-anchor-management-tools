@@ -53,6 +53,7 @@ import { resolvePrivateBookingEmailRecipient } from '@/lib/private-bookings/emai
 import { sendBookingCalendarInvite, sendDepositPaymentLinkEmail } from '@/lib/email/private-booking-emails'
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection'
 import { hireNightWarning } from '@/services/private-bookings/night-clashes'
+import { recheckConfirmation } from '@/services/private-bookings/confirmation-trigger'
 import { isDepositAwaitingConfirmation } from '@/lib/private-bookings/deposit-confirmation'
 import {
   confirmDeposit,
@@ -1918,6 +1919,11 @@ export async function addBookingItem(data: {
       })
     }
 
+    // A room added may be what a paid draft was waiting for. Never fails the add.
+    if (data.item_type === 'space') {
+      await recheckConfirmation(data.booking_id, 'room_added', { performedByUserId: user?.id })
+    }
+
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${data.booking_id}`)
     revalidatePath(`/private-bookings/${data.booking_id}/items`)
@@ -1973,6 +1979,9 @@ export async function updateBookingItem(itemId: string, data: {
       })
     }
 
+    // A changed line (a room's quantity, say) can change whether the guests fit. Never fails the save.
+    await recheckConfirmation(bookingId, 'item_changed', { performedByUserId: user?.id })
+
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath(`/private-bookings/${bookingId}/items`)
@@ -2014,6 +2023,9 @@ export async function deleteBookingItem(itemId: string) {
         metadata: { bookingId: result.bookingId, itemId },
       })
     }
+
+    // Removing a room can leave the guests fitting. Never fails the delete.
+    await recheckConfirmation(result.bookingId, 'item_removed', { performedByUserId: user?.id })
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${result.bookingId}`)

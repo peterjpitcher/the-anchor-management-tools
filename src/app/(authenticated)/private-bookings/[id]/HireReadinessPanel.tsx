@@ -100,7 +100,11 @@ export function HireReadinessPanel({
           <p>
             The deposit is in, but the booking is still a draft
             {view.paidNotConfirmed.recordedAt ? ` (since ${formatDateFull(view.paidNotConfirmed.recordedAt)})` : ''}.
-            {view.paidNotConfirmed.reasons.length > 0 ? ' It did not confirm because:' : ' No reason was recorded.'}
+            {view.paidNotConfirmed.reasons.length > 0
+              ? view.paidNotConfirmed.live ? ' It has not confirmed because:' : ' It did not confirm because:'
+              : view.paidNotConfirmed.live
+                ? ' Nothing is blocking it now, so it should confirm by itself. If it has not, confirm it with Change Status.'
+                : ' No reason was recorded.'}
           </p>
           {view.paidNotConfirmed.reasons.length > 0 && (
             <ul className="mt-1 list-disc space-y-1 pl-5">
@@ -109,7 +113,11 @@ export function HireReadinessPanel({
               ))}
             </ul>
           )}
-          <p className="mt-2">Sort these out, then confirm the booking with Change Status.</p>
+          <p className="mt-2">
+            {view.paidNotConfirmed.live
+              ? 'It confirms by itself once these are sorted out, or you can confirm it with Change Status.'
+              : 'Sort these out, then confirm the booking with Change Status.'}
+          </p>
         </Alert>
       )}
 
