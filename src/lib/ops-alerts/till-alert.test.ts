@@ -24,7 +24,7 @@ function fixtureDate(check: (typeof TILL_ALERT_CHECKS)[number]): string | null {
 
 describe('the till alert text', () => {
   it('covers every check and state', () => {
-    expect(combinations).toHaveLength(12)
+    expect(combinations).toHaveLength(14)
     expect(TILL_ALERT_SCOPE).toBe('write:till_alerts')
   })
 
@@ -75,6 +75,12 @@ describe('the till alert text', () => {
 
   it('texts only the relay and the refused cash-up', () => {
     expect([...TEXTED_CHECKS]).toEqual(['relay_silent', 'cashup_refused'])
+  })
+
+  it('does not text the voucher undo check', () => {
+    expect(TEXTED_CHECKS).not.toContain('voucher_undo_waiting')
+    expect(buildTillAlertText('voucher_undo_waiting', 'raised', 10, null)).toContain('put back in the management app')
+    expect(buildTillAlertText('voucher_undo_waiting', 'cleared', 0, null)).toContain('voucher undos have reached')
   })
 
   it('tags the subject, never with the PayPal default', () => {

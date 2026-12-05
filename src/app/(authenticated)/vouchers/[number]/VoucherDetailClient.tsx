@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { tillEventNote, tillOrderLabel } from '@/lib/vouchers/till-events'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -498,7 +499,7 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
               {voucher.transactionRef && (
                 <div>
                   <dt className="text-text-muted">Transaction ref</dt>
-                  <dd className="text-text">{voucher.transactionRef}</dd>
+                  <dd className="text-text">{tillOrderLabel(voucher.transactionRef) ?? voucher.transactionRef}</dd>
                 </div>
               )}
               {voucher.bookingRef && (
@@ -545,6 +546,9 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
                     <div className="text-xs text-text-muted">
                       {formatDateTime12Hour(event.at)} · {event.actorName} · {event.source}
                     </div>
+                    {tillEventNote(event) && (
+                      <div className="text-xs text-text-muted">{tillEventNote(event)}</div>
+                    )}
                   </div>
                 </li>
               ))}

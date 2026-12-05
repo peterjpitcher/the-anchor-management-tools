@@ -1398,6 +1398,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/by-qr",
+  "module": "api/till/foh/vouchers/by-qr/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/customer",
   "module": "api/till/foh/vouchers/customer/route",
   "methods": [
@@ -1450,6 +1458,14 @@
   "module": "api/till/foh/vouchers/summary/route",
   "methods": [
    "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/till-undo",
+  "module": "api/till/foh/vouchers/till-undo/route",
+  "methods": [
+   "POST"
   ],
   "auth": "other"
  },
@@ -1563,6 +1579,14 @@
   "module": "api/vouchers/batches/[id]/render/route",
   "methods": [
    "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/vouchers/qr/[code]",
+  "module": "api/vouchers/qr/[code]/route",
+  "methods": [
+   "GET"
   ],
   "auth": "other"
  },

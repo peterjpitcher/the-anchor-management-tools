@@ -42,6 +42,8 @@ import {
 import { marketingContentSchema, type MarketingContent } from '@/lib/email/marketing/registry'
 import { renderMarketingEmail } from '@/lib/email/marketing/render'
 import { bookingPartySize, mergeCampaignContent, MergeError } from '@/lib/email/marketing/merge'
+import { voucherQrUrl, withVoucherExtras } from '@/lib/email/marketing/voucher-extras'
+import { getAppUrl } from '@/lib/env'
 import {
   cancelVoucherIfRecipientFailed,
   evaluateLifecycleGate,
@@ -516,7 +518,10 @@ async function handle(request: NextRequest) {
           result.vouchersIssued++
 
           try {
-            content = mergeCampaignContent(campaign.content, prepared.fields)
+            content = withVoucherExtras(mergeCampaignContent(campaign.content, prepared.fields), {
+              qrUrl: voucherQrUrl(getAppUrl(), prepared.qrCode),
+              rulesText: prepared.rulesText,
+            })
           } catch (mergeError) {
             // A missing or broken value is a fault in the row, not the moment.
             const message = mergeError instanceof MergeError ? mergeError.message : errorMessage(mergeError)

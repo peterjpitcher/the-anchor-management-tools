@@ -271,3 +271,66 @@ describe('buildTermsSheetHtml', () => {
     expect(footerRule).toContain('break-before:avoid')
   })
 })
+
+describe('the voucher QR and the till rules on the card (A14)', () => {
+  const QR_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  const RULES = 'Only on: Mains. Monday to Friday, 12:00 to 15:00.'
+
+  function build(options: { withCode: boolean; rules?: Record<string, string | null> }): string {
+    return buildVoucherBatchHtml({
+      vouchers: VOUCHERS.map(voucher => ({ ...voucher, qrDataUri: options.withCode ? QR_URI : null })),
+      typeDefinitions: TYPE_DEFINITIONS,
+      termsVersion: TERMS_VERSION,
+      termsClauses: CLAUSES,
+      tillRulesText: options.rules,
+    })
+  }
+
+  it('prints the voucher QR and the events QR on every card, each with its own words', () => {
+    const html = build({ withCode: true })
+    expect(countOccurrences(html, 'alt="Voucher QR code"')).toBe(VOUCHERS.length)
+    expect(countOccurrences(html, 'Show this at the bar')).toBe(VOUCHERS.length)
+    expect(countOccurrences(html, 'alt="Scan to see what is on and to book"')).toBe(VOUCHERS.length)
+    expect(countOccurrences(html, 'Scan for what&rsquo;s on, and to book')).toBe(VOUCHERS.length)
+    expect(countOccurrences(html, `<img class="det-qr" src="${QR_URI}"`)).toBe(VOUCHERS.length)
+  })
+
+  it('still renders a card with no code, with no voucher QR and the events QR as before', () => {
+    const html = build({ withCode: false })
+    expect(html).not.toContain('Voucher QR code')
+    expect(html).not.toContain('Show this at the bar')
+    expect(countOccurrences(html, 'alt="Scan to see what is on and to book"')).toBe(VOUCHERS.length)
+    expect(extractPages(html)).toHaveLength(VOUCHERS.length * 2)
+  })
+
+  it('refuses to embed anything but a png data URI as the voucher QR', () => {
+    const html = buildVoucherBatchHtml({
+      vouchers: VOUCHERS.map(voucher => ({ ...voucher, qrDataUri: 'https://example.test/x.png' })),
+      typeDefinitions: TYPE_DEFINITIONS,
+      termsVersion: TERMS_VERSION,
+      termsClauses: CLAUSES,
+    })
+    expect(html).not.toContain('example.test')
+    expect(html).not.toContain('Voucher QR code')
+  })
+
+  it('prints the rules in words under Before you order, only for a type that has them', () => {
+    const html = build({ withCode: true, rules: { 'food-10': RULES, 'roast-two': null } })
+    expect(countOccurrences(html, `<b>Where and when:</b> ${RULES}`)).toBe(2)
+    const rulesElements = extractDataFields(html).filter(element => element.field === 'tillRules')
+    expect(rulesElements).toHaveLength(2)
+    for (const element of rulesElements) expect(element.content).toContain('Only on: Mains')
+    // Inside the Before you order box, after the fixed sentence.
+    expect(html).toMatch(/Before you order<\/p><p class="present-p">Please present[^]*?<p class="present-p present-rules"/)
+  })
+
+  it('prints no rules line when the type has none', () => {
+    const html = build({ withCode: true })
+    expect(html).not.toContain('Where and when')
+  })
+
+  it('escapes the rules text', () => {
+    const html = build({ withCode: true, rules: { 'food-10': 'Only on: <b>x</b> & y.' } })
+    expect(html).toContain('Only on: &lt;b&gt;x&lt;/b&gt; &amp; y.')
+  })
+})

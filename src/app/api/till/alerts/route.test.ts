@@ -285,6 +285,21 @@ describe('a good request', () => {
     expect(state.sendSMS).not.toHaveBeenCalled()
   })
 
+  it('voucher_undo_waiting raised: one email, no text, sms not_needed', async () => {
+    const res = await POST(
+      makeRequest({ check: 'voucher_undo_waiting', state: 'raised', minutes: 10, date: null, raised_at: RAISED_AT })
+    )
+    expect(res.status).toBe(202)
+    expect((await res.json()).data).toEqual({
+      check: 'voucher_undo_waiting',
+      state: 'raised',
+      email: 'sent',
+      sms: 'not_needed',
+    })
+    expect(state.reportPaymentAlert).toHaveBeenCalledTimes(1)
+    expect(state.sendSMS).not.toHaveBeenCalled()
+  })
+
   it('cashup_refused cleared: subject tag TILL ALERT CLEARED and one text', async () => {
     const res = await POST(makeRequest(REFUSED_CLEARED))
     expect(res.status).toBe(202)

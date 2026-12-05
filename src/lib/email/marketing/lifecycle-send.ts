@@ -62,7 +62,14 @@ export async function evaluateLifecycleGate(db: Db, today: string = getTodayIsoD
 }
 
 export type LifecyclePreparation =
-  | { kind: 'send'; fields: RecipientMergeFields; voucherNumber: string }
+  | {
+      kind: 'send'
+      fields: RecipientMergeFields
+      voucherNumber: string
+      /** The voucher's own QR code and the rules of its type, for the email. Null when they could not be read. */
+      qrCode: string | null
+      rulesText: string | null
+    }
   | { kind: 'skipped' }
   | { kind: 'release'; failureClass: 'retryable' | 'terminal'; error: string }
 
@@ -154,7 +161,47 @@ export async function prepareLifecycleRecipient(
     }
   }
 
-  return { kind: 'send', fields: result.merge_fields ?? {}, voucherNumber: result.voucher_number }
+  const extras = await readVoucherExtras(db, result.voucher_number)
+  return {
+    kind: 'send',
+    fields: result.merge_fields ?? {},
+    voucherNumber: result.voucher_number,
+    qrCode: extras.qrCode,
+    rulesText: extras.rulesText,
+  }
+}
+
+/**
+ * The voucher's own QR code and its type's till rules, for the email (A14). A failed read is
+ * logged and the voucher still sends without them: the number on the card works at the bar on its
+ * own, and holding every return-visit email for a missing picture would cost more than it saves.
+ */
+async function readVoucherExtras(
+  db: Db,
+  voucherNumber: string,
+): Promise<{ qrCode: string | null; rulesText: string | null }> {
+  try {
+    const { data, error } = await db
+      .from('vouchers')
+      .select('qr_code, voucher_type:voucher_types!vouchers_type_id_fkey(till_rules_text)')
+      .eq('voucher_number', voucherNumber)
+      .maybeSingle()
+    if (error || !data) {
+      logger.error('Could not read a voucher\'s QR code for its email', {
+        error: new Error(error?.message ?? 'voucher missing'),
+        metadata: { voucherNumber },
+      })
+      return { qrCode: null, rulesText: null }
+    }
+    const row = data as { qr_code?: string | null; voucher_type?: { till_rules_text?: string | null } | null }
+    return { qrCode: row.qr_code ?? null, rulesText: row.voucher_type?.till_rules_text ?? null }
+  } catch (error) {
+    logger.error('Could not read a voucher\'s QR code for its email', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { voucherNumber },
+    })
+    return { qrCode: null, rulesText: null }
+  }
 }
 
 /**

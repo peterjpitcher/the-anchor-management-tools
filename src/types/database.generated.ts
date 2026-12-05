@@ -21219,6 +21219,12 @@ export type Database = {
           percent_off: number | null
           requires_booking: boolean
           sort_order: number
+          till_category_codes: string[]
+          till_product_ids: string[]
+          till_rules_text: string | null
+          till_time_from: string | null
+          till_time_to: string | null
+          till_weekdays: number[]
           updated_at: string
           value_pence: number | null
         }
@@ -21237,6 +21243,12 @@ export type Database = {
           percent_off?: number | null
           requires_booking: boolean
           sort_order: number
+          till_category_codes?: string[]
+          till_product_ids?: string[]
+          till_rules_text?: string | null
+          till_time_from?: string | null
+          till_time_to?: string | null
+          till_weekdays?: number[]
           updated_at?: string
           value_pence?: number | null
         }
@@ -21255,6 +21267,12 @@ export type Database = {
           percent_off?: number | null
           requires_booking?: boolean
           sort_order?: number
+          till_category_codes?: string[]
+          till_product_ids?: string[]
+          till_rules_text?: string | null
+          till_time_from?: string | null
+          till_time_to?: string | null
+          till_weekdays?: number[]
           updated_at?: string
           value_pence?: number | null
         }
@@ -21276,6 +21294,7 @@ export type Database = {
           issued_by_name: string | null
           issued_by_user_id: string | null
           marketing_recipient_id: string | null
+          qr_code: string
           redeemed_at: string | null
           redeemed_by: string | null
           redeemed_by_name: string | null
@@ -21307,6 +21326,7 @@ export type Database = {
           issued_by_name?: string | null
           issued_by_user_id?: string | null
           marketing_recipient_id?: string | null
+          qr_code?: string
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_by_name?: string | null
@@ -21338,6 +21358,7 @@ export type Database = {
           issued_by_name?: string | null
           issued_by_user_id?: string | null
           marketing_recipient_id?: string | null
+          qr_code?: string
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_by_name?: string | null
@@ -25887,6 +25908,17 @@ export type Database = {
           p_replacement_number: string
           p_source: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      voucher_till_undo_redeem: {
+        Args: {
+          p_actor_name: string
+          p_employee_id: string
+          p_idempotency_key: string
+          p_transaction_ref: string
+          p_user_id: string
+          p_voucher_number: string
         }
         Returns: Json
       }

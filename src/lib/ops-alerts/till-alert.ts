@@ -15,6 +15,7 @@ export const TILL_ALERT_CHECKS = [
   'sync_staff',
   'sync_tables',
   'sync_trading_days',
+  'voucher_undo_waiting',
 ] as const
 
 export type TillAlertCheck = (typeof TILL_ALERT_CHECKS)[number]
@@ -81,6 +82,11 @@ const WORDING: Record<TillAlertCheck, Wording> = {
   sync_trading_days: {
     raised: `Till alert: the till has not refreshed opening hours and targets for {m} minutes. ${OWNER_TILL} ${FIRST_SYNC}`,
     cleared: 'Till alert cleared: opening hours and targets are refreshing again.',
+  },
+  // Raised by the till when a voucher undo has not reached this app for 10 minutes (A14). Email only.
+  voucher_undo_waiting: {
+    raised: `Till alert: a voucher taken off a till bill has not been put back in the management app. ${OWNER_DUTY} First: open Sync status on the till back office. If it is still waiting, undo the voucher in the management app by hand.`,
+    cleared: "Till alert cleared: the till's voucher undos have reached the management app.",
   },
 }
 

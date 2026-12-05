@@ -323,6 +323,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/foh/periods/route': () => import('@/app/api/till/foh/periods/route'),
   'api/till/foh/schedule/route': () => import('@/app/api/till/foh/schedule/route'),
   'api/till/foh/sunday-preorder/menu/route': () => import('@/app/api/till/foh/sunday-preorder/menu/route'),
+  'api/till/foh/vouchers/by-qr/route': () => import('@/app/api/till/foh/vouchers/by-qr/route'),
   'api/till/foh/vouchers/customer/route': () => import('@/app/api/till/foh/vouchers/customer/route'),
   'api/till/foh/vouchers/event-bookers/route': () => import('@/app/api/till/foh/vouchers/event-bookers/route'),
   'api/till/foh/vouchers/events/route': () => import('@/app/api/till/foh/vouchers/events/route'),
@@ -330,6 +331,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/foh/vouchers/lookup/route': () => import('@/app/api/till/foh/vouchers/lookup/route'),
   'api/till/foh/vouchers/redeem/route': () => import('@/app/api/till/foh/vouchers/redeem/route'),
   'api/till/foh/vouchers/summary/route': () => import('@/app/api/till/foh/vouchers/summary/route'),
+  'api/till/foh/vouchers/till-undo/route': () => import('@/app/api/till/foh/vouchers/till-undo/route'),
   'api/till/foh/vouchers/undo-redeem/route': () => import('@/app/api/till/foh/vouchers/undo-redeem/route'),
   'api/till/purchase-orders/send/route': () => import('@/app/api/till/purchase-orders/send/route'),
   'api/till/staff/route': () => import('@/app/api/till/staff/route'),
@@ -344,5 +346,6 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/vouchers/batches/[id]/download/route': () => import('@/app/api/vouchers/batches/[id]/download/route'),
   'api/vouchers/batches/[id]/manifest/route': () => import('@/app/api/vouchers/batches/[id]/manifest/route'),
   'api/vouchers/batches/[id]/render/route': () => import('@/app/api/vouchers/batches/[id]/render/route'),
+  'api/vouchers/qr/[code]/route': () => import('@/app/api/vouchers/qr/[code]/route'),
   'api/vouchers/terms-sheet/route': () => import('@/app/api/vouchers/terms-sheet/route'),
 }

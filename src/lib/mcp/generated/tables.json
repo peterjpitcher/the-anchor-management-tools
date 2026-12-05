@@ -20602,6 +20602,30 @@
     "type": "number"
    },
    {
+    "name": "till_category_codes",
+    "type": "string[]"
+   },
+   {
+    "name": "till_product_ids",
+    "type": "string[]"
+   },
+   {
+    "name": "till_rules_text",
+    "type": "string | null"
+   },
+   {
+    "name": "till_time_from",
+    "type": "string | null"
+   },
+   {
+    "name": "till_time_to",
+    "type": "string | null"
+   },
+   {
+    "name": "till_weekdays",
+    "type": "number[]"
+   },
+   {
     "name": "updated_at",
     "type": "string"
    },
@@ -20670,6 +20694,10 @@
    {
     "name": "marketing_recipient_id",
     "type": "string | null"
+   },
+   {
+    "name": "qr_code",
+    "type": "string"
    },
    {
     "name": "redeemed_at",
