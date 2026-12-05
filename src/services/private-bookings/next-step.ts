@@ -484,7 +484,12 @@ export function balanceOutstandingFromItems(input: {
 // (the same alias as readiness.ts).
 type DbClient = ReturnType<typeof createAdminClient> | any
 
-/** How far back a live (draft or confirmed) booking is still looked at: a hire not closed out stays on the list. */
+/**
+ * How far back a draft is still looked at. A confirmed booking has no limit: a hire that was never
+ * closed out, or whose balance was never recorded, needs someone however long ago it was (four
+ * from 2025 were missing from Needs Attention on the day it shipped). A draft with no date yet is
+ * always looked at.
+ */
 export const LIST_LOOKBACK_DAYS = 365
 
 /** `.in()` lists go in the URL, so a long one is split. */
@@ -526,7 +531,8 @@ export interface ListNextSteps {
 }
 
 /**
- * The next step of every live booking from a year ago onwards. One read of the bookings (with
+ * The next step of every live booking: every confirmed one, and drafts from a year ago onwards
+ * or with no date yet. One read of the bookings (with
  * their items and payments embedded) and the readiness facts the confirmation rule already reads;
  * both are batched over every booking, never per row. Space clashes need one diary call per
  * booking, so the list does not show them: the booking page does.
@@ -552,21 +558,23 @@ export async function loadListNextSteps(
            items:private_booking_items(space_id, quantity, unit_price, line_total, vat_rate, discount_type, discount_value),
            payments:private_booking_payments(amount)`,
         )
-        // Live bookings from a year back, plus any cancelled booking that still has a refund
-        // promised (attention.ts reads the same set); not every cancelled booking ever.
+        // Every confirmed booking, drafts from a year back or with no date, plus any cancelled
+        // booking that still has a refund promised (attention.ts reads the same set); not every
+        // cancelled booking ever.
         .or(
-          `and(status.in.(draft,confirmed),event_date.gte.${since}),and(status.eq.cancelled,refund_due_amount.gt.0)`,
+          `status.eq.confirmed,and(status.eq.draft,or(event_date.gte.${since},event_date.is.null)),and(status.eq.cancelled,refund_due_amount.gt.0)`,
         )
         .order('event_date', { ascending: true })
         .order('id', { ascending: true })
         .range(from, to),
     { label: 'live private bookings for the next step' },
   )
-  const candidates = rows.filter((row) =>
-    row.status === 'cancelled'
-      ? Number(row.refund_due_amount ?? 0) > 0
-      : (row.status === 'draft' || row.status === 'confirmed') && Boolean(row.event_date) && String(row.event_date).slice(0, 10) >= since,
-  )
+  const candidates = rows.filter((row) => {
+    if (row.status === 'cancelled') return Number(row.refund_due_amount ?? 0) > 0
+    if (row.status === 'confirmed') return true
+    if (row.status === 'draft') return !row.event_date || String(row.event_date).slice(0, 10) >= since
+    return false
+  })
 
   // The completed refunds recorded against the cancelled ones: one read for all of them, the
   // same read and rule (refundStillOwed) that attention.ts uses for the to-do list.
