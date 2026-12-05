@@ -6,7 +6,8 @@ import type { HeaderNavItem } from '@/ds'
  * - PB_NAV: the section's top-level pages (list, calendar, SMS queue, reports, settings).
  * - PB_SETTINGS_NAV: the settings sub-area, which also carries "Back to Private Bookings"
  *   (privateBookingSettingsNav drops the tabs a person cannot open).
- * - PB_DETAIL_NAV(bookingId): the tabs of one booking. The contract is a PDF that leaves the
+ * - PB_DETAIL_NAV(bookingId): the tabs of one booking. Messages holds both what staff send and
+ *   what the system sent or has scheduled (/communications redirects to /messages#system). The contract is a PDF that leaves the
  *   app, so it is a header action on the booking ("Open Contract"), not a tab.
  */
 
@@ -88,9 +89,7 @@ export function PB_DETAIL_NAV(bookingId: string): HeaderNavItem[] {
   const base = `/private-bookings/${bookingId}`
   return [
     { label: 'Overview', href: base },
-    { label: 'Items', href: `${base}/items` },
     { label: 'Messages', href: `${base}/messages` },
-    { label: 'Communications', href: `${base}/communications` },
   ]
 }
 

@@ -1930,7 +1930,6 @@ export async function addBookingItem(data: {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${data.booking_id}`)
-    revalidatePath(`/private-bookings/${data.booking_id}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -1988,7 +1987,6 @@ export async function updateBookingItem(itemId: string, data: {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidatePath(`/private-bookings/${bookingId}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -2033,7 +2031,6 @@ export async function deleteBookingItem(itemId: string) {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${result.bookingId}`)
-    revalidatePath(`/private-bookings/${result.bookingId}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -2078,7 +2075,6 @@ export async function reorderBookingItems(bookingId: string, orderedIds: string[
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidatePath(`/private-bookings/${bookingId}/items`)
     revalidateTag('dashboard')
     return { success: true }
   } catch (error: unknown) {
@@ -3287,7 +3283,6 @@ export async function sendPrivateBookingSms(
 
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath(`/private-bookings/${bookingId}/messages`)
-    revalidatePath(`/private-bookings/${bookingId}/communications`)
     return { success: true }
   } catch (error) {
     logPrivateBookingActionError('Error sending private booking SMS:', error, { bookingId })
@@ -3394,7 +3389,6 @@ export async function sendPrivateBookingEmail(
 
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath(`/private-bookings/${bookingId}/messages`)
-    revalidatePath(`/private-bookings/${bookingId}/communications`)
     return { success: true }
   } catch (error) {
     logPrivateBookingActionError('Error sending private booking email:', error, { bookingId })
