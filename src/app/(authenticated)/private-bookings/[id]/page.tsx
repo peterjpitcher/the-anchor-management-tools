@@ -9,8 +9,11 @@ import type { DepositRefundEntry, PaymentHistoryEntry } from '@/types/private-bo
 import {
   buildHireReadinessView,
   loadOneHireReadiness,
+  type HireReadinessFacts,
   type HireReadinessView,
+  type HireRoom,
 } from '@/services/private-bookings/readiness'
+import { loadNextStepForBooking, type NextStep } from '@/services/private-bookings/next-step'
 import { evaluateConfirmation } from '@/services/private-bookings/confirmation'
 import { loadHireNightView, type HireNightView } from '@/services/private-bookings/night-clashes'
 import { loadKitchenLoadFor } from '@/services/kitchen-load'
@@ -143,9 +146,14 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
   // BK-007). If this cannot be read the page says so, rather than looking as if all is well.
   let hireReadiness: HireReadinessView | null = null
   let hireReadinessError = false
+  // Kept for the Next step bar, so the page does not read them twice.
+  let readinessFacts: HireReadinessFacts | null = null
+  let readinessRooms: HireRoom[] = []
   if (bookingData) {
     try {
       const { facts, rooms } = await loadOneHireReadiness(bookingData.id)
+      readinessFacts = facts
+      readinessRooms = rooms
       hireReadiness = buildHireReadinessView(facts, rooms)
       // A paid draft shows what blocks it now, not what blocked it when the deposit landed: the
       // contract may have been signed or the risk approved since. The reasons stored at payment
@@ -166,6 +174,24 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
     } catch (error) {
       console.error('Failed to load private hire readiness', error)
       hireReadinessError = true
+    }
+  }
+
+  // What the booking needs next, for the bar at the top of the page. Without the readiness facts
+  // there is no honest answer, and the page already says the rooms could not be checked.
+  let nextStep: NextStep | null = null
+  if (bookingData && readinessFacts) {
+    try {
+      nextStep = await loadNextStepForBooking({
+        booking: bookingData,
+        facts: readinessFacts,
+        rooms: readinessRooms,
+        refundedTotal: depositRefunds
+          .filter((refund) => refund.status === 'completed')
+          .reduce((sum, refund) => sum + refund.amount, 0),
+      })
+    } catch (error) {
+      console.error('Failed to work out the next step of a private booking', error)
     }
   }
 
@@ -237,6 +263,7 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
       kitchen={kitchen}
       kitchenError={kitchenError}
       canOverrideCapacity={canOverrideCapacity}
+      nextStep={nextStep}
       initialError={initialError}
     />
   )

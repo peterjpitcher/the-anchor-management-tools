@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Field, Input, Modal, Textarea, toast } from '@/ds'
 import { formatDateFull } from '@/lib/dateUtils'
 import { confirmPrivateBookingDeposit } from '@/app/actions/privateBookingActions'
@@ -14,6 +14,8 @@ interface ConfirmDepositPanelProps {
   isDateTbd: boolean
   /** Staff who manage deposits (manage_deposits or manage); the action checks it again. */
   canConfirm: boolean
+  /** The Next step bar asks for the dialog by raising this count; the dialog opens when it goes up. */
+  openRequest?: number
   onConfirmed: () => void
 }
 
@@ -30,6 +32,7 @@ export function ConfirmDepositPanel({
   holdExpiryPreview,
   isDateTbd,
   canConfirm,
+  openRequest = 0,
   onConfirmed,
 }: ConfirmDepositPanelProps): React.ReactElement {
   const [open, setOpen] = useState(false)
@@ -54,6 +57,15 @@ export function ConfirmDepositPanel({
     setError(null)
     setOpen(true)
   }
+
+  // Asked for by the Next step bar. The first value is the page loading, not a request.
+  const lastRequest = useRef(openRequest)
+  useEffect(() => {
+    if (openRequest === lastRequest.current) return
+    lastRequest.current = openRequest
+    if (canConfirm) openDialog()
+    // openDialog only sets state from the props read here.
+  }, [openRequest])
 
   async function handleConfirm(): Promise<void> {
     if (inFlight.current) return

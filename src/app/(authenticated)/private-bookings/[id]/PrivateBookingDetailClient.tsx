@@ -66,6 +66,9 @@ import PaymentHistoryTable from './PaymentHistoryTable'
 import { ConfirmDepositPanel } from './ConfirmDepositPanel'
 import { HireReadinessPanel } from './HireReadinessPanel'
 import { CloseOutPanel } from './CloseOutPanel'
+import { NextStepBar, type NextStepControl } from './NextStepBar'
+import { RecordContractAcceptanceModal } from '@/components/features/signing/RecordContractAcceptanceModal'
+import type { NextStep, NextStepActionKind } from '@/services/private-bookings/next-step'
 import { HireNightPanel } from './HireNightPanel'
 import { KitchenLoadEditor, type KitchenLoadSummary } from '@/components/kitchen/KitchenLoadEditor'
 import { setPrivateBookingKitchenLoad } from '@/app/actions/kitchen-load'
@@ -226,6 +229,8 @@ interface PrivateBookingDetailClientProps {
   kitchenError?: boolean;
   /** Managers may allow more guests than the rooms hold (gm_override). */
   canOverrideCapacity?: boolean;
+  /** What the booking needs next, worked out on the server for the Next step bar. */
+  nextStep?: NextStep | null;
   initialError?: string | null;
 }
 
@@ -1814,6 +1819,7 @@ export default function PrivateBookingDetailClient({
   kitchen,
   kitchenError,
   canOverrideCapacity,
+  nextStep,
   initialError,
 }: PrivateBookingDetailClientProps) {
   const router = useRouter();
@@ -1912,6 +1918,10 @@ export default function PrivateBookingDetailClient({
 
   // Refund dialog state
   const [showRefundDialog, setShowRefundDialog] = useState(false);
+  // The Next step bar opens controls that live further down: the contract acceptance dialog, and
+  // the Confirm Deposit dialog (which opens when this count goes up).
+  const [showAcceptanceModal, setShowAcceptanceModal] = useState(false);
+  const [confirmDepositRequest, setConfirmDepositRequest] = useState(0);
 
   // From the server-loaded refunds, so the badge, the Process Refund button and the payment history
   // all change together when router.refresh() follows a refund. These were fetched once per booking
@@ -2697,6 +2707,51 @@ export default function PrivateBookingDetailClient({
     return null
   }
 
+  // The Next step bar runs the same handlers the controls further down use. A kind is left out
+  // when that control is not on the page for this person, so the bar never offers a button that
+  // opens something that is not there. The server checks every action again.
+  const bringIntoView = (elementId: string): void => {
+    const target = document.getElementById(elementId);
+    if (!target) {
+      toast.error('That part of the page is not available for this booking.');
+      return;
+    }
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    target.focus?.({ preventScroll: true });
+  };
+  const balanceStillOwed = !isDateTbd && closeOutBalance > 0;
+  const nextStepControls: Partial<Record<NextStepActionKind, NextStepControl>> = {};
+  if (canRefund) nextStepControls.process_refund = { run: () => setShowRefundDialog(true) };
+  if (canEdit) {
+    nextStepControls.add_room = { run: () => setShowAddItemModal(true) };
+    nextStepControls.set_guest_count = { run: () => router.push(`/private-bookings/${bookingId}/edit`) };
+    nextStepControls.send_contract = {
+      run: () => void handleSendContract(),
+      loading: sendingContract,
+      disabledReason: booking.contact_email ? undefined : 'Add an email address to this booking to send the contract.',
+    };
+    nextStepControls.record_acceptance = { run: () => setShowAcceptanceModal(true) };
+    nextStepControls.confirm_booking = { run: () => setShowStatusModal(true) };
+  }
+  if (canManageDeposits && depositAwaitingConfirmation) {
+    nextStepControls.confirm_deposit = { run: () => setConfirmDepositRequest((count) => count + 1) };
+  }
+  if (canManageDeposits && depositRequired && !booking.deposit_paid_date) {
+    nextStepControls.record_deposit_payment = { run: () => setShowDepositModal(true) };
+  }
+  if (canManageDeposits && (balanceStillOwed || booking.invoice_id)) {
+    nextStepControls.record_balance_payment = {
+      run: () => (booking.invoice_id ? bringIntoView('booking-billing') : setShowFinalModal(true)),
+    };
+  }
+  if (canOverrideCapacity === true && canManageDeposits) {
+    nextStepControls.approve_risk = { run: () => bringIntoView('risk-decision-select') };
+  }
+  nextStepControls.try_again = { run: () => router.refresh() };
+  if (showCloseOut && (canManageDeposits || canEdit)) {
+    nextStepControls.close_out = { run: () => bringIntoView('close-out-panel') };
+  }
+
   return (
     <PageLayout
       {...layoutProps}
@@ -2767,6 +2822,8 @@ export default function PrivateBookingDetailClient({
         </>
       }
     >
+      <NextStepBar nextStep={nextStep} controls={nextStepControls} canApproveRisk={canOverrideCapacity === true} />
+
       {/* The customer's profile, one tap from the booking (BK-181). */}
       <p className="text-sm text-text-muted">
         Customer:{' '}
@@ -2851,6 +2908,7 @@ export default function PrivateBookingDetailClient({
           holdExpiryPreview={depositConfirmation?.holdExpiryPreview ?? null}
           isDateTbd={isDateTbd}
           canConfirm={canManageDeposits}
+          openRequest={confirmDepositRequest}
           onConfirmed={() => router.refresh()}
         />
       )}
@@ -3921,6 +3979,15 @@ export default function PrivateBookingDetailClient({
           />
         );
       })()}
+
+      {canEdit && (
+        <RecordContractAcceptanceModal
+          bookingId={bookingId}
+          open={showAcceptanceModal}
+          onClose={() => setShowAcceptanceModal(false)}
+          onRecorded={() => router.refresh()}
+        />
+      )}
 
       {canEdit && (
         <StatusModal

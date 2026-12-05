@@ -8471,7 +8471,7 @@
    }
   ],
   "typeRefs": {
-   "FetchOptions": "interface FetchOptions {\n  status?: BookingStatus | 'all'\n  dateFilter?: 'all' | 'upcoming' | 'past'\n  search?: string\n  page?: number\n  pageSize?: number\n  includeCancelled?: boolean\n}",
+   "FetchOptions": "interface FetchOptions {\n  status?: BookingStatus | 'all'\n  dateFilter?: 'all' | 'upcoming' | 'past'\n  search?: string\n  page?: number\n  pageSize?: number\n  includeCancelled?: boolean\n  /** Only bookings waiting on staff or a manager (next-step.ts), across every page. */\n  needsAttention?: boolean\n}",
    "BookingStatus": "type BookingStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'"
   },
   "doc": "",
