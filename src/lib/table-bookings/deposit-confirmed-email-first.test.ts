@@ -294,6 +294,16 @@ describe('deposit confirmation, email first', () => {
 })
 
 describe('Christmas deposit received (owner decision D3)', () => {
+  // The fixtures' food deadline is noon on Saturday 5 December 2026. Pin the clock before it, so
+  // these stop depending on the day they are run (they began failing at noon on 5 December 2026).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('thanks the organiser, leads with choosing everyone\'s food, and gives the noon deadline', async () => {
     const db = buildDb(PAT, { booking: CHRISTMAS_BOOKING })
 
@@ -482,6 +492,16 @@ describe('Christmas deposit received after the food deadline', () => {
 })
 
 describe('Christmas deposit received renders', () => {
+  // The fixtures' food deadline is noon on Saturday 5 December 2026. Pin the clock before it, so
+  // these stop depending on the day they are run (they began failing at noon on 5 December 2026).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('without a food link, gives the phone number instead of an empty button', () => {
     const email = buildTableBookingDepositConfirmedEmail({
       firstName: 'Pat',
