@@ -16,6 +16,7 @@ export const TILL_ALERT_CHECKS = [
   'sync_tables',
   'sync_trading_days',
   'voucher_undo_waiting',
+  'report_email_failed',
 ] as const
 
 export type TillAlertCheck = (typeof TILL_ALERT_CHECKS)[number]
@@ -87,6 +88,11 @@ const WORDING: Record<TillAlertCheck, Wording> = {
   voucher_undo_waiting: {
     raised: `Till alert: a voucher taken off a till bill has not been put back in the management app. ${OWNER_DUTY} First: open Sync status on the till back office. If it is still waiting, undo the voucher in the management app by hand.`,
     cleared: "Till alert cleared: the till's voucher undos have reached the management app.",
+  },
+  // Raised by the till when a cash-up or weekly sales email could not be sent (A15). Email only.
+  report_email_failed: {
+    raised: `Till alert: a till report email could not be sent. ${OWNER_DUTY} First: open the till's Sync status page and press Retry, or check the management app's email log.`,
+    cleared: 'Till alert cleared: till report emails are sending again.',
   },
 }
 

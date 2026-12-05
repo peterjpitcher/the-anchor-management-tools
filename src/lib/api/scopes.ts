@@ -81,6 +81,10 @@ const SCOPE_DEFINITIONS = [
   // from the pub's mailbox. Held by name on the till's key only; the '*' wildcard does not open it.
   // Whether anything reaches a supplier is the switch TILL_SUPPLIER_EMAIL_MODE (off, test, live).
   { value: 'write:till_purchase_orders', label: 'Till: Email Supplier Orders', usedByRoutes: true },
+  // POST /api/till/report-emails/send: the till (OJ-EPOS) hands this app a finished cash-up or weekly
+  // sales email to send from the pub's mailbox, so the till holds no mail secret. Held by name on the
+  // till's key only; the '*' wildcard does not open it. TILL_REPORT_EMAIL_MODE decides where it goes.
+  { value: 'write:till_report_emails', label: 'Till: Send Report Emails', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },
