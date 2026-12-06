@@ -42,7 +42,7 @@ vi.mock('@/services/cashing-up.service', () => ({
   CashingUpService: { takeOverTillSession: (...args: unknown[]) => state.takeOver(...args) },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: state.revalidatePath, revalidateTag: state.revalidateTag }))
-vi.mock('@/app/actions/audit', () => ({ logAuditEvent: (...args: unknown[]) => state.audit(...args) }))
+vi.mock('@/services/audit', () => ({ AuditService: { logAuditEventOrThrow: (...args: unknown[]) => state.audit(...args) } }))
 
 import { takeOverTillCashup } from '@/app/actions/cashing-up'
 
@@ -174,9 +174,13 @@ describe('takeOverTillCashup', () => {
     expect(state.revalidatePath).not.toHaveBeenCalled()
   })
 
-  it('still answers success when the audit write fails, and logs the error', async () => {
+  it('fails closed and logs when the audit write fails (failing dependency)', async () => {
     state.audit.mockRejectedValue(new Error('audit down'))
-    expect(await call()).toEqual({ success: true })
+    const result = await call()
+    expect(result).toEqual({
+      success: false,
+      error: 'The day was taken over, but the audit record could not be written. Tell the owner before doing anything else.',
+    })
     expect(state.consoleError).toHaveBeenCalled()
   })
 })

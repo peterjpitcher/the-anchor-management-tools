@@ -8,6 +8,7 @@ import { CashingUpService } from '@/services/cashing-up.service';
 import { type CashupInsightsPeriod, UpsertCashupSessionDTO } from '@/types/cashing-up';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
+import { AuditService } from '@/services/audit';
 import { getErrorCode, getErrorMessage } from '@/lib/errors';
 import { isMatchingCashupSubmissionRetry } from '@/lib/cashing-up/submission-retry';
 import { cashupSalesGap, needsSalesGapNote, salesGapNoteMessage } from '@/lib/cashing-up/sales-gap';
@@ -354,7 +355,7 @@ export async function takeOverTillCashup(
     revalidatePath('/cashing-up');
     revalidateTag('dashboard');
     try {
-      await logAuditEvent({
+      await AuditService.logAuditEventOrThrow({
         operation_type: 'update',
         resource_type: 'cashup_session',
         resource_id: sessionId,
@@ -368,8 +369,12 @@ export async function takeOverTillCashup(
         },
       });
     } catch (auditError: unknown) {
-      // The takeover is already on the row itself (who, when, why, what the till sent).
+      // Fail closed: the takeover is already on the row, but a missing audit record must be seen.
       console.error('Take over cashup audit error:', auditError);
+      return {
+        success: false,
+        error: 'The day was taken over, but the audit record could not be written. Tell the owner before doing anything else.',
+      };
     }
     return { success: true };
   } catch (error: unknown) {

@@ -770,6 +770,29 @@ describe('DailyClient', () => {
       expect(names).not.toContain('Take over by hand')
     })
 
+    it('the first hand save keeps the cash counted as takings, without the till float', async () => {
+      // Drawer 600.00 (the denominations the till sent), float 100.00, takings 500.00 (CASH counted).
+      render(
+        <DailyClient
+          {...baseProps}
+          existingSession={takenOverSession({
+            cashup_cash_counts: [
+              { id: 'c1', cashup_session_id: 'session-1', denomination: 50, quantity: 10, total_amount: 500 },
+              { id: 'c2', cashup_session_id: 'session-1', denomination: 20, quantity: 5, total_amount: 100 },
+            ],
+          })}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+
+      await waitFor(() => expect(upsertSessionActionMock).toHaveBeenCalledTimes(1))
+      const dto = upsertSessionActionMock.mock.calls[0][0]
+      // 50000 pence takings, written out in pounds; not 60000 (drawer including float).
+      expect(dto.paymentBreakdowns).toContainEqual(
+        { paymentTypeCode: 'CASH', paymentTypeLabel: 'Cash', expectedAmount: 501.5, countedAmount: 500 },
+      )
+    })
+
     it('shows no taken-over notice on an ordinary hand-entered day', () => {
       render(
         <DailyClient

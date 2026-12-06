@@ -137,6 +137,22 @@ const getSalesBreakdownValue = (
   return session.cashup_sales_breakdowns.find((item) => item.sales_category === category)?.amount ?? 0
 }
 
+/**
+ * The float still inside the denominations of a day taken over from the till (A16), in pence. The
+ * till's denominations are the whole drawer; its CASH counted amount is takings (drawer less float).
+ * When the kept denominations still sum to takings plus float, that float is taken off the cash
+ * counted so a hand save never puts it into takings. Whole pence only, no float maths.
+ */
+const tillFloatInKeptCount = (session: CashupSessionWithVoid | null): number => {
+  if (!session?.till_taken_over_at) return 0
+  const toPence = (value: number | null | undefined): number => Math.round(Number(value ?? 0) * 100)
+  const floatPence = toPence(session.till_float_amount)
+  if (floatPence <= 0) return 0
+  const drawerPence = (session.cashup_cash_counts ?? []).reduce((sum, c) => sum + toPence(c.total_amount), 0)
+  const takingsPence = toPence(getBreakdownValue(session, 'CASH', 'countedAmount'))
+  return drawerPence - floatPence === takingsPence ? floatPence : 0
+}
+
 const getCashValuesFromSession = (session: CashupSession | null): Record<string, string> => {
   const values: Record<string, string> = {}
   if (session?.cashup_cash_counts) {
@@ -274,13 +290,15 @@ export function DailyClient({
 
   // A till-sent day shows the till's own cash figure (the stored CASH counted amount). The
   // denominations are the whole drawer, float included, so their sum is not the takings.
+  const keptFloatPence = useMemo(() => tillFloatInKeptCount(existingSession), [existingSession])
   const cashCountedTotal = useMemo(() => {
     if (isTillSent) return getBreakdownValue(existingSession, 'CASH', 'countedAmount')
-    return DENOMINATIONS.reduce((total, denom) => {
+    const drawer = DENOMINATIONS.reduce((total, denom) => {
       const val = parseFloat(cashValues[denom.value] || '0')
       return total + val
     }, 0)
-  }, [cashValues, existingSession, isTillSent])
+    return (Math.round(drawer * 100) - keptFloatPence) / 100
+  }, [cashValues, existingSession, isTillSent, keptFloatPence])
 
   const cardNum = parseFloat(cardTotal) || 0
   const stripeNum = parseFloat(stripeTotal) || 0
