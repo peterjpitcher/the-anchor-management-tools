@@ -58,9 +58,14 @@ export const tillCashupBodySchema = z
         (rows) => new Set(rows.map((row) => row.denomination_pence)).size === rows.length,
         'a denomination is sent twice',
       ),
-    // A day with more refunds than sales has a negative figure, so there is no lower bound.
+    // A negative figure (more refunds than sales) is refused with a 422 for now: the table's
+    // amount >= 0 check would fail the whole write and answer 500, and the till would retry for
+    // ever. Remove the min(0) together with the check (see the drop migration, not yet applied).
     sales_breakdowns: z
-      .array(z.object({ sales_category: z.enum(SALES_CATEGORIES), amount_pence: pence }))
+      .array(z.object({
+          sales_category: z.enum(SALES_CATEGORIES),
+          amount_pence: pence.min(0, 'cannot be negative: the cash-up table holds no negative sales'),
+        }))
       .refine(
         (rows) =>
           rows.length === SALES_CATEGORIES.length &&
