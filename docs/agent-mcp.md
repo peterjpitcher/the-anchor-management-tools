@@ -32,6 +32,8 @@
 
 There is no raw table write on purpose: every change the app can make is an action or a staff route.
 
+Documents to sign (`signing-uploads` and `signing-upload-signature` actions, super admin only): agents can read drafts (`getUploadDraft`, `listUploadDrafts`, `getNewestUploadDraftInSeries`) and edit a draft's details, people and fields, but they cannot put a PDF in it. The upload is a browser-to-storage flow (`requestDraftFileUpload` hands out a one-time token that only a browser can use), and `saveMySignatureImage` takes `FormData`, which MCP cannot supply. The sent-document actions (`signing-upload-manage`, `signing-upload-send`) are super admin only: `getUploadedDocumentRecord` reads; `signOwnerPart`, `sendUploadedDocument`, `withdrawUploadedDocument`, `startNewVersion` and `sendUploadedReminder` write. `sendUploadedDocument` and `sendUploadedReminder` email real people, so an agent needs Peter's explicit yes in chat for the exact document and recipients before it runs either.
+
 Not exposed: cron routes, webhooks, `/api/jobs`, `/api/mcp` itself, and routes that only take an API key (the website's).
 
 ## Keeping it in step

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { createApiResponse, createErrorResponse, withApiAuth } from '@/lib/api/auth'
+import { createApiResponse, createErrorResponse, withTillTradingDaysAuth } from '@/lib/api/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadDayHours } from '@/lib/business-hours/day-hours'
 import { eachIsoDateInRange, getIsoWeekday, isValidIsoDate } from '@/lib/dateUtils'
@@ -161,68 +161,63 @@ function validationError(message: string): Response {
 }
 
 export async function GET(request: NextRequest) {
-  return withApiAuth(
-    async (req) => {
-      const params = new URL(req.url).searchParams
-      const from = params.get('from') ?? ''
-      const to = params.get('to') ?? ''
+  return withTillTradingDaysAuth(request, '/api/till/trading-days', async () => {
+    const params = new URL(request.url).searchParams
+    const from = params.get('from') ?? ''
+    const to = params.get('to') ?? ''
 
-      if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
-        return validationError('from and to must both be real dates as YYYY-MM-DD')
-      }
-      if (from > to) {
-        return validationError('from must be on or before to')
-      }
-      const dates = eachIsoDateInRange(from, to)
-      if (dates.length > MAX_DAYS) {
-        return validationError(`The range may cover at most ${MAX_DAYS} days`)
-      }
+    if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
+      return validationError('from and to must both be real dates as YYYY-MM-DD')
+    }
+    if (from > to) {
+      return validationError('from must be on or before to')
+    }
+    const dates = eachIsoDateInRange(from, to)
+    if (dates.length > MAX_DAYS) {
+      return validationError(`The range may cover at most ${MAX_DAYS} days`)
+    }
 
-      try {
-        const db = createAdminClient()
-        const [hours, targets] = await Promise.all([loadDayHours(from, to, db), loadTargets(db, from, to, dates)])
+    try {
+      const db = createAdminClient()
+      const [hours, targets] = await Promise.all([loadDayHours(from, to, db), loadTargets(db, from, to, dates)])
 
-        const days: TradingDay[] = dates.map((date) => {
-          const day = hours.get(date)
-          const known = Boolean(day?.known)
-          const target = targets.get(date) ?? null
-          return {
-            date,
-            hours_known: known,
-            is_closed: known ? Boolean(day?.closed) : false,
-            opens: known ? (day?.opens ?? null) : null,
-            closes: known ? (day?.closes ?? null) : null,
-            kitchen_windows: known ? (day?.kitchenWindows ?? []) : null,
-            target_pence: target ? target.pence : null,
-            target_source: target ? target.source : null,
-          }
-        })
+      const days: TradingDay[] = dates.map((date) => {
+        const day = hours.get(date)
+        const known = Boolean(day?.known)
+        const target = targets.get(date) ?? null
+        return {
+          date,
+          hours_known: known,
+          is_closed: known ? Boolean(day?.closed) : false,
+          opens: known ? (day?.opens ?? null) : null,
+          closes: known ? (day?.closes ?? null) : null,
+          kitchen_windows: known ? (day?.kitchenWindows ?? []) : null,
+          target_pence: target ? target.pence : null,
+          target_source: target ? target.source : null,
+        }
+      })
 
-        return createApiResponse(
-          { generated_at: new Date().toISOString(), days },
-          200,
-          {},
-          req.method,
-          'private',
-        )
-      } catch (error) {
-        const cause = error instanceof ReadError ? error.cause : undefined
-        logger.error('Failed to load till trading days', {
-          error: error instanceof Error ? error : new Error(String(error)),
-          metadata: {
-            from,
-            to,
-            code: cause?.code,
-            message: cause?.message,
-            details: cause?.details,
-            hint: cause?.hint,
-          },
-        })
-        return createErrorResponse('Could not load trading days', 'INTERNAL_ERROR', 500, undefined, 'private')
-      }
-    },
-    ['read:till_trading_days'],
-    request,
-    { cacheMode: 'private' },
-  )
+      return createApiResponse(
+        { generated_at: new Date().toISOString(), days },
+        200,
+        {},
+        request.method,
+        'private',
+      )
+    } catch (error) {
+      const cause = error instanceof ReadError ? error.cause : undefined
+      logger.error('Failed to load till trading days', {
+        error: error instanceof Error ? error : new Error(String(error)),
+        metadata: {
+          from,
+          to,
+          code: cause?.code,
+          message: cause?.message,
+          details: cause?.details,
+          hint: cause?.hint,
+        },
+      })
+      return createErrorResponse('Could not load trading days', 'INTERNAL_ERROR', 500, undefined, 'private')
+    }
+  })
 }

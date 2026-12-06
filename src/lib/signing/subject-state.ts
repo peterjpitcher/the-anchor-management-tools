@@ -160,5 +160,50 @@ export async function findSubjectClosure(
 
     case 'invoice_vendor':
       return null
+
+    // The subject is the series of drafts. Nothing about it can close a request that was sent.
+    case 'signing_upload':
+      return null
   }
+}
+
+/**
+ * Is a request that is still open worth chasing?
+ *
+ * Softer than findSubjectClosure, and used only before a reminder goes out. A closure withdraws
+ * the request, so the signer can no longer sign; this only stops the chasing and leaves the link
+ * working. The two differ for a booking contract the customer accepted by paying the deposit:
+ * the request stands (a customer who has paid may still sign) but nobody should be chased to sign
+ * something that already binds them. The same goes for a booking that has finished.
+ *
+ * - Contract: no reminder once it is accepted by any method (signature, deposit payment, paper,
+ *   written confirmation), or the booking is cancelled or completed. A contract the deposit did
+ *   not accept (the deposit was taken before the contract went out) is still chased.
+ * - Food agreement (waiver): chased until it is signed or the booking is cancelled or completed.
+ *   Signed and "no longer needed" are already handled by findSubjectClosure.
+ * - Every other kind: always worth chasing while the request is open. A deduction agreement
+ *   follows a finished event by design, so a completed booking does not stop it.
+ *
+ * Returns the reason, or null while the reminders should carry on. Throws when the booking
+ * cannot be read: the caller skips the reminder for today and reports it.
+ */
+export async function findReasonToStopReminders(
+  document: Pick<SigningDocumentRow, 'kind' | 'subject_type' | 'subject_id'>
+): Promise<string | null> {
+  if (document.subject_type !== 'private_booking') return null
+  if (document.kind !== 'private_booking_contract' && document.kind !== 'private_booking_waiver') return null
+
+  const { data, error } = await createAdminClient()
+    .from('private_bookings')
+    .select('status, contract_accepted_at')
+    .eq('id', document.subject_id)
+    .maybeSingle()
+  if (error) throw new Error(`Could not read the booking: ${error.message}`)
+  if (!data) return 'The booking no longer exists'
+  if (data.status === 'cancelled') return 'The booking was cancelled'
+  if (data.status === 'completed') return 'The booking is complete'
+  if (document.kind === 'private_booking_contract' && data.contract_accepted_at) {
+    return 'The contract has already been accepted'
+  }
+  return null
 }

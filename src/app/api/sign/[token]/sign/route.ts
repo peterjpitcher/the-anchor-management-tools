@@ -45,6 +45,12 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
     if ('response' in opened) return opened.response
     const { context: signing, state, evidence } = opened.request
 
+    // An uploaded document has boxes to fill and a signature style to choose, so it is signed
+    // through its own endpoints. Typing a name here would skip every one of those checks.
+    if (signing.document.kind === 'uploaded_document') {
+      return signingError('REFUSED', 'This document is signed on its own page', 409, { reason: 'wrong_endpoint' })
+    }
+
     if (state !== 'ready') {
       const message = state === 'needs_identity_check'
         ? 'Please confirm your date of birth first.'

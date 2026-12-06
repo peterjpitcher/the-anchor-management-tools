@@ -1,7 +1,9 @@
 import { headers } from 'next/headers'
 import { GuestIntro, GuestShell } from '@/components/features/guest'
 import { SigningGuestView } from '@/components/features/guest/signing/SigningGuestView'
+import { SigningUploadedGuestView } from '@/components/features/guest/signing/SigningUploadedGuestView'
 import { SigningStaffView } from '@/components/features/signing/SigningStaffView'
+import { SigningUploadedStaffView } from '@/components/features/signing/SigningUploadedStaffView'
 import { StandalonePageHeader, StandaloneShell } from '@/components/shells/StandaloneShell'
 import { Alert } from '@/ds'
 import { readSigningEvidence } from '@/lib/signing/evidence'
@@ -13,6 +15,11 @@ import {
   resolveSigningPartyState,
   withdrawIfSubjectClosed,
 } from '@/lib/signing/service'
+import { messageForState } from '@/lib/signing/public-request'
+import { readUploadedContext } from '@/lib/signing/uploads/context'
+import { getDraft } from '@/lib/signing/uploads/drafts'
+import { buildUploadedSigningModel } from '@/lib/signing/uploads/signer-model'
+import { UPLOADED_DOCUMENT_KIND } from '@/lib/signing/uploads/types'
 import { buildSigningViewModel } from '@/lib/signing/view-model'
 import { isKnownBotUserAgent } from '@/lib/user-agent-parser'
 
@@ -57,6 +64,39 @@ export default async function SignPage({ params }: PageProps): Promise<React.JSX
     } catch {
       // Not being able to note the opening must not stop someone reading their document.
     }
+  }
+
+  // An uploaded document has its own page, with the PDF inside it. Any other state of its link
+  // (signed, declined, withdrawn, expired) is answered by the screen below, as for every kind.
+  const linkState = resolveSigningPartyState(context, 'link')
+  if (context.document.kind === UPLOADED_DOCUMENT_KIND && linkState === 'ready') {
+    // The page sizes come from the draft the document was sent from: the signer's endpoints
+    // carry fields, not geometry.
+    const upload = readUploadedContext(context.document.context)
+    const draft = upload ? await getDraft(upload.draft_id) : null
+    const uploadedModel = buildUploadedSigningModel({
+      context,
+      state: linkState,
+      blockedMessage: messageForState(linkState),
+      pages: draft?.ok ? draft.data.pages : [],
+      token,
+    })
+    const first = uploadedModel.recipientName.split(/\s+/)[0]
+    const uploadedLead = `Hi ${first}, ${uploadedModel.senderName} has sent you this to read and sign.`
+    if (uploadedModel.brand === 'guest') {
+      return (
+        <GuestShell width="wide">
+          <GuestIntro kicker="Document signing" title={uploadedModel.title} lead={uploadedLead} />
+          <SigningUploadedGuestView model={uploadedModel} />
+        </GuestShell>
+      )
+    }
+    return (
+      <StandaloneShell label="Document signing" width="wide">
+        <StandalonePageHeader title={uploadedModel.title} subtitle={uploadedLead} />
+        <SigningUploadedStaffView model={uploadedModel} />
+      </StandaloneShell>
+    )
   }
 
   const [document, alsoToSign] = await Promise.all([

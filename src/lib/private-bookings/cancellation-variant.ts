@@ -86,7 +86,7 @@ export function refundBeforeCosts(
 
 export function chooseCancellationVariant(
   outcome: PrivateBookingCancellationOutcome,
-  guest: { customerFirstName: string | null | undefined; eventDate: string },
+  guest: { customerFirstName: string | null | undefined; eventDate: string; wasConfirmed?: boolean },
   decisions: CancellationDecisions = {},
 ): CancellationVariant {
   const none = { deductionAmount: 0, costsKept: 0 }

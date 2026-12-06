@@ -152,15 +152,23 @@ describe('table-payment success, server-completed path', () => {
   })
 
   it('leads a paid Christmas booking with the food and its deadline in London time', async () => {
-    previewRow.current = { ...READY_PREVIEW, bookingType: 'christmas', bookingDate: '2026-12-12' }
+    // The deadline is noon on Saturday 5 December 2026. Pin the clock before it, so this stops
+    // depending on the day it is run (it began failing at noon on 5 December 2026).
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'))
+    try {
+      previewRow.current = { ...READY_PREVIEW, bookingType: 'christmas', bookingDate: '2026-12-12' }
 
-    await renderPage()
+      await renderPage()
 
-    expectSuccessPresentation()
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent("Choose everyone's food")
-    expect(
-      screen.getByText("Everyone's choices need to be in by Saturday 5 December 2026 at 12pm.")
-    ).toBeInTheDocument()
+      expectSuccessPresentation()
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent("Choose everyone's food")
+      expect(
+        screen.getByText("Everyone's choices need to be in by Saturday 5 December 2026 at 12pm.")
+      ).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

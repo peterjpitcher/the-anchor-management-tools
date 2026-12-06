@@ -53,6 +53,7 @@ import { resolvePrivateBookingEmailRecipient } from '@/lib/private-bookings/emai
 import { sendBookingCalendarInvite, sendDepositPaymentLinkEmail } from '@/lib/email/private-booking-emails'
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection'
 import { hireNightWarning } from '@/services/private-bookings/night-clashes'
+import { recheckConfirmation } from '@/services/private-bookings/confirmation-trigger'
 import { isDepositAwaitingConfirmation } from '@/lib/private-bookings/deposit-confirmation'
 import {
   confirmDeposit,
@@ -886,7 +887,11 @@ export async function getCancellationPreview(
 
     // The same rule cancelBooking sends by (BK-065), so the preview is the message.
     const decisions = { retainedAmount: retention?.retainedAmount ?? null, costsKept: costs?.amount ?? null }
-    const variant = chooseCancellationVariant(outcome, { customerFirstName, eventDate: eventDateReadable }, decisions)
+    const variant = chooseCancellationVariant(
+      outcome,
+      { customerFirstName, eventDate: eventDateReadable, wasConfirmed: booking?.status === 'confirmed' },
+      decisions,
+    )
     const base = refundBeforeCosts(outcome, decisions)
     const previewBody = variant.messageBody
     const previewRefund = variant.refundAmount
@@ -1918,9 +1923,13 @@ export async function addBookingItem(data: {
       })
     }
 
+    // A room added may be what a paid draft was waiting for. Never fails the add.
+    if (data.item_type === 'space') {
+      await recheckConfirmation(data.booking_id, 'room_added', { performedByUserId: user?.id })
+    }
+
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${data.booking_id}`)
-    revalidatePath(`/private-bookings/${data.booking_id}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -1973,9 +1982,11 @@ export async function updateBookingItem(itemId: string, data: {
       })
     }
 
+    // A changed line (a room's quantity, say) can change whether the guests fit. Never fails the save.
+    await recheckConfirmation(bookingId, 'item_changed', { performedByUserId: user?.id })
+
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidatePath(`/private-bookings/${bookingId}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -2015,9 +2026,11 @@ export async function deleteBookingItem(itemId: string) {
       })
     }
 
+    // Removing a room can leave the guests fitting. Never fails the delete.
+    await recheckConfirmation(result.bookingId, 'item_removed', { performedByUserId: user?.id })
+
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${result.bookingId}`)
-    revalidatePath(`/private-bookings/${result.bookingId}/items`)
     revalidateTag('dashboard')
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
@@ -2062,7 +2075,6 @@ export async function reorderBookingItems(bookingId: string, orderedIds: string[
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidatePath(`/private-bookings/${bookingId}/items`)
     revalidateTag('dashboard')
     return { success: true }
   } catch (error: unknown) {
@@ -3271,7 +3283,6 @@ export async function sendPrivateBookingSms(
 
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath(`/private-bookings/${bookingId}/messages`)
-    revalidatePath(`/private-bookings/${bookingId}/communications`)
     return { success: true }
   } catch (error) {
     logPrivateBookingActionError('Error sending private booking SMS:', error, { bookingId })
@@ -3378,7 +3389,6 @@ export async function sendPrivateBookingEmail(
 
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath(`/private-bookings/${bookingId}/messages`)
-    revalidatePath(`/private-bookings/${bookingId}/communications`)
     return { success: true }
   } catch (error) {
     logPrivateBookingActionError('Error sending private booking email:', error, { bookingId })

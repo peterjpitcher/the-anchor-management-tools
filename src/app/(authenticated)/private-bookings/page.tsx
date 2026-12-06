@@ -5,8 +5,16 @@ import {
   type PrivateBookingDashboardItem
 } from '@/app/actions/private-bookings-dashboard'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
+import { parseListFilters } from './_shared/list-filters'
 
-export default async function PrivateBookingsPage() {
+interface PrivateBookingsPageProps {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>
+}
+
+export default async function PrivateBookingsPage({ searchParams }: PrivateBookingsPageProps) {
+  // The filters live in the address, so Back from a booking returns to the same view.
+  const filters = parseListFilters(searchParams ? await searchParams : {})
+
   const permissionsResult = await getCurrentUserModuleActions('private_bookings')
 
   if ('error' in permissionsResult) {
@@ -34,13 +42,17 @@ export default async function PrivateBookingsPage() {
 
   let initialBookings: PrivateBookingDashboardItem[] = []
   let initialTotalCount = 0
+  let initialAttentionCount: number | null = null
   let initialError: string | null = null
 
   const initialResult = await fetchPrivateBookings({
-    status: 'all',
-    dateFilter: 'upcoming',
-    includeCancelled: true,
-    page: 1
+    status: filters.status,
+    dateFilter: filters.dateFilter,
+    includeCancelled: filters.includeCancelled,
+    search: filters.search,
+    needsAttention: filters.needsAttention,
+    page: filters.page,
+    pageSize: 20,
   })
 
   if (!initialResult || 'error' in initialResult) {
@@ -52,6 +64,7 @@ export default async function PrivateBookingsPage() {
   } else {
     initialBookings = initialResult.data
     initialTotalCount = initialResult.totalCount
+    initialAttentionCount = initialResult.attentionCount
   }
 
   return (
@@ -59,6 +72,8 @@ export default async function PrivateBookingsPage() {
       permissions={permissions}
       initialBookings={initialBookings}
       initialTotalCount={initialTotalCount}
+      initialAttentionCount={initialAttentionCount}
+      initialFilters={filters}
       pageSize={20}
       initialError={initialError}
     />

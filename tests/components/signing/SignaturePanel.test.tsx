@@ -123,3 +123,35 @@ describe('Send New Link on the signature panel', () => {
     expect(within(row).queryByRole('button', { name: /Sign in Person/ })).toBeNull()
   })
 })
+
+describe('the status badge on the signature panel', () => {
+  it('says Waiting to be signed for an uploaded document only its owner has signed, though the database says part signed', () => {
+    const owner = party({ id: 'party-owner', role: 'company', name: 'Peter Pitcher', status: 'signed' })
+    const outsider = party({ id: 'party-out', role: 'client', name: 'Casey Client' })
+    const document = { ...signingDocument('uploaded_document', [owner, outsider]), status: 'part_signed' } as SigningDocumentSummary
+
+    const row = renderPanel(document)
+
+    expect(within(row).getByText('Waiting to be signed')).toBeInTheDocument()
+    expect(within(row).queryByText('Partly signed')).not.toBeInTheDocument()
+  })
+
+  it('says Partly signed once an outside signer has signed and another has not', () => {
+    const owner = party({ id: 'party-owner', role: 'company', name: 'Peter Pitcher', status: 'signed' })
+    const first = party({ id: 'party-a', role: 'client', name: 'Casey Client', status: 'signed' })
+    const second = party({ id: 'party-b', role: 'client', name: 'Alex Client' })
+    const document = { ...signingDocument('uploaded_document', [owner, first, second]), status: 'part_signed' } as SigningDocumentSummary
+
+    const row = renderPanel(document)
+
+    expect(within(row).getAllByText('Partly signed').length).toBeGreaterThan(0)
+  })
+
+  it('keeps the existing wording for another kind that is part signed', () => {
+    const document = { ...signingDocument('employment_agreement'), status: 'part_signed' } as SigningDocumentSummary
+
+    const row = renderPanel(document)
+
+    expect(within(row).getByText('Partly signed')).toBeInTheDocument()
+  })
+})

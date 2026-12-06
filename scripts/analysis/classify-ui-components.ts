@@ -139,8 +139,6 @@ const routeMergeTargets = new Map<string, string>([
   ['src/app/(authenticated)/private-bookings/_components/PrivateBookingsClient.tsx#PlusIcon', 'Icon'],
   ['src/app/(authenticated)/private-bookings/[id]/PrivateBookingDetailClient.tsx#AddItemModal', 'PrivateBookingItemModal'],
   ['src/app/(authenticated)/private-bookings/[id]/PrivateBookingDetailClient.tsx#EditItemModal', 'PrivateBookingItemModal'],
-  ['src/app/(authenticated)/private-bookings/[id]/items/page.tsx#AddItemModal', 'PrivateBookingItemModal'],
-  ['src/app/(authenticated)/private-bookings/[id]/items/page.tsx#EditItemModal', 'PrivateBookingItemModal'],
   ['src/app/(authenticated)/recruitment/_components/RecruitmentDashboardClient.tsx#Field', 'Field'],
   ['src/app/(authenticated)/recruitment/_components/RecruitmentDashboardClient.tsx#SubmitButton', 'Button'],
   ['src/app/(authenticated)/table-bookings/[id]/BookingDetailClient.tsx#DetailItem', 'DescriptionList'],

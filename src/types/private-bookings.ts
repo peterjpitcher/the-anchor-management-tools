@@ -369,6 +369,15 @@ export interface PrivateBookingWithDetails extends PrivateBooking {
     /** Not sent, and the deposit is confirmed, paid or waived: the booking cannot be confirmed (D25). */
     contractNotSentAfterDeposit: boolean
   } | null
+  /**
+   * Set by the list query for draft and confirmed hires: what the booking needs next and who it is
+   * waiting on (next-step.ts). Null when it could not be worked out, and absent for the rest.
+   */
+  next_step?: {
+    key: string
+    headline: string
+    waitingOn: 'staff' | 'manager' | 'customer' | 'nobody'
+  } | null
   days_until_event?: number
   sms_queue?: PrivateBookingSmsQueue[]
   documents?: PrivateBookingDocument[]

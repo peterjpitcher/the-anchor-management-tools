@@ -40,9 +40,7 @@ describe('every private booking text the app sends is on the auto-send list', ()
     }
     expect([...triggers].sort()).toEqual([
       'balance_reminder_15day',
-      'balance_reminder_16day',
       'balance_reminder_21day',
-      'balance_reminder_due',
       'deposit_reminder_1day',
       'deposit_reminder_3day',
       'deposit_reminder_7day',

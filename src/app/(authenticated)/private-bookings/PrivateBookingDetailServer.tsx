@@ -15,6 +15,7 @@ interface Props {
   kitchen?: React.ComponentProps<typeof PrivateBookingDetailClient>['kitchen']
   kitchenError?: boolean
   canOverrideCapacity?: boolean
+  nextStep?: React.ComponentProps<typeof PrivateBookingDetailClient>['nextStep']
   initialError?: string | null
 }
 
@@ -32,6 +33,7 @@ export default function PrivateBookingDetailServer({
   kitchen,
   kitchenError,
   canOverrideCapacity,
+  nextStep,
   initialError,
 }: Props) {
   return (
@@ -49,6 +51,7 @@ export default function PrivateBookingDetailServer({
       kitchen={kitchen}
       kitchenError={kitchenError}
       canOverrideCapacity={canOverrideCapacity}
+      nextStep={nextStep}
       initialError={initialError}
     />
   )

@@ -4,7 +4,7 @@ import { assertCleanText, expectedLongDate } from '../mocks/emailRenderChecks'
 
 /**
  * Fixture renders of the private booking emails that are sent directly, rather than as the email
- * version of a text: the provisional hold and confirmation, the deposit receipt, payment complete,
+ * version of a text: the deposit receipt, payment complete,
  * the calendar invite, the deposit payment link, the two deposit refund notices, the refund
  * confirmation, the cancellation and the contract.
  *
@@ -32,7 +32,6 @@ import {
   sendBalancePaidEmail,
   sendBookingCalendarInvite,
   sendBookingCancelledEmail,
-  sendBookingConfirmationEmail,
   sendContractEmailToCustomer,
   sendDepositPartRefundEmail,
   sendDepositPaymentLinkEmail,
@@ -109,54 +108,7 @@ describe.each([BST_DATE, GMT_DATE])('private booking emails for an event on %s',
     mockedSendEmail.mockResolvedValue({ success: true })
   })
 
-  it('provisional hold, deposit still owed', async () => {
-    await sendBookingConfirmationEmail(
-      booking({ event_date: eventDate, hold_expiry: '2099-09-25T22:59:59.000Z' })
-    )
-    const payload = sent()
-    expectSound(payload, { eventDate })
-    expect(payload.subject).toBe(`Provisional booking hold: Birthday party on ${weekdayDate(eventDate)}`)
-    expect(payload.text).toContain('Deposit due: £250.00')
-    expect(payload.text).toContain('not confirmed until we receive your deposit')
-    // One row, not the same figure twice under two labels.
-    expect(payload.text).toContain('Total event cost: £1,440.00')
-    expect(payload.text).not.toContain('Event balance due')
-  })
-
-  it('confirmation once the deposit is paid: never a hold, never "deposit due"', async () => {
-    await sendBookingConfirmationEmail(
-      booking({ event_date: eventDate, deposit_paid_date: '2026-09-10T09:00:00.000Z' })
-    )
-    const payload = sent()
-    expectSound(payload, { eventDate })
-    expect(payload.subject).toContain('Booking confirmed')
-    expect(payload.text).toContain('We have received your deposit')
-    expect(payload.text).toContain('Deposit paid: £250.00')
-    expect(payload.html).not.toMatch(/provisional/i)
-    expect(payload.text).not.toContain('Deposit due')
-  })
-
-  it('confirmation with the deposit waived: no deposit asked for', async () => {
-    await sendBookingConfirmationEmail(booking({ event_date: eventDate, deposit_amount: 0 }))
-    const payload = sent()
-    expectSound(payload, { eventDate })
-    expect(payload.subject).toContain('Booking confirmed')
-    expect(payload.text).toContain('There is no deposit to pay on this booking')
-    expect(payload.html).not.toMatch(/provisional/i)
-    expect(payload.html).not.toMatch(/deposit due/i)
-  })
-
-  it('provisional hold with no deadline says nothing about one', async () => {
-    await sendBookingConfirmationEmail(booking({ event_date: eventDate, hold_expiry: null }))
-    const payload = sent()
-    expectSound(payload, { eventDate })
-    // A website enquiry was never given a hold expiry date, so the email must not refer to one.
-    expect(payload.html).not.toContain("the hold expiry date we've given you")
-    expect(payload.text).not.toContain('Deposit due by')
-  })
-
   it('deposit received, booking confirmed', async () => {
-    await sendBookingConfirmationEmailNoop()
     await sendDepositReceivedEmail(booking({ event_date: eventDate, balance_due_date: '2026-09-19' }))
     const payload = sent()
     expectSound(payload, { eventDate })
@@ -360,7 +312,6 @@ describe('the older emails close with the number to call', () => {
   })
 
   it.each([
-    ['provisional hold', () => sendBookingConfirmationEmail({ ...booking(), status: 'confirmed', hold_expiry: '2026-09-20T22:59:59.000Z', deposit_paid_date: null } as never)],
     ['deposit received', () => sendDepositReceivedEmail({ ...booking(), status: 'confirmed', deposit_paid_date: '2026-09-01' } as never)],
     ['calendar invite', () => sendBookingCalendarInvite(booking() as never)],
     ['deposit payment link', () => sendDepositPaymentLinkEmail(booking() as never, 'https://paypal.test/checkout?token=ORDER-1', 'https://l.the-anchor.pub/abcdefabcdef')],
@@ -382,7 +333,7 @@ describe('times, dates and typed-in values', () => {
   })
 
   it('prints an overnight end time as the next day, on a 12-hour clock', async () => {
-    await sendBookingConfirmationEmail(
+    await sendDepositReceivedEmail(
       booking({ event_date: GMT_DATE, start_time: '19:30:00', end_time: '00:30:00', end_time_next_day: true })
     )
     const payload = sent()
@@ -392,7 +343,7 @@ describe('times, dates and typed-in values', () => {
   })
 
   it('prints a half past midnight start as 12:30am, not 0:30', async () => {
-    await sendBookingConfirmationEmail(
+    await sendDepositReceivedEmail(
       booking({ event_date: BST_DATE, start_time: '00:30:00', end_time: '04:00:00' })
     )
     const payload = sent()
@@ -481,11 +432,6 @@ describe('a send that fails is reported, not swallowed', () => {
 function weekdayDate(isoDate: string): string {
   const [weekday, ...rest] = expectedLongDate(isoDate).split(' ')
   return `${weekday}, ${rest.join(' ')}`
-}
-
-/** Keeps the deposit-received test honest about which call it is reading. */
-async function sendBookingConfirmationEmailNoop(): Promise<void> {
-  return undefined
 }
 
 async function sendDepositRefundInFull(eventDate: string): Promise<void> {

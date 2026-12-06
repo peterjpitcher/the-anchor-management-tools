@@ -4,16 +4,20 @@ import { getAppUrl } from '@/lib/env'
 import { maskPhone } from '@/lib/phone/mask'
 import { isPlaceholderName } from '@/lib/sms/name-utils'
 import { formatPhoneForStorage } from '@/lib/utils'
+import { buildEnquiryAcknowledgementEmail } from '@/lib/email/private-booking-emails'
+import { attemptPrivateBookingEmail, finishPrivateBookingEmailFirstDelivery } from '@/lib/private-bookings/email-first'
 
 /**
- * The texts a website callback request sends (owner decision, 17 November 2026).
+ * The messages a website callback request sends (owner decision, 17 November 2026).
  *
  * Only when the website says the visitor asked us to call them back (callback_requested on
  * /api/private-booking-enquiry). Two kinds:
- * - one acknowledgement to the customer, sent with sendSMS against the booking's customer, so it
- *   is in their message history, and noted on the booking's timeline (private_booking_audit).
- *   It does not go through the private booking text queue: that table's trigger_type CHECK
- *   constraint has no value for it, and adding one needs a migration;
+ * - one acknowledgement to the customer, email first (owner decision, 5 December 2026): an email
+ *   when the enquiry gave a usable address, and a text only when it gave none or the email
+ *   failed. The text is sent with sendSMS against the booking's customer, so it is in their
+ *   message history, and noted on the booking's timeline (private_booking_audit); the email
+ *   writes its own timeline line. Neither goes through the private booking text queue: that
+ *   table's trigger_type CHECK constraint has no value for it, and adding one needs a migration;
  * - one alert to each staff mobile in PRIVATE_BOOKINGS_ENQUIRY_ALERT_SMS, sent as a staff text
  *   (src/lib/sms/staff-alert.ts): no customer record and no customer message history.
  *
@@ -33,6 +37,8 @@ export type WebEnquiryTextBooking = {
   firstName: string | null
   lastName: string | null
   contactPhone: string
+  /** The address the visitor gave on this enquiry, if any. The acknowledgement goes there first. */
+  contactEmail?: string | null
   eventType: string | null
 }
 
@@ -113,8 +119,13 @@ async function noteAcknowledgementOnBooking(
   }
 }
 
-async function sendAcknowledgement(booking: WebEnquiryTextBooking): Promise<void> {
-  const message = buildEnquiryAckText(booking.firstName)
+/** The trigger the acknowledgement carries on the booking timeline and the email's idempotency key. */
+const ENQUIRY_ACK_TRIGGER = 'web_enquiry_callback'
+
+async function sendAcknowledgementText(
+  booking: WebEnquiryTextBooking,
+  message: string
+): Promise<{ sent: boolean; error: string | null; sid: string | null }> {
   try {
     const { sendSMS } = await import('@/lib/twilio')
     // Quiet hours, kill switches and safety limits all apply: nothing is skipped. The customer id
@@ -131,18 +142,84 @@ async function sendAcknowledgement(booking: WebEnquiryTextBooking): Promise<void
         metadata: { privateBookingId: booking.id, code: (result as { code?: string }).code ?? null },
       })
       await noteAcknowledgementOnBooking(booking.id, message, false, failure)
-      return
+      return { sent: false, error: failure, sid: null }
     }
     const heldUntil = (result as { deferred?: boolean; scheduledFor?: string }).deferred
       ? ((result as { scheduledFor?: string }).scheduledFor ?? null)
       : null
     await noteAcknowledgementOnBooking(booking.id, message, true, null, heldUntil)
+    return { sent: true, error: null, sid: (result as { sid?: string }).sid ?? null }
   } catch (error) {
     logger.error('The acknowledgement text for a website callback request failed', {
       error: error instanceof Error ? error : new Error(String(error)),
       metadata: { privateBookingId: booking.id },
     })
-    await noteAcknowledgementOnBooking(booking.id, message, false, error instanceof Error ? error.message : String(error))
+    const failure = error instanceof Error ? error.message : String(error)
+    await noteAcknowledgementOnBooking(booking.id, message, false, failure)
+    return { sent: false, error: failure, sid: null }
+  }
+}
+
+type AcknowledgementEmailOutcome =
+  | { status: 'sent' }
+  | { status: 'not_tried' }
+  | { status: 'failed'; deliveryId: string | null }
+
+/**
+ * The email first. Only when the enquiry itself gave an address: a phone-only enquiry is texted
+ * as before. Never throws; anything that goes wrong here means the text is sent instead.
+ */
+async function tryAcknowledgementEmail(booking: WebEnquiryTextBooking): Promise<AcknowledgementEmailOutcome> {
+  if (!booking.contactEmail?.trim()) return { status: 'not_tried' }
+  try {
+    const attempt = await attemptPrivateBookingEmail({
+      booking: { id: booking.id, customer_id: booking.customerId, contact_email: booking.contactEmail },
+      templateKey: ENQUIRY_ACK_TEMPLATE_KEY,
+      triggerType: ENQUIRY_ACK_TRIGGER,
+      content: buildEnquiryAcknowledgementEmail({ bookingId: booking.id, firstName: usableFirstName(booking.firstName) }),
+      windowKey: 'ack',
+      // The bounce fallback cannot rebuild this message, and the enquiry is also in the manager's inbox.
+      delayedFallbackAllowed: false,
+    })
+    if (attempt.status === 'sent') return { status: 'sent' }
+    if (attempt.status === 'failed') {
+      logger.error('The acknowledgement email for a website callback request was not sent; texting instead', {
+        error: new Error(attempt.error),
+        metadata: { privateBookingId: booking.id },
+      })
+      return { status: 'failed', deliveryId: attempt.deliveryId }
+    }
+    return { status: 'not_tried' }
+  } catch (error) {
+    logger.error('The acknowledgement email for a website callback request failed; texting instead', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { privateBookingId: booking.id },
+    })
+    return { status: 'failed', deliveryId: null }
+  }
+}
+
+async function sendAcknowledgement(booking: WebEnquiryTextBooking): Promise<void> {
+  const email = await tryAcknowledgementEmail(booking)
+  if (email.status === 'sent') return
+
+  const text = await sendAcknowledgementText(booking, buildEnquiryAckText(booking.firstName))
+  if (email.status === 'failed') {
+    // Both channels were tried: record the text's outcome on the email's delivery, and alert staff
+    // if neither reached the customer.
+    try {
+      await finishPrivateBookingEmailFirstDelivery({
+        deliveryId: email.deliveryId,
+        bookingId: booking.id,
+        templateKey: ENQUIRY_ACK_TEMPLATE_KEY,
+        sms: { sent: text.sent, error: text.error, sid: text.sid },
+      })
+    } catch (error) {
+      logger.error('Could not finish the delivery record of a website callback acknowledgement', {
+        error: error instanceof Error ? error : new Error(String(error)),
+        metadata: { privateBookingId: booking.id },
+      })
+    }
   }
 }
 

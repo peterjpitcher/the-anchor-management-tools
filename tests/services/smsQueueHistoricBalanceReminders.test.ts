@@ -31,7 +31,7 @@ vi.mock('@/lib/private-bookings/approved-message', () => ({
 import { sendSms } from '@/app/actions/sms'
 import { tryEmailForApprovedPrivateBookingText } from '@/lib/private-bookings/approved-message'
 import { SmsQueueService } from '@/services/sms-queue'
-import { HISTORIC_BALANCE_REMINDER_REFUSAL } from '@/lib/private-bookings/balance-reminders'
+import { HISTORIC_BALANCE_REMINDER_REFUSAL, RETIRED_BALANCE_REMINDER_REFUSAL } from '@/lib/private-bookings/balance-reminders'
 import { STALE_QUEUED_TEXT_REFUSAL } from '@/lib/private-bookings/queue-staleness'
 
 const mockedSendSms = sendSms as unknown as Mock
@@ -106,6 +106,29 @@ describe('balance reminders queued before the switch to email are never sent', (
       await expect(SmsQueueService.approveSms('sms-1', 'user-1')).rejects.toThrow(HISTORIC_BALANCE_REMINDER_REFUSAL)
     }
   )
+
+  // 5 December 2026: balance reminders are two now. A text still queued for one of the two retired
+  // stages (2 days before, on the day) is refused even though it was queued after the switch to email.
+  it.each(['balance_reminder_16day', 'balance_reminder_due'])('refuses a marked %s row: that stage is retired', async (triggerType) => {
+    seed(queueRow({
+      trigger_type: triggerType,
+      template_key: `private_booking_${triggerType}`,
+      metadata: { balance_due_date: '2026-09-26', balance_email_auto: true },
+    }))
+
+    await expect(SmsQueueService.approveSms('sms-1', 'user-1')).rejects.toThrow(RETIRED_BALANCE_REMINDER_REFUSAL)
+    expect(queued()).toMatchObject({ status: 'pending', approved_by: null })
+
+    seed(queueRow({
+      status: 'approved',
+      trigger_type: triggerType,
+      template_key: `private_booking_${triggerType}`,
+      metadata: { balance_due_date: '2026-09-26', balance_email_auto: true },
+    }))
+    await expect(SmsQueueService.sendApprovedSms('sms-1')).rejects.toThrow(RETIRED_BALANCE_REMINDER_REFUSAL)
+    expect(queued()).toMatchObject({ status: 'approved', error_message: null })
+    expect(mockedSendSms).not.toHaveBeenCalled()
+  })
 
   it('can still be rejected, to clear it from the queue', async () => {
     seed(queueRow())

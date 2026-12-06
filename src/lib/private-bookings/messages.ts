@@ -118,7 +118,15 @@ export function depositReceivedMessage(input: {
   customerFirstName: string | null | undefined
   eventDate: string
   bookingConfirmed?: boolean
+  /**
+   * True when the booking was already confirmed before this deposit was recorded: the guest has
+   * been told, so this only thanks them and does not announce a confirmation.
+   */
+  alreadyConfirmed?: boolean
 }): string {
+  if (input.bookingConfirmed !== false && input.alreadyConfirmed === true) {
+    return cap(`Hi ${name(input.customerFirstName)}, deposit received, thank you. We'll be in touch closer to the time.`)
+  }
   if (input.bookingConfirmed === false) {
     return cap(
       `Hi ${name(input.customerFirstName)}, deposit received, thank you. We're just finishing our checks and we'll confirm your booking shortly.`
@@ -258,7 +266,14 @@ export function holdExtendedMessage(input: {
 export function bookingCancelledHoldMessage(input: {
   customerFirstName: string | null | undefined
   eventDate: string
+  /** True when the booking was confirmed when it was cancelled: it is then a booking, not a hold. */
+  wasConfirmed?: boolean
 }): string {
+  if (input.wasConfirmed === true) {
+    return cap(
+      `Hi ${name(input.customerFirstName)}, your booking on ${input.eventDate} is cancelled. No money changed hands. Shout if you'd like another date.`
+    )
+  }
   return cap(
     `Hi ${name(input.customerFirstName)}, your hold on ${input.eventDate} is cancelled. No money changed hands. Shout if you'd like another date.`
   )

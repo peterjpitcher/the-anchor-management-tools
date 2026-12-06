@@ -627,6 +627,25 @@ export async function withTillTablesAuth(
 }
 
 /**
+ * The guard for GET /api/till/trading-days, the till's opening hours and daily sales targets. Same
+ * answers as withTillTablesAuth: the '*' wildcard does not open it, so a key must hold
+ * `read:till_trading_days` by name, like every other till scope (owner decision, 5 December 2026).
+ */
+export async function withTillTradingDaysAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(
+    request,
+    label,
+    'read:till_trading_days',
+    'This key does not have till trading days access',
+    handler
+  );
+}
+
+/**
  * The guard for POST /api/till/alerts, the till's way of asking for an alert email or text. Same
  * answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
  * `write:till_alerts` by name, so the website's key can never send a till alert.

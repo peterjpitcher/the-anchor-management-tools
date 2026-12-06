@@ -17,7 +17,7 @@ export interface SigningEmail {
   html: string
 }
 
-interface BrandVoice {
+export interface BrandVoice {
   /** Who the email is from, in the body and the sign-off. */
   from: string
   contactLine: string
@@ -28,7 +28,7 @@ interface BrandVoice {
   buttonText: string
 }
 
-function voiceFor(brand: SigningBrand): BrandVoice {
+export function voiceFor(brand: SigningBrand): BrandVoice {
   if (brand === 'guest') {
     return {
       from: COMPANY_DETAILS.tradingName,
@@ -55,7 +55,7 @@ function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] || name.trim()
 }
 
-function layout(voice: BrandVoice, paragraphs: string[], button?: { label: string; url: string }): string {
+export function layout(voice: BrandVoice, paragraphs: string[], button?: { label: string; url: string }): string {
   const body = paragraphs
     .map((paragraph) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:${voice.text}">${paragraph}</p>`)
     .join('\n')

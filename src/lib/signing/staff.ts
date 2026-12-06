@@ -1,5 +1,6 @@
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { PermissionService } from '@/services/permission'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { SIGNING_KIND_DEFINITIONS, getSigningKind } from './kinds'
 import type { SigningKind, SigningSubjectType } from './types'
@@ -50,13 +51,34 @@ export async function getSigningStaffUserId(): Promise<string | null> {
   return user?.id ?? null
 }
 
+/** Is this user a super admin? A failed lookup is a refusal, never a grant. */
+async function isSuperAdminUser(userId: string): Promise<boolean> {
+  try {
+    return (await PermissionService.isSuperAdmin(userId)) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The super admin lock of a kind marked `superAdminOnly`: true for every other kind. With no
+ * userId the signed-in user is read. A failed role lookup, or nobody signed in, is a refusal.
+ */
+async function passesSuperAdminLock(kind: SigningKind, userId?: string): Promise<boolean> {
+  if (!getSigningKind(kind).superAdminOnly) return true
+  const id = userId ?? (await getSigningStaffUserId())
+  return id ? isSuperAdminUser(id) : false
+}
+
 export async function canSendSigningKind(kind: SigningKind, userId?: string): Promise<boolean> {
   const { sendPermission } = getSigningKind(kind)
+  if (!(await passesSuperAdminLock(kind, userId))) return false
   return checkUserPermission(sendPermission.module, sendPermission.action, userId)
 }
 
 export async function canViewSigningKind(kind: SigningKind, userId?: string): Promise<boolean> {
   const { viewPermission } = getSigningKind(kind)
+  if (!(await passesSuperAdminLock(kind, userId))) return false
   return checkUserPermission(viewPermission.module, viewPermission.action, userId)
 }
 
@@ -82,8 +104,11 @@ export async function viewableSigningKinds(kinds: SigningKind[], userId: string)
   const keys = Array.from(checks.keys())
   const results = await Promise.all(keys.map((key) => checks.get(key) as Promise<boolean>))
   const allowed = new Map(keys.map((key, index) => [key, results[index]]))
+  // A kind that is also super admin only needs that lock as well, checked once for the lot.
+  const isSuperAdmin = kinds.some((kind) => getSigningKind(kind).superAdminOnly) ? await isSuperAdminUser(userId) : true
   return kinds.filter((kind) => {
-    const { viewPermission } = getSigningKind(kind)
+    const { viewPermission, superAdminOnly } = getSigningKind(kind)
+    if (superAdminOnly && !isSuperAdmin) return false
     return allowed.get(`${viewPermission.module}:${viewPermission.action}`) === true
   })
 }

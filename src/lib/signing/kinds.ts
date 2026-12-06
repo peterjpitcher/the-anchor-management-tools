@@ -8,6 +8,7 @@ import {
   type SigningCompletedEmailWording,
   type SigningWordingInput,
 } from './training-wording'
+import { uploadedOwnerAgreementText } from './uploads/wording'
 import {
   SIGNING_EXPIRY_DAYS,
   type SigningBrand,
@@ -43,6 +44,13 @@ export interface SigningKindDefinition {
   sendPermission: { module: ModuleName; action: ActionType }
   /** Staff need this to see the status and download the signed copy. */
   viewPermission: { module: ModuleName; action: ActionType }
+  /**
+   * True: only a super admin may send, remind, void or see this kind. Checked as well as the two
+   * permissions above (which then act as a second lock: a role granted that permission later still
+   * cannot open the kind). Honoured in canSendSigningKind, canViewSigningKind and
+   * viewableSigningKinds (src/lib/signing/staff.ts), the only places those permissions are read.
+   */
+  superAdminOnly?: boolean
 
   // Per-kind options. Each is optional, and leaving it out keeps the behaviour every kind had
   // before training was added (SIGNING_KIND_DEFAULTS): read them through signingKindOptions().
@@ -310,6 +318,28 @@ export const SIGNING_KIND_DEFINITIONS: Record<SigningKind, SigningKindDefinition
     notifySenderOnCompletion: 'sender_or_manager_mailbox',
     // The learner signs on a device in front of the manager, so the record shows them present.
     inPersonOnly: true,
+  },
+  uploaded_document: {
+    kind: 'uploaded_document',
+    // Any PDF a super admin uploads, places fields on, signs and sends (/documents-to-sign).
+    label: 'Uploaded document',
+    mode: 'sign',
+    // Only the default: each document carries its own brand (Orange Jelly or The Anchor).
+    brand: 'staff',
+    subjectType: 'signing_upload',
+    signerRoles: ['client', 'supplier', 'customer'],
+    // The owner is an ordinary party who signs on screen before Send (method 'sender'); the
+    // business does not auto-sign.
+    companySigns: false,
+    source: 'generator',
+    // A second lock behind superAdminOnly: at 4 December 2026 only super_admin holds roles:manage
+    // and nobody holds users:manage, so a role granted this later would still not open the kind.
+    sendPermission: { module: 'roles', action: 'manage' },
+    viewPermission: { module: 'roles', action: 'manage' },
+    superAdminOnly: true,
+    agreementWording: (input) => uploadedOwnerAgreementText(input.title),
+    // The finished copy goes to the owner by email, so the sender hears about it.
+    notifySenderOnCompletion: 'sender',
   },
 }
 

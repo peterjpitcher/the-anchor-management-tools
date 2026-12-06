@@ -302,6 +302,26 @@ describe('private bookings expire-holds cron', () => {
     // A text being sent right now is left to its sender.
     expect(queue.sending.status).toBe('approved')
   })
+  // 5 December 2026: balance reminders are two. A text still waiting for a retired stage (2 days
+  // before, on the day) is cancelled by the daily sweep even though its date has not passed.
+  it('cancels a waiting balance text of a retired stage, and leaves the two live stages', async () => {
+    seed([draft('long', { hold_expiry: '2026-11-05T23:59:59.000Z' })], [
+      { id: 'retired-2day', booking_id: 'long', status: 'pending', error_message: null, trigger_type: 'balance_reminder_16day', metadata: { balance_due_date: '2026-11-28' } },
+      { id: 'retired-due', booking_id: 'long', status: 'approved', error_message: null, trigger_type: 'balance_reminder_due', metadata: { balance_due_date: '2026-11-28' } },
+      { id: 'live-first', booking_id: 'long', status: 'pending', error_message: null, trigger_type: 'balance_reminder_21day', metadata: { balance_due_date: '2026-11-28' } },
+      { id: 'live-day-before', booking_id: 'long', status: 'pending', error_message: null, trigger_type: 'balance_reminder_15day', metadata: { balance_due_date: '2026-11-28' } },
+    ])
+
+    const { body } = await run()
+
+    expect(body.staleTextsExpired).toBe(2)
+    const queue = Object.fromEntries(state.db.tables.private_booking_sms_queue.map((row) => [row.id, row]))
+    expect(queue['retired-2day']).toMatchObject({ status: 'cancelled', metadata: { expired_reason: 'stage_retired' } })
+    expect(queue['retired-due']).toMatchObject({ status: 'cancelled', metadata: { expired_reason: 'stage_retired' } })
+    expect(queue['live-first'].status).toBe('pending')
+    expect(queue['live-day-before'].status).toBe('pending')
+  })
+
   // BK-155: each booking is cancelled and its guest told together, not every booking first.
   it('tells each guest straight after cancelling that booking, before the next is cancelled', async () => {
     seed([draft('booking-a'), draft('booking-b')])

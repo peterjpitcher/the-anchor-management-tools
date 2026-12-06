@@ -59,6 +59,43 @@ describe('the hire readiness panel', () => {
     expect(screen.queryByRole('button', { name: 'Allow More Guests' })).not.toBeInTheDocument()
   })
 
+  it('shows what blocks a paid draft now, and that it confirms by itself once sorted out', () => {
+    render(
+      <HireReadinessPanel
+        bookingId="booking-1"
+        view={view({
+          paidNotConfirmed: {
+            reasons: ['The deposit was taken before the contract went out, so the customer has not accepted the terms yet. It will confirm when they sign, or when you record their acceptance.'],
+            recordedAt: '2026-10-09T19:26:13.000Z',
+            live: true,
+          },
+        })}
+        guestCount={40}
+        canOverrideCapacity={false}
+        onChanged={() => {}}
+      />
+    )
+
+    expect(screen.getByText(/It has not confirmed because:/)).toBeInTheDocument()
+    expect(screen.getByText(/the customer has not accepted the terms yet/)).toBeInTheDocument()
+    expect(screen.getByText(/It confirms by itself once these are sorted out/)).toBeInTheDocument()
+  })
+
+  it('says nothing blocks a paid draft when the live check is clear', () => {
+    render(
+      <HireReadinessPanel
+        bookingId="booking-1"
+        view={view({ paidNotConfirmed: { reasons: [], recordedAt: null, live: true } })}
+        guestCount={40}
+        canOverrideCapacity={false}
+        onChanged={() => {}}
+      />
+    )
+
+    expect(screen.getByText(/Nothing is blocking it now, so it should confirm by itself/)).toBeInTheDocument()
+    expect(screen.queryByText(/No reason was recorded/)).not.toBeInTheDocument()
+  })
+
   it('says a confirmed hire with no room needs sorting out', () => {
     render(
       <HireReadinessPanel

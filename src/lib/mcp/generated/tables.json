@@ -123,7 +123,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "private_booking_id",
@@ -349,7 +349,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "priority",
@@ -1121,7 +1121,7 @@
    },
    {
     "name": "attendees",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "booking_source",
@@ -1605,7 +1605,7 @@
    },
    {
     "name": "generated_context",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "id",
@@ -2087,7 +2087,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "requested_by",
@@ -3195,7 +3195,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "purpose",
@@ -3425,7 +3425,7 @@
   "columns": [
    {
     "name": "booking_breakdown",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "bookings_last_30",
@@ -3879,7 +3879,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "opened_at",
@@ -4013,7 +4013,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "provider_message_id",
@@ -4547,7 +4547,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "note",
@@ -4827,7 +4827,7 @@
    },
    {
     "name": "details",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "event_booking_id",
@@ -5273,7 +5273,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "sent_at",
@@ -5543,7 +5543,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "payment_id",
@@ -5605,7 +5605,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "sent_at",
@@ -5873,7 +5873,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "new_booking_id",
@@ -5969,7 +5969,7 @@
    },
    {
     "name": "booking_questions",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "booking_url",
@@ -6393,7 +6393,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "metric_key",
@@ -6559,7 +6559,7 @@
    },
    {
     "name": "response",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    }
   ]
  },
@@ -7265,7 +7265,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "priority",
@@ -7525,7 +7525,7 @@
    },
    {
     "name": "criteria",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "description",
@@ -7629,7 +7629,7 @@
    },
    {
     "name": "criteria",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "description",
@@ -8301,7 +8301,7 @@
    },
    {
     "name": "audience",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "audience_type",
@@ -8325,7 +8325,7 @@
    },
    {
     "name": "content",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "content_hash",
@@ -8373,7 +8373,7 @@
    },
    {
     "name": "link_map",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "locked_at",
@@ -8471,7 +8471,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "occurred_at",
@@ -10363,7 +10363,7 @@
    },
    {
     "name": "raw_payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "resend_message_id",
@@ -10417,7 +10417,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "policy",
@@ -11261,7 +11261,7 @@
    },
    {
     "name": "pricing_breakdown",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "reference",
@@ -11539,7 +11539,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "payment_method",
@@ -11647,7 +11647,7 @@
    },
    {
     "name": "snapshot",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "year",
@@ -12035,7 +12035,7 @@
    },
    {
     "name": "lines",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "reference",
@@ -12331,7 +12331,7 @@
   "columns": [
    {
     "name": "allocations",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "amount",
@@ -13737,7 +13737,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "resolved_at",
@@ -13783,7 +13783,7 @@
    },
    {
     "name": "followup_state",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "followup_status",
@@ -13815,7 +13815,7 @@
    },
    {
     "name": "rejected_records",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "repeated_in_file",
@@ -13877,7 +13877,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "performed_at",
@@ -14097,7 +14097,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "receipt_transaction_id",
@@ -14157,7 +14157,7 @@
   "columns": [
    {
     "name": "after",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "applied_at",
@@ -14177,7 +14177,7 @@
    },
    {
     "name": "logs",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "run_id",
@@ -14333,7 +14333,7 @@
    },
    {
     "name": "evidence",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "evidence_transaction_ids",
@@ -14535,7 +14535,7 @@
    },
    {
     "name": "value",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    }
   ]
  },
@@ -14867,7 +14867,7 @@
   "columns": [
    {
     "name": "before_image",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "id",
@@ -14891,7 +14891,7 @@
    },
    {
     "name": "summary",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "undo_result",
@@ -15913,7 +15913,7 @@
    },
    {
     "name": "criteria",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "id",
@@ -16343,7 +16343,7 @@
    },
    {
     "name": "old_values",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "row_id",
@@ -17327,7 +17327,7 @@
    },
    {
     "name": "metadata",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "service_code",
@@ -17625,7 +17625,7 @@
    },
    {
     "name": "context",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "copies_sent_at",
@@ -17767,7 +17767,7 @@
    },
    {
     "name": "meta",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "occurred_at",
@@ -17788,6 +17788,68 @@
   ]
  },
  {
+  "name": "signing_fields",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "document_id",
+    "type": "string"
+   },
+   {
+    "name": "filled_at",
+    "type": "string | null"
+   },
+   {
+    "name": "height",
+    "type": "number"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "label",
+    "type": "string | null"
+   },
+   {
+    "name": "page",
+    "type": "number"
+   },
+   {
+    "name": "party_id",
+    "type": "string"
+   },
+   {
+    "name": "required",
+    "type": "boolean"
+   },
+   {
+    "name": "type",
+    "type": "string"
+   },
+   {
+    "name": "value",
+    "type": "string | null"
+   },
+   {
+    "name": "width",
+    "type": "number"
+   },
+   {
+    "name": "x",
+    "type": "number"
+   },
+   {
+    "name": "y",
+    "type": "number"
+   }
+  ]
+ },
+ {
   "name": "signing_parties",
   "kind": "table",
   "columns": [
@@ -17797,6 +17859,14 @@
    },
    {
     "name": "auth_user_id",
+    "type": "string | null"
+   },
+   {
+    "name": "authority_confirmed",
+    "type": "boolean"
+   },
+   {
+    "name": "company_name",
     "type": "string | null"
    },
    {
@@ -17856,6 +17926,10 @@
     "type": "string | null"
    },
    {
+    "name": "job_title",
+    "type": "string | null"
+   },
+   {
     "name": "last_reminded_at",
     "type": "string | null"
    },
@@ -17880,6 +17954,18 @@
     "type": "string"
    },
    {
+    "name": "signature_image_path",
+    "type": "string | null"
+   },
+   {
+    "name": "signature_image_sha256",
+    "type": "string | null"
+   },
+   {
+    "name": "signature_style",
+    "type": "string | null"
+   },
+   {
     "name": "signed_at",
     "type": "string | null"
    },
@@ -17902,6 +17988,10 @@
    {
     "name": "signed_user_agent",
     "type": "string | null"
+   },
+   {
+    "name": "signing_for_company",
+    "type": "boolean"
    },
    {
     "name": "status",
@@ -17976,6 +18066,106 @@
    {
     "name": "version",
     "type": "number"
+   }
+  ]
+ },
+ {
+  "name": "signing_upload_drafts",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "brand",
+    "type": "string"
+   },
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "created_by",
+    "type": "string | null"
+   },
+   {
+    "name": "fields",
+    "type": "NonNullable<Json>"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "message",
+    "type": "string | null"
+   },
+   {
+    "name": "original_pdf_path",
+    "type": "string | null"
+   },
+   {
+    "name": "original_sha256",
+    "type": "string | null"
+   },
+   {
+    "name": "owner_signature",
+    "type": "Json | null"
+   },
+   {
+    "name": "owner_signed_at",
+    "type": "string | null"
+   },
+   {
+    "name": "page_count",
+    "type": "number | null"
+   },
+   {
+    "name": "pages",
+    "type": "NonNullable<Json>"
+   },
+   {
+    "name": "recipients",
+    "type": "NonNullable<Json>"
+   },
+   {
+    "name": "sent_document_id",
+    "type": "string | null"
+   },
+   {
+    "name": "series_id",
+    "type": "string"
+   },
+   {
+    "name": "title",
+    "type": "string"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
+   },
+   {
+    "name": "vendor_id",
+    "type": "string | null"
+   }
+  ]
+ },
+ {
+  "name": "signing_user_signatures",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "image_path",
+    "type": "string"
+   },
+   {
+    "name": "image_sha256",
+    "type": "string"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
+   },
+   {
+    "name": "user_id",
+    "type": "string"
    }
   ]
  },
@@ -18253,7 +18443,7 @@
    },
    {
     "name": "value",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    }
   ]
  },
@@ -19317,7 +19507,7 @@
   "columns": [
    {
     "name": "clauses",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "created_at",
@@ -19559,7 +19749,7 @@
    },
    {
     "name": "progress",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "reason",
@@ -19673,7 +19863,7 @@
    },
    {
     "name": "served",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "started_at",
@@ -19703,7 +19893,7 @@
    },
    {
     "name": "content",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "content_sha256",
@@ -19719,7 +19909,7 @@
    },
    {
     "name": "images",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "major",
@@ -19891,7 +20081,7 @@
    },
    {
     "name": "meta",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "note",
@@ -19971,7 +20161,7 @@
    },
    {
     "name": "detail",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "employee_id",
@@ -20053,7 +20243,7 @@
    },
    {
     "name": "raw_payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "received_at",
@@ -20435,7 +20625,7 @@
    },
    {
     "name": "type_definitions",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "updated_at",
@@ -20571,7 +20761,7 @@
    },
    {
     "name": "copy",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "cover_title",
@@ -20599,7 +20789,7 @@
    },
    {
     "name": "hero",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "id",
@@ -20907,7 +21097,7 @@
    },
    {
     "name": "payload",
-    "type": "Json"
+    "type": "NonNullable<Json>"
    },
    {
     "name": "response_body",

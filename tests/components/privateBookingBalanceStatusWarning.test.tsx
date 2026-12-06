@@ -100,7 +100,6 @@ vi.mock('@/contexts/PermissionContext', () => ({
 vi.mock('@/components/features/signing/BookingSigningPanel', () => ({ BookingSigningPanel: () => null }))
 
 import PrivateBookingDetailClient from '@/app/(authenticated)/private-bookings/[id]/PrivateBookingDetailClient'
-import ItemsPage from '@/app/(authenticated)/private-bookings/[id]/items/page'
 import {
   applyBookingDiscount,
   deleteBookingItem,
@@ -249,43 +248,5 @@ describe('booking page: change saved but balance status not updated', () => {
 
     await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(warning, { duration: 12000 }))
     expect(toast.error).not.toHaveBeenCalled()
-  })
-})
-
-describe('items tab: change saved but balance status not updated', () => {
-  it('warns instead of reporting plain success when an item was removed', async () => {
-    const warning = warningFor('The item was removed')
-    mockedDeleteItem.mockResolvedValue({ success: true, warning })
-    render(<ItemsPage />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete item' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(warning, { duration: 12000 }))
-    expect(toast.success).not.toHaveBeenCalled()
-  })
-
-  it('still reports plain success when an item was removed and the balance status updated', async () => {
-    mockedDeleteItem.mockResolvedValue({ success: true })
-    render(<ItemsPage />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete item' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Item deleted successfully'))
-    expect(toast.warning).not.toHaveBeenCalled()
-  })
-
-  it('warns instead of reporting plain success when an item edit saved', async () => {
-    const warning = warningFor('The item was saved')
-    mockedUpdateItem.mockResolvedValue({ success: true, warning })
-    render(<ItemsPage />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit item' }))
-    const save = await screen.findAllByRole('button', { name: /Save|Update/ })
-    fireEvent.click(save[save.length - 1])
-
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(warning, { duration: 12000 }))
-    expect(toast.success).not.toHaveBeenCalled()
   })
 })

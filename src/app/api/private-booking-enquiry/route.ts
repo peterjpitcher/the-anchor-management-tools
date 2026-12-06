@@ -517,6 +517,7 @@ async function handleEnquiry(request: NextRequest): Promise<Response> {
           firstName,
           lastName: lastName ?? null,
           contactPhone: normalizedPhone,
+          contactEmail: parsed.data.email ?? null,
           eventType: parsed.data.event_type ?? null,
         }
         try {

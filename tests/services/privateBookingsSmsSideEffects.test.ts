@@ -75,11 +75,11 @@ import {
 const mockedCreateClient = createClient as unknown as Mock
 const mockedGetCancellationOutcome = getPrivateBookingCancellationOutcome as unknown as Mock
 
-function mockCancelBookingSupabase(): Mock {
+function mockCancelBookingSupabase(status = 'confirmed'): Mock {
   const fetchSingle = vi.fn().mockResolvedValue({
     data: {
       id: 'booking-1',
-      status: 'confirmed',
+      status,
       event_date: '2026-02-20',
       customer_first_name: 'Alex',
       customer_last_name: 'Smith',
@@ -443,8 +443,8 @@ describe('PrivateBookingService SMS side-effect meta', () => {
     )
   })
 
-  it('cancelBooking picks booking_cancelled_hold when no money paid', async () => {
-    mockCancelBookingSupabase()
+  it('cancelBooking picks booking_cancelled_hold when no money paid on a draft, and calls it a hold', async () => {
+    mockCancelBookingSupabase('draft')
 
     mockedGetCancellationOutcome.mockResolvedValue({
       outcome: 'no_money',
@@ -475,6 +475,43 @@ describe('PrivateBookingService SMS side-effect meta', () => {
         }),
       })
     )
+  })
+
+  it('cancelBooking: a confirmed booking with no money paid is a booking, not a hold', async () => {
+    mockCancelBookingSupabase()
+
+    mockedGetCancellationOutcome.mockResolvedValue({
+      outcome: 'no_money',
+      refund_amount: 0,
+      retained_amount: 0,
+    })
+
+    ;(SmsQueueService.queueAndSend as unknown as Mock).mockResolvedValue({
+      success: true,
+      queueId: 'queue-hold-1',
+      sent: true,
+    })
+
+    await PrivateBookingService.cancelBooking('booking-1', 'Customer requested', 'user-1')
+
+    expect((SmsQueueService.queueAndSend as unknown as Mock).mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        trigger_type: 'booking_cancelled_hold',
+        template_key: 'private_booking_cancelled_hold',
+        message_body: bookingCancelledHoldMessage({
+          customerFirstName: 'Alex',
+          eventDate: '20 February 2026',
+          wasConfirmed: true,
+        }),
+        metadata: expect.objectContaining({
+          was_confirmed: true,
+          financial_outcome: 'no_money',
+          refund_amount: 0,
+          retained_amount: 0,
+        }),
+      })
+    )
+    expect(bookingCancelledHoldMessage({ customerFirstName: 'Alex', eventDate: '20 February 2026', wasConfirmed: true })).not.toMatch(/hold/i)
   })
 
   it('cancelBooking picks booking_cancelled_refundable when balance paid', async () => {

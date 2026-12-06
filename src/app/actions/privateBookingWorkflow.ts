@@ -17,6 +17,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from './audit'
 import { logger } from '@/lib/logger'
+import { recheckConfirmation } from '@/services/private-bookings/confirmation-trigger'
 import { getErrorMessage } from '@/lib/errors'
 import {
   CAPACITY_OVERRIDE_ACTION,
@@ -853,6 +854,11 @@ export async function setRiskStatus(
       additionalInfo: { action: 'set_risk_status', reason: trimmedReason },
     })
 
+    // A manager's approval can be the last thing a paid draft was waiting for. Never fails this.
+    if (status === 'approved') {
+      await recheckConfirmation(bookingId, 'risk_approved', { performedByUserId: auth.user.id })
+    }
+
     revalidateBooking(bookingId)
     return { success: true }
   } catch (error) {
@@ -1236,6 +1242,9 @@ export async function allowPrivateBookingOverCapacity(input: {
         reason,
       },
     })
+
+    // A capacity override can clear the last blocker on a paid draft. Never fails this.
+    await recheckConfirmation(bookingId, 'capacity_override', { performedByUserId: auth.user.id })
 
     revalidateBooking(bookingId)
     revalidatePath('/private-bookings')
