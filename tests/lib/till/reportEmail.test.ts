@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   answerFor,
   chooseRecipients,
+  parseAllowedRecipients,
+  refusedRecipients,
   readReportEmailMode,
   reportEmailBodySchema,
   subjectFor,
@@ -139,5 +141,38 @@ describe('answerFor', () => {
   it('has the uncertain wording from the spec', () => {
     const answer = answerFor({ success: false, uncertain: true })
     expect(answer.ok === false && answer.message).toBe('It may have been sent. Check the inbox before sending again.')
+  })
+})
+
+describe('parseAllowedRecipients', () => {
+  it('splits on commas, trims, lower-cases and drops blanks and repeats', () => {
+    expect(parseAllowedRecipients(' Owner@Example.test, ,a@example.test,owner@example.test ')).toEqual([
+      'owner@example.test',
+      'a@example.test',
+    ])
+  })
+
+  it('is an empty list when unset or empty', () => {
+    expect(parseAllowedRecipients(undefined)).toEqual([])
+    expect(parseAllowedRecipients('')).toEqual([])
+  })
+})
+
+describe('refusedRecipients', () => {
+  const list = ['owner@example.test', 'alerts@example.test']
+
+  it('returns nothing when every address is on the list, whatever its case', () => {
+    expect(refusedRecipients(['Owner@example.test', 'alerts@example.test'], list)).toEqual([])
+  })
+
+  it('returns each address that is not on the list', () => {
+    expect(refusedRecipients(['owner@example.test', 'x@example.test', 'y@example.test'], list)).toEqual([
+      'x@example.test',
+      'y@example.test',
+    ])
+  })
+
+  it('refuses everything when the list is empty', () => {
+    expect(refusedRecipients(['owner@example.test'], [])).toEqual(['owner@example.test'])
   })
 })

@@ -105,12 +105,15 @@ beforeEach(() => {
   state.logThrows = false
   process.env.TILL_REPORT_EMAIL_MODE = 'live'
   process.env.CRON_ALERT_EMAIL = ALERT
+  process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS =
+    'owner@example.test,one@example.test,two@example.test,three@example.test,alerts@example.test'
   sendEmailMock.mockResolvedValue(sentOk)
 })
 
 afterEach(() => {
   delete process.env.TILL_REPORT_EMAIL_MODE
   delete process.env.CRON_ALERT_EMAIL
+  delete process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS
 })
 
 function loggedText(): string {
@@ -195,6 +198,44 @@ describe('the switch', () => {
     const options = sendEmailMock.mock.calls[0][0]
     expect(options.to).toBe('alerts@example.test')
     expect(options.subject).toBe('Cash-up for Thursday 14 January 2027')
+  })
+
+  it('live refuses the whole send when one address is not on the allow-list, and logs the refusal', async () => {
+    const response = await POST(request(body({ to: ['owner@example.test', 'stranger@elsewhere.test'] })))
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'REPORT_EMAIL_RECIPIENT_NOT_ALLOWED' } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+    expect(state.logLookups).toHaveLength(0)
+    expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+      'Till report email refused: a recipient is not on the allow-list',
+      expect.objectContaining({
+        metadata: expect.objectContaining({ envVar: 'TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS', refused: 1, mode: 'live' }),
+      })
+    )
+    expect(loggedText()).not.toContain('stranger@elsewhere.test')
+  })
+
+  it('live refuses everything when the allow-list is unset', async () => {
+    delete process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS
+    const response = await POST(request())
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'REPORT_EMAIL_RECIPIENT_NOT_ALLOWED' } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('live with no recipients refuses when the alert address is not on the allow-list', async () => {
+    process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS = 'owner@example.test'
+    const response = await POST(request(body({ to: [] })))
+    expect(response.status).toBe(409)
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('test mode sends to the alert address without needing the allow-list', async () => {
+    process.env.TILL_REPORT_EMAIL_MODE = 'test'
+    delete process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS
+    const response = await POST(request())
+    expect(response.status).toBe(200)
+    expect(sendEmailMock.mock.calls[0][0].to).toBe('alerts@example.test')
   })
 
   it('live with three recipients: to is the first, cc the other two, one send', async () => {
