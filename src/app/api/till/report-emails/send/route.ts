@@ -1,5 +1,7 @@
 import { NextRequest } from 'next/server'
 
+// Loaded for its checks: a live switch with a missing or malformed allow-list fails the build.
+import '@/lib/env'
 import { createApiResponse, createErrorResponse, withTillReportEmailAuth } from '@/lib/api/auth'
 import { sendEmail } from '@/lib/email/emailService'
 import { logger } from '@/lib/logger'
@@ -8,6 +10,8 @@ import {
   TILL_REPORT_COMM_TYPE,
   answerFor,
   chooseRecipients,
+  parseAllowedRecipients,
+  refusedRecipients,
   readReportEmailMode,
   reportEmailBodySchema,
   subjectFor,
@@ -28,6 +32,9 @@ export const dynamic = 'force-dynamic'
  * The switch is TILL_REPORT_EMAIL_MODE: `off` (the default) answers 409 and sends nothing; `test`
  * sends only to CRON_ALERT_EMAIL, subject marked TEST; `live` sends to the till's recipients, or to
  * CRON_ALERT_EMAIL when the till names none. The first recipient is `to`, the rest `cc`: one send.
+ *
+ * In `live` every address must also be in TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS (comma separated).
+ * One address off the list refuses the whole send with 409 REPORT_EMAIL_RECIPIENT_NOT_ALLOWED.
  *
  * A repeat is safe: the same idempotency_key and mode within 14 days answers with the earlier send
  * and sends nothing. No log line names an address, the subject or the body.
@@ -72,6 +79,29 @@ export async function POST(request: NextRequest): Promise<Response> {
           'REPORT_EMAIL_NOT_CONFIGURED',
           503
         )
+      }
+
+      // Live mode only reaches addresses on the allow-list. One address off the list refuses the
+      // whole send, so a wrong list from the till never partly sends. The log names no address.
+      if (mode === 'live') {
+        const refused = refusedRecipients(recipients, parseAllowedRecipients(process.env.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS))
+        if (refused.length > 0) {
+          logger.error('Till report email refused: a recipient is not on the allow-list', {
+            metadata: {
+              envVar: 'TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS',
+              kind,
+              period,
+              mode,
+              refused: refused.length,
+              recipients: recipients.length,
+            },
+          })
+          return createErrorResponse(
+            'A recipient is not on the management app allow-list for report emails.',
+            'REPORT_EMAIL_RECIPIENT_NOT_ALLOWED',
+            409
+          )
+        }
       }
 
       // De-duplication: sendEmail only de-duplicates on the Resend path. A lookup that fails refuses,

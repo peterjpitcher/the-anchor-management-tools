@@ -36,11 +36,34 @@ const envSchema = z.object({
   PARKING_SEND_GUARD_WINDOW_MINUTES: z.string().optional(),
   PARKING_SEND_GUARD_LIMIT: z.string().optional(),
   CRON_SECRET: z.string().min(1, 'CRON_SECRET is required'),
+  // Till report emails: in live mode only these comma separated addresses are sent to.
+  TILL_REPORT_EMAIL_MODE: z.string().optional(),
+  TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS: z
+    .string()
+    .optional()
+    .refine(
+      (value) =>
+        (value ?? '')
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== '')
+          .every((entry) => z.string().email().safeParse(entry).success),
+      'TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS must be comma separated email addresses'
+    ),
   
   // Webhook configuration
   WEBHOOK_BASE_URL: z.string().url().optional(),
   NEXT_PUBLIC_SITE_URL: z.string().url().optional(),
   SKIP_TWILIO_SIGNATURE_VALIDATION: z.string().optional(),
+}).superRefine((value, ctx) => {
+  const listed = (value.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS ?? '').split(',').some((entry) => entry.trim() !== '')
+  if (value.TILL_REPORT_EMAIL_MODE === 'live' && !listed) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS'],
+      message: 'TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS is required when TILL_REPORT_EMAIL_MODE is live',
+    })
+  }
 });
 
 // Create a type from the schema

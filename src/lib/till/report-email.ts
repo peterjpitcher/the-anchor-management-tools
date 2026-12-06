@@ -55,6 +55,21 @@ export function readReportEmailMode(env: Record<string, string | undefined> = pr
   return value === 'test' || value === 'live' ? value : 'off'
 }
 
+/** The addresses named in TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS: comma separated, lower case, no blanks or repeats. */
+export function parseAllowedRecipients(raw: string | undefined): string[] {
+  const list = (raw ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry !== '')
+  return [...new Set(list)]
+}
+
+/** The addresses that are not on the allow-list. An empty list refuses every address. */
+export function refusedRecipients(recipients: readonly string[], allowList: readonly string[]): string[] {
+  const allowed = new Set(allowList.map((address) => address.trim().toLowerCase()))
+  return recipients.filter((address) => !allowed.has(address.trim().toLowerCase()))
+}
+
 /**
  * Who gets the email. `test` always goes to the alert address alone. `live` goes to the till's list,
  * or to the alert address when the till names nobody. Null means the alert address is needed and
