@@ -368,6 +368,21 @@
   --font-anchor-display: var(--font-dm-serif-runtime), 'Times New Roman', serif;
   --font-anchor-body: var(--font-outfit-runtime), system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-anchor-script: var(--font-clicker-runtime), 'Brush Script MT', cursive;
+
+  /* Typed signatures: Allura, the same file the stamped PDF embeds (src/lib/signing/uploads/font.ts),
+     so a signature looks the same on screen as on the finished document. Utility: font-signing. */
+  --font-signing: 'Signing Script', 'Brush Script MT', cursive;
+}
+
+/* The handwriting font for typed signatures. Self-hosted (SIL Open Font Licence 1.1, licence beside
+   the file): the content security policy allows font-src 'self' only, and a signer is signed out,
+   so /fonts/signing/ is a public static path in src/middleware.ts. */
+@font-face {
+  font-family: 'Signing Script';
+  src: url('/fonts/signing/Allura-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
 }
 
 /* ================================================

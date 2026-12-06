@@ -189,6 +189,36 @@ describe('middleware session check on API routes', () => {
   })
 })
 
+describe('middleware static files a signed-out signer needs', () => {
+  it.each([
+    '/pdfjs/cmaps/78-EUC-H.bcmap',
+    '/pdfjs/standard_fonts/FoxitSans.pfb',
+    '/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
+    '/fonts/signing/Allura-Regular.ttf',
+  ])('lets a signed-out request for %s through without a sign-in redirect', async (path) => {
+    const response = await middleware(request(path))
+
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.status).not.toBe(307)
+  })
+
+  it.each([
+    '/documents-to-sign',
+    '/pdfjs',
+    '/pdfjs/other/file.bcmap',
+    '/pdfjs/cmaps/LICENSE',
+    '/pdfjs/cmaps/nested/78-EUC-H.bcmap',
+    '/pdfjs/standard_fonts/LICENSE_FOXIT',
+    '/fonts/signing/Allura-Regular.ttf.html',
+    '/fonts/other/Allura-Regular.ttf',
+  ])('still sends a signed-out request for %s to sign in', async (path) => {
+    const response = await middleware(request(path))
+
+    expect(response.status).toBe(307)
+    expect(new URL(response.headers.get('location') ?? '').pathname).toBe('/auth/login')
+  })
+})
+
 /** A deployment on another host, with no session cookie: nobody is signed in. */
 const OTHER_ORIGIN = 'https://management.example'
 const BACKSLASH = String.fromCharCode(92)

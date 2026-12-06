@@ -14,7 +14,14 @@ import type { FallbackBookingFacts } from '@/lib/notifications/delayed-fallback/
 type AdminClient = ReturnType<typeof createAdminClient>
 
 export type PrivateBookingEmailAttempt =
-  | { status: 'sent'; deliveryId: string | null; emailMessageId: string | null; recipientSource: 'contact_email' | 'customer_email' }
+  | {
+      status: 'sent'
+      deliveryId: string | null
+      emailMessageId: string | null
+      recipientSource: 'contact_email' | 'customer_email'
+      /** The address the email went to, for a caller that records where a document was sent. */
+      to: string
+    }
   | { status: 'no_usable_address'; reason: string }
   | { status: 'failed'; deliveryId: string | null; error: string }
 
@@ -90,6 +97,12 @@ export async function attemptPrivateBookingEmail(input: {
   windowKey: string
   facts?: FallbackBookingFacts
   performedBy?: string | null
+  /**
+   * Whether a later bounce may text the guest instead (default true). Off for a message the
+   * bounce fallback has no text to rebuild, such as the acknowledgement of a website enquiry:
+   * a bounce there would only raise an alert for a message that cannot be rebuilt.
+   */
+  delayedFallbackAllowed?: boolean
   client?: AdminClient
 }): Promise<PrivateBookingEmailAttempt> {
   const client = input.client ?? createAdminClient()
@@ -104,7 +117,7 @@ export async function attemptPrivateBookingEmail(input: {
     templateKey: input.templateKey,
     policy: 'email_first',
     category: 'transactional',
-    delayedFallbackAllowed: true,
+    delayedFallbackAllowed: input.delayedFallbackAllowed ?? true,
     metadata: {
       source: 'private_booking_messenger',
       private_booking_id: input.booking.id,
@@ -120,8 +133,10 @@ export async function attemptPrivateBookingEmail(input: {
     subject: input.content.subject,
     html: input.content.html,
     text: input.content.text,
-    // Only the cancellation carries one: the .ics that takes the event out of the guest's calendar.
+    // The cancellation's .ics, a confirmation's calendar invite, or the contract PDFs of a deposit request.
     ...(input.content.attachments ? { attachments: input.content.attachments } : {}),
+    // The stored copy must not hold a working signing link (the deposit request that carries the contract).
+    ...(input.content.logRedactions ? { logRedactions: input.content.logRedactions } : {}),
     commType: input.templateKey,
     customerId: input.booking.customer_id ?? null,
     privateBookingId: input.booking.id,
@@ -182,7 +197,7 @@ export async function attemptPrivateBookingEmail(input: {
       emailMessageId: result.emailMessageId ?? null,
       performedBy: input.performedBy,
     })
-    return { status: 'sent', deliveryId, emailMessageId: result.emailMessageId ?? null, recipientSource: recipient.source }
+    return { status: 'sent', deliveryId, emailMessageId: result.emailMessageId ?? null, recipientSource: recipient.source, to: recipient.email }
   }
 
   const error = result.error ?? 'Email send failed'

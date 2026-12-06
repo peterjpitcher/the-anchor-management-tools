@@ -16,6 +16,8 @@ type QueueAndSendResult = Awaited<ReturnType<typeof SmsQueueService.queueAndSend
 export type PrivateBookingMessageResult = QueueAndSendResult & {
   channel?: 'email' | 'sms' | null
   emailError?: string | null
+  /** The address an email went to, when one did. */
+  emailTo?: string
 }
 
 export type SendPrivateBookingMessageInput = {
@@ -85,7 +87,7 @@ export async function sendPrivateBookingMessage(input: SendPrivateBookingMessage
   }
 
   if (attempt.status === 'sent') {
-    return { success: true, sent: true, channel: 'email' } as PrivateBookingMessageResult
+    return { success: true, sent: true, channel: 'email', emailTo: attempt.to } as PrivateBookingMessageResult
   }
 
   let smsResult: QueueAndSendResult

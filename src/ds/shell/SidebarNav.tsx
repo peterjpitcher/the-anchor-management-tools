@@ -96,6 +96,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'invoices', label: 'Invoices', icon: 'file', href: '/invoices', permission: { module: 'invoices', action: 'view' } },
       { id: 'quotes', label: 'Quotes', icon: 'file', href: '/quotes', permission: { module: 'invoices', action: 'view' } },
       { id: 'projects', label: 'OJ Projects', icon: 'briefcase', href: '/oj-projects', permission: { module: 'oj_projects', action: 'view' } },
+      // Super admins only: every page, action and route in the section re-checks the role.
+      { id: 'documents-to-sign', label: 'Documents to Sign', icon: 'fileText', href: '/documents-to-sign', superAdminOnly: true },
       { id: 'receipts', label: 'Receipts', icon: 'receipt', href: '/receipts', permission: { module: 'receipts', action: 'view' } },
       { id: 'mileage', label: 'Mileage', icon: 'map', href: '/mileage', permission: { module: 'mileage', action: 'view' } },
       { id: 'expenses', label: 'Expenses', icon: 'pound', href: '/expenses', permission: { module: 'expenses', action: 'view' } },

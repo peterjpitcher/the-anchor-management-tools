@@ -53,7 +53,6 @@ vi.mock('@/lib/logger', () => ({
 }))
 
 vi.mock('@/lib/email/private-booking-emails', () => ({
-  sendBookingConfirmationEmail: vi.fn(() => Promise.resolve()),
   sendBookingCalendarInvite: vi.fn(() => Promise.resolve()),
 }))
 

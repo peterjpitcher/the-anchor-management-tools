@@ -32,7 +32,6 @@ vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
 vi.mock('@/lib/email/private-booking-emails', () => ({
   sendDepositReceivedEmail: vi.fn().mockResolvedValue(undefined),
   sendBalancePaidEmail: vi.fn().mockResolvedValue(undefined),
-  sendBookingConfirmationEmail: vi.fn().mockResolvedValue(undefined),
   sendBookingCalendarInvite: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))

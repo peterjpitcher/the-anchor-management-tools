@@ -50,14 +50,40 @@ describe('a waiting private booking text is out of date', () => {
 describe('a waiting private booking text may still go', () => {
   it('on the day of its deadline', () => {
     expect(queuedPrivateBookingTextStaleReason(
-      { trigger_type: 'balance_reminder_due', metadata: { balance_due_date: TODAY } },
+      { trigger_type: 'balance_reminder_15day', metadata: { balance_due_date: TODAY } },
       { status: 'confirmed', event_date: '2026-11-04' },
       TODAY,
     )).toBeNull()
   })
 
   it('when its dates cannot be read: staff judge it', () => {
-    expect(queuedPrivateBookingTextStaleReason({ trigger_type: 'balance_reminder_due', metadata: null }, null, TODAY)).toBeNull()
+    expect(queuedPrivateBookingTextStaleReason({ trigger_type: 'balance_reminder_15day', metadata: null }, null, TODAY)).toBeNull()
     expect(queuedPrivateBookingTextStaleReason({ trigger_type: 'manual', metadata: {} }, { status: 'confirmed', event_date: '2026-10-01' }, TODAY)).toBeNull()
+  })
+})
+
+describe('a waiting balance reminder of a retired stage never goes (5 December 2026)', () => {
+  it.each(['balance_reminder_16day', 'balance_reminder_due'])('%s, even on the day of its deadline', (trigger_type) => {
+    expect(queuedPrivateBookingTextStaleReason(
+      { trigger_type, metadata: { balance_due_date: TODAY } },
+      { status: 'confirmed', event_date: '2026-11-04' },
+      TODAY,
+    )).toBe('stage_retired')
+  })
+
+  it('and still reports a passed deadline as that, as it always did', () => {
+    expect(queuedPrivateBookingTextStaleReason(
+      { trigger_type: 'balance_reminder_16day', metadata: { balance_due_date: '2026-10-10' } },
+      { status: 'confirmed', event_date: '2026-10-24' },
+      TODAY,
+    )).toBe('deadline_passed')
+  })
+
+  it.each(['balance_reminder_21day', 'balance_reminder_15day'])('%s stays sendable', (trigger_type) => {
+    expect(queuedPrivateBookingTextStaleReason(
+      { trigger_type, metadata: { balance_due_date: TODAY } },
+      { status: 'confirmed', event_date: '2026-11-04' },
+      TODAY,
+    )).toBeNull()
   })
 })

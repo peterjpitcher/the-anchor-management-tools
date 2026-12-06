@@ -11,7 +11,6 @@ import { resolve } from 'path'
 dotenv.config({ path: resolve(process.cwd(), '.env.local') })
 
 import {
-  sendBookingConfirmationEmail,
   sendDepositReceivedEmail,
   sendDepositPaymentLinkEmail,
 } from '@/lib/email/private-booking-emails'
@@ -41,16 +40,13 @@ async function main() {
 
   console.log(`Sending private-booking email previews to ${recipient} ...`)
 
-  console.log('1/3 Provisional Booking Hold (sendBookingConfirmationEmail)')
-  await sendBookingConfirmationEmail(sample)
-
-  console.log('2/3 Booking Confirmed (sendDepositReceivedEmail)')
+  console.log('1/2 Booking Confirmed (sendDepositReceivedEmail)')
   await sendDepositReceivedEmail(sample)
 
-  console.log('3/3 Deposit Payment link (sendDepositPaymentLinkEmail)')
+  console.log('2/2 Deposit Payment link (sendDepositPaymentLinkEmail)')
   await sendDepositPaymentLinkEmail(sample, examplePaypalUrl)
 
-  console.log('Done. If no red error lines appeared above, all three were sent.')
+  console.log('Done. If no red error lines appeared above, both were sent.')
 }
 
 main().catch((e) => {

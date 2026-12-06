@@ -13,6 +13,8 @@ interface FetchOptions {
   page?: number
   pageSize?: number
   includeCancelled?: boolean
+  /** Only bookings waiting on staff or a manager (next-step.ts), across every page. */
+  needsAttention?: boolean
 }
 
 export type PrivateBookingDashboardItem = PrivateBookingWithDetails & {
@@ -46,11 +48,13 @@ export async function fetchPrivateBookings(options: FetchOptions) {
   }
 
   try {
-    const { data, totalCount } = await PrivateBookingService.fetchPrivateBookings(options);
+    const { data, totalCount, attentionCount } = await PrivateBookingService.fetchPrivateBookings(options);
     return {
       success: true as const,
       data: data,
       totalCount: totalCount,
+      /** Every booking waiting on staff or a manager, across all pages; null when it could not be worked out. */
+      attentionCount,
     };
   } catch (error: unknown) {
     console.error('Unexpected error fetching private bookings', error)

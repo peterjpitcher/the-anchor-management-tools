@@ -59,7 +59,12 @@ function kindAddition(file: string, seedsDrafts: boolean): KindAddition {
 const KIND_ADDITIONS: KindAddition[] = [
   kindAddition('20261014084753_signing_deposit_deduction_agreement.sql', true),
   kindAddition('20261103141853_training_signing_kinds.sql', false),
+  // Also replaces signing_documents_subject_type_check and signing_events_event_check, each in one
+  // statement that only appends (see checkHistory).
+  kindAddition('20261204113020_document_signing_uploaded_document_kind.sql', false),
 ]
+/** The migration that adds the tables, columns and function for uploaded documents. */
+const UPLOADS = readFileSync(join(ROOT, 'supabase/migrations/20261204112959_document_signing_uploaded_documents.sql'), 'utf8')
 /** Every migration that seeds draft wording. */
 const DRAFT_SOURCES = [DRAFTS, ...KIND_ADDITIONS.filter((addition) => addition.seedsDrafts).map((addition) => addition.sql)]
 
@@ -78,38 +83,48 @@ function checkValues(table: string, column: string): string[] {
 }
 
 /**
- * The kinds `table` allows today: the list in its CREATE TABLE, unless a later migration has
- * replaced the constraint, in which case the last replacement. A replacement must drop and add
+ * The values `table.column` allows today: the list in its CREATE TABLE, unless a later migration
+ * has replaced the constraint, in which case the last replacement. A replacement must drop and add
  * the constraint in one statement (so there is never a moment without it) and may only add to
  * the list it replaces.
  */
+function currentCheckValues(table: string, column: string): string[] {
+  return checkHistory(table, column).at(-1)?.values ?? checkValues(table, column)
+}
+
+/** The kinds `table` allows today (see currentCheckValues). */
 function kindCheckValues(table: string): string[] {
-  return kindCheckHistory(table).at(-1)?.values ?? checkValues(table, 'kind')
+  return currentCheckValues(table, 'kind')
 }
 
 /** The kinds a migration added to `table`'s CHECK (empty when it left the CHECK alone). */
 function kindsAddedBy(table: string, file: string): string[] {
-  return kindCheckHistory(table).find((step) => step.file === file)?.added ?? []
+  return checkHistory(table, 'kind').find((step) => step.file === file)?.added ?? []
 }
 
-/** The CHECK on `table` after the foundation and after each kind addition, in order. */
-function kindCheckHistory(table: string): Array<{ file: string; values: string[]; added: string[] }> {
-  let values = checkValues(table, 'kind')
+/**
+ * The CHECK on `table.column` after the foundation and after each later replacement, in order.
+ * A later migration may replace several constraints, each in its own one-statement
+ * DROP CONSTRAINT IF EXISTS, ADD CONSTRAINT (kind, subject_type and event all change this way).
+ */
+function checkHistory(table: string, column: string): Array<{ file: string; values: string[]; added: string[] }> {
+  let values = checkValues(table, column)
   const history: Array<{ file: string; values: string[]; added: string[] }> = [{ file: 'foundation', values, added: values }]
+  const name = `${table}_${column}_check`
   const pattern = new RegExp(
-    `ALTER TABLE public\\.${table}\\s+DROP CONSTRAINT IF EXISTS ${table}_kind_check,\\s+ADD CONSTRAINT ${table}_kind_check CHECK \\(kind = ANY \\(ARRAY\\[([^\\]]*)\\]\\)\\);`
+    `ALTER TABLE public\\.${table}\\s+DROP CONSTRAINT IF EXISTS ${name},\\s+ADD CONSTRAINT ${name} CHECK \\(${column} = ANY \\(ARRAY\\[([^\\]]*)\\]\\)\\);`
   )
   for (const addition of KIND_ADDITIONS) {
     const statements = withoutComments(addition.sql)
     // Every statement that touches the constraint is the one-statement replacement.
-    const mentions = statements.split(';').filter((statement) => statement.includes(`${table}_kind_check`))
+    const mentions = statements.split(';').filter((statement) => statement.includes(name))
     const match = statements.match(pattern)
     if (mentions.length === 0) continue
-    expect(mentions.length, `${table}_kind_check must be replaced in exactly one statement`).toBe(1)
-    expect(match, `${table}_kind_check is not replaced in one DROP and ADD statement`).toBeTruthy()
+    expect(mentions.length, `${name} must be replaced in exactly one statement`).toBe(1)
+    expect(match, `${name} is not replaced in one DROP and ADD statement`).toBeTruthy()
     const replaced = Array.from((match as RegExpMatchArray)[1].matchAll(/'([a-z0-9_]+)'::text/g)).map((m) => m[1])
-    expect(replaced.slice(0, values.length), `${table}_kind_check dropped or reordered a kind`).toEqual(values)
-    expect(replaced.length, `${table}_kind_check added nothing`).toBeGreaterThan(values.length)
+    expect(replaced.slice(0, values.length), `${name} dropped or reordered a value`).toEqual(values)
+    expect(replaced.length, `${name} added nothing`).toBeGreaterThan(values.length)
     history.push({ file: addition.file, values: replaced, added: replaced.slice(values.length) })
     values = replaced
   }
@@ -142,15 +157,22 @@ describe('signing: code and database agree', () => {
   it.each([
     ['signing_documents', 'mode', SIGNING_MODES],
     ['signing_documents', 'brand', SIGNING_BRANDS],
-    ['signing_documents', 'subject_type', SIGNING_SUBJECT_TYPES],
     ['signing_documents', 'status', SIGNING_DOCUMENT_STATUSES],
     ['signing_parties', 'role', SIGNING_PARTY_ROLES],
     ['signing_parties', 'status', SIGNING_PARTY_STATUSES],
     ['signing_parties', 'method', SIGNING_METHODS],
     ['signing_parties', 'identity_check', SIGNING_IDENTITY_CHECKS],
-    ['signing_events', 'event', SIGNING_EVENTS],
   ] as const)('%s.%s matches its list in types.ts', (table, column, values) => {
     expect(sorted(checkValues(table, column))).toEqual(sorted(values))
+  })
+
+  // These two grow in later migrations, exactly as kind does, so the list the database holds
+  // today is the foundation's plus every replacement.
+  it.each([
+    ['signing_documents', 'subject_type', SIGNING_SUBJECT_TYPES],
+    ['signing_events', 'event', SIGNING_EVENTS],
+  ] as const)('%s.%s matches its list in types.ts, counting the values added since the foundation', (table, column, values) => {
+    expect(sorted(currentCheckValues(table, column))).toEqual(sorted(values))
   })
 
   it.each([
@@ -160,10 +182,10 @@ describe('signing: code and database agree', () => {
     expect(sorted(kindCheckValues(table))).toEqual(sorted(values))
   })
 
-  it('holds fifteen kinds, nine of them with wording in a template', () => {
-    expect(SIGNING_KINDS).toHaveLength(15)
+  it('holds sixteen kinds, nine of them with wording in a template', () => {
+    expect(SIGNING_KINDS).toHaveLength(16)
     expect(SIGNING_TEMPLATE_KINDS).toHaveLength(9)
-    expect(kindCheckValues('signing_documents')).toHaveLength(15)
+    expect(kindCheckValues('signing_documents')).toHaveLength(16)
     expect(kindCheckValues('signing_templates')).toHaveLength(9)
   })
 
@@ -206,6 +228,22 @@ describe('signing: code and database agree', () => {
       expect(FOUNDATION).toContain(`REVOKE ALL ON public.${table} FROM PUBLIC, anon, authenticated;`)
     }
     const statements = FOUNDATION.replace(/^\s*--.*$/gm, '')
+    expect(statements).not.toMatch(/\bGRANT\s[^;]*\bTO\s+(anon|authenticated|PUBLIC)\b/i)
+    expect(statements).not.toMatch(/SECURITY DEFINER/i)
+    expect(statements).not.toMatch(/CREATE POLICY/i)
+  })
+
+  it('keeps the uploaded-document tables and functions closed to anon and authenticated too', () => {
+    for (const table of ['signing_fields', 'signing_upload_drafts', 'signing_user_signatures']) {
+      expect(UPLOADS).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`)
+      expect(UPLOADS).toContain(`REVOKE ALL ON public.${table} FROM PUBLIC, anon, authenticated;`)
+    }
+    for (const fn of ['signing_fields_guard()', 'signing_upload_drafts_guard()']) {
+      expect(UPLOADS).toContain(`REVOKE ALL ON FUNCTION public.${fn} FROM PUBLIC, anon, authenticated;`)
+    }
+    // The new signing function is reachable by the service role only, like every live one.
+    expect(UPLOADS).toMatch(/REVOKE ALL ON FUNCTION public\.signing_record_upload_signature\([^)]*\) FROM PUBLIC, anon, authenticated;/)
+    const statements = withoutComments(UPLOADS)
     expect(statements).not.toMatch(/\bGRANT\s[^;]*\bTO\s+(anon|authenticated|PUBLIC)\b/i)
     expect(statements).not.toMatch(/SECURITY DEFINER/i)
     expect(statements).not.toMatch(/CREATE POLICY/i)
@@ -280,6 +318,8 @@ const SIGNING_HOME = [
   'src/app/api/portal/signing/',
   'src/app/actions/signing',
   'src/app/(staff-portal)/portal/documents/',
+  // Uploaded documents to sign (owner decision, 4 December 2026): the section's own pages.
+  'src/app/(authenticated)/documents-to-sign/',
 ]
 
 /**

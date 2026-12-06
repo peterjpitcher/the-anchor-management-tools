@@ -299,6 +299,16 @@ describe('the document', () => {
     expect(Buffer.from(await response.arrayBuffer()).toString()).toBe('%PDF-1.7 test')
   })
 
+  it('streams the bytes, so a PDF over the 4.5 MB response limit still reaches the signer', async () => {
+    const big = Buffer.alloc(5 * 1024 * 1024 + 17, 7)
+    mocks.view.mockResolvedValue(big)
+    const response = await documentGet(request('document'), params)
+    expect(response.status).toBe(200)
+    // A streamed response carries no Content-Length: that is what lifts the platform limit.
+    expect(response.headers.get('content-length')).toBeNull()
+    expect(Buffer.from(await response.arrayBuffer()).equals(big)).toBe(true)
+  })
+
   it('shows nothing once signed, so a link left in a browser history or a forwarded email is dead', async () => {
     mocks.view.mockResolvedValue(Buffer.from('%PDF'))
     mocks.getParty.mockResolvedValue(context({ status: 'signed' }))

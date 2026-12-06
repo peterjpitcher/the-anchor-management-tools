@@ -24,7 +24,10 @@ import {
   hireRoomProblems,
   isPaidButNotConfirmed,
   loadHireReadinessFacts,
+  type HireReadinessFacts,
+  type HireRoom,
 } from './readiness';
+import { attentionIdsSoonestFirst, loadListNextSteps, type ListNextSteps } from './next-step';
 
 function normalizeDepositStatus(booking: {
   deposit_amount?: unknown
@@ -87,19 +90,29 @@ async function loadDepositAwaitingConfirmation(
  * booking page, which checks for itself, says so.
  */
 async function loadHireAttention(
-  bookings: Array<{ id: string; status?: string | null }>
+  bookings: Array<{ id: string; status?: string | null }>,
+  preloaded?: { facts: Map<string, HireReadinessFacts>; rooms: HireRoom[] } | null
 ): Promise<Map<string, PrivateBookingWithDetails['hire_attention']>> {
   const result = new Map<string, PrivateBookingWithDetails['hire_attention']>();
   const live = bookings.filter((booking) => booking.status === 'draft' || booking.status === 'confirmed');
   if (live.length === 0) return result;
   try {
-    const { facts, rooms } = await loadHireReadinessFacts(live.map((booking) => booking.id));
+    // The list already read the facts for every live booking (next-step.ts). Only a booking it
+    // did not cover, such as one older than its look-back, is read here.
+    const facts = new Map<string, HireReadinessFacts>(preloaded?.facts ?? []);
+    let rooms: HireRoom[] | undefined = preloaded?.rooms;
+    const missing = live.filter((booking) => !facts.has(booking.id)).map((booking) => booking.id);
+    if (missing.length > 0 || !rooms) {
+      const loaded = await loadHireReadinessFacts(missing, { rooms });
+      rooms = loaded.rooms;
+      for (const [id, one] of loaded.facts) facts.set(id, one);
+    }
     for (const booking of live) {
       const one = facts.get(booking.id);
       if (!one) continue;
       const contractMissing = contractProblem(one) !== null;
       result.set(booking.id, {
-        roomProblems: hireRoomProblems(one, rooms).map((problem) => problem.code),
+        roomProblems: hireRoomProblems(one, rooms ?? []).map((problem) => problem.code),
         paidNotConfirmed: isPaidButNotConfirmed(one),
         contract: one.contractAcceptedAt ? 'accepted' : contractMissing ? 'not_sent' : 'sent',
         contractNotSentAfterDeposit: contractMissing && depositStageReached(one),
@@ -208,6 +221,16 @@ export async function getBookings(filters?: {
   return { data: normalized as PrivateBookingWithDetails[], count };
 }
 
+/** A row's next step for the list, or null when it is not a live booking or could not be worked out. */
+function nextStepOfRow(
+  nextSteps: ListNextSteps | null,
+  booking: { id: string; status?: string | null },
+): PrivateBookingWithDetails['next_step'] {
+  if (!nextSteps || (booking.status !== 'draft' && booking.status !== 'confirmed' && booking.status !== 'cancelled')) return null;
+  const next = nextSteps.steps.get(booking.id);
+  return next ? { key: next.key, headline: next.headline, waitingOn: next.waitingOn } : null;
+}
+
 export async function fetchPrivateBookings(options: {
   status?: BookingStatus | 'all';
   dateFilter?: 'all' | 'upcoming' | 'past';
@@ -215,7 +238,13 @@ export async function fetchPrivateBookings(options: {
   page?: number;
   pageSize?: number;
   includeCancelled?: boolean;
-}): Promise<{ data: PrivateBookingWithDetails[]; totalCount: number }> {
+  /**
+   * Only the bookings whose next step is waiting on staff or a manager, soonest event first, across
+   * every page. It replaces the status, date and cancelled filters (a hire to close out is past,
+   * a hold to chase is upcoming); the search still applies.
+   */
+  needsAttention?: boolean;
+}): Promise<{ data: PrivateBookingWithDetails[]; totalCount: number; attentionCount: number | null }> {
   const supabase = await createClient();
   const page = options.page && options.page > 0 ? options.page : 1;
   const pageSize = options.pageSize && options.pageSize > 0 ? options.pageSize : 20;
@@ -224,6 +253,27 @@ export async function fetchPrivateBookings(options: {
 
   const start = (page - 1) * pageSize;
   const end = start + pageSize - 1;
+
+  // What every live booking needs next: one batched read of the bookings and one of their
+  // readiness facts, however many bookings there are. It starts now and runs beside the page
+  // query. A failure is logged and leaves the rows without a next step; only the "needs
+  // attention" view cannot go on without it, and says so.
+  const nextStepsPromise: Promise<ListNextSteps | null> = loadListNextSteps({ todayIso }).catch((error: unknown) => {
+    logger.error('Could not work out the next step of the private bookings', {
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return null;
+  });
+  const attention = options.needsAttention === true;
+  let attentionIds: string[] | null = null;
+  if (attention) {
+    const loaded = await nextStepsPromise;
+    if (!loaded) throw new Error('Could not work out which bookings need attention. Try again.');
+    attentionIds = attentionIdsSoonestFirst(
+      Array.from(loaded.steps, ([id, next]) => ({ id, eventDate: loaded.eventDates.get(id) ?? null, next })),
+    );
+    if (attentionIds.length === 0) return { data: [], totalCount: 0, attentionCount: 0 };
+  }
 
   let query = supabase
     .from('private_bookings_with_details')
@@ -272,17 +322,21 @@ export async function fetchPrivateBookings(options: {
     .order('event_date', { ascending: true, nullsFirst: true })
     .order('start_time', { ascending: true, nullsFirst: true });
 
-  if (options.status && options.status !== 'all') {
-    query = query.eq('status', options.status);
-  }
-
-  if (options.dateFilter === 'upcoming') {
-    query = query.gte('event_date', todayIso);
-    if (!includeCancelled && (!options.status || options.status === 'all')) {
-      query = query.neq('status', 'cancelled');
+  if (attentionIds) {
+    query = query.in('id', attentionIds);
+  } else {
+    if (options.status && options.status !== 'all') {
+      query = query.eq('status', options.status);
     }
-  } else if (options.dateFilter === 'past') {
-    query = query.lt('event_date', todayIso);
+
+    if (options.dateFilter === 'upcoming') {
+      query = query.gte('event_date', todayIso);
+      if (!includeCancelled && (!options.status || options.status === 'all')) {
+        query = query.neq('status', 'cancelled');
+      }
+    } else if (options.dateFilter === 'past') {
+      query = query.lt('event_date', todayIso);
+    }
   }
 
   const searchTerm = options.search?.trim();
@@ -315,12 +369,14 @@ export async function fetchPrivateBookings(options: {
   const totalCount = typeof count === 'number' ? count : (data?.length ?? 0);
 
   const bookingIds = (data || []).map((booking) => booking.id).filter(Boolean);
-  // The three follow-up reads are independent, so they run together rather than one after another.
+  const nextSteps = await nextStepsPromise;
+  // The follow-up reads are independent, so they run together rather than one after another.
   // hold_expiry comes from the view itself, so the separate private_bookings read for it is gone.
+  // The readiness facts were read once for every live booking above, so the rows reuse them.
   const [ledgers, awaitingDepositById, hireAttentionById] = await Promise.all([
     readBookingPaymentLedgers(bookingIds),
     loadDepositAwaitingConfirmation(supabase, data || []),
-    loadHireAttention(data || []),
+    loadHireAttention(data || [], nextSteps),
   ]);
 
   const enriched = (data || []).map((booking) => {
@@ -337,10 +393,17 @@ export async function fetchPrivateBookings(options: {
       deposit_status: normalizeDepositStatus(booking),
       deposit_awaiting_confirmation: awaitingDepositById.get(booking.id) === true,
       hire_attention: hireAttentionById.get(booking.id) ?? null,
+      next_step: nextStepOfRow(nextSteps, booking),
     };
   });
 
-  return { data: enriched as PrivateBookingWithDetails[], totalCount };
+  const attentionCount = nextSteps
+    ? attentionIdsSoonestFirst(
+        Array.from(nextSteps.steps, ([id, next]) => ({ id, eventDate: nextSteps.eventDates.get(id) ?? null, next })),
+      ).length
+    : null;
+
+  return { data: enriched as PrivateBookingWithDetails[], totalCount, attentionCount };
 }
 
 export async function fetchPrivateBookingsForCalendar(): Promise<{ data: PrivateBookingWithDetails[] }> {

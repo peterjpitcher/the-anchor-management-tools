@@ -55,6 +55,26 @@ const PUBLIC_FILE_EXTENSIONS = [
   '.png', '.jpg', '.jpeg', '.svg', '.gif', '.webp', '.ico', '.json', '.xml', '.txt', '.css', '.js'
 ];
 
+// Static files the signing page needs while the signer is signed out: the pdf.js character maps
+// and standard fonts (which pdf.js fetches to draw a PDF) and the handwriting font for typed
+// signatures. A path is public only when it sits under the folder AND ends in the listed
+// extension, so nothing else under /pdfjs or /fonts opens by accident.
+const PUBLIC_STATIC_ASSETS: ReadonlyArray<{ folder: string; extensions: readonly string[] }> = [
+  { folder: '/pdfjs/cmaps/', extensions: ['.bcmap'] },
+  { folder: '/pdfjs/standard_fonts/', extensions: ['.pfb', '.ttf'] },
+  { folder: '/fonts/signing/', extensions: ['.ttf'] },
+];
+
+function isPublicStaticAsset(pathname: string) {
+  const lower = pathname.toLowerCase();
+  return PUBLIC_STATIC_ASSETS.some(
+    ({ folder, extensions }) =>
+      lower.startsWith(folder) &&
+      !lower.slice(folder.length).includes('/') &&
+      extensions.some(ext => lower.endsWith(ext))
+  );
+}
+
 function isPublicPath(pathname: string) {
   if (pathname === '/') return true;
 
@@ -68,6 +88,10 @@ function isPublicPath(pathname: string) {
   // Check for file extensions (e.g., /logo.png)
   // This is safer than `pathname.includes('.')` which would expose `/user/john.doe`
   if (PUBLIC_FILE_EXTENSIONS.some(ext => pathname.toLowerCase().endsWith(ext))) {
+    return true;
+  }
+
+  if (isPublicStaticAsset(pathname)) {
     return true;
   }
 

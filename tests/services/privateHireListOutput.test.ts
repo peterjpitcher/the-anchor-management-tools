@@ -140,11 +140,13 @@ describe('the private bookings list output', () => {
     const from = vi.spyOn(state.db, 'from')
     await fetchPrivateBookings({ status: 'all', dateFilter: 'all' })
 
-    // One read of the view, then private_bookings only for the ledger, the deposit confirmation
-    // and the readiness facts (three reads, where there were four).
+    // One read of the view, then private_bookings for exactly four things: the next-step
+    // candidates (one batched read of every live booking with its items and payments), the
+    // ledger, the deposit confirmation and the readiness facts. None of them is for hold_expiry,
+    // and a fifth read fails this test.
     const tables = from.mock.calls.map(([table]) => table)
     expect(tables.filter((table) => table === 'private_bookings_with_details')).toHaveLength(1)
-    expect(tables.filter((table) => table === 'private_bookings')).toHaveLength(3)
+    expect(tables.filter((table) => table === 'private_bookings')).toHaveLength(4)
   })
 })
 

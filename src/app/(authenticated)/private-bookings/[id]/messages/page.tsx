@@ -4,6 +4,7 @@ import { getPrivateBooking } from '@/app/actions/privateBookingActions'
 import PrivateBookingMessagesClient from './PrivateBookingMessagesClient'
 import { isStaffEmailOptionOn } from '@/lib/messaging/staff-email-option'
 import { resolvePrivateBookingEmailRecipient } from '@/lib/private-bookings/email-recipient'
+import { CommunicationsTabServer } from '@/components/private-bookings/CommunicationsTabServer'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,6 +80,9 @@ export default async function PrivateBookingMessagesPage({ params }: PageProps) 
       initialError={initialError}
       canSendSms={canSendSms}
       emailOption={emailOption}
+      // Same permission as the thread (private_bookings view or manage, checked above). The
+      // loader is only rendered once the booking itself has loaded.
+      systemSection={booking && canView ? <CommunicationsTabServer bookingId={bookingId} /> : undefined}
     />
   )
 }

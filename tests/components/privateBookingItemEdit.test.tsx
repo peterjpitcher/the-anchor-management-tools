@@ -100,7 +100,6 @@ vi.mock('@/contexts/PermissionContext', () => ({
 vi.mock('@/components/features/signing/BookingSigningPanel', () => ({ BookingSigningPanel: () => null }))
 
 import PrivateBookingDetailClient from '@/app/(authenticated)/private-bookings/[id]/PrivateBookingDetailClient'
-import ItemsPage from '@/app/(authenticated)/private-bookings/[id]/items/page'
 import { getPrivateBooking, updateBookingItem } from '@/app/actions/privateBookingActions'
 
 const mockedUpdateItem = updateBookingItem as unknown as Mock
@@ -193,21 +192,15 @@ async function openBookingPageEditor(): Promise<void> {
   await screen.findByRole('button', { name: 'Save Changes' })
 }
 
-async function openItemsTabEditor(): Promise<void> {
-  render(<ItemsPage />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit item' }))
-  await screen.findByRole('button', { name: 'Save Changes' })
-}
-
 const saveButton = (): HTMLElement => {
   const buttons = screen.getAllByRole('button', { name: 'Save Changes' })
   return buttons[buttons.length - 1]
 }
 
-describe.each([
-  ['booking page', openBookingPageEditor, 'Description'],
-  ['items tab', openItemsTabEditor, 'Item'],
-])('%s: edit item form', (_name, open, label) => {
+const open = openBookingPageEditor
+const label = 'Description'
+
+describe('booking page: edit item form', () => {
   it('lets staff rename the item and sends the new name, trimmed', async () => {
     mockedUpdateItem.mockResolvedValue({ success: true })
     await open()

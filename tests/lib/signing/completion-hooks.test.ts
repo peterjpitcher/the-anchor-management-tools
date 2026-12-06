@@ -15,8 +15,11 @@ import { createFakeDb, type FakeDb } from '../../helpers/fakeSupabaseDb'
 type Row = Record<string, unknown>
 
 const state = vi.hoisted(() => ({ client: null as unknown }))
+const confirmIfReady = vi.hoisted(() => vi.fn(async () => ({ confirmed: false, blockers: [] })))
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => state.client }))
+// The re-check that confirms a paid draft is tested in privateBookingConfirmIfReady.test.ts.
+vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady }))
 
 import { SIGNING_COMPLETION_HOOKS, runCompletionHook } from '@/lib/signing/completion-hooks'
 import { quoteContentFingerprint, type QuoteContentForFingerprint } from '@/lib/signing/documents/quote-fingerprint'
@@ -134,6 +137,7 @@ function failTheAuditAndTheUndo(): void {
 }
 
 beforeEach(() => {
+  confirmIfReady.mockClear()
   // Only the date is frozen, so the promises the fake database returns still settle.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(RUN_AT))
@@ -873,5 +877,41 @@ describe('which hook runs for which document', () => {
     await SIGNING_COMPLETION_HOOKS.private_booking_contract(contractDocument(), [])
     expect(booking()).toMatchObject({ waiver_status: 'signed', contract_accepted_at: SIGNED_AT })
     expect(audit().map((row) => row.action)).toEqual(['field_updated', 'contract_accepted'])
+  })
+})
+
+describe('the re-check that confirms a paid draft once its contract is signed', () => {
+  it('asks after the contract acceptance lands, and again after the food agreement is signed', async () => {
+    await runCompletionHook(contractDocument(), [])
+    expect(confirmIfReady).toHaveBeenCalledWith(BOOKING, 'contract_signed', {})
+
+    await runCompletionHook(waiverDocument(), [])
+    expect(confirmIfReady).toHaveBeenCalledWith(BOOKING, 'food_agreement_signed', {})
+  })
+
+  it('does not ask when the acceptance did not land (a changed booking, a cancelled booking)', async () => {
+    seed({ private_bookings: [bookingRow({ status: 'cancelled' })] })
+
+    await runCompletionHook(contractDocument(), [])
+
+    expect(confirmIfReady).not.toHaveBeenCalled()
+  })
+
+  it('does not fail the hook, so the signing is not retried, when the re-check rejects', async () => {
+    confirmIfReady.mockRejectedValueOnce(new Error('database down'))
+
+    await expect(runCompletionHook(contractDocument(), [])).resolves.toBeUndefined()
+
+    expect(booking().contract_accepted_at).toBe(SIGNED_AT)
+  })
+
+  it('does not fail the food agreement hook when the re-check throws at once', async () => {
+    confirmIfReady.mockImplementationOnce(() => {
+      throw new Error('boom')
+    })
+
+    await expect(runCompletionHook(waiverDocument(), [])).resolves.toBeUndefined()
+
+    expect(booking().waiver_status).toBe('signed')
   })
 })

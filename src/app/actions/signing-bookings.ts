@@ -7,6 +7,7 @@ import { bookingRequiresWaiverAnnex } from '@/lib/contract-template'
 import { getTodayIsoDate, isValidIsoDate, whenLondonClockReaches } from '@/lib/dateUtils'
 import { getErrorMessage } from '@/lib/errors'
 import { logger } from '@/lib/logger'
+import { recheckConfirmation } from '@/services/private-bookings/confirmation-trigger'
 import { markWaiverSent } from '@/lib/private-bookings/contract-lifecycle'
 import {
   contractOutOfDate,
@@ -386,6 +387,9 @@ export async function recordContractAcceptedAnotherWay(
       warning =
         'The acceptance was recorded, but the request to sign the contract online could not be withdrawn. Withdraw it from the Signatures panel.'
     }
+
+    // A draft held back for the contract's acceptance may be ready now. Never fails the recording.
+    await recheckConfirmation(bookingId, 'contract_accepted_another_way', { performedByUserId: user.id })
 
     revalidatePath(`/private-bookings/${bookingId}`)
     return { success: true, data: { acceptedAt, withdrawn, ...(warning ? { warning } : {}) } }

@@ -228,6 +228,8 @@ describe('getSigningOverview', () => {
         'oj_projects:view',
         'private_bookings:view',
         'recruitment:view',
+        // The uploaded document kind's second lock (it is also super admin only: tests/lib/signing/staff-super-admin.test.ts).
+        'roles:manage',
         'training:view',
       ].sort()
     )

@@ -26,8 +26,12 @@ const state = vi.hoisted(() => {
     generatePdf: vi.fn(),
     permission: vi.fn(),
     audit: vi.fn(),
+    confirmIfReady: vi.fn(),
   }
 })
+
+// The re-check that confirms a paid draft is tested in privateBookingConfirmIfReady.test.ts.
+vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady: state.confirmIfReady }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -700,5 +704,31 @@ describe('the terms the contract names', () => {
 
     expect(savedBooking()).toMatchObject({ contract_accepted_at: '2026-10-02T10:00:00.000Z', contract_acceptance_method: 'e_signature' })
     expect(db.rows('private_booking_audit').some((row) => row.action === 'contract_acceptance_replaced')).toBe(false)
+  })
+})
+
+describe('the re-check that confirms a paid draft once its contract has been sent', () => {
+  it('asks after the send is recorded, naming who sent it', async () => {
+    expect((await sendBookingContract(BOOKING)).success).toBe(true)
+
+    expect(state.confirmIfReady).toHaveBeenCalledWith(BOOKING, 'contract_sent', { performedByUserId: STAFF })
+    expect(savedBooking().contract_sent_at).toBeTruthy()
+  })
+
+  it('does not ask when the contract could not be sent', async () => {
+    seed(bookingRow({ contact_email: null }))
+
+    expect((await sendBookingContract(BOOKING)).success).toBeFalsy()
+
+    expect(state.confirmIfReady).not.toHaveBeenCalled()
+  })
+
+  it('still reports the contract as sent when the re-check rejects', async () => {
+    state.confirmIfReady.mockRejectedValueOnce(new Error('database down'))
+
+    const result = await sendBookingContract(BOOKING)
+
+    expect(result.success).toBe(true)
+    expect(savedBooking().contract_sent_at).toBeTruthy()
   })
 })

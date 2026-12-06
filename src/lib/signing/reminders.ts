@@ -4,10 +4,11 @@ import { getAppUrl } from '@/lib/env'
 import { logger } from '@/lib/logger'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
+import { shouldHoldSigningReminder } from '@/lib/private-bookings/reminder-day-guard'
 import { buildSigningStaffNoticeEmail } from './emails'
 import { signingKindOptions } from './kinds'
 import { finaliseSigningDocument, resendSigningLink } from './service'
-import { findSubjectClosure } from './subject-state'
+import { findReasonToStopReminders, findSubjectClosure } from './subject-state'
 import { describeSigningSubject } from './subjects'
 import {
   SIGNING_ADDRESS_BLOCKED,
@@ -32,6 +33,10 @@ export interface SigningReminderRun {
   addressBlocked: number
   /** Requests withdrawn because the record they belong to no longer needs signing. */
   withdrawn: number
+  /** Reminders put off to tomorrow because the customer was already reminded today, or that could not be checked. */
+  held: number
+  /** Open requests left alone because the record behind them no longer needs chasing (contract accepted, booking finished). */
+  stopped: number
   /** Lines added to the trail for a request that was closed without one. */
   trailRepaired: number
   expired: number
@@ -51,7 +56,7 @@ export function remindersDue(sentAt: string, now: Date): number {
 
 export async function runSigningReminders(now: Date = new Date()): Promise<SigningReminderRun> {
   const admin = createAdminClient()
-  const run: SigningReminderRun = { remindersSent: 0, addressBlocked: 0, withdrawn: 0, trailRepaired: 0, expired: 0, finalised: 0, errors: [] }
+  const run: SigningReminderRun = { remindersSent: 0, addressBlocked: 0, withdrawn: 0, held: 0, stopped: 0, trailRepaired: 0, expired: 0, finalised: 0, errors: [] }
   const note = (what: string, error: unknown): void => {
     const message = error instanceof Error ? error.message : String(error)
     run.errors.push(`${what}: ${message}`)
@@ -69,7 +74,16 @@ export async function runSigningReminders(now: Date = new Date()): Promise<Signi
     { label: 'open signing documents' }
   )
 
-  for (const document of open) {
+  // A booking's contract is looked at before its food agreement: when both are due on the same
+  // morning the contract is the one that goes, and the other waits for tomorrow (one reminder a
+  // day to a customer). The steps below are independent per document, so the order changes nothing else.
+  const remindersByKind = (document: SigningDocumentRow): number => (document.kind === 'private_booking_contract' ? 0 : 1)
+  const ordered = [...open].sort((a, b) => remindersByKind(a) - remindersByKind(b))
+  // Bookings a signing reminder has gone to in this run, so a second document is held even if
+  // its trail line is slow to appear.
+  const remindedBookings = new Set<string>()
+
+  for (const document of ordered) {
     // 0. The record has moved on (booking cancelled, quote settled, worker left): withdraw the
     //    request. Nobody should be chased to sign something that no longer applies.
     try {
@@ -127,6 +141,7 @@ export async function runSigningReminders(now: Date = new Date()): Promise<Signi
     if (!options.signingReminders || !options.allowSendNewLink) continue
     const due = remindersDue(document.sent_at, now)
     if (due === 0) continue
+
     try {
       const { data: parties, error } = await admin
         .from('signing_parties')
@@ -134,11 +149,45 @@ export async function runSigningReminders(now: Date = new Date()): Promise<Signi
         .eq('document_id', document.id)
         .eq('status', 'pending')
       if (error) throw new Error(error.message)
-      for (const party of (parties ?? []) as BlockablePartyRow[]) {
-        if (!party.email || party.role === 'company' || party.reminder_count >= due) continue
+      const behind = ((parties ?? []) as BlockablePartyRow[]).filter(
+        (party) => party.email && party.role !== 'company' && party.reminder_count < due
+      )
+      if (behind.length === 0) continue
+
+      // 2a. The request stands, but is it still worth chasing? A contract accepted by paying the
+      //     deposit, or a booking that has finished, is not. Not knowing is not a reason to chase.
+      const stopReason = await findReasonToStopReminders(document).catch((error: unknown) => {
+        note(`checking whether ${document.id} still needs chasing`, error)
+        return 'unknown'
+      })
+      if (stopReason) {
+        if (stopReason !== 'unknown') run.stopped += 1
+        continue
+      }
+
+      // 2b. One automatic reminder a day to a private booking customer. A deposit or balance
+      //     reminder (09:00) wins over this one (09:30), and a second document for the same
+      //     booking waits. Held means skipped: the count is untouched, so tomorrow's run sends it.
+      //     Where this cannot be checked it is held too.
+      const bookingId = document.subject_type === 'private_booking' ? document.subject_id : null
+      if (bookingId) {
+        const verdict = remindedBookings.has(bookingId)
+          ? { hold: true, reason: 'reminder_already_sent_today' as const, error: undefined }
+          : await shouldHoldSigningReminder({ bookingId, now })
+        if (verdict.hold) {
+          run.held += 1
+          if (verdict.reason === 'guard_unreadable') {
+            note(`checking today's reminders for booking ${bookingId}`, new Error(`${verdict.error ?? 'unreadable'}; the reminder is held until tomorrow`))
+          }
+          continue
+        }
+      }
+
+      for (const party of behind) {
         try {
           await resendSigningLink({ partyId: party.id, userId: null, isReminder: true })
           run.remindersSent += 1
+          if (bookingId) remindedBookings.add(bookingId)
         } catch (error) {
           if (isAddressBlocked(error)) {
             // Tomorrow's answer would be the same. Tell whoever sent it, once, and stop trying:

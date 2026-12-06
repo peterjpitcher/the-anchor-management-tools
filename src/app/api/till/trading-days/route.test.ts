@@ -64,12 +64,12 @@ vi.mock('@/lib/api/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/auth')>()
   return {
     ...actual,
-    withApiAuth: vi.fn(
-      (handler: (req: Request, apiKey: { id: string }) => Promise<Response>, _scopes: string[], req: Request) => {
+    withTillTradingDaysAuth: vi.fn(
+      (_req: Request, _label: string, handler: (apiKey: { id: string }) => Promise<Response>) => {
         if (!authorized) {
           return Promise.resolve(actual.createErrorResponse('Invalid or missing API key', 'UNAUTHORIZED', 401))
         }
-        return handler(req, { id: 'test-key' })
+        return handler({ id: 'test-key' })
       },
     ),
   }
@@ -80,7 +80,7 @@ vi.mock('@/lib/logger', () => ({
 }))
 
 import { GET } from './route'
-import { withApiAuth } from '@/lib/api/auth'
+import { withTillTradingDaysAuth } from '@/lib/api/auth'
 import { logger } from '@/lib/logger'
 
 function makeRequest(query: string) {
@@ -118,17 +118,16 @@ beforeEach(() => {
 })
 
 describe('GET /api/till/trading-days', () => {
-  it('asks for the till scope with private caching and is never cached', async () => {
+  it('goes through the named till guard and is never cached', async () => {
     const { res } = await fetchDays('?from=2026-12-01&to=2026-12-01')
 
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(res.headers.get('etag')).toBeNull()
-    expect(vi.mocked(withApiAuth)).toHaveBeenCalledWith(
-      expect.any(Function),
-      ['read:till_trading_days'],
+    expect(vi.mocked(withTillTradingDaysAuth)).toHaveBeenCalledWith(
       expect.anything(),
-      { cacheMode: 'private' },
+      '/api/till/trading-days',
+      expect.any(Function),
     )
   })
 

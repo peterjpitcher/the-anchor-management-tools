@@ -3,24 +3,19 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { formatPhoneForStorage } from '@/lib/utils';
 import { endOfLondonDayUtc, formatDateInLondon, formatTimeInLondon, toLocalIsoDate } from '@/lib/dateUtils';
 import { syncCalendarEvent, deleteCalendarEvent, isCalendarConfigured } from '@/lib/google-calendar';
-import { recordAnalyticsEvent } from '@/lib/analytics/events';
 import { logAuditEvent } from '@/app/actions/audit';
 import { ensureCustomerForPhone } from '@/lib/sms/customers';
 import { logger } from '@/lib/logger';
 import { withdrawOutOfDateContractRequests } from './contract-terms-check';
 import { reportWriteError } from '@/lib/supabase/settle-write';
 import {
-  sendBookingConfirmationEmail,
-  sendBookingCalendarInvite,
   buildBalanceDueDateChangedEmail,
-  buildBookingConfirmedMessageEmail,
   buildCancellationEmail,
   buildDateChangedEmail,
   buildHoldExtendedEmail,
   buildHoldLapsedEmail,
   buildSetupReminderEmail,
   buildThankYouEmail,
-  resolveConfirmationDepositState,
 } from '@/lib/email/private-booking-emails';
 import { sendPrivateBookingMessage } from '@/lib/private-bookings/messenger';
 import { buildPrivateBookingMessageFacts } from '@/lib/private-bookings/message-catalogue';
@@ -55,16 +50,17 @@ import {
 } from './conflicts';
 import { hireNightWarning } from './night-clashes';
 import {
-  describeConfirmationBlockers,
-  hireConfirmationProblems,
   hireRoomProblems,
   loadOneHireReadiness,
   type HireProblem,
 } from './readiness';
+import { evaluateConfirmation, type ConfirmationBlocker } from './confirmation';
+import { recheckConfirmation } from './confirmation-trigger';
+import { checkUserPermission } from '@/app/actions/rbac';
+import type { ActionType } from '@/types/rbac';
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection';
 import { cancelPendingQueuedSms } from '@/lib/private-bookings/queue-cleanup';
 import {
-  bookingConfirmedMessage,
   setupReminderMessage,
   dateChangedMessage,
   balanceDueDateChangedMessage,
@@ -168,32 +164,13 @@ function bookingHasNoHold(booking: {
 
 type CancellationSmsVariant = CancellationVariant
 
-function cancellationAmountsOf(variant: CancellationSmsVariant, retentionReason?: string | null) {
+function cancellationAmountsOf(variant: CancellationSmsVariant, retentionReason?: string | null, wasConfirmed?: boolean) {
   return {
+    ...(wasConfirmed ? { wasConfirmed: true } : {}),
     refundAmount: variant.refundAmount,
     retainedAmount: variant.retainedAmount,
     deductionAmount: variant.deductionAmount,
     retentionReason: retentionReason ?? null,
-  }
-}
-
-/**
- * The VAT-inclusive total for a confirmation email (stored prices are net; this is the view-only
- * gross column). Null when there is no positive total, so the cost row is left out rather than
- * shown as £0.00.
- */
-async function resolveConfirmationGrossTotal(bookingId: string): Promise<number | null> {
-  try {
-    const { data: viewRow } = await createAdminClient()
-      .from('private_bookings_with_details')
-      .select('gross_total, calculated_total')
-      .eq('id', bookingId)
-      .maybeSingle();
-    const g = Number(viewRow?.gross_total ?? viewRow?.calculated_total ?? 0);
-    return Number.isFinite(g) && g > 0 ? g : null;
-  } catch (grossError) {
-    logger.error('Failed to resolve gross total for confirmation email', { error: grossError instanceof Error ? grossError : new Error(String(grossError)) });
-    return null;
   }
 }
 
@@ -386,33 +363,49 @@ async function assertSpaceAvailabilityAndCapacity(input: {
 }
 
 /**
- * Owner decisions D24 and D25 (24 October 2026, reviews BK-007 and BK-006): a private hire is
- * confirmed only when it has a room, a guest count, and room for its guests in the layout booked
- * (or a manager's override for the capacity), and once its contract has been sent or recorded as
- * accepted another way. A hire with no room took nothing off sale, so diners could book the Main
- * Bar on a night the pub was full of a party; and hires were confirmed with no contract ever sent.
- * Checked on the state about to be saved, so a guest count changed in the same edit counts.
+ * Owner decisions D24 and D25 (24 October 2026, reviews BK-007 and BK-006) and the one
+ * confirmation rule (5 December 2026, confirmation.ts): a private hire is confirmed only when it
+ * has a room, a guest count, room for its guests in the layout booked (or a manager's override for
+ * the capacity), a contract sent or recorded as accepted another way, and no outstanding risk
+ * review. Checked on the state about to be saved, so a guest count changed in the same edit counts.
+ *
+ * A risk that needs a manager's approval is approved by a manager confirming: the user holding
+ * `gm_override` is the approver, and the caller saves `risk_status = 'approved'` in the same update.
+ * Anyone else is refused, and a rejected risk is always refused. The diary clash is checked by the
+ * caller against the dates being saved, so it is left out here.
  *
  * Fails closed: if the booking cannot be read, it is not confirmed.
  */
 async function assertHireReadyToConfirm(
   id: string,
   pending: { guestCount?: unknown; layout?: unknown },
-): Promise<void> {
-  let problems: HireProblem[]
-  try {
-    const { facts, rooms } = await loadOneHireReadiness(id)
-    problems = hireConfirmationProblems(facts, rooms, pending)
-  } catch (error) {
-    logger.error('Could not check a private hire before confirming it', {
-      error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { bookingId: id },
-    })
+  performedByUserId?: string,
+): Promise<{ approvesRiskFrom: string | null }> {
+  const evaluation = await evaluateConfirmation(id, undefined, { mode: 'manual', pending, checkSpaceConflicts: false })
+  if (evaluation.blockers.some((blocker) => blocker.code === 'check_failed')) {
     throw new Error("Could not check the booking's rooms, guest count and contract, so it was not confirmed. Please try again.")
   }
-  if (problems.length > 0) {
-    throw new Error(describeConfirmationBlockers(problems))
+
+  const riskBlockers: ConfirmationBlocker[] = evaluation.blockers.filter(
+    (blocker) => blocker.code === 'risk_review' || blocker.code === 'gm_approval' || blocker.code === 'risk_rejected',
+  )
+  const others = evaluation.blockers.filter((blocker) => !riskBlockers.includes(blocker))
+  if (others.length > 0) {
+    throw new Error(`This booking cannot be confirmed yet. ${others.map((blocker) => blocker.message).join(' ')}`)
   }
+
+  const risk = riskBlockers[0]
+  if (!risk) return { approvesRiskFrom: null }
+  if (risk.code === 'risk_rejected') throw new Error(risk.message)
+
+  // Server-side, on the acting user: hiding the control would never be enough.
+  const mayApprove = performedByUserId
+    ? await checkUserPermission('private_bookings', 'gm_override' as ActionType, performedByUserId)
+    : false
+  if (!mayApprove) {
+    throw new Error(`This booking needs a manager's approval before it can be confirmed: ${risk.message}`)
+  }
+  return { approvesRiskFrom: risk.code === 'risk_review' ? 'high' : 'gm_approval_required' }
 }
 
 /**
@@ -994,10 +987,15 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     }
   }
 
+  let riskApprovedByConfirming: { approvesRiskFrom: string | null } = { approvesRiskFrom: null };
   if (input.status === 'confirmed' && currentBooking.status !== 'confirmed') {
     await assertDepositConfirmedBeforeBookingConfirmation(id, currentBooking, input)
     // D24 and D25: a room that fits the guests, judged on what this edit will save, and a contract.
-    await assertHireReadyToConfirm(id, { guestCount: input.guest_count, layout: input.layout })
+    riskApprovedByConfirming = await assertHireReadyToConfirm(
+      id,
+      { guestCount: input.guest_count, layout: input.layout },
+      performedByUserId,
+    )
   }
 
   // SOP §12: bar tab rules on the edit path — merge partial input with the
@@ -1297,6 +1295,13 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
       : null;
   }
 
+  // A manager confirming a booking that needed their approval is their approval of the risk. Set
+  // after the immutability check above on purpose: it is a consequence of the confirmation, not
+  // an edit the user made.
+  if (riskApprovedByConfirming.approvesRiskFrom) {
+    updatePayload.risk_status = 'approved';
+  }
+
   // SOP §6/§28: when the event timing moves on a real-dated booking with space
   // items, re-check conflicts against other holds/confirmed bookings.
   const startTimeChanged = input.start_time !== undefined &&
@@ -1380,6 +1385,26 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     } catch (reinstateAuditFailure) {
       logger.error('Failed to audit a reinstated private booking (non-blocking)', {
         error: reinstateAuditFailure instanceof Error ? reinstateAuditFailure : new Error(String(reinstateAuditFailure)),
+        metadata: { bookingId: id },
+      });
+    }
+  }
+
+  if (riskApprovedByConfirming.approvesRiskFrom) {
+    try {
+      const { error: riskAuditError } = await createAdminClient().from('private_booking_audit').insert({
+        booking_id: id,
+        action: 'risk_approved_by_confirming',
+        field_name: 'risk_status',
+        old_value: riskApprovedByConfirming.approvesRiskFrom,
+        new_value: 'approved',
+        performed_by: performedByUserId ?? null,
+        metadata: { reason: 'The risk was approved by confirming the booking' },
+      });
+      if (riskAuditError) throw new Error(riskAuditError.message);
+    } catch (riskAuditFailure) {
+      logger.error('Failed to audit a risk approved by confirming (non-blocking)', {
+        error: riskAuditFailure instanceof Error ? riskAuditFailure : new Error(String(riskAuditFailure)),
         metadata: { bookingId: id },
       });
     }
@@ -1611,23 +1636,16 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
         booking: updatedBooking,
         firstName: updatedBooking.customer_first_name,
         balanceDueDate: balanceDueReadable,
+        // A confirmed booking that moves needs a fresh invite, or the guest's calendar keeps the old
+        // day for ever (review PB-12). It travels inside this email rather than in a second one in
+        // the same minute (owner decision, 5 December 2026), with a SEQUENCE derived from
+        // updated_at so the client replaces the entry.
+        attachCalendarInvite: Boolean(dateChanged) && updatedBooking.status === 'confirmed',
       }),
       windowKey: `moved-${String(updatedBooking.event_date).slice(0, 10)}`,
       facts: buildPrivateBookingMessageFacts('date_changed', updatedBooking, { includeBalanceDueDate: Boolean(balanceDueReadable) }),
     })
     captureSmsSideEffect('date_changed', 'private_booking_date_changed', result)
-
-    // A confirmed booking that moves needs a fresh invite, or the guest's calendar keeps the old
-    // day for ever: nothing re-sent it, and SEQUENCE never rose (review PB-12). The new invite
-    // carries a higher SEQUENCE, derived from updated_at, so the client replaces the entry.
-    if (Boolean(dateChanged) && updatedBooking.status === 'confirmed' && updatedBooking.contact_email) {
-      sendBookingCalendarInvite(updatedBooking).catch(e =>
-        logger.error('Failed to re-send calendar invite after a date change', {
-          error: e instanceof Error ? e : new Error(String(e)),
-          metadata: { bookingId: updatedBooking.id },
-        })
-      );
-    }
   }
 
   // Corrective SMS when the deadline moved on its own (no event-date change
@@ -1738,82 +1756,28 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     const firstName =
       updatedBooking.customer_first_name || updatedBooking.customer_name?.split(' ')[0] || 'there';
 
-    // Email first (P6): when the confirmation text is due, one corrected confirmation email
-    // replaces both the text and the old confirmation email. The text goes only if that email
-    // does not. A booking whose deposit is already paid gets the old confirmation email.
-    const confirmationTextDue =
-      !abortSmsSideEffects && updatedBooking.status === 'confirmed' && !updatedBooking.deposit_paid_date
-
-    if (updatedBooking.status === 'confirmed' && updatedBooking.customer_id) {
+    // One confirmation, through the same sender as the automatic confirmation
+    // (sendBookingConfirmedSideEffects): one email that carries the calendar invite, and the text
+    // only if that email does not go. The older second path, which sent its own "provisional hold"
+    // email and a separate invite, is gone (owner decision, 5 December 2026).
+    if (!abortSmsSideEffects && updatedBooking.status === 'confirmed') {
       try {
-        const adminClient = createAdminClient();
-        await recordAnalyticsEvent(adminClient, {
-          customerId: updatedBooking.customer_id,
-          privateBookingId: updatedBooking.id,
-          eventType: 'private_booking_confirmed',
-          metadata: {
-            via: 'private_booking_status_change',
-            event_type: updatedBooking.event_type ?? null
-          }
-        });
-      } catch (analyticsError) {
-        logger.error('Failed to record private booking confirmation analytics:', { error: analyticsError instanceof Error ? analyticsError : new Error(String(analyticsError)) });
-      }
-
-      // Send confirmation email (non-blocking)
-      if (updatedBooking.contact_email && !confirmationTextDue) {
-        const confirmationGrossTotal = await resolveConfirmationGrossTotal(updatedBooking.id);
-        sendBookingConfirmationEmail({ ...updatedBooking, total_amount: confirmationGrossTotal }).catch(e =>
-          logger.error('Failed to send booking confirmation email', { error: e instanceof Error ? e : new Error(String(e)) })
-        );
-      }
-      if (updatedBooking.contact_email) {
-        // Send calendar invite alongside confirmation (non-blocking)
-        sendBookingCalendarInvite(updatedBooking).catch(e =>
-          logger.error('Failed to send calendar invite', { error: e instanceof Error ? e : new Error(String(e)) })
-        );
-      }
-    }
-
-    if (confirmationTextDue) {
-      const messageBody = bookingConfirmedMessage({
-        customerFirstName: firstName,
-        eventDate: eventDateReadable,
-      });
-      const confirmationGrossTotal = await resolveConfirmationGrossTotal(updatedBooking.id);
-
-      const result = await sendPrivateBookingMessage({
-        sms: {
-          booking_id: updatedBooking.id,
-          trigger_type: 'booking_confirmed',
-          template_key: 'private_booking_confirmed',
-          message_body: messageBody,
-          customer_phone: updatedBooking.contact_phone,
-          customer_name:
-            updatedBooking.customer_name ||
-            `${updatedBooking.customer_first_name ?? ''} ${updatedBooking.customer_last_name ?? ''}`.trim(),
-          customer_id: updatedBooking.customer_id,
-          created_by: performedByUserId,
-          priority: 1,
-          metadata: {
-            template: 'private_booking_confirmed',
-            event_date: eventDateReadable,
-            event_type: updatedBooking.event_type ?? null
-          }
-        },
-        booking: updatedBooking,
-        email: () => buildBookingConfirmedMessageEmail({
+        // Loaded here, not at the top of the file: payments.ts asks confirmation.ts for the rule.
+        const { sendBookingConfirmedSideEffects } = await import('./payments');
+        const confirmationEffects = await sendBookingConfirmedSideEffects({
           booking: updatedBooking,
-          firstName,
-          depositState: resolveConfirmationDepositState(updatedBooking),
-          depositAmount: toNumber(updatedBooking.deposit_amount),
-          holdExpiry: updatedBooking.hold_expiry ?? null,
-          totalAmount: confirmationGrossTotal,
-        }),
-        windowKey: `confirmed-${String(updatedBooking.event_date ?? 'tbd').slice(0, 10)}`,
-        facts: buildPrivateBookingMessageFacts('booking_confirmed', updatedBooking),
-      })
-      captureSmsSideEffect('booking_confirmed', 'private_booking_confirmed', result)
+          performedByUserId,
+          analyticsVia: 'private_booking_status_change',
+          // The calendar is synced further down, with the other changes.
+          syncCalendar: false,
+        });
+        smsSideEffects.push(...confirmationEffects);
+      } catch (confirmationError) {
+        logger.error('Failed to send the booking confirmation after a status change', {
+          error: confirmationError instanceof Error ? confirmationError : new Error(String(confirmationError)),
+          metadata: { bookingId: updatedBooking.id },
+        });
+      }
     }
 
     if (!abortSmsSideEffects && updatedBooking.status === 'completed' && !completedStatusAlreadyMessaged) {
@@ -1906,6 +1870,12 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     } catch (error) {
       logger.error('Calendar sync exception:', { error: error instanceof Error ? error : new Error(String(error)) });
     }
+  }
+
+  // A draft that stays a draft after its guests, layout, date or times changed may now fit its
+  // rooms, or clear the diary. Asked once the save and its messages are done; never fails the save.
+  if (updatedBooking.status === 'draft' && (guestCountChanged || layoutChanged || timingChanged)) {
+    await recheckConfirmation(id, 'booking_edited', { performedByUserId });
   }
 
   if (smsSideEffects.length > 0) {
@@ -2157,7 +2127,9 @@ export async function cancelBooking(
     : formatPrivateBookingDate(booking.event_date);
   const firstName = booking.customer_first_name || booking.customer_name?.split(' ')[0] || 'there';
   // Shared by the SMS and the cancellation email (SOP §14.9).
-  const variant = chooseCancellationVariant(outcome, { customerFirstName: firstName, eventDate }, {
+  // A confirmed booking is never called a hold, even with no money paid (a waived deposit).
+  const wasConfirmed = booking.status === 'confirmed'
+  const variant = chooseCancellationVariant(outcome, { customerFirstName: firstName, eventDate, wasConfirmed }, {
     retainedAmount: retentionDecision?.retainedAmount ?? null,
     costsKept: costsKept?.amount ?? null,
   })
@@ -2293,6 +2265,7 @@ export async function cancelBooking(
           event_date: eventDate,
           reason,
           financial_outcome: variant.outcome,
+          ...(wasConfirmed ? { was_confirmed: true } : {}),
           refund_amount: variant.refundAmount,
           retained_amount: variant.retainedAmount,
           deduction_amount: variant.deductionAmount,
@@ -2309,10 +2282,11 @@ export async function cancelBooking(
         retainedAmount: variant.retainedAmount,
         deductionAmount: variant.deductionAmount,
         retentionReason: keptReason,
+        bookingWasConfirmed: wasConfirmed,
       }),
       windowKey: 'cancelled',
       facts: buildPrivateBookingMessageFacts(variant.triggerType, booking, {
-        cancellation: cancellationAmountsOf(variant, keptReason),
+        cancellation: cancellationAmountsOf(variant, keptReason, wasConfirmed),
       }),
       emailEvenWhenTextNeedsApproval: true,
     });

@@ -68,7 +68,6 @@ async function callBillingRpc<T>(name: string, args: Record<string, unknown>): P
 
 function invalidate(bookingId: string): void {
   revalidatePath(`/private-bookings/${bookingId}`)
-  revalidatePath(`/private-bookings/${bookingId}/items`)
   revalidatePath('/private-bookings')
   revalidatePath('/invoices')
 }

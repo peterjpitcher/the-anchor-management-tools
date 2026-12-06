@@ -1113,6 +1113,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/sign/[token]/complete",
+  "module": "api/sign/[token]/complete/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/sign/[token]/decline",
   "module": "api/sign/[token]/decline/route",
   "methods": [
@@ -1125,6 +1133,22 @@
   "module": "api/sign/[token]/document/route",
   "methods": [
    "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/sign/[token]/fields",
+  "module": "api/sign/[token]/fields/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/sign/[token]/fields/[fieldId]",
+  "module": "api/sign/[token]/fields/[fieldId]/route",
+  "methods": [
+   "PUT"
   ],
   "auth": "other"
  },
@@ -1145,8 +1169,40 @@
   "auth": "other"
  },
  {
+  "path": "/api/sign/[token]/signature-image",
+  "module": "api/sign/[token]/signature-image/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/signing/copy/[token]",
+  "module": "api/signing/copy/[token]/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/signing/documents/[id]/pdf",
   "module": "api/signing/documents/[id]/pdf/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/signing/uploads/[draftId]/file",
+  "module": "api/signing/uploads/[draftId]/file/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/signing/uploads/[draftId]/preview",
+  "module": "api/signing/uploads/[draftId]/preview/route",
   "methods": [
    "GET"
   ],
@@ -1528,6 +1584,14 @@
  {
   "path": "/api/till/tables",
   "module": "api/till/tables/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/trading-days",
+  "module": "api/till/trading-days/route",
   "methods": [
    "GET"
   ],
