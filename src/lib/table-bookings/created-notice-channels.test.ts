@@ -132,7 +132,7 @@ describe('the booking notice channels', () => {
     expect(notice.email?.text).toContain('please pay your table deposit of £160.00')
     expect(notice.email?.text).toContain('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')
     expect(notice.email?.text).toContain('which is when the hold on your table runs out')
-    expect(notice.email?.text).toContain('Cancel 7 or more days before and the deposit is refunded in full.')
+    expect(notice.email?.text).toContain('Cancel 2 or more days before and the deposit is refunded in full.')
   })
 
   it('still sends on both channels when nothing is suppressed', async () => {

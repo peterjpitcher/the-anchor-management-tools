@@ -7,6 +7,7 @@ import { AuditService } from '@/services/audit'
 import { logger } from '@/lib/logger'
 import { londonCalendarDaysUntil, toLocalIsoDate } from '@/lib/dateUtils'
 import { resolveSeasonalDepositRefund } from './deposit-refund'
+import { GROUP_DEPOSIT_REFUND_CUTOFF_DAYS } from './deposit'
 
 /**
  * `chosen` is an amount a manager picked (owner decision D7), which is neither tier: the message
@@ -21,7 +22,7 @@ export type TableCancelledBy = 'guest' | 'venue'
  * The terms a cancellation refund is worked out on (BK-046 and BK-041, owner decision D7).
  *
  *  - A guest's cancellation (the default) follows the booking's own terms: the seasonal cutoff
- *    it was sold on, or the sliding 100/50/0 tier.
+ *    it was sold on, or the group rule (all of it 2 or more days before, none after).
  *  - A cancellation by the pub refunds the whole deposit. The guest did nothing wrong; applying
  *    their own terms told them they had lost money and left staff to refund by hand.
  *  - A manager may choose the amount instead, starting from what the guest actually paid. It is
@@ -53,8 +54,8 @@ export type RefundResult =
        * and a manager has been told (owner decision D19).
        *
        * `seasonal_cutoff` is a seasonal booking cancelled inside the cutoff it was sold on (for
-       * Christmas, fewer than 7 days before). It is kept apart from `zero_tier`, the sliding rule's
-       * "inside 3 days", so the guest is told the rule that actually applied.
+       * Christmas, fewer than 7 days before). It is kept apart from `zero_tier`, the group rule's
+       * "fewer than 2 days before", so the guest is told the rule that actually applied.
        */
       reason:
         | 'no_deposit'
@@ -88,16 +89,17 @@ export type RefundResult =
     }
 
 /**
- * Returns the refund tier based on days until the booking.
- * - 7+ days: 100% (full)
- * - 3–6 days: 50% (half)
- * - <3 days: 0% (none)
+ * The group deposit's refund rule (owner decision, 6 December 2026): the whole deposit back
+ * GROUP_DEPOSIT_REFUND_CUTOFF_DAYS (2) or more days before the booking, nothing closer than that.
+ *
+ * It replaced the sliding bands (7 or more days in full, 3 to 6 days half, inside 3 days none).
+ * Nothing produces the `half` tier any more; the type and the guest wording keep it only so a
+ * cancellation message from before the change can still be restated from its recorded facts.
  */
 function calculateRefundTier(bookingDate: Date): { percent: number; tier: RefundTier } {
-  // Whole Europe/London calendar days, shared with event tickets (BK-111).
+  // Whole Europe/London calendar days, the same count the seasonal cutoff uses (BK-111).
   const days = londonCalendarDaysUntil(bookingDate) ?? 0
-  if (days >= 7) return { percent: 100, tier: 'full' }
-  if (days >= 3) return { percent: 50, tier: 'half' }
+  if (days >= GROUP_DEPOSIT_REFUND_CUTOFF_DAYS) return { percent: 100, tier: 'full' }
   return { percent: 0, tier: 'none' }
 }
 
@@ -166,7 +168,7 @@ async function refundTableBookingDepositOnTerms(
 
   // A booking that snapshotted a seasonal refund cutoff is governed by the promise the guest was
   // actually shown when they paid: full refund up to N days before the booking date, nothing
-  // inside it. Not the sliding 100/50/0 tier, which is a different promise and was never made to
+  // inside it. Not the group rule, which is a different promise and was never made to
   // them. The cutoff is read from the BOOKING, never from booking_periods, so a manager editing or
   // archiving the period afterwards cannot rewrite terms someone has already paid against.
   const { data: bookingTerms, error: bookingTermsError } = await supabase

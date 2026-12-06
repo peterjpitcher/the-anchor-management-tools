@@ -14,8 +14,8 @@
  *  - The group line is SSOT section 16 verbatim, built from the live threshold and rate.
  *  - The Christmas line is SSOT section 16's Christmas wording, with the refundability from
  *    section 7.
- *  - The sliding refund bands are `calculateRefundTier` in refunds.ts (7 or more days full,
- *    3 to 6 days half, inside 3 days none).
+ *  - The group refund rule is `calculateRefundTier` in refunds.ts (owner decision, 6 December
+ *    2026: in full 2 or more days before, nothing closer than that).
  *  - A seasonal booking's own cutoff is the promise it was sold on, which is what
  *    `refundTableBookingDeposit` honours, so that wins wherever the booking carries one.
  *
@@ -25,7 +25,7 @@
  * Pure: no database, no clock.
  */
 
-import { LARGE_GROUP_DEPOSIT_THRESHOLD } from './deposit'
+import { GROUP_DEPOSIT_REFUND_CUTOFF_DAYS, LARGE_GROUP_DEPOSIT_THRESHOLD } from './deposit'
 
 /** "£10", for a whole-pound rate. Null for anything that is not a positive amount. */
 function formatWholePounds(amount: number | null | undefined): string | null {
@@ -111,7 +111,7 @@ export function depositPurposeLine(input: {
  * What comes back if the guest cancels.
  *
  * `refundCutoffDays` is the booking's own `deposit_refund_cutoff_days`, the seasonal promise it
- * was sold on. Null means the booking carries no seasonal terms, so the sliding bands apply. A
+ * was sold on. Null means the booking carries no seasonal terms, so the group rule applies. A
  * seasonal booking with no readable cutoff gets no sentence at all: that is exactly the case
  * `refundTableBookingDeposit` refuses to decide, and copy must not promise what the refund path
  * will not do.
@@ -135,8 +135,8 @@ export function depositRefundLine(input: { isChristmas: boolean; refundCutoffDay
   if (input.isChristmas) return null
 
   return (
-    'Cancel 7 or more days before and the deposit is refunded in full. ' +
-    'Between 3 and 6 days before, half of it comes back. Inside 3 days it is not refunded.'
+    `Cancel ${GROUP_DEPOSIT_REFUND_CUTOFF_DAYS} or more days before and the deposit is refunded in full. ` +
+    `Fewer than ${GROUP_DEPOSIT_REFUND_CUTOFF_DAYS} days before, it is not refunded.`
   )
 }
 

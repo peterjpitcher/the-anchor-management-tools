@@ -33,6 +33,15 @@ import { isChristmasBookingType } from './christmas';
 export const LARGE_GROUP_DEPOSIT_PER_PERSON_GBP = 10;
 export const LARGE_GROUP_DEPOSIT_THRESHOLD = 15;
 
+/**
+ * The group deposit's refund cutoff, in whole Europe/London calendar days before the booking date
+ * (owner decision, 6 December 2026). Cancel this many days before, or more, and the whole deposit
+ * goes back; closer than that, none of it does. It replaced the sliding bands (7 or more days in
+ * full, 3 to 6 days half, inside 3 days none): most groups book inside a week, so the bands took
+ * half a deposit back the moment it was paid. Seasonal bookings keep the cutoff they were sold on.
+ */
+export const GROUP_DEPOSIT_REFUND_CUTOFF_DAYS = 2;
+
 export type DepositOptions = {
   depositWaived?: boolean;
   /**

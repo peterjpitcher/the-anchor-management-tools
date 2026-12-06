@@ -126,9 +126,10 @@ describe('deposit request email renders', () => {
     // SSOT section 16, "Group deposit", verbatim.
     expect(email.text).toContain('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')
     expect(email.text).toContain('which is when the hold on your table runs out')
-    // The sliding bands refunds.ts actually applies.
-    expect(email.text).toContain('Cancel 7 or more days before and the deposit is refunded in full.')
-    expect(email.text).toContain('Between 3 and 6 days before, half of it comes back.')
+    // The group rule refunds.ts actually applies (owner decision, 6 December 2026).
+    expect(email.text).toContain('Cancel 2 or more days before and the deposit is refunded in full.')
+    expect(email.text).toContain('Fewer than 2 days before, it is not refunded.')
+    expect(email.text).not.toContain('half of it comes back')
     expect(email.text).toContain('Pay your deposit: https://l.the-anchor.pub/pay1')
   })
 
