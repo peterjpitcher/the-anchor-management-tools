@@ -269,7 +269,8 @@ describe('marketing cron, return-visit campaigns', () => {
     expect(rpcCalls('voucher_cancel')).toHaveLength(0)
   })
 
-  it('puts the voucher QR image and the till rules on the voucher card, without the stored campaign saying so', async () => {
+  it('puts the voucher QR image and the till rules on the voucher card, without the stored campaign saying so (switch on)', async () => {
+    vi.stubEnv('VOUCHER_QR_ENABLED', 'true')
     vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
 
     await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
@@ -279,6 +280,19 @@ describe('marketing cron, return-visit campaigns', () => {
     expect(sent.html).toContain('Show this at the bar')
     expect(sent.html).toContain('Only on: Mains. Monday to Friday, 12:00 to 15:00.')
     expect(sent.text).toContain('Where and when: Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+  })
+
+  it('with the switch off (the default) sends no QR but still the till rules, as before the QR existed', async () => {
+    vi.stubEnv('VOUCHER_QR_ENABLED', '')
+    vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
+
+    await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
+
+    const sent = vi.mocked(sendEmail).mock.calls[0][0]
+    expect(sent.html).not.toContain('/api/vouchers/qr/')
+    expect(sent.html).not.toContain('Voucher QR code')
+    expect(sent.html).not.toContain('Show this at the bar')
+    expect(sent.html).toContain('Only on: Mains. Monday to Friday, 12:00 to 15:00.')
   })
 
   it('still sends the voucher, without a QR, when the voucher has no code or the type has no rules', async () => {
