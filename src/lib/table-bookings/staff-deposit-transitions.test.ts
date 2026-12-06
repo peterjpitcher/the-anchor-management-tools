@@ -6,8 +6,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
  *  - An unpaid deposit follows the new size, or is cleared when the new size owes nothing.
  *  - A paid deposit is never touched: it is settled on the bill and the booking is flagged for a
  *    manager until one has checked it.
- *  - A confirmed booking that grows into owing a deposit stays confirmed with the deposit owed. It
- *    used to become a 24-hour unpaid hold that the timeout cron cancelled.
+ *  - A confirmed booking that grows across the line becomes a hold until its deposit is paid, as a
+ *    new booking of that size would be (owner decision, 6 December 2026). From 26 October to
+ *    6 December 2026 it stayed confirmed with the deposit owed (BK-044), which let a party book
+ *    six, add two and never pay.
  *  - A booking that declined the Christmas menu follows the ordinary 7-or-more rule. Every booking
  *    in the Christmas window carries the period id, and keying on it skipped the group deposit.
  *
@@ -119,19 +121,53 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-01T10:00:00.000Z'))
 })
 
-describe('a confirmed booking that grows into owing a deposit stays confirmed (BK-044)', () => {
-  it('asks for the group deposit and keeps the booking confirmed, with no hold to lapse', async () => {
+describe('a confirmed booking that grows across the line is held until its deposit is paid', () => {
+  it('becomes a hold for 24 hours when the booking is further away than that', async () => {
     const updates: UpdateCall[] = []
     const result = await change(fakeSupabase(updates), booking(), 5, 8)
 
-    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, stillConfirmed: true })
+    // "Now" is 1 November 10:00 UTC and the booking is on 5 December.
+    const in24Hours = '2026-11-02T10:00:00.000Z'
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, stillConfirmed: false, holdExpiresAt: in24Hours })
     expect(updates).toHaveLength(1)
-    expect(updates[0]).toMatchObject({ payment_status: 'pending', deposit_amount: 80, deposit_rule: 'group', paypal_deposit_order_id: null })
-    // Never set to pending_payment, so the timeout cron has nothing to cancel.
-    expect(updates[0]).not.toHaveProperty('status')
-    // The link works until the booking starts, not for 24 hours.
-    expect(createTablePaymentToken).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ holdExpiresAt: START }))
-    expect(updates[0].hold_expires_at).toBe(START)
+    expect(updates[0]).toMatchObject({
+      status: 'pending_payment',
+      payment_status: 'pending',
+      hold_expires_at: in24Hours,
+      deposit_amount: 80,
+      deposit_rule: 'group',
+      paypal_deposit_order_id: null,
+    })
+    expect(createTablePaymentToken).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ holdExpiresAt: in24Hours }))
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'table_booking.deposit_owed',
+      new_values: expect.objectContaining({ status: 'pending_payment', deposit_amount: 80 }),
+    }))
+  })
+
+  it('holds only until the booking starts when that is sooner than 24 hours', async () => {
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'))
+    const updates: UpdateCall[] = []
+    const result = await change(fakeSupabase(updates), booking(), 5, 8)
+
+    expect(result).toMatchObject({ state: 'deposit_required', holdExpiresAt: START })
+    expect(updates[0]).toMatchObject({ status: 'pending_payment', hold_expires_at: START })
+  })
+
+  it('refuses, and writes nothing, once the booking has started', async () => {
+    vi.setSystemTime(new Date('2026-12-05T19:30:00.000Z'))
+    const updates: UpdateCall[] = []
+
+    await expect(change(fakeSupabase(updates), booking(), 5, 8)).rejects.toThrow('already started')
+    expect(updates).toHaveLength(0)
+  })
+
+  it('goes back to confirmed, with nothing owed, when the party drops under the line before paying', async () => {
+    const updates: UpdateCall[] = []
+    const held = booking({ party_size: 8, status: 'pending_payment', payment_status: 'pending', deposit_amount: 80, deposit_rule: 'group' })
+
+    expect((await change(fakeSupabase(updates), held, 8, 6)).state).toBe('deposit_cleared')
+    expect(updates[0]).toMatchObject({ status: 'confirmed', payment_status: null, hold_expires_at: null, deposit_amount: null })
   })
 
   it('leaves a party of six alone', async () => {
@@ -425,7 +461,7 @@ describe('a party that grows past the deposit rule while seated owes no deposit'
 
     const result = await change(fakeSupabase(updates), booking(), 5, 8)
 
-    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80 })
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, stillConfirmed: false })
     expect(updates[0]).not.toHaveProperty('deposit_waived')
   })
 })

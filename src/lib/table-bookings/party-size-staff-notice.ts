@@ -3,7 +3,8 @@
  * customer bookings review of 24 October 2026).
  *
  * The route has always returned a `warning` (a deposit left for a manager) and `preorderRemoved`
- * (the seats whose food choices the shrink dropped), but the FOH iPad read neither and the back
+ * (the seats whose food choices the shrink dropped), and since 6 December 2026 a `depositHoldNote`
+ * (the booking is now held for a deposit, with its deadline), but the FOH iPad read neither and the back
  * office showed the warning as a toast that vanished in seconds, so neither reached anybody. Both
  * screens now keep these lines on screen until staff dismiss them.
  *
@@ -36,6 +37,10 @@ export function describePartySizeStaffNotice(result: unknown): string[] {
   const lines: string[] = []
   if (typeof payload.warning === 'string' && payload.warning.trim()) {
     lines.push(payload.warning.trim())
+  }
+  // The booking became a hold for its deposit: the deadline, and that it is cancelled after it.
+  if (typeof payload.depositHoldNote === 'string' && payload.depositHoldNote.trim()) {
+    lines.push(payload.depositHoldNote.trim())
   }
   if (Array.isArray(payload.preorderRemoved)) {
     for (const seat of payload.preorderRemoved) {

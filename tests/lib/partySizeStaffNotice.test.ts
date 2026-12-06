@@ -27,4 +27,11 @@ describe('the party-size notice staff keep on screen', () => {
     expect(describePartySizeStaffNotice({ warning: null, preorderRemoved: [] })).toEqual([])
     expect(describePartySizeStaffNotice(null)).toEqual([])
   })
+
+  it('keeps the deposit hold deadline on screen when a party grew across the deposit line', () => {
+    const note =
+      'The booking is now held for its £80.00 deposit until Sat 12 Dec, 7:00 pm. If it is not paid by then, the booking is cancelled. A manager can record it as paid at the bar, or waive it, from the booking.'
+    expect(describePartySizeStaffNotice({ depositHoldNote: note })).toEqual([note])
+    expect(describePartySizeStaffNotice({ depositHoldNote: null })).toEqual([])
+  })
 })
