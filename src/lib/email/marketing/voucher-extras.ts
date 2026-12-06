@@ -1,4 +1,5 @@
 import type { MarketingContent } from './registry'
+import { voucherQrEnabled } from '@/lib/vouchers/qr-switch'
 
 /**
  * What a voucher email takes from the voucher itself at send time (A14), kept out of the stored
@@ -8,9 +9,9 @@ import type { MarketingContent } from './registry'
 
 const QR_CODE = /^[0-9a-f]{32}$/
 
-/** The public address of a voucher's QR image, or null for a code that is not 32 lower-case hex characters. */
+/** The public address of a voucher's QR image, or null when the switch (VOUCHER_QR_ENABLED) is off or the code is not 32 lower-case hex characters. */
 export function voucherQrUrl(appUrl: string, code: string | null | undefined): string | null {
-  if (!code || !QR_CODE.test(code)) return null
+  if (!voucherQrEnabled() || !code || !QR_CODE.test(code)) return null
   return `${appUrl.replace(/\/+$/, '')}/api/vouchers/qr/${code}`
 }
 

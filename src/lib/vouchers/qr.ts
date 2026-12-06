@@ -4,6 +4,8 @@
 
 import QRCode from 'qrcode'
 
+import { voucherQrEnabled } from './qr-switch'
+
 export const QR_PREFIX = 'ANV1-'
 
 const CODE_PATTERN = /^[0-9a-f]{32}$/
@@ -44,4 +46,13 @@ export async function qrDataUri(code: string): Promise<string> {
 /** The QR as PNG bytes, for the voucher email's image route. */
 export async function qrPng(code: string): Promise<Buffer> {
   return QRCode.toBuffer(qrPayload(code), { ...IMAGE_OPTIONS, type: 'png' })
+}
+
+/**
+ * The QR for a printed card: a data URI, or null when the switch (VOUCHER_QR_ENABLED) is off or the
+ * voucher has no code. Null prints the card exactly as it was before the QR existed.
+ */
+export async function cardQrDataUri(code: string | null | undefined): Promise<string | null> {
+  if (!voucherQrEnabled() || !code) return null
+  return qrDataUri(code)
 }

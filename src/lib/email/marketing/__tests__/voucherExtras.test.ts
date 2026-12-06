@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MarketingContent } from '../registry'
 import { voucherQrUrl, withVoucherExtras } from '../voucher-extras'
@@ -14,6 +14,14 @@ const content = (cardData: Record<string, unknown> = {}): MarketingContent =>
   }) as unknown as MarketingContent
 
 describe('voucherQrUrl', () => {
+  // The QR is behind VOUCHER_QR_ENABLED, off by default (LA16); these cases are the switch on.
+  beforeEach(() => {
+    vi.stubEnv('VOUCHER_QR_ENABLED', 'true')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('builds the public image address from the app address and the code', () => {
     expect(voucherQrUrl('https://management.example.com', CODE)).toBe(`https://management.example.com/api/vouchers/qr/${CODE}`)
     expect(voucherQrUrl('https://management.example.com///', CODE)).toBe(`https://management.example.com/api/vouchers/qr/${CODE}`)

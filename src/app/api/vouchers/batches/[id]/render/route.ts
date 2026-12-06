@@ -10,7 +10,7 @@ import { requireModulePermission, type PermissionCheckResult } from '@/lib/api/p
 import { generatePDFFromHTML } from '@/lib/pdf-generator'
 import { buildVoucherBatchHtml } from '@/lib/voucher-card-template'
 import { PDF_PAGES_PER_CARD } from '@/lib/vouchers/constants'
-import { qrDataUri } from '@/lib/vouchers/qr'
+import { cardQrDataUri } from '@/lib/vouchers/qr'
 import type {
   TermsClause,
   VoucherBatchRow,
@@ -179,7 +179,7 @@ async function cardInputs(supabase: AdminClient, vouchers: BatchVoucherRecord[])
     vouchers.map(async voucher => ({
       voucherNumber: voucher.voucher_number,
       typeId: voucher.type_id,
-      qrDataUri: voucher.qr_code ? await qrDataUri(voucher.qr_code) : null,
+      qrDataUri: await cardQrDataUri(voucher.qr_code),
     }))
   )
   return { cards, tillRulesText }
