@@ -4,8 +4,11 @@ import { getSmartFirstName } from '@/lib/sms/bulk'
 import { createTablePaymentToken } from '@/lib/table-bookings/bookings'
 import {
   computeDepositAmount,
+  GROUP_DEPOSIT_REFUND_CUTOFF_DAYS,
   LARGE_GROUP_DEPOSIT_PER_PERSON_GBP,
 } from '@/lib/table-bookings/deposit'
+import { refundDepositForSmallerParty } from '@/lib/table-bookings/refunds'
+import { londonCalendarDaysUntil } from '@/lib/dateUtils'
 import { depositPerPerson } from '@/lib/table-bookings/deposit-terms'
 import {
   buildPartySizeDepositText,
@@ -32,8 +35,11 @@ import { AuditService } from '@/services/audit'
  *  - An UNPAID deposit follows the new size. A booking that owes one (waiting for it, or confirmed
  *    with it owed) is re-priced, or cleared when the new size owes nothing. The PayPal order is
  *    dropped so the next payment is for the new figure.
- *  - A PAID deposit stays exactly as it is, is settled on the bill, and the booking is flagged for a
- *    manager (deposit_review_needed_at) until one has checked it. Nothing is charged or refunded.
+ *  - A PAID deposit is never charged again. When a paid group deposit's party gets smaller 2 or more
+ *    days before the booking and still owes a deposit, the deposit for the places dropped goes back
+ *    to the guest's PayPal at once (owner decision, 6 December 2026; refundDepositForSmallerParty
+ *    has the limits). In every other case it stays exactly as it is, is settled on the bill, and
+ *    the booking is flagged for a manager (deposit_review_needed_at) until one has checked it.
  *  - A CONFIRMED booking that grows ACROSS the line into owing a deposit becomes a hold, exactly as
  *    a new booking of that size would be: it waits for its deposit until the sooner of its start
  *    and 24 hours, and the timeout cron cancels it if nothing is paid (owner decision, 6 December
@@ -109,6 +115,17 @@ export type PartySizeDepositTransitionResult =
     }
   | {
       state: 'deposit_cleared'
+    }
+  | {
+      /**
+       * A paid group deposit followed a party that got smaller in time: the deposit for the places
+       * dropped went back to the guest's PayPal (owner decision, 6 December 2026).
+       */
+      state: 'deposit_part_refunded'
+      refundedAmount: number
+      /** What is still held, and comes off the bill. */
+      depositAmount: number
+      message: string
     }
   | {
       /**
@@ -446,6 +463,40 @@ export async function applyPartySizeDepositTransition(
   if (paid) {
     const paidAmount = lockedAmount ?? storedAmount
     const wouldOwe = priced.ok ? priced.amount : null
+    const shrinking = newPartySize < previousPartySize
+    let refundProblem = ''
+
+    // A smaller party that still owes a group deposit gets the difference back, when it is far
+    // enough ahead. The refund decides for itself whether the booking qualifies and refuses when
+    // it does not, in which case the deposit is left for a manager exactly as before.
+    if (shrinking && priced.ok && priced.rule === 'group' && priced.amount > 0) {
+      const refund = await refundDepositForSmallerParty(booking.id, {
+        newPartySize,
+        owedAtNewSizeGbp: priced.amount,
+      })
+      if (refund.refunded) {
+        return {
+          state: 'deposit_part_refunded',
+          refundedAmount: refund.amountGbp,
+          depositAmount: refund.heldGbp,
+          message:
+            `${formatGbp(refund.amountGbp)} of the deposit has been refunded to the guest's PayPal for the places dropped. ` +
+            `${formatGbp(refund.heldGbp)} is still held and comes off the bill.`,
+        }
+      }
+      if (refund.reason === 'refund_failed' && refund.amountGbp) {
+        refundProblem = ` The guest is due ${formatGbp(refund.amountGbp)} back for the places dropped, but PayPal could not send it: refund it from the booking.`
+      }
+    }
+
+    // Under the line and in time: the guest is due the whole deposit back, and a person sends it.
+    const daysBefore = booking.booking_date ? londonCalendarDaysUntil(booking.booking_date) : null
+    const dueBackInFull =
+      shrinking
+      && wouldOwe === 0
+      && booking.deposit_rule === 'group'
+      && daysBefore !== null
+      && daysBefore >= GROUP_DEPOSIT_REFUND_CUTOFF_DAYS
     const newSizeClause =
       wouldOwe === null || wouldOwe === paidAmount
         ? ''
@@ -454,7 +505,11 @@ export async function applyPartySizeDepositTransition(
           : `; for ${newPartySize} people it would be ${formatGbp(wouldOwe)}`
     const note =
       `${sizeLine} ${paidAmount !== null ? `The ${formatGbp(paidAmount)} deposit is paid` : 'The deposit is paid'}` +
-      `${newSizeClause}. Settle the difference on the bill.`
+      `${newSizeClause}. ` +
+      (dueBackInFull
+        ? `The change is ${GROUP_DEPOSIT_REFUND_CUTOFF_DAYS} or more days before the booking, so the guest is due it back: refund it from the booking.`
+        : 'Settle the difference on the bill.') +
+      refundProblem
     await flagDepositForReview(supabase, booking.id, note, {
       reason: 'paid_deposit_party_size_changed',
       previousPartySize,

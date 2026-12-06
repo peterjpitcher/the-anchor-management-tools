@@ -313,7 +313,9 @@ export async function changeTableBookingPartySize(
       warning: depositWarning,
       // An unpaid deposit that followed the new size (D20), for the success message.
       depositNote:
-        depositTransition?.state === 'deposit_repriced' || depositTransition?.state === 'deposit_not_required_seated'
+        depositTransition?.state === 'deposit_repriced'
+        || depositTransition?.state === 'deposit_not_required_seated'
+        || depositTransition?.state === 'deposit_part_refunded'
           ? depositTransition.message
           : null,
       // A party that grew across the deposit line is now a hold. Staff are told the deadline and

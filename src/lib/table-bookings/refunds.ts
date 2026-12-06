@@ -552,6 +552,201 @@ async function refundPayPalDeposit(
   }
 }
 
+export type SmallerPartyRefundResult =
+  | {
+      refunded: true
+      /** What went back on this change. */
+      amountGbp: number
+      /** What is still held after it: the deposit the smaller party owes. */
+      heldGbp: number
+      refundId: string
+    }
+  | {
+      refunded: false
+      /**
+       * `not_automatic`: the rule does not cover this booking (not a PayPal group deposit, seasonal
+       * terms, fewer than 2 days before, the new size owes nothing, or the record could not be
+       * read), so a person decides, as before. `nothing_due`: what is held is already no more than
+       * the new size owes. `refund_failed`: the guest is due money and PayPal would not send it.
+       */
+      reason: 'not_automatic' | 'nothing_due' | 'refund_failed'
+      /** Pounds the guest is due and did not get, with `refund_failed`. */
+      amountGbp?: number
+    }
+
+/**
+ * A paid group deposit follows a party that gets smaller (owner decision, 6 December 2026): when
+ * the party is reduced GROUP_DEPOSIT_REFUND_CUTOFF_DAYS (2) or more days before the booking, the
+ * deposit for the places dropped goes back to the guest's PayPal straight away. It is the same
+ * promise as a cancellation, made per place: a party of 10 that becomes 8 two days ahead could
+ * have cancelled and rebooked for 8, so they are not made to.
+ *
+ * Deliberately narrow, and it refuses rather than guesses:
+ *  - PayPal captures only. Cash goes back across the bar, so a person does that.
+ *  - The group rule only (`deposit_rule = 'group'`, no seasonal cutoff). A seasonal deposit was sold
+ *    on its own terms and stays with a manager.
+ *  - Only while the smaller party still owes a deposit. A party that drops under the line is due
+ *    the whole deposit back, and a manager sends that from the booking: a fully refunded booking
+ *    still carries its capture, so one that then grew again would never be asked to pay.
+ *  - Closer than the cutoff, nothing moves: the deposit is settled on the bill, as before.
+ *
+ * `owedAtNewSizeGbp` is what the new size owes, priced by the caller from the one deposit rule.
+ * What goes back is what is still held (the capture less every refund already made or on its way)
+ * less that figure, so a second reduction, or a staff part refund made earlier, is never paid twice.
+ */
+export async function refundDepositForSmallerParty(
+  tableBookingId: string,
+  input: { newPartySize: number; owedAtNewSizeGbp: number; now?: Date },
+): Promise<SmallerPartyRefundResult> {
+  const notAutomatic: SmallerPartyRefundResult = { refunded: false, reason: 'not_automatic' }
+  const owedGbp = Math.round(input.owedAtNewSizeGbp * 100) / 100
+  if (!Number.isFinite(owedGbp) || owedGbp <= 0) return notAutomatic
+
+  const supabase = createAdminClient()
+  const { data: booking, error: bookingError } = await supabase
+    .from('table_bookings')
+    .select(
+      'paypal_deposit_capture_id, payment_method, deposit_amount_locked, deposit_amount, payment_status, deposit_refund_status, booking_date, deposit_refund_cutoff_days, deposit_rule',
+    )
+    .eq('id', tableBookingId)
+    .maybeSingle<
+      Pick<
+        PayPalDepositBooking,
+        | 'paypal_deposit_capture_id'
+        | 'payment_method'
+        | 'deposit_amount_locked'
+        | 'deposit_amount'
+        | 'payment_status'
+        | 'deposit_refund_status'
+        | 'booking_date'
+        | 'deposit_refund_cutoff_days'
+      > & { deposit_rule: string | null }
+    >()
+
+  if (bookingError || !booking) {
+    logger.error('Could not read the booking to refund a smaller party, so nothing was refunded', {
+      metadata: { tableBookingId, error: bookingError?.message ?? 'booking not found' },
+    })
+    return notAutomatic
+  }
+
+  const captureId = booking.paypal_deposit_capture_id
+  if (!captureId || booking.payment_method === 'cash') return notAutomatic
+  if (booking.deposit_rule !== 'group') return notAutomatic
+  if (booking.deposit_refund_cutoff_days !== null && booking.deposit_refund_cutoff_days !== undefined) return notAutomatic
+  if (booking.deposit_refund_status === 'refunded' || booking.payment_status === 'refunded') return notAutomatic
+
+  const daysBefore = booking.booking_date ? londonCalendarDaysUntil(booking.booking_date, input.now) : null
+  if (daysBefore === null || daysBefore < GROUP_DEPOSIT_REFUND_CUTOFF_DAYS) return notAutomatic
+
+  const depositGbp = toGbp(booking.deposit_amount_locked) ?? toGbp(booking.deposit_amount)
+  if (depositGbp === null || depositGbp <= 0) return notAutomatic
+
+  // FAIL CLOSED, as a cancellation does: not knowing what has gone back is not evidence that
+  // nothing has.
+  const soFar = await readDepositRefundsSoFar(tableBookingId)
+  if (!soFar) return notAutomatic
+
+  const heldGbp = Math.round((depositGbp - soFar.reservedGbp) * 100) / 100
+  const refundGbp = Math.round((heldGbp - owedGbp) * 100) / 100
+  if (refundGbp <= 0) return { refunded: false, reason: 'nothing_due' }
+
+  let refund: Awaited<ReturnType<typeof refundPayPalPayment>>
+  try {
+    refund = await refundPayPalPayment(
+      captureId,
+      refundGbp,
+      // Deterministic for this state of the ledger, so a retry of the same change cannot refund
+      // twice, and a later reduction (a different amount already returned) is a new refund.
+      `tbl-paypal-refund-${tableBookingId}-smaller-${Math.round(soFar.reservedGbp * 100)}-${Math.round(refundGbp * 100)}`,
+      PAYPAL_DEFAULT_CURRENCY,
+    )
+  } catch (error) {
+    logger.error('PayPal refund for a smaller party failed, so the guest is owed money', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { tableBookingId, captureId, refundGbp, newPartySize: input.newPartySize },
+    })
+    await AuditService.logAuditEvent({
+      operation_type: 'table_booking.refund_failed_deposit_owed',
+      resource_type: 'table_booking',
+      resource_id: tableBookingId,
+      operation_status: 'failure',
+      error_message: error instanceof Error ? error.message : String(error),
+      additional_info: {
+        paypal_capture_id: captureId,
+        amount_gbp: refundGbp,
+        new_party_size: input.newPartySize,
+        action_needed: 'Refund this guest manually: the party got smaller in time but the deposit for the places dropped was not returned',
+      },
+    })
+    await alertTableDepositNeedsAPerson(supabase, {
+      bookingId: tableBookingId,
+      kind: 'refund_failed',
+      amountGbp: refundGbp,
+      captureId,
+      detail: error instanceof Error ? error.message.slice(0, 200) : null,
+      source: 'table booking party size change',
+    })
+    return { refunded: false, reason: 'refund_failed', amountGbp: refundGbp }
+  }
+
+  await recordPayPalDepositRefund({
+    tableBookingId,
+    captureId,
+    refund,
+    refundGbp,
+    depositGbp,
+    tier: 'chosen',
+    reason: `Party reduced to ${input.newPartySize}: deposit refunded for the places dropped`,
+  })
+
+  // payment_status says part of the deposit has gone back; the amount captured stays on
+  // deposit_amount_locked, which is what a later cancellation works its refund out from.
+  const { error: updateError } = await supabase
+    .from('table_bookings')
+    .update({
+      deposit_refund_status: 'partially_refunded',
+      payment_status: 'partial_refund',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', tableBookingId)
+
+  if (updateError) {
+    // Money HAS gone back, and the Refund History has it. Do not report failure, or a retry
+    // would be attempted; record it for reconciliation instead.
+    logger.error('PayPal refund for a smaller party succeeded but the booking update failed', {
+      metadata: { tableBookingId, captureId, refundId: refund.refundId, dbError: updateError.message },
+    })
+    await alertTableDepositNeedsAPerson(supabase, {
+      bookingId: tableBookingId,
+      kind: 'refund_not_recorded',
+      amountGbp: refundGbp,
+      captureId,
+      refundId: refund.refundId,
+      detail: 'the booking row was not updated',
+      source: 'table booking party size change',
+    })
+  }
+
+  await AuditService.logAuditEvent({
+    operation_type: 'table_booking.deposit_refunded',
+    resource_type: 'table_booking',
+    resource_id: tableBookingId,
+    operation_status: 'success',
+    additional_info: {
+      provider: 'paypal',
+      paypal_refund_id: refund.refundId,
+      paypal_capture_id: captureId,
+      amount_gbp: refundGbp,
+      held_gbp: owedGbp,
+      reason: 'party_reduced',
+      new_party_size: input.newPartySize,
+    },
+  })
+
+  return { refunded: true, amountGbp: refundGbp, heldGbp: owedGbp, refundId: refund.refundId }
+}
+
 type Entitlement =
   | { entitledGbp: number; tier: RefundTier; requestKey: string; ledgerReason?: string; chosenNow?: boolean }
   | { refused: RefundResult }

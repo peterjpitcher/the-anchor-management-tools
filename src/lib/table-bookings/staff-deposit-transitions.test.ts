@@ -4,8 +4,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
  * A TABLE BOOKING'S DEPOSIT FOLLOWS ITS PARTY SIZE (owner decision D20; BK-042, BK-043, BK-044).
  *
  *  - An unpaid deposit follows the new size, or is cleared when the new size owes nothing.
- *  - A paid deposit is never touched: it is settled on the bill and the booking is flagged for a
- *    manager until one has checked it.
+ *  - A paid deposit is never charged again. A paid group deposit whose party gets smaller in time
+ *    has the deposit for the places dropped refunded (owner decision, 6 December 2026); in every
+ *    other case it is settled on the bill and the booking is flagged for a manager.
  *  - A confirmed booking that grows across the line becomes a hold until its deposit is paid, as a
  *    new booking of that size would be (owner decision, 6 December 2026). From 26 October to
  *    6 December 2026 it stayed confirmed with the deposit owed (BK-044), which let a party book
@@ -24,6 +25,11 @@ vi.mock('@/lib/sms/support', () => ({ ensureReplyInstruction: vi.fn((b: string) 
 vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 const logAuditEvent = vi.fn(async () => undefined)
 vi.mock('@/services/audit', () => ({ AuditService: { logAuditEvent: (...args: unknown[]) => logAuditEvent(...(args as [])) } }))
+
+const refundDepositForSmallerParty = vi.fn()
+vi.mock('@/lib/table-bookings/refunds', () => ({
+  refundDepositForSmallerParty: (...args: unknown[]) => refundDepositForSmallerParty(...args),
+}))
 
 const START = '2026-12-05T19:00:00.000Z'
 const createTablePaymentToken = vi.fn(async (_db: unknown, input: { holdExpiresAt: string }) => ({
@@ -119,6 +125,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-11-01T10:00:00.000Z'))
+  // Unless a test says otherwise, the refund declines and the deposit is left for a manager.
+  refundDepositForSmallerParty.mockResolvedValue({ refunded: false, reason: 'not_automatic' })
 })
 
 describe('a confirmed booking that grows across the line is held until its deposit is paid', () => {
@@ -339,6 +347,99 @@ describe('a paid deposit is settled on the bill and flagged for a manager (BK-04
 
     expect(result.state).toBe('manual_review')
     if (result.state === 'manual_review') expect(result.message).toContain('flagged for a manager')
+  })
+})
+
+// Owner decision, 6 December 2026: reduce a paid party 2 or more days before and the deposit for
+// the places dropped goes back. The refund itself (and every reason it refuses) is tested in
+// refunds.smaller-party.test.ts; these tests are about when the change asks for it.
+describe('a paid group deposit follows a party that gets smaller', () => {
+  const paidTen = () =>
+    booking({ party_size: 10, payment_status: 'completed', deposit_amount: 100, deposit_amount_locked: 100, deposit_rule: 'group', paypal_deposit_capture_id: 'CAP-10' })
+
+  it('refunds the places dropped, flags nothing, and tells staff what is still held', async () => {
+    refundDepositForSmallerParty.mockResolvedValue({ refunded: true, amountGbp: 20, heldGbp: 80, refundId: 'REF-1' })
+    const updates: UpdateCall[] = []
+
+    const result = await change(fakeSupabase(updates), paidTen(), 10, 8)
+
+    expect(refundDepositForSmallerParty).toHaveBeenCalledWith('b-1', { newPartySize: 8, owedAtNewSizeGbp: 80 })
+    expect(result).toEqual({
+      state: 'deposit_part_refunded',
+      refundedAmount: 20,
+      depositAmount: 80,
+      message: "£20.00 of the deposit has been refunded to the guest's PayPal for the places dropped. £80.00 is still held and comes off the bill.",
+    })
+    // No manager flag: there is nothing left to settle.
+    expect(updates).toHaveLength(0)
+  })
+
+  it('leaves the deposit for a manager, as before, when the refund does not apply', async () => {
+    const updates: UpdateCall[] = []
+
+    const result = await change(fakeSupabase(updates), paidTen(), 10, 8)
+
+    expect(result.state).toBe('manual_review')
+    expect(updates[0].deposit_review_note).toBe(
+      'Party size 10 to 8. The £100.00 deposit is paid; for 8 people it would be £80.00. Settle the difference on the bill.'
+    )
+  })
+
+  it('tells a manager when the guest is due money that PayPal could not send', async () => {
+    refundDepositForSmallerParty.mockResolvedValue({ refunded: false, reason: 'refund_failed', amountGbp: 20 })
+    const updates: UpdateCall[] = []
+
+    const result = await change(fakeSupabase(updates), paidTen(), 10, 8)
+
+    expect(result.state).toBe('manual_review')
+    expect(updates[0].deposit_review_note).toBe(
+      'Party size 10 to 8. The £100.00 deposit is paid; for 8 people it would be £80.00. Settle the difference on the bill. ' +
+        'The guest is due £20.00 back for the places dropped, but PayPal could not send it: refund it from the booking.'
+    )
+  })
+
+  it('never asks for a refund when the party grows', async () => {
+    const updates: UpdateCall[] = []
+    expect((await change(fakeSupabase(updates), paidTen(), 10, 12)).state).toBe('manual_review')
+    expect(refundDepositForSmallerParty).not.toHaveBeenCalled()
+  })
+
+  it('never asks for a refund on a seasonal deposit', async () => {
+    const updates: UpdateCall[] = []
+    const result = await change(
+      fakeSupabase(updates, christmasResolver),
+      booking({ ...christmasPeriod, party_size: 10, payment_status: 'completed', deposit_amount_locked: 100, deposit_rule: 'period' }),
+      10,
+      8
+    )
+
+    expect(result.state).toBe('manual_review')
+    expect(refundDepositForSmallerParty).not.toHaveBeenCalled()
+  })
+
+  it('sends a party that drops under the line to a manager, and says the guest is due it back when in time', async () => {
+    const updates: UpdateCall[] = []
+
+    const result = await change(fakeSupabase(updates), paidTen(), 10, 6)
+
+    expect(refundDepositForSmallerParty).not.toHaveBeenCalled()
+    expect(result.state).toBe('manual_review')
+    // The booking is on 5 December and "now" is 1 November.
+    expect(updates[0].deposit_review_note).toBe(
+      'Party size 10 to 6. The £100.00 deposit is paid; a party of 6 would owe no deposit. ' +
+        'The change is 2 or more days before the booking, so the guest is due it back: refund it from the booking.'
+    )
+  })
+
+  it('says to settle it on the bill when a party drops under the line the day before', async () => {
+    vi.setSystemTime(new Date('2026-12-04T10:00:00.000Z'))
+    const updates: UpdateCall[] = []
+
+    await change(fakeSupabase(updates), paidTen(), 10, 6)
+
+    expect(updates[0].deposit_review_note).toBe(
+      'Party size 10 to 6. The £100.00 deposit is paid; a party of 6 would owe no deposit. Settle the difference on the bill.'
+    )
   })
 })
 
