@@ -153,12 +153,30 @@ describe('a confirmed booking that grows across the line is held until its depos
     }))
   })
 
-  it('holds only until the booking starts when that is sooner than 24 hours', async () => {
+  it('stays confirmed with the deposit owed when the change is inside 24 hours of the start', async () => {
+    // Owner decision, 6 December 2026: a hold that short would cancel a table hours before the
+    // party arrives, so nothing is left for the timeout job to cancel.
     vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'))
     const updates: UpdateCall[] = []
     const result = await change(fakeSupabase(updates), booking(), 5, 8)
 
-    expect(result).toMatchObject({ state: 'deposit_required', holdExpiresAt: START })
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, holdExpiresAt: START, stillConfirmed: true })
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).not.toHaveProperty('status')
+    expect(updates[0]).toMatchObject({ payment_status: 'pending', hold_expires_at: START, deposit_amount: 80 })
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'table_booking.deposit_owed',
+      new_values: expect.objectContaining({ status: 'confirmed', deposit_amount: 80 }),
+      additional_info: expect.objectContaining({ stays_confirmed: true }),
+    }))
+  })
+
+  it('is still a hold when the booking is exactly 24 hours away', async () => {
+    vi.setSystemTime(new Date(Date.parse(START) - 24 * 60 * 60 * 1000))
+    const updates: UpdateCall[] = []
+    const result = await change(fakeSupabase(updates), booking(), 5, 8)
+
+    expect(result).toMatchObject({ state: 'deposit_required', holdExpiresAt: START, stillConfirmed: false })
     expect(updates[0]).toMatchObject({ status: 'pending_payment', hold_expires_at: START })
   })
 

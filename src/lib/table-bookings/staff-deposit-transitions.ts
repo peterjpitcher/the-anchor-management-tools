@@ -47,6 +47,9 @@ import { AuditService } from '@/services/audit'
  *    (BK-044), which let a party book six, add two the next day and never pay: the deposit is
  *    there to stop larger groups not turning up, so it has to be paid for the table to be kept.
  *    Dropping back under the line before paying clears the hold and confirms the booking again.
+ *    The one exception is a change made inside 24 hours of the booking's start: that booking stays
+ *    confirmed with the deposit owed (owner decision, 6 December 2026), because a hold that short
+ *    would cancel a table hours before the party arrives.
  *  - A booking that was already over the line and owes nothing is left alone: it was taken before
  *    the rule moved from 15 to 7, or without a deposit on purpose.
  *  - A party already at its table is never sent to a payment screen (22 November 2026).
@@ -100,9 +103,10 @@ export type PartySizeDepositTransitionResult =
        */
       notification?: GuestNotificationOutcome
       /**
-       * False for a party-size change: the booking is now a hold that lapses at holdExpiresAt
-       * unless the deposit is paid. True only for the Christmas conversion, which keeps the
-       * booking confirmed with the deposit owed.
+       * False for a party-size change made 24 hours or more before the start: the booking is now a
+       * hold that lapses at holdExpiresAt unless the deposit is paid. True for a change made
+       * inside 24 hours of the start, and for the Christmas conversion: the booking stays
+       * confirmed with the deposit owed.
        */
       stillConfirmed: boolean
     }
@@ -162,6 +166,16 @@ export function partySizeDepositHoldExpiry(startDateTime: string | null | undefi
   const startMs = startDateTime ? Date.parse(startDateTime) : Number.NaN
   if (!Number.isFinite(startMs) || startMs <= now.getTime()) return null
   return new Date(Math.min(startMs, now.getTime() + DEPOSIT_HOLD_MS)).toISOString()
+}
+
+/**
+ * True when a party-size change is made inside 24 hours of the booking's start. Such a booking is
+ * not held: it stays confirmed with the deposit owed until it starts (owner decision, 6 December
+ * 2026), so the timeout job never cancels a table hours before the party arrives.
+ */
+export function partySizeChangeKeepsBooking(startDateTime: string | null | undefined, now: Date = new Date()): boolean {
+  const startMs = startDateTime ? Date.parse(startDateTime) : Number.NaN
+  return Number.isFinite(startMs) && startMs > now.getTime() && startMs - now.getTime() < DEPOSIT_HOLD_MS
 }
 
 function toAmount(value: number | string | null | undefined): number | null {
@@ -682,10 +696,14 @@ export async function applyPartySizeDepositTransition(
     throw new Error('Cannot request a deposit because the booking has no customer.')
   }
 
-  const holdExpiresAt = partySizeDepositHoldExpiry(booking.start_datetime)
+  const changeTime = new Date()
+  const holdExpiresAt = partySizeDepositHoldExpiry(booking.start_datetime, changeTime)
   if (!holdExpiresAt) {
     throw new Error('Cannot request a deposit for a booking that has already started.')
   }
+  // Inside 24 hours of the start the booking is not held: it stays confirmed with the deposit
+  // owed, and holdExpiresAt (the start) is only how long the payment link accepts the payment.
+  const staysBooked = partySizeChangeKeepsBooking(booking.start_datetime, changeTime)
 
   const token = await createTablePaymentToken(createAdminClient(), {
     customerId: booking.customer_id,
@@ -698,8 +716,9 @@ export async function applyPartySizeDepositTransition(
     .from('table_bookings')
     .update({
       // A hold: the timeout cron cancels it once hold_expires_at has passed unpaid, and paying
-      // confirms it again (capture-deposit.ts), as for a new booking.
-      status: 'pending_payment',
+      // confirms it again (capture-deposit.ts), as for a new booking. Not when the change is
+      // inside 24 hours of the start: the status stays confirmed, so nothing cancels it.
+      ...(staysBooked ? {} : { status: 'pending_payment' }),
       payment_status: 'pending',
       hold_expires_at: token.expiresAt,
       deposit_amount: priced.amount,
@@ -721,8 +740,8 @@ export async function applyPartySizeDepositTransition(
     resource_id: booking.id,
     operation_status: 'success',
     old_values: { party_size: previousPartySize, status: 'confirmed' },
-    new_values: { party_size: newPartySize, status: 'pending_payment', deposit_amount: priced.amount },
-    additional_info: { rule: priced.rule, stays_confirmed: false, hold_expires_at: token.expiresAt },
+    new_values: { party_size: newPartySize, status: staysBooked ? 'confirmed' : 'pending_payment', deposit_amount: priced.amount },
+    additional_info: { rule: priced.rule, stays_confirmed: staysBooked, hold_expires_at: token.expiresAt },
   })
 
   let smsSent = false
@@ -745,7 +764,7 @@ export async function applyPartySizeDepositTransition(
       paymentUrl: token.url,
       holdExpiresAt: token.expiresAt,
       wording: depositWording,
-      stillBooked: false,
+      stillBooked: staysBooked,
     })
     smsSent = notification.status === 'sent' && notification.channel === 'sms'
   }
@@ -756,7 +775,7 @@ export async function applyPartySizeDepositTransition(
     depositAmount: priced.amount,
     holdExpiresAt: token.expiresAt,
     smsSent,
-    stillConfirmed: false,
+    stillConfirmed: staysBooked,
     ...(notification ? { notification } : {}),
   }
 }
