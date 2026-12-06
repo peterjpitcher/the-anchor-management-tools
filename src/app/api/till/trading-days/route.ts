@@ -14,6 +14,9 @@ import { logger } from '@/lib/logger'
 // is `hours_known: false`, never "closed". A close earlier than the open runs past midnight and is
 // passed through exactly as stored.
 //
+// Kitchen: kitchen_windows is null when hours are unknown, [] when the kitchen does not serve that
+// date, else the serving windows as HH:MM pairs in time order (resolveKitchenWindows, so the till agrees with booking).
+//
 // Target: a date override in `cashup_target_overrides` wins; otherwise the `cashup_targets` row
 // for that weekday (0 = Sunday) with the newest `effective_from` on or before the date; otherwise
 // null. A target of 0 means no target. The site is the one row the cashing-up screens use. Amounts cross as integer pence.
@@ -32,6 +35,7 @@ interface TradingDay {
   is_closed: boolean
   opens: string | null
   closes: string | null
+  kitchen_windows: { opens: string; closes: string }[] | null
   target_pence: number | null
   target_source: TargetSource | null
 }
@@ -188,6 +192,7 @@ export async function GET(request: NextRequest) {
             is_closed: known ? Boolean(day?.closed) : false,
             opens: known ? (day?.opens ?? null) : null,
             closes: known ? (day?.closes ?? null) : null,
+            kitchen_windows: known ? (day?.kitchenWindows ?? []) : null,
             target_pence: target ? target.pence : null,
             target_source: target ? target.source : null,
           }

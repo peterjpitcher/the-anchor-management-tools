@@ -148,7 +148,7 @@ describe('GET /api/till/trading-days', () => {
     expect(json.data.generated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
     expect(json.data.days.map((day: { date: string }) => day.date)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03'])
     expect(Object.keys(json.data.days[0]).sort()).toEqual(
-      ['closes', 'date', 'hours_known', 'is_closed', 'opens', 'target_pence', 'target_source'].sort(),
+      ['closes', 'date', 'hours_known', 'is_closed', 'kitchen_windows', 'opens', 'target_pence', 'target_source'].sort(),
     )
   })
 
@@ -206,6 +206,75 @@ describe('GET /api/till/trading-days', () => {
       const { json } = await fetchDays('?from=2026-12-31&to=2026-12-31')
 
       expect(json.data.days[0]).toMatchObject({ hours_known: true, is_closed: false, opens: '18:00', closes: '01:30' })
+    })
+  })
+
+  describe('kitchen windows', () => {
+    const kitchenRow = (extra: Record<string, unknown> = {}) => ({
+      opens: '12:00:00',
+      closes: '00:30:00',
+      kitchen_opens: '12:00:00',
+      kitchen_closes: '21:00:00',
+      is_closed: false,
+      is_kitchen_closed: false,
+      schedule_config: null,
+      ...extra,
+    })
+    const sitting = (starts_at: string, ends_at: string) => ({ name: 'Service', starts_at, ends_at, capacity: 20, booking_type: 'food' })
+
+    it('is null, never empty, when hours are unknown', async () => {
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
+
+      expect(json.data.days[0]).toMatchObject({ hours_known: false, kitchen_windows: null })
+    })
+
+    it('is empty on a closed day and on a kitchen-closed day', async () => {
+      hoursByDate.set('2026-12-01', { weekly: kitchenRow(), special: kitchenRow({ is_closed: true }) })
+      hoursByDate.set('2026-12-02', { weekly: kitchenRow(), special: kitchenRow({ is_kitchen_closed: true }) })
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-02')
+
+      expect(json.data.days[0]).toMatchObject({ hours_known: true, is_closed: true, kitchen_windows: [] })
+      expect(json.data.days[1]).toMatchObject({ hours_known: true, is_closed: false, opens: '12:00', closes: '00:30', kitchen_windows: [] })
+    })
+
+    it('sends a split day as two HH:MM windows in order, leaving the other fields as they were', async () => {
+      hoursByDate.set('2026-12-01', {
+        weekly: kitchenRow({ schedule_config: [sitting('17:00:00', '21:00:00'), sitting('12:00:00', '15:00:00')] }),
+        special: null,
+      })
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-01')
+
+      expect(json.data.days[0]).toEqual({
+        date: '2026-12-01',
+        hours_known: true,
+        is_closed: false,
+        opens: '12:00',
+        closes: '00:30',
+        kitchen_windows: [
+          { opens: '12:00', closes: '15:00' },
+          { opens: '17:00', closes: '21:00' },
+        ],
+        target_pence: null,
+        target_source: null,
+      })
+      for (const window of json.data.days[0].kitchen_windows) {
+        expect(window.opens).toMatch(/^\d{2}:\d{2}$/)
+        expect(window.closes).toMatch(/^\d{2}:\d{2}$/)
+      }
+    })
+
+    it('is parsed by the till\'s schema shapes (HH:MM pairs, nullable list)', async () => {
+      hoursByDate.set('2026-12-01', { weekly: kitchenRow(), special: null })
+      const { json } = await fetchDays('?from=2026-12-01&to=2026-12-02')
+      const clockTime = /^([01]\d|2[0-3]):[0-5]\d$/
+
+      for (const day of json.data.days as Array<{ kitchen_windows: Array<{ opens: string; closes: string }> | null }>) {
+        expect(day.kitchen_windows === null || Array.isArray(day.kitchen_windows)).toBe(true)
+        for (const window of day.kitchen_windows ?? []) {
+          expect(window.opens).toMatch(clockTime)
+          expect(window.closes).toMatch(clockTime)
+        }
+      }
     })
   })
 
