@@ -36,7 +36,7 @@ MIGRATION = ROOT / 'supabase/migrations/20261126120000_christmas_diner_count.sql
 ROLLBACK = ROOT / 'tasks/christmas-diner-count/rollback.sql'
 # This harness tests the 26 November migration's own body, with the group rule at 15, so it reads the
 # cases as they stood then. The live rule moved to 7 on 6 December 2026
-# (20261206160000_group_deposit_threshold_7.sql, tested by table-booking-deposit-postgres.py).
+# (20261206194203_group_deposit_threshold_7.sql, tested by table-booking-deposit-postgres.py).
 CASES = json.loads((ROOT / 'scripts/testing/fixtures/table-booking-deposit-cases-threshold-15.json').read_text())
 
 # md5(prosrc) read from production (tfcasgxopxegwrabvwat) on 26 November 2026.

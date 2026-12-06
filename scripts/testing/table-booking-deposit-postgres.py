@@ -6,7 +6,7 @@ manager waiver, the seasonal kill switch, the larger of two deposits and never t
 ever checked by reading migration files as text. This loads the bodies production runs and executes
 them:
 
-  resolve_table_booking_deposit_v02   20261206160000_group_deposit_threshold_7.sql (the rule itself)
+  resolve_table_booking_deposit_v02   20261206194203_group_deposit_threshold_7.sql (the rule itself)
   resolve_table_booking_deposit       20261126120000_christmas_diner_count.sql (the old entry point,
                                       a wrapper round _v02, which is what the booking functions call)
   create_table_booking_core_v06       20260913120622_booking_start_inside_trading_day.sql, then
@@ -21,7 +21,7 @@ public function: production still ran the 20260803000200 body (md5 975d6af...) o
 20261026212313 replaces it with one that passes false for the waiver; the harness loads the newer
 body because that is what production runs once the release it belongs to is applied, and nothing
 here depends on the waiver argument of the public path. The second is the resolver: its md5 is the
-body 20261206160000 writes (the group rule from 7 guests, owner decision of 6 December 2026), which
+body 20261206194203 writes (the group rule from 7 guests, owner decision of 6 December 2026), which
 that migration's own verify block asserts production holds once it is applied. Check 3 below runs
 that whole migration against the body it replaces.
 
@@ -50,7 +50,7 @@ MIGRATIONS = ROOT / 'supabase/migrations'
 CASES = json.loads((ROOT / 'scripts/testing/fixtures/table-booking-deposit-cases.json').read_text())
 
 SOURCES = {
-    'resolve_table_booking_deposit_v02': MIGRATIONS / '20261206160000_group_deposit_threshold_7.sql',
+    'resolve_table_booking_deposit_v02': MIGRATIONS / '20261206194203_group_deposit_threshold_7.sql',
     'resolve_table_booking_deposit': MIGRATIONS / '20261126120000_christmas_diner_count.sql',
     'create_table_booking_core_v06': MIGRATIONS / '20260913120622_booking_start_inside_trading_day.sql',
     'create_table_booking_staff_v06': MIGRATIONS / '20260803000200_seasonal_deposit_on_create.sql',
@@ -440,7 +440,7 @@ def main():
                   'migration: the body it replaces is the 26 November one, with the rule at 15')
             check("(public.resolve_table_booking_deposit(14, current_date + 30, NULL, NULL, false)->>'amount')::numeric = 0",
                   'migration: before it runs, 14 guests owe nothing')
-            migration = (MIGRATIONS / '20261206160000_group_deposit_threshold_7.sql').read_text()
+            migration = (MIGRATIONS / '20261206194203_group_deposit_threshold_7.sql').read_text()
             sql(migration)
             check("(SELECT md5(prosrc) FROM pg_proc WHERE proname = 'resolve_table_booking_deposit_v02') = 'a16ea916204132ac10689a79ff1b6ce3'",
                   'migration: it leaves the new body, and its own verify block passed')
