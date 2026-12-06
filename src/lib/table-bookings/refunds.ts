@@ -651,27 +651,71 @@ export async function refundDepositForSmallerParty(
   const refundGbp = Math.round((heldGbp - owedGbp) * 100) / 100
   if (refundGbp <= 0) return { refunded: false, reason: 'nothing_due' }
 
+  /*
+   * RESERVE BEFORE PAYING, under the ledger's own lock.
+   *
+   * Two reductions made at the same moment (10 to 9, then 9 to 8) would each read the same ledger
+   * and each send its own difference: GBP 10 and GBP 20 against a deposit that should keep GBP 80.
+   * reserve_refund_balance takes an advisory lock per booking, adds up what is already reserved
+   * and refuses an amount past the balance it is given. The balance given here is not the whole
+   * deposit but the most that may ever go back while this party still owes `owedGbp`, so the
+   * second of two overlapping changes is refused and left for a manager, never paid on a stale sum.
+   */
+  const requestKey = `tbl-paypal-refund-${tableBookingId}-smaller-${Math.round(soFar.reservedGbp * 100)}-${Math.round(refundGbp * 100)}`
+  const refundableWhileOwed = Math.round((depositGbp - owedGbp) * 100) / 100
+  const reason = `Party reduced to ${input.newPartySize}: deposit refunded for the places dropped`
+  const { data: reserved, error: reserveError } = await supabase.rpc('reserve_refund_balance', {
+    p_source_type: 'table_booking',
+    p_source_id: tableBookingId,
+    p_original_amount: refundableWhileOwed,
+    p_amount: refundGbp,
+    p_refund_method: 'paypal',
+    p_reason: reason,
+    p_initiated_by: null,
+    p_paypal_capture_id: captureId,
+    p_paypal_request_id: requestKey,
+  })
+  const reservedRow = (Array.isArray(reserved) ? reserved[0] : reserved) as { refund_id?: string } | null
+  if (reserveError || !reservedRow?.refund_id) {
+    logger.warn('Could not reserve the refund for a smaller party, so nothing was refunded', {
+      metadata: { tableBookingId, refundGbp, error: reserveError?.message ?? 'no row returned' },
+    })
+    return notAutomatic
+  }
+  const refundRowId = reservedRow.refund_id
+
+  // The row as the Refund History should read it: against the amount captured, made by the rule
+  // and not by a member of staff, and with no generic refund notice to follow.
+  const { error: labelError } = await supabase
+    .from('payment_refunds')
+    .update({ original_amount: depositGbp, initiated_by_type: 'system', notification_status: 'skipped' })
+    .eq('id', refundRowId)
+  if (labelError) {
+    logger.error('Could not label the reserved refund row for a smaller party', {
+      metadata: { tableBookingId, refundRowId, dbError: labelError.message },
+    })
+  }
+
   let refund: Awaited<ReturnType<typeof refundPayPalPayment>>
   try {
-    refund = await refundPayPalPayment(
-      captureId,
-      refundGbp,
-      // Deterministic for this state of the ledger, so a retry of the same change cannot refund
-      // twice, and a later reduction (a different amount already returned) is a new refund.
-      `tbl-paypal-refund-${tableBookingId}-smaller-${Math.round(soFar.reservedGbp * 100)}-${Math.round(refundGbp * 100)}`,
-      PAYPAL_DEFAULT_CURRENCY,
-    )
+    refund = await refundPayPalPayment(captureId, refundGbp, requestKey, PAYPAL_DEFAULT_CURRENCY)
   } catch (error) {
+    // PayPal refused, so no money moved: release the reservation.
+    const failureMessage = error instanceof Error ? error.message : String(error)
+    const { error: releaseError } = await supabase
+      .from('payment_refunds')
+      .update({ status: 'failed', failed_at: new Date().toISOString(), failure_message: failureMessage.slice(0, 500) })
+      .eq('id', refundRowId)
     logger.error('PayPal refund for a smaller party failed, so the guest is owed money', {
       error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { tableBookingId, captureId, refundGbp, newPartySize: input.newPartySize },
+      metadata: { tableBookingId, captureId, refundGbp, newPartySize: input.newPartySize, releaseError: releaseError?.message ?? null },
     })
     await AuditService.logAuditEvent({
       operation_type: 'table_booking.refund_failed_deposit_owed',
       resource_type: 'table_booking',
       resource_id: tableBookingId,
       operation_status: 'failure',
-      error_message: error instanceof Error ? error.message : String(error),
+      error_message: failureMessage,
       additional_info: {
         paypal_capture_id: captureId,
         amount_gbp: refundGbp,
@@ -684,21 +728,57 @@ export async function refundDepositForSmallerParty(
       kind: 'refund_failed',
       amountGbp: refundGbp,
       captureId,
-      detail: error instanceof Error ? error.message.slice(0, 200) : null,
+      detail: failureMessage.slice(0, 200),
       source: 'table booking party size change',
     })
     return { refunded: false, reason: 'refund_failed', amountGbp: refundGbp }
   }
 
-  await recordPayPalDepositRefund({
-    tableBookingId,
-    captureId,
-    refund,
-    refundGbp,
-    depositGbp,
-    tier: 'chosen',
-    reason: `Party reduced to ${input.newPartySize}: deposit refunded for the places dropped`,
-  })
+  // PayPal answered, so money may have moved: from here a failure is bookkeeping, never "failed".
+  const paypalStatus = PAYPAL_REFUND_STATUSES.find((status) => status === String(refund.status ?? '').toUpperCase()) ?? null
+  const rowStatus = paypalStatus === 'COMPLETED'
+    ? 'completed'
+    : paypalStatus === 'FAILED' || paypalStatus === 'CANCELLED' ? 'failed' : 'pending'
+  const settledAt = new Date().toISOString()
+  const { error: settleError } = await supabase
+    .from('payment_refunds')
+    .update({
+      status: rowStatus,
+      paypal_refund_id: refund.refundId,
+      paypal_status: paypalStatus,
+      paypal_status_details: refund.statusDetails ?? null,
+      completed_at: rowStatus === 'completed' ? settledAt : null,
+      failed_at: rowStatus === 'failed' ? settledAt : null,
+      failure_message: rowStatus === 'failed' ? (refund.statusDetails ?? `PayPal status: ${paypalStatus}`) : null,
+    })
+    .eq('id', refundRowId)
+  if (settleError) {
+    logger.error('PayPal refund for a smaller party went through but its Refund History row was not settled', {
+      metadata: { tableBookingId, captureId, refundId: refund.refundId, refundRowId, dbError: settleError.message },
+    })
+    await alertTableDepositNeedsAPerson(supabase, {
+      bookingId: tableBookingId,
+      kind: 'refund_not_recorded',
+      amountGbp: refundGbp,
+      captureId,
+      refundId: refund.refundId,
+      detail: 'the Refund History row is still pending',
+      source: 'table booking party size change',
+    })
+  }
+  if (rowStatus === 'failed') {
+    // PayPal took the request and then declined it: nothing went back.
+    await alertTableDepositNeedsAPerson(supabase, {
+      bookingId: tableBookingId,
+      kind: 'refund_failed',
+      amountGbp: refundGbp,
+      captureId,
+      refundId: refund.refundId,
+      detail: refund.statusDetails ?? `PayPal status: ${paypalStatus}`,
+      source: 'table booking party size change',
+    })
+    return { refunded: false, reason: 'refund_failed', amountGbp: refundGbp }
+  }
 
   // payment_status says part of the deposit has gone back; the amount captured stays on
   // deposit_amount_locked, which is what a later cancellation works its refund out from.

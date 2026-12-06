@@ -30,12 +30,21 @@ let bookingRow: Record<string, unknown> | null
 let bookingReadError: { message: string } | null
 let bookingUpdateError: { message: string } | null
 const bookingUpdates: Record<string, unknown>[] = []
-const refundRowInserts: Record<string, unknown>[] = []
+/** Every reserve_refund_balance call, and every later write to the reserved row. */
+const reserveCalls: Record<string, unknown>[] = []
+const refundRowUpdates: Record<string, unknown>[] = []
+let reserveError: { message: string } | null = null
+let refundRowUpdateError: { message: string } | null = null
 let ledgerRows: { amount: number; status: 'completed' | 'pending' }[] = []
 let ledgerReadError: { message: string } | null = null
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      if (fn !== 'reserve_refund_balance') return { data: null, error: { message: `unexpected rpc ${fn}` } }
+      reserveCalls.push(args)
+      return reserveError ? { data: null, error: reserveError } : { data: [{ refund_id: 'row-1', remaining: 0 }], error: null }
+    },
     from: (table: string) => {
       if (table === 'table_bookings') {
         return {
@@ -57,9 +66,9 @@ vi.mock('@/lib/supabase/admin', () => ({
             }),
           }),
         }),
-        insert: async (values: Record<string, unknown>) => {
-          refundRowInserts.push(values)
-          return { error: null }
+        update: (values: Record<string, unknown>) => {
+          refundRowUpdates.push(values)
+          return { eq: async () => ({ error: refundRowUpdateError }) }
         },
       }
     },
@@ -90,7 +99,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-06T12:00:00.000Z'))
   bookingUpdates.length = 0
-  refundRowInserts.length = 0
+  reserveCalls.length = 0
+  refundRowUpdates.length = 0
+  reserveError = null
+  refundRowUpdateError = null
   ledgerRows = []
   ledgerReadError = null
   bookingReadError = null
@@ -110,19 +122,27 @@ describe('a paid party that gets smaller in time gets the difference back', () =
     expect(result).toEqual({ refunded: true, amountGbp: 20, heldGbp: 80, refundId: 'REF-SMALLER' })
     expect(refundPayPalPayment).toHaveBeenCalledTimes(1)
     expect(refundPayPalPayment).toHaveBeenCalledWith('CAP-10', 20, 'tbl-paypal-refund-tb-1-smaller-0-2000', 'GBP')
-    // The Refund History row, which is what the booking sheet takes off the paid amount.
-    expect(refundRowInserts).toHaveLength(1)
-    expect(refundRowInserts[0]).toMatchObject({
-      source_type: 'table_booking',
-      source_id: 'tb-1',
-      paypal_capture_id: 'CAP-10',
-      paypal_refund_id: 'REF-SMALLER',
-      amount: 20,
-      original_amount: 100,
-      status: 'completed',
-      initiated_by_type: 'system',
-      reason: 'Party reduced to 8: deposit refunded for the places dropped',
-    })
+    // Reserved first, under the ledger lock, against the most that may go back while 8 still owe
+    // GBP 80: GBP 20 of the GBP 100 captured.
+    expect(reserveCalls).toEqual([
+      {
+        p_source_type: 'table_booking',
+        p_source_id: 'tb-1',
+        p_original_amount: 20,
+        p_amount: 20,
+        p_refund_method: 'paypal',
+        p_reason: 'Party reduced to 8: deposit refunded for the places dropped',
+        p_initiated_by: null,
+        p_paypal_capture_id: 'CAP-10',
+        p_paypal_request_id: 'tbl-paypal-refund-tb-1-smaller-0-2000',
+      },
+    ])
+    // The Refund History row, which is what the booking sheet takes off the paid amount: labelled
+    // against the amount captured and as the rule's refund, then settled with PayPal's answer.
+    expect(refundRowUpdates).toEqual([
+      { original_amount: 100, initiated_by_type: 'system', notification_status: 'skipped' },
+      expect.objectContaining({ status: 'completed', paypal_refund_id: 'REF-SMALLER', paypal_status: 'COMPLETED' }),
+    ])
     // The captured amount is never rewritten: a later cancellation works its refund out from it.
     expect(bookingUpdates).toHaveLength(1)
     expect(bookingUpdates[0]).toMatchObject({ deposit_refund_status: 'partially_refunded', payment_status: 'partial_refund' })
@@ -159,6 +179,18 @@ describe('a paid party that gets smaller in time gets the difference back', () =
 
     expect(result).toMatchObject({ refunded: true, amountGbp: 10, heldGbp: 70 })
     expect(refundPayPalPayment).toHaveBeenCalledWith('CAP-10', 10, 'tbl-paypal-refund-tb-1-smaller-2000-1000', 'GBP')
+    // The balance it reserves against is everything that may go back while 7 still owe GBP 70.
+    expect(reserveCalls[0]).toMatchObject({ p_original_amount: 30, p_amount: 10 })
+  })
+
+  it('pays nothing when another change reserved its refund first', async () => {
+    // 10 to 9 and 9 to 8 at the same moment: both read an empty ledger, and the database refuses
+    // the second because the first already reserved GBP 10 of the GBP 20 that may go back.
+    reserveError = { message: 'Amount 20.00 exceeds refundable balance 10.00' }
+
+    expect(await refundDepositForSmallerParty('tb-1', { newPartySize: 8, owedAtNewSizeGbp: 80 })).toEqual({ refunded: false, reason: 'not_automatic' })
+    expect(refundPayPalPayment).not.toHaveBeenCalled()
+    expect(bookingUpdates).toHaveLength(0)
   })
 
   it('returns nothing when what is held is already no more than the new size owes', async () => {
@@ -187,7 +219,7 @@ describe('it refuses rather than guesses', () => {
     expect(await refundDepositForSmallerParty('tb-1', { newPartySize: 8, owedAtNewSizeGbp: 80 })).toEqual({ refunded: false, reason: 'not_automatic' })
     expect(refundPayPalPayment).not.toHaveBeenCalled()
     expect(bookingUpdates).toHaveLength(0)
-    expect(refundRowInserts).toHaveLength(0)
+    expect(reserveCalls).toHaveLength(0)
   })
 
   it('never refunds a party that drops under the line: a manager sends that from the booking', async () => {
@@ -216,12 +248,35 @@ describe('when the money cannot be sent, or cannot be recorded', () => {
 
     expect(result).toEqual({ refunded: false, reason: 'refund_failed', amountGbp: 20 })
     expect(bookingUpdates).toHaveLength(0)
-    expect(refundRowInserts).toHaveLength(0)
+    // The reservation is released, so the money can be sent again by hand.
+    expect(refundRowUpdates.at(-1)).toMatchObject({ status: 'failed', failure_message: 'PayPal 503' })
     expect(alertTableDepositNeedsAPerson).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ bookingId: 'tb-1', kind: 'refund_failed', amountGbp: 20, source: 'table booking party size change' }),
     )
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ operation_type: 'table_booking.refund_failed_deposit_owed', operation_status: 'failure' }))
+  })
+
+  it('treats a refund PayPal accepted and then declined as not made', async () => {
+    refundPayPalPayment.mockResolvedValue({ refundId: 'REF-SMALLER', status: 'FAILED', statusDetails: 'DECLINED', amount: '20.00', currency: 'GBP' })
+
+    const result = await refundDepositForSmallerParty('tb-1', { newPartySize: 8, owedAtNewSizeGbp: 80 })
+
+    expect(result).toEqual({ refunded: false, reason: 'refund_failed', amountGbp: 20 })
+    expect(refundRowUpdates.at(-1)).toMatchObject({ status: 'failed', paypal_refund_id: 'REF-SMALLER' })
+    expect(bookingUpdates).toHaveLength(0)
+  })
+
+  it('still reports the refund as made when its Refund History row could not be settled', async () => {
+    refundRowUpdateError = { message: 'timeout' }
+
+    const result = await refundDepositForSmallerParty('tb-1', { newPartySize: 8, owedAtNewSizeGbp: 80 })
+
+    expect(result).toMatchObject({ refunded: true, amountGbp: 20 })
+    expect(alertTableDepositNeedsAPerson).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'refund_not_recorded', detail: 'the Refund History row is still pending' }),
+    )
   })
 
   it('still reports the refund as made when only the booking row could not be updated', async () => {
