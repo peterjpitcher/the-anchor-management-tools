@@ -37,7 +37,7 @@ describe('the deposit refund outcome a staff cancellation reports', () => {
     expect(describeDepositRefundForStaff(toDepositRefundOutcome({ refunded: false, reason: 'seasonal_cutoff', cutoffDays: 7 }))?.message)
       .toBe('No deposit refund is due: the booking was cancelled inside its 7-day refund cutoff.')
     expect(describeDepositRefundForStaff(toDepositRefundOutcome({ refunded: false, reason: 'zero_tier' }))?.message)
-      .toBe('No deposit refund is due: the booking was cancelled inside its 3-day refund cutoff.')
+      .toBe('No deposit refund is due: the booking was cancelled inside its 2-day refund cutoff.')
   })
 
   it('says nothing for a booking that took no deposit', () => {

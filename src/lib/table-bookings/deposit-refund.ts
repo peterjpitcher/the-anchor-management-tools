@@ -137,7 +137,7 @@ export type BookingForSeasonalRefund = {
 
 /**
  * True when this booking carries a seasonal refund promise, so the all-or-nothing rule above
- * governs it rather than the legacy sliding tier. A booking with no snapshot is an ordinary
+ * governs it rather than the group rule. A booking with no snapshot is an ordinary
  * large-group deposit and keeps the behaviour it has always had.
  */
 export function hasSeasonalRefundTerms(booking: BookingForSeasonalRefund): boolean {

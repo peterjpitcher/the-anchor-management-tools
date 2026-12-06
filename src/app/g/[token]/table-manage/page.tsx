@@ -354,11 +354,13 @@ export default async function TableManageBookingPage({
 
   // Said before the guest saves (BK-044): a party growing to the group threshold owes the group
   // deposit. SSOT section 7's standard line, from the live threshold and rate, then what happens.
+  // Since 6 December 2026 the table is held, not kept, until the deposit is paid, so it says so;
+  // a change inside 24 hours of the visit keeps the table with the deposit owed.
   // Not shown to a Christmas booking, whose deposit is per person at any size, or to a party
   // already over the threshold, which has already been asked.
   const partySizeHint =
     !isChristmas && Number(preview.party_size || 1) < LARGE_GROUP_DEPOSIT_THRESHOLD
-      ? `Groups of ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more: a £${LARGE_GROUP_DEPOSIT_PER_PERSON_GBP} per person deposit, fully deducted from your bill. If your party grows to ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more, your table stays booked and you'll go straight to the payment page when you save.`
+      ? `Groups of ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more: a £${LARGE_GROUP_DEPOSIT_PER_PERSON_GBP} per person deposit, fully deducted from your bill. If your party grows to ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more, you'll go straight to the payment page when you save. If your visit is more than 24 hours away, we'll hold your table for up to 24 hours while you pay.`
       : undefined
 
   const preorderBanner = preorderMessage(query.preorder)

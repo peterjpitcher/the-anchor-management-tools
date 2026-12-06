@@ -175,7 +175,7 @@ const CreateFohTableBookingSchema = z.object({
   }
 
   // Deposit not required for management overrides, deposit waivers, or venue events — they bypass deposit restrictions.
-  // The deposit threshold is the centralised 15+ rule; the deprecated `sunday_lunch`
+  // The deposit threshold is the centralised 7+ rule; the deprecated `sunday_lunch`
   // flag no longer drives deposit or pre-order behaviour.
   if (
     value.management_override !== true &&
@@ -253,7 +253,7 @@ async function createManualWalkInBookingOverride(params: {
   seatNow?: boolean // default: true
   /**
    * Recorded as deposit_waived. Set for a super admin override of a party that would owe a deposit
-   * (BK-050), and for a walk-in of 15 or more, which takes none (owner decision, 22 November 2026),
+   * (BK-050), and for a walk-in of 7 or more, which takes none (owner decision, 22 November 2026),
    * so the booking says why nothing is owed and can be seated.
    */
   depositWaived?: boolean
@@ -1244,7 +1244,7 @@ async function createFohTableBooking(
 
   const effectiveSundayLunch = false
 
-  // Deposit-required decision uses the centralised 15+ rule with explicit
+  // Deposit-required decision uses the centralised 7+ rule with explicit
   // waiver support. Sunday pre-orders have been retired, so FOH bookings always
   // enter the generic table-booking path.
   //
@@ -1455,7 +1455,7 @@ async function createFohTableBooking(
         supabase: auth.supabase,
         customerId,
         seatNow: shouldSeatNow,
-        // A walk-in of 15 or more takes no deposit (owner decision, 22 November 2026). Say so on
+        // A walk-in of 7 or more takes no deposit (owner decision, 22 November 2026). Say so on
         // the booking, so it never reads as owing one.
         depositWaived: walkInWithoutDeposit,
         payload: {

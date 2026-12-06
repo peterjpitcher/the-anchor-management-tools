@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Run the live table deposit rules in an isolated socket-only PostgreSQL database (BK-125).
 
-Until this harness, the deposit rules (GBP 10 a head for 15 or more, Christmas at any size, the
+Until this harness, the deposit rules (GBP 10 a head for 7 or more, Christmas at any size, the
 manager waiver, the seasonal kill switch, the larger of two deposits and never their sum) were only
 ever checked by reading migration files as text. This loads the bodies production runs and executes
 them:
 
-  resolve_table_booking_deposit       20260809100000_group_deposit_threshold_15.sql
+  resolve_table_booking_deposit_v02   20261206160000_group_deposit_threshold_7.sql (the rule itself)
+  resolve_table_booking_deposit       20261126120000_christmas_diner_count.sql (the old entry point,
+                                      a wrapper round _v02, which is what the booking functions call)
   create_table_booking_core_v06       20260913120622_booking_start_inside_trading_day.sql, then
                                       20261016180511_kitchen_pacing_lone_party.sql patches it in place
   create_table_booking_staff_v06      20260803000200_seasonal_deposit_on_create.sql
@@ -18,7 +20,10 @@ that replaces a function makes this fail until the harness moves with it. The on
 public function: production still ran the 20260803000200 body (md5 975d6af...) on 26 October, and
 20261026212313 replaces it with one that passes false for the waiver; the harness loads the newer
 body because that is what production runs once the release it belongs to is applied, and nothing
-here depends on the waiver argument of the public path.
+here depends on the waiver argument of the public path. The second is the resolver: its md5 is the
+body 20261206160000 writes (the group rule from 7 guests, owner decision of 6 December 2026), which
+that migration's own verify block asserts production holds once it is applied. Check 3 below runs
+that whole migration against the body it replaces.
 
 The functions the create path only consults (settings, hours, the table picker, pacing helpers) are
 fixtures: the settings readers, the period lookup, the menu check and the liveness helpers carry
@@ -45,7 +50,8 @@ MIGRATIONS = ROOT / 'supabase/migrations'
 CASES = json.loads((ROOT / 'scripts/testing/fixtures/table-booking-deposit-cases.json').read_text())
 
 SOURCES = {
-    'resolve_table_booking_deposit': MIGRATIONS / '20260809100000_group_deposit_threshold_15.sql',
+    'resolve_table_booking_deposit_v02': MIGRATIONS / '20261206160000_group_deposit_threshold_7.sql',
+    'resolve_table_booking_deposit': MIGRATIONS / '20261126120000_christmas_diner_count.sql',
     'create_table_booking_core_v06': MIGRATIONS / '20260913120622_booking_start_inside_trading_day.sql',
     'create_table_booking_staff_v06': MIGRATIONS / '20260803000200_seasonal_deposit_on_create.sql',
     'create_table_booking_public_v06': MIGRATIONS / '20261026212313_booking_functions_server_only.sql',
@@ -57,7 +63,8 @@ CORE_PACING_NEW = 'IF v_existing_covers > 0 AND v_existing_covers + p_party_size
 
 # md5(prosrc) read from production (tfcasgxopxegwrabvwat) on 26 October 2026.
 EXPECTED_MD5 = {
-    'resolve_table_booking_deposit': '64a531d219249438752e92f6abb50644',
+    'resolve_table_booking_deposit_v02': 'a16ea916204132ac10689a79ff1b6ce3',
+    'resolve_table_booking_deposit': '3c61bb515fe0751c7a32e72997b9c080',
     'create_table_booking_core_v06': 'e831d41dc33d4331c09db4570fd85003',
     'create_table_booking_staff_v06': '188703b01e45042d6331cf5026211bc5',
     # Production ran 975d6af996f285095868acea9e90e157 until 20261026212313 is applied.
@@ -290,7 +297,7 @@ def main():
 
         try:
             sql(SETUP)
-            for name in ['resolve_table_booking_deposit', 'create_table_booking_core_v06',
+            for name in ['resolve_table_booking_deposit_v02', 'resolve_table_booking_deposit', 'create_table_booking_core_v06',
                          'create_table_booking_public_v06', 'create_table_booking_staff_v06',
                          'create_table_booking_christmas_v01']:
                 sql(definition(name))
@@ -401,9 +408,10 @@ def main():
                 check(' AND '.join(conditions), label)
                 sql('DROP TABLE r;')
 
-            booking_check('booking: 14 guests online are confirmed with no deposit', public_book(14, plain), 'confirmed', None, 'none')
-            booking_check('booking: 15 guests online await a GBP 150 deposit', public_book(15, plain), 'pending_payment', 150, 'group')
-            booking_check('booking: staff 15 guests await the same GBP 150', staff_book(15, plain, False), 'pending_payment', 150, 'group')
+            booking_check('booking: 6 guests online are confirmed with no deposit', public_book(6, plain), 'confirmed', None, 'none')
+            booking_check('booking: 7 guests online await a GBP 70 deposit', public_book(7, plain), 'pending_payment', 70, 'group')
+            booking_check('booking: 14 guests online await GBP 140, where the old rule asked for nothing', public_book(14, plain), 'pending_payment', 140, 'group')
+            booking_check('booking: staff 7 guests await the same GBP 70', staff_book(7, plain, False), 'pending_payment', 70, 'group')
             booking_check('booking: a manager waiver confirms 20 guests with nothing owed', staff_book(20, plain, True), 'confirmed', None, 'waived')
             booking_check('booking: a Christmas party of 6 awaits GBP 60', christmas_book(6), 'pending_payment', 60, 'period', 'christmas')
             booking_check('booking: a Christmas party of 16 awaits GBP 160, not 320', christmas_book(16), 'pending_payment', 160, 'period', 'christmas')
@@ -418,10 +426,40 @@ def main():
             booking_check('booking: the kill switch confirms a Christmas party of 6 with nothing owed', christmas_book(6), 'confirmed', None, 'none', 'christmas')
             booking_check('booking: the kill switch leaves a Christmas party of 16 owing the GBP 160 group deposit',
                           christmas_book(16), 'pending_payment', 160, 'group', 'christmas')
-            booking_check('booking: the kill switch leaves 15 ordinary guests owing GBP 150', public_book(15, plain), 'pending_payment', 150, 'group')
+            booking_check('booking: the kill switch leaves 7 ordinary guests owing GBP 70', public_book(7, plain), 'pending_payment', 70, 'group')
             set_collect(True)
 
-            check("(SELECT count(*) FROM public.table_bookings) = 12", 'every booking above was written once')
+            check("(SELECT count(*) FROM public.table_bookings) = 13", 'every booking above was written once')
+
+            # 3. The migration itself, against the body it replaces. Its guard must accept the
+            # 26 November body, its verify block must pass, and a second run must be a no-op.
+            previous = MIGRATIONS / '20261126120000_christmas_diner_count.sql'
+            SOURCES['resolve_table_booking_deposit_v02'] = previous
+            sql(definition('resolve_table_booking_deposit_v02'))
+            check("(SELECT md5(prosrc) FROM pg_proc WHERE proname = 'resolve_table_booking_deposit_v02') = '0283d5a2a432e967fe09ba0287481551'",
+                  'migration: the body it replaces is the 26 November one, with the rule at 15')
+            check("(public.resolve_table_booking_deposit(14, current_date + 30, NULL, NULL, false)->>'amount')::numeric = 0",
+                  'migration: before it runs, 14 guests owe nothing')
+            migration = (MIGRATIONS / '20261206160000_group_deposit_threshold_7.sql').read_text()
+            sql(migration)
+            check("(SELECT md5(prosrc) FROM pg_proc WHERE proname = 'resolve_table_booking_deposit_v02') = 'a16ea916204132ac10689a79ff1b6ce3'",
+                  'migration: it leaves the new body, and its own verify block passed')
+            check("(public.resolve_table_booking_deposit(7, current_date + 30, NULL, NULL, false)->>'amount')::numeric = 70",
+                  'migration: after it runs, 7 guests owe GBP 70')
+            sql(migration)
+            check("(SELECT md5(prosrc) FROM pg_proc WHERE proname = 'resolve_table_booking_deposit_v02') = 'a16ea916204132ac10689a79ff1b6ce3'",
+                  'migration: a second run changes nothing')
+            sql("CREATE OR REPLACE FUNCTION public.resolve_table_booking_deposit_v02(p_party_size integer, p_booking_date date, "
+                "p_period_id uuid DEFAULT NULL, p_period_answer boolean DEFAULT NULL, p_deposit_waived boolean DEFAULT false, "
+                "p_seasonal_diners integer DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN '{}'::jsonb; END $$;")
+            try:
+                sql(migration)
+            except RuntimeError as error:
+                if 'has changed since 20261126120000' not in str(error):
+                    raise
+                print('PASS migration: it refuses a body it was not written against')
+            else:
+                raise RuntimeError('FAIL the migration replaced a body it was not written against')
         finally:
             subprocess.run([str(PG / 'pg_ctl'), '-D', str(cluster), '-m', 'immediate', 'stop'], capture_output=True)
 

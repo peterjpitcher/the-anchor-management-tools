@@ -52,8 +52,8 @@ vi.mock('@/lib/table-bookings/move-table', () => ({
   isAssignmentConflictError: vi.fn(() => false),
 }))
 vi.mock('@/lib/table-bookings/deposit', async (importActual) => {
-  // The real threshold and rate (15 guests, GBP 10 a head), never a copy: a hard-coded 10 here
-  // outlived the move to 15 and could let a test pass on the wrong rule (BK-125).
+  // The real threshold and rate (7 guests, GBP 10 a head), never a copy: a hard-coded 10 here
+  // outlived the earlier move to 15 and could let a test pass on the wrong rule (BK-125).
   const actual = await importActual<typeof import('@/lib/table-bookings/deposit')>()
   return {
     // party_size 2 never requires a deposit in these tests.

@@ -208,7 +208,7 @@ describe('the reminder sweep', () => {
 
     const email = vi.mocked(sendEmail).mock.calls[0][0]
     expect(email.text).toContain("There's a £15 per person deposit, which comes off your bill.")
-    expect(email.text).not.toContain('Groups of 15 or more')
+    expect(email.text).not.toContain('Groups of 7 or more')
   })
 
   it('never turns a flat per-booking deposit into a per-person rate', async () => {
@@ -295,7 +295,7 @@ describe('reminder wording renders', () => {
     })
     assertCleanRender(email)
     expect(email.text).toContain(`Date: ${expectedLongDate(bookingDate)}`)
-    expect(email.text).toContain('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')
+    expect(email.text).toContain('Groups of 7 or more: a £10 per person deposit, fully deducted from your bill.')
 
     const text = buildDepositHoldReminderText({
       firstName: 'Sam',
@@ -333,6 +333,6 @@ describe('Christmas reminder wording renders (R11, the flag on since 6 November 
     expect(email.text).toContain(
       'Cancel up to and including 7 days before your booking date and the deposit is refunded in full. Fewer than 7 days before, it is not refunded.'
     )
-    expect(email.text).not.toContain('Groups of 15 or more')
+    expect(email.text).not.toContain('Groups of 7 or more')
   })
 })

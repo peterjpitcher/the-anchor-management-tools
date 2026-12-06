@@ -57,12 +57,12 @@ describe('table booking UI helpers', () => {
     ).toBe('pending_payment')
   })
 
-  it('renders confirmed under-10 bookings with stale pending payment state as booked', () => {
+  it('renders confirmed under-7 bookings with stale pending payment state as booked', () => {
     expect(
       getTableBookingVisualState({
         status: 'confirmed',
         payment_status: 'pending',
-        party_size: 7,
+        party_size: 6,
         deposit_amount: null,
         deposit_waived: false,
       }),
@@ -71,7 +71,7 @@ describe('table booking UI helpers', () => {
     const state = getTableBookingDepositState({
       status: 'confirmed',
       payment_status: 'pending',
-      party_size: 8,
+      party_size: 6,
       deposit_amount: null,
       deposit_waived: false,
     })
@@ -81,7 +81,73 @@ describe('table booking UI helpers', () => {
     expect(state.amount).toBeNull()
   })
 
-  it('keeps 15+ bookings with pending payment in outstanding deposit state', () => {
+  // Owner decision, 6 December 2026: bookings taken before the threshold moved from 15 to 7 are
+  // left alone. A deposit nobody asked for is shown only where the booking itself records one.
+  it('shows no deposit on a confirmed booking of 10 with nothing recorded', () => {
+    const booking = {
+      status: 'confirmed',
+      payment_status: null,
+      party_size: 10,
+      deposit_amount: null,
+      deposit_amount_locked: null,
+      deposit_waived: false,
+    }
+
+    expect(getTableBookingVisualState(booking)).toBe('confirmed')
+
+    const state = getTableBookingDepositState(booking)
+    expect(state.kind).toBe('none')
+    expect(state.label).toBe('No deposit')
+    expect(state.amount).toBeNull()
+  })
+
+  it('shows the deposit as owed on a booking of 8 with GBP 80 recorded and payment pending', () => {
+    const booking = {
+      status: 'confirmed',
+      payment_status: 'pending',
+      party_size: 8,
+      deposit_amount: 80,
+      deposit_waived: false,
+    }
+
+    expect(getTableBookingVisualState(booking)).toBe('pending_payment')
+
+    const state = getTableBookingDepositState(booking)
+    expect(state.kind).toBe('pending')
+    expect(state.label).toBe('Outstanding deposit')
+    expect(state.amount).toBe(80)
+  })
+
+  it('shows a recorded group deposit as required before anyone has been asked to pay', () => {
+    const state = getTableBookingDepositState({
+      status: 'confirmed',
+      payment_status: null,
+      party_size: 8,
+      deposit_amount: 80,
+      deposit_waived: false,
+    })
+
+    expect(state.kind).toBe('required')
+    expect(state.label).toBe('Deposit required (7+ covers)')
+    expect(state.amount).toBe(80)
+  })
+
+  it('still shows a Christmas booking of 4 as needing a deposit, with nothing recorded', () => {
+    const state = getTableBookingDepositState({
+      status: 'confirmed',
+      payment_status: null,
+      booking_type: 'christmas',
+      party_size: 4,
+      deposit_amount: null,
+      deposit_waived: false,
+    })
+
+    expect(state.kind).toBe('required')
+    expect(state.label).toBe('Deposit required (Christmas booking)')
+    expect(state.amount).toBe(40)
+  })
+
+  it('keeps 7+ bookings with pending payment in outstanding deposit state', () => {
     expect(
       getTableBookingVisualState({
         status: 'confirmed',

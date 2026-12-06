@@ -1,4 +1,5 @@
 import type { RefundResult } from './refunds'
+import { GROUP_DEPOSIT_REFUND_CUTOFF_DAYS } from './deposit'
 
 /**
  * What happened to the deposit when staff cancelled a table booking, for the person who did it
@@ -27,7 +28,7 @@ export function toDepositRefundOutcome(result: RefundResult | null | undefined):
     case 'terms_unreadable':
       return { state: 'needs_check' }
     case 'zero_tier':
-      return { state: 'not_due', cutoff_days: 3 }
+      return { state: 'not_due', cutoff_days: GROUP_DEPOSIT_REFUND_CUTOFF_DAYS }
     case 'seasonal_cutoff':
       return { state: 'not_due', cutoff_days: result.cutoffDays ?? null }
     case 'already_refunded':

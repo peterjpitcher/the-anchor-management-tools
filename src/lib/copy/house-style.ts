@@ -155,7 +155,7 @@ const BANNED_CLAIMS: Rule[] = [
     // as a deadline: "by 1pm Saturday" is the retired policy, while "Saturday, plus Sunday 1pm"
     // is an opening-hours list, and the first draft of this clause failed the shipped Christmas
     // campaign on exactly that. And £5 a head near a Sunday is caught on the
-    // figure alone: the only per-person deposit that survives is the £10 group one at 15 or more
+    // figure alone: the only per-person deposit that survives is the £10 group one at 7 or more
     // (SSOT §7), so a fiver is always the retired policy talking. "cutoff" also accepts the
     // "cut-off" the website itself uses, which the old spelling missed both ways round.
     pattern: new RegExp(

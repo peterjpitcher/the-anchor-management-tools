@@ -104,10 +104,10 @@ function grow(db: ReturnType<typeof buildDb>, sendSms = true) {
   })
 }
 
-// A confirmed booking that grows past the threshold stays booked with the deposit owed (owner
-// decision D20), so the request no longer says the deposit secures the table or that a hold runs out.
+// A confirmed booking that grows across the line is held until its deposit is paid (owner decision,
+// 6 December 2026), so the request says the deposit secures the booking, as it does for a new one.
 const TEXT_WITH_SHORT_LINK =
-  "The Anchor: Hi Jo, your party size has been updated to 16 people. Your table is still booked. There's now a table deposit of £160.00 (16 x GBP 10) to pay before your visit. Pay here: https://l.the-anchor.pub/pay1"
+  'The Anchor: Hi Jo, your party size has been updated to 16 people. A table deposit of £160.00 (16 x GBP 10) is now required to secure your booking. Pay now: https://l.the-anchor.pub/pay1'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -147,7 +147,7 @@ describe('party-size deposit request, email first', () => {
     expect(email).toEqual(
       expect.objectContaining({
         to: 'jo@example.com',
-        subject: 'Your booking at The Anchor now has a deposit to pay',
+        subject: 'Pay your deposit to secure your booking at The Anchor',
         commType: 'table_booking_pending_payment',
         tableBookingId: 'b-2',
         // The amount is in the key, so a re-priced deposit is a new request.
@@ -155,12 +155,12 @@ describe('party-size deposit request, email first', () => {
       })
     )
     expect(email.text).toContain(
-      "Hi Jo, your party size has been updated to 16 people. Your table is still booked. There's now a table deposit of £160.00 (16 x GBP 10) to pay."
+      'Hi Jo, your party size has been updated to 16 people. A table deposit of £160.00 (16 x GBP 10) is now required to secure your booking.'
     )
     expect(email.text).toContain('Pay your deposit: https://l.the-anchor.pub/pay1')
-    // No hold runs out on a booking that stays confirmed (D20).
-    expect(email.text).toContain('Your table stays booked. Please pay the deposit before your visit.')
-    expect(email.text).not.toContain('hold on your table runs out')
+    // The booking is a hold now, so the guest is told when it runs out and never that it is safe.
+    expect(email.text).toContain('which is when the hold on your table runs out.')
+    expect(email.text).not.toContain('Your table stays booked')
   })
 
   it('texts the same words when the email fails, records both attempts, and says it went by text', async () => {
