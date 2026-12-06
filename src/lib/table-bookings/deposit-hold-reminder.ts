@@ -21,7 +21,7 @@ import type { GuestNotificationOutcome } from '@/lib/table-bookings/guest-notifi
 /**
  * ONE reminder before an unpaid table deposit hold runs out (BK-088, owner decision D16).
  *
- * A party of 15 or more, and every Christmas booking, is asked for a deposit once, when the booking
+ * A party of 7 or more, and every Christmas booking, is asked for a deposit once, when the booking
  * is made, and the booking is cancelled if the hold ends unpaid. Nothing reminded them in between.
  * This sends one reminder about six hours before the hold ends, by email first with a text as the
  * fallback, through notifyTableBookingGuestEmailFirst like every other table booking message.

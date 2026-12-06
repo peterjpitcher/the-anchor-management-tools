@@ -154,7 +154,7 @@ describe('claims retired on 10 September 2026', () => {
         "A £250 booking and damage deposit secures your date. It's held separately from your bill and refunded after the event, less any documented deductions."
       )
     ).toEqual([])
-    expect(houseStyleErrors('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')).toEqual([])
+    expect(houseStyleErrors('Groups of 7 or more: a £10 per person deposit, fully deducted from your bill.')).toEqual([])
   })
 })
 
@@ -213,11 +213,11 @@ describe('the Sunday pre-order, claimed and denied', () => {
     'Sunday roasts are served from 1pm to 6pm, with no pre-order and no Saturday cutoff.',
     'We do not take a Sunday roast pre-order any more.',
     // The widened rule must still let these through. The first is the replacement message now
-    // live on the row above; the last is the group deposit, which is £10 a head at 15 or more on
+    // live on the row above; the last is the group deposit, which is £10 a head at 7 or more on
     // any day including Sunday (SSOT §7) and is not the retired £5.
     "We're not serving Sunday roast on this date. Call us on 01753 682707 if you'd like to know more.",
     'Sunday lunch needs no pre-order and no deposit.',
-    'For 15 or more we take a £10 per person deposit on any day, Sunday roast included.',
+    'For 7 or more we take a £10 per person deposit on any day, Sunday roast included.',
     // Verbatim from the live site on 13 September 2026, checked so the widened rule cannot start
     // punishing the pages that say the true thing. The hyphenated "cut-off" is the site's own
     // spelling and is exactly what the widened claim clause now also catches when it is claimed.

@@ -20,7 +20,7 @@ import {
   christmasDinersSentence,
 } from '@/lib/table-bookings/christmas'
 import { buildConfirmReminderMessage } from '@/lib/table-bookings/confirm-reminder'
-import { LARGE_GROUP_DEPOSIT_PER_PERSON_GBP } from '@/lib/table-bookings/deposit'
+import { GROUP_DEPOSIT_REFUND_CUTOFF_DAYS, LARGE_GROUP_DEPOSIT_PER_PERSON_GBP } from '@/lib/table-bookings/deposit'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
 
 /** The number the reply instruction names, read exactly as the table booking texts always have. */
@@ -141,11 +141,11 @@ export function describeTableBookingCancellationRefund(refundResult: TableBookin
   }
 
   if (refundResult.reason === 'zero_tier') {
-    return "As it's within 3 days, the deposit can't be refunded. Hope to see you another time!"
+    return `As it's fewer than ${GROUP_DEPOSIT_REFUND_CUTOFF_DAYS} days before your booking, the deposit can't be refunded. Hope to see you another time!`
   }
 
   // A seasonal booking (Christmas) is refunded in full up to its own cutoff and not after. Name that
-  // rule, as the cancel page did, never the sliding rule's 3 days (BK-003, 24 October review).
+  // rule, as the cancel page did, never the group rule's 2 days (BK-003, 24 October review).
   if (refundResult.reason === 'seasonal_cutoff') {
     const cutoff = refundResult.cutoffDays
     if (cutoff === 0) {

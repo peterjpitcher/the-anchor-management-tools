@@ -21,6 +21,7 @@ import {
   type PreorderRemovedCover
 } from '@/lib/table-bookings/preorder'
 import { sendTableBookingRescheduledNotificationIfAllowed } from '@/lib/table-bookings/bookings'
+import { formatLondonDateTime } from '@/lib/table-bookings/guest-texts'
 import type { GuestNotificationOutcome } from '@/lib/table-bookings/guest-notification-outcome'
 import { isMessagingFlagOn } from '@/lib/messaging/flags'
 import {
@@ -312,8 +313,17 @@ export async function changeTableBookingPartySize(
       warning: depositWarning,
       // An unpaid deposit that followed the new size (D20), for the success message.
       depositNote:
-        depositTransition?.state === 'deposit_repriced' || depositTransition?.state === 'deposit_not_required_seated'
+        depositTransition?.state === 'deposit_repriced'
+        || depositTransition?.state === 'deposit_not_required_seated'
+        || depositTransition?.state === 'deposit_part_refunded'
           ? depositTransition.message
+          : null,
+      // A party that grew across the deposit line is now a hold. Staff are told the deadline and
+      // what happens after it, whether or not the guest was sent the request.
+      depositHoldNote:
+        depositTransition?.state === 'deposit_required' && depositTransition.stillConfirmed === false
+          ? `The booking is now held for its ${new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(depositTransition.depositAmount)} deposit until ${formatLondonDateTime(depositTransition.holdExpiresAt)}. ` +
+            'If it is not paid by then, the booking is cancelled. A manager can record it as paid at the bar, or waive it, from the booking.'
           : null,
       // What the shrink dropped, so staff can tell the booker whose food choice has gone.
       preorderRemoved,

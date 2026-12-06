@@ -83,7 +83,7 @@ describe('cancellation SMS', () => {
 
   it('keeps the existing non-refundable wording inside the cutoff', async () => {
     const body = await sendWith({ refunded: false, reason: 'zero_tier' })
-    expect(body).toMatch(/within 3 days/i)
+    expect(body).toMatch(/fewer than 2 days before your booking/i)
     expect(body).toMatch(/can't be refunded/i)
   })
 

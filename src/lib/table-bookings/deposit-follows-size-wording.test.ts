@@ -8,7 +8,7 @@ import { buildDepositConfirmedText, buildPartySizeDepositText, describePartySize
 import { assertCleanRender, expectedLongDate } from '../../../tests/mocks/emailRenderChecks'
 
 /**
- * Owner decision D20 (BK-044): a confirmed party that grows to 15 or more stays confirmed with the
+ * Owner decision D20 (BK-044): a confirmed party that grows to 7 or more stays confirmed with the
  * deposit owed. Its deposit request must never say the deposit "secures" a table it already has,
  * or that a hold runs out, because nothing cancels the booking any more. Fixture renders in both
  * zones, failing on undefined, Invalid Date, NaN or a zero amount.

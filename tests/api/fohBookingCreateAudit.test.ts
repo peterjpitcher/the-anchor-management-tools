@@ -141,9 +141,10 @@ describe('every FOH create path audits the booking it made', () => {
 
 /**
  * Owner decision, 22 November 2026: a party that has walked in is already here, so no deposit is
- * asked for. The screen never sent a deposit method for a walk-in, so one of 15 or more was refused.
+ * asked for. The screen never sent a deposit method for a walk-in, so one at or over the deposit
+ * threshold (15 at the time, 7 since 6 December 2026) was refused.
  */
-describe('a walk-in of 15 or more', () => {
+describe('a walk-in of 7 or more', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('is saved with no deposit and no deposit method, and says why', async () => {

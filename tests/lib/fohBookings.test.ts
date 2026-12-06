@@ -3,20 +3,20 @@ import { describe, expect, it } from 'vitest'
 import { hasUnpaidRequiredDeposit } from '@/lib/foh/bookings'
 
 describe('FOH booking deposit guards', () => {
-  it('does not block seating for confirmed under-10 bookings with stale pending payment state', () => {
+  it('does not block seating for confirmed under-7 bookings with stale pending payment state', () => {
     expect(
       hasUnpaidRequiredDeposit({
         status: 'confirmed',
         payment_status: 'pending',
         deposit_waived: false,
-        party_size: 7,
-        committed_party_size: 7,
+        party_size: 6,
+        committed_party_size: 6,
         paypal_deposit_capture_id: null,
       }),
     ).toBe(false)
   })
 
-  it('blocks seating for 10+ bookings that still owe the required deposit', () => {
+  it('blocks seating for 7+ bookings that still owe the required deposit', () => {
     expect(
       hasUnpaidRequiredDeposit({
         status: 'confirmed',

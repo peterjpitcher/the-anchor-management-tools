@@ -375,14 +375,38 @@ describe('refundTableBookingDeposit, the refund ledger', () => {
     expect(refundRowInserts[0].reason).toMatch(/cancelled/i)
   })
 
-  it('records a half refund as half of what was paid', async () => {
+  // Owner decision, 6 December 2026: the whole deposit back 2 or more days before, nothing closer.
+  // Four days out used to be the half band.
+  it('refunds the whole deposit four days out, where the old bands gave half', async () => {
     bookingRow = paidBooking()
 
     const result = await refundTableBookingDeposit('booking-1', fourDaysOut())
 
-    expect(result).toMatchObject({ refunded: true, amountPence: 7500, tier: 'half' })
+    expect(result).toMatchObject({ refunded: true, amountPence: 15000, tier: 'full' })
     expect(refundRowInserts).toHaveLength(1)
-    expect(refundRowInserts[0]).toMatchObject({ amount: 75, original_amount: 150, status: 'completed' })
+    expect(refundRowInserts[0]).toMatchObject({ amount: 150, original_amount: 150, status: 'completed' })
+  })
+
+  it('refunds the whole deposit exactly 2 days before, the last day it is due', async () => {
+    bookingRow = paidBooking()
+    const twoDaysOut = new Date()
+    twoDaysOut.setDate(twoDaysOut.getDate() + 2)
+
+    const result = await refundTableBookingDeposit('booking-1', twoDaysOut)
+
+    expect(result).toMatchObject({ refunded: true, amountPence: 15000, tier: 'full' })
+  })
+
+  it('refunds nothing the day before, and sends nothing to PayPal', async () => {
+    bookingRow = paidBooking()
+    const dayBefore = new Date()
+    dayBefore.setDate(dayBefore.getDate() + 1)
+
+    const result = await refundTableBookingDeposit('booking-1', dayBefore)
+
+    expect(result).toEqual({ refunded: false, reason: 'zero_tier' })
+    expect(refundPayPalPayment).not.toHaveBeenCalled()
+    expect(refundRowInserts).toHaveLength(0)
   })
 
   it('records a refund PayPal has not settled yet as pending', async () => {
@@ -483,20 +507,20 @@ describe('refundTableBookingDeposit, after a staff part refund', () => {
     expect(bookingUpdates[0]).toMatchObject({ deposit_refund_status: 'refunded', payment_status: 'refunded' })
   })
 
-  it('refunds what is left of a half entitlement', async () => {
+  it('refunds what is left four days out, which is the whole of the rest', async () => {
     ledgerRows = [{ amount: 50, status: 'completed' }]
     bookingRow = paidBooking()
 
     const result = await refundTableBookingDeposit('booking-1', fourDaysOut())
 
-    // Half of £150 is £75, and £50 has gone back already.
-    expect(refundPayPalPayment.mock.calls[0][1]).toBe(25)
-    expect(result).toMatchObject({ refunded: true, amountPence: 2500, tier: 'half', alreadyReturnedPence: 5000 })
-    expect(bookingUpdates[0]).toMatchObject({ deposit_refund_status: 'partially_refunded', payment_status: 'partial_refund' })
+    // All £150 is due 2 or more days before, and £50 has gone back already.
+    expect(refundPayPalPayment.mock.calls[0][1]).toBe(100)
+    expect(result).toMatchObject({ refunded: true, amountPence: 10000, tier: 'full', alreadyReturnedPence: 5000 })
+    expect(bookingUpdates[0]).toMatchObject({ deposit_refund_status: 'refunded', payment_status: 'refunded' })
   })
 
   it('sends nothing when the guest has already had what they are due', async () => {
-    ledgerRows = [{ amount: 100, status: 'completed' }]
+    ledgerRows = [{ amount: 150, status: 'completed' }]
     bookingRow = paidBooking()
 
     const result = await refundTableBookingDeposit('booking-1', fourDaysOut())
@@ -705,7 +729,7 @@ describe('refundTableBookingDeposit, cash deposits', () => {
     )
   })
 
-  it('follows the guest terms: half back 3 to 6 days out', async () => {
+  it('follows the guest terms: all of it back 2 or more days out', async () => {
     paymentRow = { id: 'pay-1', amount: 160, stripe_payment_intent_id: null, status: 'succeeded' }
     bookingRow = cashBooking()
     const d = new Date()
@@ -713,7 +737,7 @@ describe('refundTableBookingDeposit, cash deposits', () => {
 
     const result = await refundTableBookingDeposit('booking-1', d)
 
-    expect(result).toMatchObject({ reason: 'cash_refund_due', amountOwedPence: 8000 })
+    expect(result).toMatchObject({ reason: 'cash_refund_due', amountOwedPence: 16000 })
   })
 
   it('owes the whole cash deposit when the pub cancels', async () => {
