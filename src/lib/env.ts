@@ -50,7 +50,21 @@ const envSchema = z.object({
           .every((entry) => z.string().email().safeParse(entry).success),
       'TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS must be comma separated email addresses'
     ),
-  
+  // Till supplier order emails: in live mode only these comma separated addresses are sent to.
+  // An empty or unset list is valid here and refuses every supplier address at send time.
+  TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS: z
+    .string()
+    .optional()
+    .refine(
+      (value) =>
+        (value ?? '')
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== '')
+          .every((entry) => z.string().email().safeParse(entry).success),
+      'TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS must be comma separated email addresses'
+    ),
+
   // Webhook configuration
   WEBHOOK_BASE_URL: z.string().url().optional(),
   NEXT_PUBLIC_SITE_URL: z.string().url().optional(),

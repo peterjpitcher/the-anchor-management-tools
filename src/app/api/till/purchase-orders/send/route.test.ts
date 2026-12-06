@@ -74,6 +74,8 @@ const TILL_KEY: KeyRow = {
   expires_at: null,
 }
 const COPY = 'Manager@Copy.example.test'
+// The fixture's three supplier addresses, in mixed case and with stray spaces on purpose.
+const ALLOWED = ' Orders@Brewery.example.test , DEPOT@brewery.example.test,accounts@brewery.example.test '
 
 function request(body: unknown = tillPurchaseOrderBody()): NextRequest {
   return new NextRequest('https://management.example.com/api/till/purchase-orders/send', {
@@ -93,12 +95,14 @@ beforeEach(() => {
   state.logThrows = false
   process.env.TILL_SUPPLIER_EMAIL_MODE = 'live'
   process.env.TILL_SUPPLIER_EMAIL_COPY_TO = COPY
+  process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS = ALLOWED
   sendEmailMock.mockResolvedValue(sentOk)
 })
 
 afterEach(() => {
   delete process.env.TILL_SUPPLIER_EMAIL_MODE
   delete process.env.TILL_SUPPLIER_EMAIL_COPY_TO
+  delete process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS
 })
 
 describe('the guard', () => {
@@ -193,6 +197,77 @@ describe('in live mode', () => {
     expect(options.cc).toEqual([])
     expect(options.subject.startsWith('TEST ORDER, DO NOT PROCESS')).toBe(true)
     await expect(response.json()).resolves.toMatchObject({ data: { mode: 'test' } })
+  })
+})
+
+describe('the supplier allow-list in live mode', () => {
+  async function expectRefused(): Promise<void> {
+    const response = await POST(request())
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'SUPPLIER_EMAIL_RECIPIENT_NOT_ALLOWED' } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+    expect(state.logLookups).toEqual([])
+  }
+
+  it.each([undefined, '', '   ', ' , '])('an empty or unset list (%j) refuses every address and sends nothing', async (value) => {
+    if (value === undefined) delete process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS
+    else process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS = value
+    await expectRefused()
+  })
+
+  it('sends when every supplier address is listed, whatever the case or spacing', async () => {
+    const response = await POST(request())
+    expect(response.status).toBe(200)
+    expect(sendEmailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses the whole send when one supplier address is not listed', async () => {
+    process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS = 'orders@brewery.example.test,depot@brewery.example.test'
+    await expectRefused()
+  })
+
+  it('refuses when only a different address is listed', async () => {
+    process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS = 'someone-else@example.test'
+    await expectRefused()
+  })
+
+  it('does not need the copy address on the list, because it is the pub\'s own', async () => {
+    const response = await POST(request())
+    expect(response.status).toBe(200)
+    expect(sendEmailMock.mock.calls[0][0].cc).toContain('manager@copy.example.test')
+  })
+
+  it('logs the refusal without naming an address', async () => {
+    await (async () => {
+      delete process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS
+      await POST(request())
+    })()
+    const calls = vi.mocked(logger.error).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls)).toContain('TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS')
+    expect(JSON.stringify(calls)).not.toMatch(/@|example\.test/)
+  })
+
+  it('does not apply when the order goes out as a test: still only to the copy address', async () => {
+    delete process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS
+    const response = await POST(request(tillPurchaseOrderBody({ mode: 'test' })))
+    expect(response.status).toBe(200)
+    expect(sendEmailMock.mock.calls[0][0].to).toBe(COPY)
+    expect(sendEmailMock.mock.calls[0][0].cc).toEqual([])
+  })
+
+  it('does not apply in test mode, where an empty list still sends only to the copy address', async () => {
+    process.env.TILL_SUPPLIER_EMAIL_MODE = 'test'
+    delete process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS
+    const response = await POST(request())
+    expect(response.status).toBe(200)
+    expect(sendEmailMock.mock.calls[0][0].to).toBe(COPY)
+  })
+
+  it('off sends nothing whatever the list holds', async () => {
+    process.env.TILL_SUPPLIER_EMAIL_MODE = 'off'
+    expect((await POST(request())).status).toBe(409)
+    expect(sendEmailMock).not.toHaveBeenCalled()
   })
 })
 

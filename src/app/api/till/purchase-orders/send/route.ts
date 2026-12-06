@@ -14,6 +14,7 @@ import {
   tillPurchaseOrderSchema,
   type SentMode,
 } from '@/lib/till/purchase-order-email'
+import { parseAllowedRecipients, refusedRecipients } from '@/lib/till/report-email'
 import { generatePurchaseOrderPdf } from '@/lib/till/purchase-order-pdf'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,10 @@ export const dynamic = 'force-dynamic'
  *
  * The switch is TILL_SUPPLIER_EMAIL_MODE: `off` (the default) answers 409 and sends nothing;
  * `test` sends only to TILL_SUPPLIER_EMAIL_COPY_TO, marked as a test; `live` sends as asked.
- * Missing copy address in `test` or `live` refuses (fail closed). One wrong variable on the till
+ * Missing copy address in `test` or `live` refuses (fail closed). In `live` every supplier address
+ * (`to` and `cc`) must also be in TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS (comma separated, case
+ * insensitive); one address off the list, or an empty or unset list, refuses the whole send with
+ * 409 SUPPLIER_EMAIL_RECIPIENT_NOT_ALLOWED and sends nothing. The copy address is the pub's own. One wrong variable on the till
  * therefore cannot send a real order.
  *
  * A repeat is safe: the same idempotency_key and mode within 14 days answers with the earlier
@@ -78,6 +82,29 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     // `test` whenever this app is in test mode, even if the till asked for live.
     const sentMode: SentMode = routeMode === 'test' || body.mode === 'test' ? 'test' : 'live'
+
+    // Live mode only reaches listed supplier addresses. An empty or unset list refuses everything,
+    // so no real supplier email can go until the list is given. The log names no address.
+    if (sentMode === 'live') {
+      const supplierAddresses = [...body.to, ...body.cc]
+      const refused = refusedRecipients(supplierAddresses, parseAllowedRecipients(process.env.TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS))
+      if (refused.length > 0) {
+        logger.error('Supplier order refused: a recipient is not on the allow-list', {
+          metadata: {
+            envVar: 'TILL_SUPPLIER_EMAIL_ALLOWED_RECIPIENTS',
+            orderNumber: body.order.number,
+            mode: sentMode,
+            refused: refused.length,
+            recipients: supplierAddresses.length,
+          },
+        })
+        return createErrorResponse(
+          'A supplier address is not on the management app allow-list for supplier emails.',
+          'SUPPLIER_EMAIL_RECIPIENT_NOT_ALLOWED',
+          409
+        )
+      }
+    }
 
     // De-duplication. A lookup that fails refuses: sending without knowing could send twice.
     try {
