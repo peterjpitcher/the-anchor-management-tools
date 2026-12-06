@@ -78,7 +78,7 @@ export function depositPerPersonForBooking(
  * What the deposit is and where it goes. SSOT section 16, "Group deposit" and "Christmas 2026".
  *
  * `depositRule` is the rule the booking function charged by. A seasonal ('period') deposit is not
- * the group deposit, so it is never described as "Groups of 15 or more" (BK-049): a GBP 15 a head
+ * the group deposit, so it is never described as "Groups of 7 or more" (BK-049): a GBP 15 a head
  * Mother's Day booking for two would otherwise be told a rule that does not apply to it.
  */
 export function depositPurposeLine(input: {

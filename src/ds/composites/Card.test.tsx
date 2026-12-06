@@ -30,10 +30,10 @@ describe('CardHeader on a narrow card', () => {
   })
 
   it('wraps a long title and subtitle rather than cutting them off', () => {
-    render(<CardHeader title="Bookings Awaiting a Deposit" subtitle="Parties of 15 or more who have not paid yet" />)
+    render(<CardHeader title="Bookings Awaiting a Deposit" subtitle="Parties of 7 or more who have not paid yet" />)
 
     const heading = screen.getByRole('heading', { level: 3, name: 'Bookings Awaiting a Deposit' })
-    const subtitle = screen.getByText('Parties of 15 or more who have not paid yet')
+    const subtitle = screen.getByText('Parties of 7 or more who have not paid yet')
 
     expect(heading).not.toHaveClass('truncate')
     expect(heading).toHaveClass('break-words')

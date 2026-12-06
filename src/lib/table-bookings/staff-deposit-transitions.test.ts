@@ -8,7 +8,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
  *    manager until one has checked it.
  *  - A confirmed booking that grows into owing a deposit stays confirmed with the deposit owed. It
  *    used to become a 24-hour unpaid hold that the timeout cron cancelled.
- *  - A booking that declined the Christmas menu follows the ordinary 15-or-more rule. Every booking
+ *  - A booking that declined the Christmas menu follows the ordinary 7-or-more rule. Every booking
  *    in the Christmas window carries the period id, and keying on it skipped the group deposit.
  *
  * And, as before: nothing is ever silently zeroed. Twelve guests on a per-head GBP 25 period,
@@ -66,7 +66,7 @@ function booking(overrides: Record<string, unknown> = {}) {
   return {
     id: 'b-1',
     customer_id: 'c-1',
-    party_size: 12,
+    party_size: 5,
     status: 'confirmed',
     payment_status: null,
     booking_type: 'regular',
@@ -122,11 +122,11 @@ beforeEach(() => {
 describe('a confirmed booking that grows into owing a deposit stays confirmed (BK-044)', () => {
   it('asks for the group deposit and keeps the booking confirmed, with no hold to lapse', async () => {
     const updates: UpdateCall[] = []
-    const result = await change(fakeSupabase(updates), booking(), 12, 16)
+    const result = await change(fakeSupabase(updates), booking(), 5, 8)
 
-    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 160, stillConfirmed: true })
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, stillConfirmed: true })
     expect(updates).toHaveLength(1)
-    expect(updates[0]).toMatchObject({ payment_status: 'pending', deposit_amount: 160, deposit_rule: 'group', paypal_deposit_order_id: null })
+    expect(updates[0]).toMatchObject({ payment_status: 'pending', deposit_amount: 80, deposit_rule: 'group', paypal_deposit_order_id: null })
     // Never set to pending_payment, so the timeout cron has nothing to cancel.
     expect(updates[0]).not.toHaveProperty('status')
     // The link works until the booking starts, not for 24 hours.
@@ -134,26 +134,72 @@ describe('a confirmed booking that grows into owing a deposit stays confirmed (B
     expect(updates[0].hold_expires_at).toBe(START)
   })
 
-  it('leaves a party of fourteen alone', async () => {
+  it('leaves a party of six alone', async () => {
     const updates: UpdateCall[] = []
-    expect((await change(fakeSupabase(updates), booking({ party_size: 4 }), 4, 14)).state).toBe('unchanged')
+    expect((await change(fakeSupabase(updates), booking({ party_size: 4 }), 4, 6)).state).toBe('unchanged')
+    expect(updates).toHaveLength(0)
+  })
+
+  it('asks at exactly seven', async () => {
+    const updates: UpdateCall[] = []
+    expect(await change(fakeSupabase(updates), booking({ party_size: 6 }), 6, 7)).toMatchObject({ state: 'deposit_required', depositAmount: 70 })
+  })
+})
+
+// Owner decision, 6 December 2026: the threshold moved from 15 to 7 and bookings already taken are
+// left alone. A booking that was over the line at its old size and owes nothing was taken without a
+// deposit on purpose, so a later change of size asks for nothing. Only a party that grows ACROSS
+// the line is asked.
+describe('a booking taken without a deposit before the rule moved is left alone', () => {
+  it.each([
+    ['shrinks but stays over the line', 10, 9],
+    ['grows', 10, 12],
+    ['grows past the old line of fifteen', 12, 16],
+  ])('asks for nothing when a party of ten or twelve %s', async (_label, from, to) => {
+    const updates: UpdateCall[] = []
+    const result = await change(fakeSupabase(updates), booking({ party_size: from }), from, to)
+
+    expect(result).toEqual({ state: 'unchanged' })
+    expect(updates).toHaveLength(0)
+    expect(createTablePaymentToken).not.toHaveBeenCalled()
+  })
+
+  it('asks for nothing when it drops under the line, and asks if it later grows back across it', async () => {
+    const updates: UpdateCall[] = []
+    expect((await change(fakeSupabase(updates), booking({ party_size: 10 }), 10, 6)).state).toBe('unchanged')
+    expect(updates).toHaveLength(0)
+    expect(await change(fakeSupabase(updates), booking({ party_size: 6 }), 6, 10)).toMatchObject({ state: 'deposit_required', depositAmount: 100 })
+  })
+
+  it('records nothing when it grows while seated', async () => {
+    const updates: UpdateCall[] = []
+    const result = await applyPartySizeDepositTransition(fakeSupabase(updates).client, {
+      booking: booking({ party_size: 10 }) as never,
+      previousPartySize: 10,
+      newPartySize: 12,
+      sendSms: false,
+      appBaseUrl: 'https://example.test',
+      seatedNow: true,
+    })
+
+    expect(result).toEqual({ state: 'unchanged' })
     expect(updates).toHaveLength(0)
   })
 })
 
 describe('a booking that declined the Christmas menu follows the ordinary rule (BK-042)', () => {
-  it('owes the group deposit when a declined party of 11 grows to 16', async () => {
+  it('owes the group deposit when a declined party of 5 grows to 8', async () => {
     const updates: UpdateCall[] = []
     const supabase = fakeSupabase(updates, christmasResolver)
     const result = await change(
       supabase,
       booking({ booking_period_id: 'p-christmas', booking_period_name: 'Christmas dinner 2026', booking_period_answer: false }),
-      11,
-      16
+      5,
+      8
     )
 
-    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 160 })
-    expect(updates[0]).toMatchObject({ deposit_amount: 160, deposit_rule: 'group' })
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80 })
+    expect(updates[0]).toMatchObject({ deposit_amount: 80, deposit_rule: 'group' })
     // Priced by the group rule; the period's terms never applied to this booking.
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
@@ -198,13 +244,13 @@ describe('an unpaid deposit follows the new size (D20)', () => {
     expect(updates[0]).not.toHaveProperty('status')
   })
 
-  it('clears an unpaid group deposit when the party drops below fifteen', async () => {
+  it('clears an unpaid group deposit when the party drops below seven', async () => {
     const updates: UpdateCall[] = []
     const result = await change(
       fakeSupabase(updates),
       booking({ party_size: 16, status: 'pending_payment', payment_status: 'pending', deposit_amount: 160, deposit_rule: 'group' }),
       16,
-      12
+      6
     )
 
     expect(result.state).toBe('deposit_cleared')
@@ -232,13 +278,13 @@ describe('a paid deposit is settled on the bill and flagged for a manager (BK-04
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ operation_type: 'table_booking.deposit_review_needed', resource_id: 'b-1' }))
   })
 
-  it('flags a paid deposit when the party shrinks below fifteen, and keeps every penny', async () => {
+  it('flags a paid deposit when the party shrinks below seven, and keeps every penny', async () => {
     const updates: UpdateCall[] = []
-    const result = await change(fakeSupabase(updates), booking({ party_size: 16, payment_status: 'completed', deposit_amount_locked: 160 }), 16, 12)
+    const result = await change(fakeSupabase(updates), booking({ party_size: 16, payment_status: 'completed', deposit_amount_locked: 160 }), 16, 6)
 
     expect(result.state).toBe('manual_review')
     expect(updates[0].deposit_review_note).toBe(
-      'Party size 16 to 12. The £160.00 deposit is paid; a party of 12 would owe no deposit. Settle the difference on the bill.'
+      'Party size 16 to 6. The £160.00 deposit is paid; a party of 6 would owe no deposit. Settle the difference on the bill.'
     )
     for (const write of updates) {
       expect(write).not.toHaveProperty('deposit_amount')
@@ -297,7 +343,7 @@ describe('nothing is ever silently zeroed', () => {
 
   it('asks a manager rather than a guest when an unconfirmed booking grows into a deposit', async () => {
     const updates: UpdateCall[] = []
-    const result = await change(fakeSupabase(updates), booking({ status: 'visited_waiting_for_review' }), 12, 16)
+    const result = await change(fakeSupabase(updates), booking({ status: 'visited_waiting_for_review' }), 5, 8)
 
     expect(result.state).toBe('manual_review')
     expect(createTablePaymentToken).not.toHaveBeenCalled()
@@ -335,7 +381,7 @@ describe('both party-size routes hand the deposit columns in', () => {
   })
 })
 
-// Owner decision, 22 November 2026: a party that grows to 15 or more while it is already at its
+// Owner decision, 22 November 2026: a party that grows to 7 or more while it is already at its
 // table is not put in front of a payment screen. A booking not yet seated still owes the deposit.
 describe('a party that grows past the deposit rule while seated owes no deposit', () => {
   const seatedChange = (supabase: ReturnType<typeof fakeSupabase>, bookingRow: Record<string, unknown>, from: number, to: number) =>
@@ -353,7 +399,7 @@ describe('a party that grows past the deposit rule while seated owes no deposit'
     vi.setSystemTime(new Date('2026-12-05T20:00:00.000Z'))
     const updates: UpdateCall[] = []
 
-    const result = await seatedChange(fakeSupabase(updates), booking(), 12, 16)
+    const result = await seatedChange(fakeSupabase(updates), booking(), 5, 8)
 
     expect(result).toMatchObject({ state: 'deposit_not_required_seated' })
     expect(updates).toHaveLength(1)
@@ -361,7 +407,7 @@ describe('a party that grows past the deposit rule while seated owes no deposit'
     expect(createTablePaymentToken).not.toHaveBeenCalled()
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       operation_type: 'table_booking.deposit_waived',
-      additional_info: expect.objectContaining({ reason: 'party_grew_while_seated', deposit_not_asked_for: 160 }),
+      additional_info: expect.objectContaining({ reason: 'party_grew_while_seated', deposit_not_asked_for: 80 }),
     }))
   })
 
@@ -377,9 +423,9 @@ describe('a party that grows past the deposit rule while seated owes no deposit'
   it('still asks a booking that is not yet seated for the deposit', async () => {
     const updates: UpdateCall[] = []
 
-    const result = await change(fakeSupabase(updates), booking(), 12, 16)
+    const result = await change(fakeSupabase(updates), booking(), 5, 8)
 
-    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 160 })
+    expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80 })
     expect(updates[0]).not.toHaveProperty('deposit_waived')
   })
 })

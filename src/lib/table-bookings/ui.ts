@@ -245,7 +245,14 @@ export function getTableBookingDepositState(
   );
   const displayAmount = amount > 0 ? amount : lockedAmount ?? storedAmount;
 
-  if (!requiredByPartySize && !pending && !paid && booking.deposit_waived !== true) {
+  // A deposit nobody has asked for is shown only where the booking itself records one: an amount
+  // stored on it, or a Christmas booking, which always owes one. The party size alone is not
+  // enough. Bookings taken before the threshold moved to 7 (6 December 2026) were left alone by
+  // the owner's decision, walk-ins and event tables never owe one, and every booking made since
+  // is asked at the moment it is made, so a size-only reading would badge those as owing money.
+  const recordedAmount = storedAmount ?? lockedAmount ?? 0;
+  const requiredByRecord = isChristmas || (requiredByPartySize && recordedAmount > 0);
+  if (!requiredByRecord && !pending && !paid && booking.deposit_waived !== true) {
     return { kind: 'none', label: 'No deposit', amount: null, methodLabel: null };
   }
 

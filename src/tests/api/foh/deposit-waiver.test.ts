@@ -54,8 +54,8 @@ function makeRequest(body: object) {
   }) as unknown as import('next/server').NextRequest
 }
 
-// Walk-in launch (spec §6, §7.3): the deposit threshold is now 10+ (not 7+).
-// Party_size: 10 puts the booking on the deposit-required side of the boundary.
+// The deposit threshold is 7 or more (owner decision, 6 December 2026; it was 10, then 15).
+// A party of 16 is on the deposit-required side of the boundary under every one of those.
 const baseBookingPayload = {
   customer_id: '00000000-0000-0000-0000-000000000001',
   date: '2026-04-05',
@@ -203,7 +203,7 @@ describe('POST /api/foh/bookings — deposit waiver', () => {
   })
 
   // Defects AB-001 / WF-004: management_override = waiver. A super_admin
-  // creating a 10+ override booking with NO sunday_deposit_method must NOT
+  // creating a 7+ override booking with NO sunday_deposit_method must NOT
   // be rejected by the deposit gate. The schema (line ~96) already exempts
   // override; the runtime requiresDeposit calculation (line ~1063) now
   // honours it too. We assert the schema-pass branch by allowing the

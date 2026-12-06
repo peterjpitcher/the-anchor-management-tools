@@ -1,10 +1,10 @@
 /**
  * Centralised deposit helper for table bookings.
  *
- * Single source of truth for the 15+ deposit threshold and £10/person rate. Any
+ * Single source of truth for the 7+ deposit threshold and £10/person rate. Any
  * code path that decides "does this booking require a deposit" or "what amount"
- * MUST go through these helpers — duplicating the rule elsewhere is a footgun
- * (the threshold has changed twice already and we don't want a third drift).
+ * MUST go through these helpers: duplicating the rule elsewhere is a footgun
+ * (the threshold has changed three times already).
  *
  * Spec ref: docs/superpowers/specs/2026-04-28-sunday-walk-in-launch-and-wizard-overhaul-design.md
  *           §7.3 (deposit helper design), §7.4 (lock-amount design).
@@ -12,26 +12,36 @@
  * The rules, in precedence order:
  *   1. A manager waiver (`depositWaived`) always wins. No deposit, any size.
  *   2. A Christmas booking (`isChristmas`, i.e. `booking_type = 'christmas'`)
- *      always takes a deposit, at ANY party size. Christmas parties start at 6
- *      guests, so a party of 6 owes £60, not £0.
- *   3. Otherwise a deposit is due from 15 guests upwards.
+ *      always takes a deposit, at ANY party size, so a Christmas party of 4
+ *      owes £40, not £0.
+ *   3. Otherwise a deposit is due from 7 guests upwards.
  * The per-person rate is £10 in every case.
  *
  * A Christmas booking may seat more people than are having Christmas dinner (owner requirement,
  * 26 November 2026): `christmasDiners` says how many are. The Christmas deposit is for those
- * guests only, so 12 seats with 9 Christmas dinners owe £90; the 15-or-more rule still counts
- * seats, and the larger of the two is owed, never both. Left out, every seat is a diner.
+ * guests only, so 6 seats with 4 Christmas dinners owe £40. The 7-or-more rule still counts
+ * seats, and the larger of the two is owed, never both: 12 seats with 9 Christmas dinners owed £90
+ * while the group rule began at 15, and owe £120 now that it begins at 7. Left out, every seat is
+ * a diner.
  *
- * The threshold moved from 10 to 15 on 2026-08-09. A party of ten is an ordinary
- * family Sunday, not a risk worth putting a payment screen in front of. The SQL side
- * lives in `resolve_table_booking_deposit`; the two are pinned together by the parity
- * test in `create-path-deposit.test.ts`, which reads the migration text directly.
+ * The threshold went from 10 to 15 on 2026-08-09 (a party of ten read as an ordinary family
+ * Sunday, not a risk worth a payment screen) and from 15 to 7 on 2026-12-06, an owner decision
+ * to stop larger groups not turning up: with 49 seats, a table of 8 that does not come is a
+ * sixth of the room. The SQL side lives in `resolve_table_booking_deposit_v02`; the two are
+ * pinned together by the parity test in `create-path-deposit.test.ts`, which reads the
+ * migration text directly.
+ *
+ * BOOKINGS TAKEN BEFORE THE MOVE ARE LEFT ALONE (owner decision, 6 December 2026). Nothing goes
+ * back over a booking that was taken without a deposit: the rule is applied when a booking is
+ * made, and when a party grows across the line (staff-deposit-transitions.ts). A screen must
+ * therefore never decide "a deposit is owed" from the party size alone; it reads what was
+ * recorded on the booking (ui.ts).
  */
 
 import { isChristmasBookingType } from './christmas';
 
 export const LARGE_GROUP_DEPOSIT_PER_PERSON_GBP = 10;
-export const LARGE_GROUP_DEPOSIT_THRESHOLD = 15;
+export const LARGE_GROUP_DEPOSIT_THRESHOLD = 7;
 
 /**
  * The group deposit's refund cutoff, in whole Europe/London calendar days before the booking date
@@ -99,7 +109,7 @@ export type BookingForDeposit = {
   /**
    * Include `booking_type` in the select wherever a deposit is read. When it is
    * `'christmas'` the fresh-compute branch below charges a deposit at any party
-   * size. Omitting it silently degrades to the 15+ rule, which would return a
+   * size. Omitting it silently degrades to the 7+ rule, which would return a
    * zero deposit for a Christmas party of 6 and make PayPal refuse the order.
    */
   booking_type?: string | null;

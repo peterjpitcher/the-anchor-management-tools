@@ -130,7 +130,7 @@ describe('the booking notice channels', () => {
     // The four facts the old email left out: what the money is, that it comes off the bill, the
     // deadline, and what comes back on a cancellation.
     expect(notice.email?.text).toContain('please pay your table deposit of £160.00')
-    expect(notice.email?.text).toContain('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')
+    expect(notice.email?.text).toContain('Groups of 7 or more: a £10 per person deposit, fully deducted from your bill.')
     expect(notice.email?.text).toContain('which is when the hold on your table runs out')
     expect(notice.email?.text).toContain('Cancel 2 or more days before and the deposit is refunded in full.')
   })
@@ -248,7 +248,7 @@ describe('the deposit request quotes what the booking function charged', () => {
     expect(notice.sms?.body).toContain("please pay your Mother's Day deposit of £30.00 (2 x GBP 15) to secure your table for 2 people")
     expect(notice.email?.text).toContain("please pay your Mother's Day deposit of £30.00 (2 x GBP 15)")
     expect(notice.email?.text).toContain("There's a £15 per person deposit, which comes off your bill.")
-    expect(notice.email?.text).not.toContain('Groups of 15 or more')
+    expect(notice.email?.text).not.toContain('Groups of 7 or more')
     expect(notice.email?.text).not.toMatch(/£0\.00|GBP 10\)/)
     assertCleanText(notice.sms?.body ?? '')
     assertCleanText(notice.email?.text ?? '')
@@ -268,7 +268,7 @@ describe('the deposit request quotes what the booking function charged', () => {
     expect(notice.sms?.body).toContain("please pay your New Year's Eve deposit of £50.00 to secure your table for 6 people")
     expect(notice.email?.text).toContain('The deposit comes off your bill.')
     expect(notice.email?.text).not.toContain(' x GBP ')
-    expect(notice.email?.text).not.toContain('Groups of 15 or more')
+    expect(notice.email?.text).not.toContain('Groups of 7 or more')
     assertCleanText(notice.sms?.body ?? '')
     assertCleanText(notice.email?.text ?? '')
   })
@@ -285,7 +285,7 @@ describe('the deposit request quotes what the booking function charged', () => {
     })
 
     expect(notice.sms?.body).toContain('please pay your table deposit of £160.00 (16 x GBP 10)')
-    expect(notice.email?.text).toContain('Groups of 15 or more: a £10 per person deposit, fully deducted from your bill.')
+    expect(notice.email?.text).toContain('Groups of 7 or more: a £10 per person deposit, fully deducted from your bill.')
   })
 
   it('a Christmas deposit is called one', async () => {

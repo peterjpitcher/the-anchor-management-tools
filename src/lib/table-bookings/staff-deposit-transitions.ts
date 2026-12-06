@@ -37,7 +37,7 @@ import { AuditService } from '@/services/audit'
  *  - A CONFIRMED booking that grows into owing a deposit stays confirmed with the deposit owed. It
  *    used to become a 24-hour unpaid hold that the timeout cron cancelled, so a party of 12 that
  *    added four friends could lose its whole table a day later (BK-044).
- *  - A booking that declined the Christmas menu follows the ordinary 15-or-more rule. The seasonal
+ *  - A booking that declined the Christmas menu follows the ordinary 7-or-more rule. The seasonal
  *    branch used to key on booking_period_id, which every booking in the Christmas window carries,
  *    so a declined party of 11 growing to 16 was never asked for the group deposit (BK-042).
  *
@@ -463,6 +463,15 @@ export async function applyPartySizeDepositTransition(
   }
 
   const owedNow = booking.status === 'pending_payment' || booking.payment_status === 'pending'
+
+  // The group deposit is asked for when a party grows ACROSS the line, never because it is already
+  // over it. A booking that was over the line at its old size and owes nothing was deliberately
+  // taken without a deposit: one made before the threshold moved from 15 to 7 (owner decision,
+  // 6 December 2026: existing bookings are left alone). Without this, a party of 10 booked in
+  // November that dropped to 9 would be sent a deposit request for a table it already holds.
+  if (!owedNow && priced.amount > 0 && priced.rule === 'group' && computeDepositAmount(previousPartySize) > 0) {
+    return { state: 'unchanged' }
+  }
 
   // A party already at its table that grows into the deposit rule is not sent to a payment screen
   // (owner decision, 22 November 2026: skip the deposit when they are already here). The deposit is

@@ -9,7 +9,7 @@ against production on 26 November 2026), with production's freeze and seasonal-t
 fixture tables and period helpers (the period helpers are production's bodies, md5 checked). Then:
 
   1. a rolled-back run of the migration leaves every definition as it was;
-  2. the deposit rule: every case in scripts/testing/fixtures/table-booking-deposit-cases.json gives
+  2. the deposit rule: every case in scripts/testing/fixtures/table-booking-deposit-cases-threshold-15.json gives
      the same answer through the old entry point and through resolve_table_booking_deposit_v02 with
      no diners, and every diner case gives the answer src/lib/table-bookings/deposit-parity.test.ts
      asserts for the TypeScript twin;
@@ -34,7 +34,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 MIGRATION = ROOT / 'supabase/migrations/20261126120000_christmas_diner_count.sql'
 ROLLBACK = ROOT / 'tasks/christmas-diner-count/rollback.sql'
-CASES = json.loads((ROOT / 'scripts/testing/fixtures/table-booking-deposit-cases.json').read_text())
+# This harness tests the 26 November migration's own body, with the group rule at 15, so it reads the
+# cases as they stood then. The live rule moved to 7 on 6 December 2026
+# (20261206160000_group_deposit_threshold_7.sql, tested by table-booking-deposit-postgres.py).
+CASES = json.loads((ROOT / 'scripts/testing/fixtures/table-booking-deposit-cases-threshold-15.json').read_text())
 
 # md5(prosrc) read from production (tfcasgxopxegwrabvwat) on 26 November 2026.
 PRODUCTION_MD5 = {

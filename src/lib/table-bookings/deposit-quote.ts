@@ -6,7 +6,7 @@ import { logger } from '@/lib/logger'
  *
  * Asked of resolve_table_booking_deposit, the same database function the booking function calls to
  * charge, so the figure quoted is the figure charged. The website used to work it out from its own
- * copy of the group rule (15 or more, GBP 10 a head) and must not do so any more.
+ * copy of the group rule (7 or more, GBP 10 a head) and must not do so any more.
  */
 export type TableBookingDepositQuote = {
   party_size: number
