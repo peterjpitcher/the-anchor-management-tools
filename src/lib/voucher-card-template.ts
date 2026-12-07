@@ -312,11 +312,9 @@ function insidePageHtml(params: CardPagesParams): string {
 <p class="det-terms"><b>Full terms on the back.</b> ${PROMOTER}</p>
 </div>`
     : `<div class="det-foot">
-<div class="det-row">
 ${eventsImg}
 <div><p class="qr-h">Scan for what&rsquo;s on, and to book</p>
 <p><b>Full terms on the back.</b> ${PROMOTER}</p></div>
-</div>
 </div>`
   const bookingBox = definition.requiresBooking
     ? '<div class="present"><p class="present-h">Booking required</p><p class="present-p">This voucher needs an advance booking and is subject to availability. <b>Please book with us before your visit.</b></p></div>'

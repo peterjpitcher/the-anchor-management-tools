@@ -303,6 +303,14 @@ describe('the voucher QR and the till rules on the card (A14)', () => {
     expect(extractPages(html)).toHaveLength(VOUCHERS.length * 2)
   })
 
+  it('with no voucher QR the card foot is the markup it had before the QR existed, with no wrapper (LA18, A7)', () => {
+    const html = build({ withCode: false })
+    expect(html).not.toContain('<div class="det-row">')
+    // The foot as it is on main: the events QR, then its words, straight inside det-foot.
+    const foot = /<div class="det-foot">\n<img class="det-qr" src="data:image\/png;base64,[^"]+" alt="Scan to see what is on and to book">\n<div><p class="qr-h">Scan for what&rsquo;s on, and to book<\/p>\n<p><b>Full terms on the back\.<\/b> [^<]+<\/p><\/div>\n<\/div>/g
+    expect(html.match(foot)).toHaveLength(VOUCHERS.length)
+  })
+
   it('refuses to embed anything but a png data URI as the voucher QR', () => {
     const html = buildVoucherBatchHtml({
       vouchers: VOUCHERS.map(voucher => ({ ...voucher, qrDataUri: 'https://example.test/x.png' })),

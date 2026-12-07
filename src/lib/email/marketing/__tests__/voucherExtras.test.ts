@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// VOUCHER_QR_ENABLED is read through src/lib/env.ts at load (LA18), so the switch is set here.
+const qrSwitch = vi.hoisted(() => ({ on: false }))
+vi.mock('@/lib/vouchers/qr-switch', () => ({ voucherQrEnabled: () => qrSwitch.on }))
+
 import type { MarketingContent } from '../registry'
 import { voucherQrUrl, withVoucherExtras } from '../voucher-extras'
 
@@ -16,10 +20,10 @@ const content = (cardData: Record<string, unknown> = {}): MarketingContent =>
 describe('voucherQrUrl', () => {
   // The QR is behind VOUCHER_QR_ENABLED, off by default (LA16); these cases are the switch on.
   beforeEach(() => {
-    vi.stubEnv('VOUCHER_QR_ENABLED', 'true')
+    qrSwitch.on = true
   })
   afterEach(() => {
-    vi.unstubAllEnvs()
+    qrSwitch.on = false
   })
 
   it('builds the public image address from the app address and the code', () => {

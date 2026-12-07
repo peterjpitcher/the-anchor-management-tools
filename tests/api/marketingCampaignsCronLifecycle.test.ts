@@ -17,6 +17,9 @@ vi.mock('@/lib/email/unsubscribe', () => ({
 }))
 vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: vi.fn(async () => true) }))
 vi.mock('@/lib/business-hours/day-hours', () => ({ loadDayHours: vi.fn() }))
+// VOUCHER_QR_ENABLED is read through src/lib/env.ts at load (LA18), so the switch is set here.
+const qrSwitch = vi.hoisted(() => ({ on: false }))
+vi.mock('@/lib/vouchers/qr-switch', () => ({ voucherQrEnabled: () => qrSwitch.on }))
 
 import { GET } from '@/app/api/cron/marketing-campaigns/route'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -237,6 +240,7 @@ describe('marketing cron, return-visit campaigns', () => {
   })
 
   afterEach(() => {
+    qrSwitch.on = false
     for (const name of MANAGED_ENV) {
       if (saved[name] === undefined) delete process.env[name]
       else process.env[name] = saved[name]
@@ -270,7 +274,7 @@ describe('marketing cron, return-visit campaigns', () => {
   })
 
   it('puts the voucher QR image and the till rules on the voucher card, without the stored campaign saying so (switch on)', async () => {
-    vi.stubEnv('VOUCHER_QR_ENABLED', 'true')
+    qrSwitch.on = true
     vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
 
     await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
@@ -283,7 +287,7 @@ describe('marketing cron, return-visit campaigns', () => {
   })
 
   it('with the switch off (the default) sends no QR but still the till rules, as before the QR existed', async () => {
-    vi.stubEnv('VOUCHER_QR_ENABLED', '')
+    qrSwitch.on = false
     vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
 
     await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))

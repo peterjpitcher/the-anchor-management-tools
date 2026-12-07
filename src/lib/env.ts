@@ -69,6 +69,9 @@ const envSchema = z.object({
   WEBHOOK_BASE_URL: z.string().url().optional(),
   NEXT_PUBLIC_SITE_URL: z.string().url().optional(),
   SKIP_TWILIO_SIGNATURE_VALIDATION: z.string().optional(),
+
+  // The voucher QR on printed cards and return-visit emails: on only when exactly "true" (A14).
+  VOUCHER_QR_ENABLED: z.string().optional(),
 }).superRefine((value, ctx) => {
   const listed = (value.TILL_REPORT_EMAIL_ALLOWED_RECIPIENTS ?? '').split(',').some((entry) => entry.trim() !== '')
   if (value.TILL_REPORT_EMAIL_MODE === 'live' && !listed) {
