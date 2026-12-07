@@ -6,7 +6,19 @@ import {
   TILL_SENT_CASHUP_MESSAGE,
   TILL_TAKEN_OVER_DELETE_MESSAGE,
   TILL_TAKEOVER_MESSAGES,
+  TILL_TAKEN_OVER_SAVE_MESSAGES,
 } from '@/services/cashing-up.service'
+
+// The save of a day taken over by hand goes through a service-role-only function (LA18, A1).
+const admin = vi.hoisted(() => ({ rpc: vi.fn(), error: null as { message: string } | null }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    rpc: (name: string, args: unknown) => {
+      admin.rpc(name, args)
+      return Promise.resolve(admin.error ? { data: null, error: admin.error } : { data: 'session-1', error: null })
+    },
+  }),
+}))
 
 /**
  * A cash-up the till sent is read-only in the management app: every save path goes through
@@ -14,7 +26,7 @@ import {
  * item 3). A voided day is the way to correct it; nothing is deleted.
  */
 
-type Row = { source?: string; till_taken_over_at?: string | null } | null
+type Row = { source?: string; till_taken_over_at?: string | null; till_count_includes_float?: boolean | null } | null
 
 function client(options: {
   source?: Row
@@ -88,6 +100,59 @@ describe('upsertSession on a till-sent cash-up', () => {
   })
 })
 
+describe('upsertSession on a day taken over by hand (LA18, A1)', () => {
+  const takenOver = { source: 'manual', till_taken_over_at: '2026-12-04T10:00:00+00:00', till_count_includes_float: true }
+  const handDto = {
+    ...dto,
+    paymentBreakdowns: [
+      // The screen's own figure, which the server must not trust: it works the cash out itself.
+      { paymentTypeCode: 'CASH', paymentTypeLabel: 'Cash', expectedAmount: 501.5, countedAmount: 400 },
+      { paymentTypeCode: 'CARD', paymentTypeLabel: 'Card', expectedAmount: 2775.1, countedAmount: 2775.1 },
+    ],
+    cashCounts: [{ denomination: 50, totalAmount: 500 }],
+  }
+
+  it('saves through till_cashup_save_taken_over with the admin client and the float choice, never the plain RPC', async () => {
+    admin.rpc.mockReset()
+    admin.error = null
+    const { supabase, calls } = client({ source: takenOver })
+    await CashingUpService.upsertSession(supabase, { ...handDto, cashCountIncludesFloat: false }, 'user-1', 'session-1')
+    expect(calls.rpc).not.toHaveBeenCalled()
+    expect(admin.rpc).toHaveBeenCalledTimes(1)
+    const [name, args] = admin.rpc.mock.calls[0]
+    expect(name).toBe('till_cashup_save_taken_over')
+    expect(args).toMatchObject({
+      p_session_id: 'session-1',
+      p_status: 'draft',
+      p_user_id: 'user-1',
+      p_count_includes_float: false,
+      p_cash_counts: [{ denomination: 50, quantity: 10, total_amount: 500 }],
+    })
+  })
+
+  it('keeps the choice stored on the row when the save does not say', async () => {
+    admin.rpc.mockReset()
+    admin.error = null
+    const { supabase } = client({ source: takenOver })
+    await CashingUpService.upsertSession(supabase, handDto, 'user-1', 'session-1')
+    expect(admin.rpc.mock.calls[0][1]).toMatchObject({ p_count_includes_float: true })
+  })
+
+  it.each(Object.entries(TILL_TAKEN_OVER_SAVE_MESSAGES))('turns TILL_CASHUP_SAVE:%s into its sentence', async (reason, sentence) => {
+    admin.rpc.mockReset()
+    admin.error = { message: `TILL_CASHUP_SAVE:${reason}` }
+    const { supabase } = client({ source: takenOver })
+    await expect(CashingUpService.upsertSession(supabase, handDto, 'user-1', 'session-1')).rejects.toThrow(sentence)
+    admin.error = null
+  })
+
+  it('says plainly when the count is below the float', () => {
+    expect(TILL_TAKEN_OVER_SAVE_MESSAGES.count_below_float).toBe(
+      'The count is less than the till float. Count the whole drawer, float included, or untick "My count includes the till float".'
+    )
+  })
+})
+
 describe('deleteSession on a till-sent cash-up', () => {
   it('throws and deletes nothing', async () => {
     const { supabase, calls } = client({ source: { source: 'oj_epos' } })
@@ -132,8 +197,16 @@ describe('takeOverTillSession', () => {
       p_user_id: 'user-1',
       p_reason: 'Counted wrongly',
       p_expected_status: 'submitted',
+      p_audit: null,
     })
     expect(session).toEqual({ id: 'session-1', status: 'draft' })
+  })
+
+  it('passes the request details for the audit row the function writes (LA18, A4)', async () => {
+    const { supabase, calls } = client({})
+    const audit = { user_email: 'manager@example.test', ip_address: '203.0.113.9', user_agent: 'Fixture browser', additional_info: {} }
+    await CashingUpService.takeOverTillSession(supabase, 'session-1', 'user-1', 'Counted wrongly', 'submitted', audit)
+    expect(calls.rpc).toHaveBeenCalledWith('till_cashup_take_over', expect.objectContaining({ p_audit: audit }))
   })
 
   it.each(Object.entries(TILL_TAKEOVER_MESSAGES))('turns TILL_CASHUP_TAKEOVER:%s into its sentence', async (reason, sentence) => {

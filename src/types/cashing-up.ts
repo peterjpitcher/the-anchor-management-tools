@@ -54,6 +54,11 @@ export interface CashupSession {
   till_taken_over_by?: string | null;
   till_takeover_reason?: string | null;
   till_snapshot?: TillCashupSnapshot | null;
+  /**
+   * On a day taken over by hand (LA18): true when the drawer count includes the till float, which is
+   * taken off to give the cash figure; false when the count is cash only. Null on every other day.
+   */
+  till_count_includes_float?: boolean | null;
   created_at: string;
   created_by_user_id: string;
   updated_at: string;
@@ -131,6 +136,12 @@ export interface UpsertCashupSessionDTO {
    * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.
    */
   gapNote?: string | null;
+  /**
+   * Only for a day taken over from the till (LA18): whether the denominations include the till float.
+   * The server works the cash figure out from this and the row's float; the screen's own cash figure
+   * is not used for such a day. Left out, the choice stored on the row stands.
+   */
+  cashCountIncludesFloat?: boolean;
 }
 
 interface CashupDashboardStats {

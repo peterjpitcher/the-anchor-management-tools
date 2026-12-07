@@ -29,6 +29,22 @@ export interface AuditLogParams {
 
 export class AuditService {
   /**
+   * The request details AuditService adds to a row (address, browser and the agent or till marker),
+   * for a database function that writes its own audit row inside its transaction (LA18: the cash-up
+   * take-over). Same rules as writeAuditEvent, so the two kinds of row read alike.
+   */
+  static async requestContext(): Promise<{ ip_address: string; user_agent: string; additional_info: Record<string, unknown> }> {
+    const headersList = await headers();
+    const forwardedFor = headersList.get('x-forwarded-for');
+    const realIp = headersList.get('x-real-ip');
+    return {
+      ip_address: forwardedFor?.split(',')[0] || realIp || 'Unknown',
+      user_agent: headersList.get('user-agent') || 'Unknown',
+      additional_info: withMcpMarker(undefined) ?? {},
+    };
+  }
+
+  /**
    * Writes the audit row and throws if it was not saved. For a change whose audit row is the only
    * record left afterwards (a permanent delete): the caller must not go ahead without it.
    */

@@ -708,6 +708,7 @@ describe('DailyClient', () => {
       till_taken_over_at: '2026-12-04T14:30:00Z',
       till_taken_over_by: 'user-2',
       till_takeover_reason: 'Counted wrongly at close',
+      till_count_includes_float: true,
       till_snapshot: {
         taken_at_status: 'submitted' as const,
         notes: 'Fixture note',
@@ -791,6 +792,60 @@ describe('DailyClient', () => {
       expect(dto.paymentBreakdowns).toContainEqual(
         { paymentTypeCode: 'CASH', paymentTypeLabel: 'Cash', expectedAmount: 501.5, countedAmount: 500 },
       )
+      expect(dto.cashCountIncludesFloat).toBe(true)
+    })
+
+    // LA18, A1: whether the count includes the float is stored on the row and shown plainly, and the
+    // manager can say the count is cash only. The server works the cash figure out from that choice.
+    const drawerOf600 = [
+      { id: 'c1', cashup_session_id: 'session-1', denomination: 50, quantity: 10, total_amount: 500 },
+      { id: 'c2', cashup_session_id: 'session-1', denomination: 20, quantity: 5, total_amount: 100 },
+    ]
+
+    it('says plainly that the count includes the float and takes it off the total', () => {
+      render(<DailyClient {...baseProps} existingSession={takenOverSession({ cashup_cash_counts: drawerOf600 })} />)
+      expect(screen.getByRole('checkbox', { name: 'My count includes the till float of £100.00' })).toBeChecked()
+      expect(screen.getByText('Your count includes the till float of £100.00. The float is taken off to give the cash figure.')).toBeInTheDocument()
+      expect(screen.getByText('Total counted:').parentElement).toHaveTextContent('£500.00')
+    })
+
+    it('a manager who counted cash only unticks the box, sees the count as the cash figure, and the save says so', async () => {
+      // The review's case: the drawer held 600 with a 100 float; the manager enters 500 meaning cash only.
+      render(
+        <DailyClient
+          {...baseProps}
+          existingSession={takenOverSession({
+            cashup_cash_counts: [{ id: 'c1', cashup_session_id: 'session-1', denomination: 50, quantity: 10, total_amount: 500 }],
+          })}
+        />
+      )
+      fireEvent.click(screen.getByRole('checkbox', { name: 'My count includes the till float of £100.00' }))
+      expect(screen.getByText('Your count is cash only. Nothing is taken off.')).toBeInTheDocument()
+      expect(screen.getByText('Total counted:').parentElement).toHaveTextContent('£500.00')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+      await waitFor(() => expect(upsertSessionActionMock).toHaveBeenCalledTimes(1))
+      const dto = upsertSessionActionMock.mock.calls[0][0]
+      expect(dto.cashCountIncludesFloat).toBe(false)
+      expect(dto.paymentBreakdowns).toContainEqual(
+        { paymentTypeCode: 'CASH', paymentTypeLabel: 'Cash', expectedAmount: 501.5, countedAmount: 500 },
+      )
+    })
+
+    it('shows the box unticked when the row says the count is cash only', () => {
+      render(<DailyClient {...baseProps} existingSession={takenOverSession({ till_count_includes_float: false })} />)
+      expect(screen.getByRole('checkbox', { name: 'My count includes the till float of £100.00' })).not.toBeChecked()
+      expect(screen.getByText('Your count is cash only. Nothing is taken off.')).toBeInTheDocument()
+    })
+
+    it('shows no float choice on an ordinary hand-entered day', () => {
+      render(
+        <DailyClient
+          {...baseProps}
+          existingSession={takenOverSession({ till_taken_over_at: null, till_taken_over_by: null, till_takeover_reason: null, till_snapshot: null, till_count_includes_float: null })}
+        />
+      )
+      expect(screen.queryByRole('checkbox', { name: /till float/ })).not.toBeInTheDocument()
     })
 
     it('shows no taken-over notice on an ordinary hand-entered day', () => {

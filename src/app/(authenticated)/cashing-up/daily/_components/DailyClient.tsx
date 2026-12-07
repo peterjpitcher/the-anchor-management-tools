@@ -16,7 +16,7 @@ import {
   TableCell,
   toast,
 } from '@/ds'
-import { ConfirmDialog, Empty, Field, Fieldset, FormFooter, Input, Button, Badge, Alert, Stat, Modal, Textarea } from '@/ds'
+import { Checkbox, ConfirmDialog, Empty, Field, Fieldset, FormFooter, Input, Button, Badge, Alert, Stat, Modal, Textarea } from '@/ds'
 import { Icon } from '@/ds/icons'
 import {
   approveSessionAction,
@@ -138,20 +138,15 @@ const getSalesBreakdownValue = (
 }
 
 /**
- * The float still inside the denominations of a day taken over from the till (A16), in pence. The
- * till's denominations are the whole drawer; its CASH counted amount is takings (drawer less float).
- * When the kept denominations still sum to takings plus float, that float is taken off the cash
- * counted so a hand save never puts it into takings. Whole pence only, no float maths.
+ * On a day taken over from the till (A16), whether the denominations include the till float is stored
+ * on the row (`till_count_includes_float`, set true at the take-over because the till's denominations
+ * are the whole drawer) and shown as a tick box the manager can change (LA18). The screen takes the
+ * float off for its own figures; the server works the saved cash figure out from the same choice and
+ * the row's float, so a save never takes the float off twice. A row from before the column reads as
+ * including the float, as the till sent it.
  */
-const tillFloatInKeptCount = (session: CashupSessionWithVoid | null): number => {
-  if (!session?.till_taken_over_at) return 0
-  const toPence = (value: number | null | undefined): number => Math.round(Number(value ?? 0) * 100)
-  const floatPence = toPence(session.till_float_amount)
-  if (floatPence <= 0) return 0
-  const drawerPence = (session.cashup_cash_counts ?? []).reduce((sum, c) => sum + toPence(c.total_amount), 0)
-  const takingsPence = toPence(getBreakdownValue(session, 'CASH', 'countedAmount'))
-  return drawerPence - floatPence === takingsPence ? floatPence : 0
-}
+const countIncludesFloatOf = (session: CashupSessionWithVoid | null): boolean =>
+  session?.till_count_includes_float ?? true
 
 const getCashValuesFromSession = (session: CashupSession | null): Record<string, string> => {
   const values: Record<string, string> = {}
@@ -212,6 +207,7 @@ export function DailyClient({
   const [takeOverReasonInput, setTakeOverReasonInput] = useState('')
   const [takingOver, setTakingOver] = useState(false)
   const [takeOverError, setTakeOverError] = useState<string | null>(null)
+  const [countIncludesFloat, setCountIncludesFloat] = useState(() => countIncludesFloatOf(existingSession))
   // A day the till (OJ-EPOS) sent is read-only here, whatever its status and whatever `?edit=1`
   // says: the till's drawer count includes the float, so a save from this screen would change the
   // cash figure by the float and wipe the till's rows. The service refuses it too. To correct the
@@ -281,6 +277,7 @@ export function DailyClient({
     setVoidedAt(existingSession?.voided_at ?? null)
     setVoidReason(existingSession?.void_reason ?? null)
     setEditMode(shouldStartInEditMode(existingSession, initialEditMode))
+    setCountIncludesFloat(countIncludesFloatOf(existingSession))
     setTargetAmount(dailyTarget.toString())
   }, [dailySummary, dailyTarget, existingSession, initialEditMode, sessionDate])
 
@@ -290,15 +287,17 @@ export function DailyClient({
 
   // A till-sent day shows the till's own cash figure (the stored CASH counted amount). The
   // denominations are the whole drawer, float included, so their sum is not the takings.
-  const keptFloatPence = useMemo(() => tillFloatInKeptCount(existingSession), [existingSession])
+  // On a day taken over, the float comes off only while the manager says the count includes it.
+  const tillFloat = takenOver ? Number(existingSession?.till_float_amount ?? 0) : 0
+  const floatTakenOffPence = takenOver && countIncludesFloat ? Math.round(tillFloat * 100) : 0
   const cashCountedTotal = useMemo(() => {
     if (isTillSent) return getBreakdownValue(existingSession, 'CASH', 'countedAmount')
     const drawer = DENOMINATIONS.reduce((total, denom) => {
       const val = parseFloat(cashValues[denom.value] || '0')
       return total + val
     }, 0)
-    return (Math.round(drawer * 100) - keptFloatPence) / 100
-  }, [cashValues, existingSession, isTillSent, keptFloatPence])
+    return (Math.round(drawer * 100) - floatTakenOffPence) / 100
+  }, [cashValues, existingSession, isTillSent, floatTakenOffPence])
 
   const cardNum = parseFloat(cardTotal) || 0
   const stripeNum = parseFloat(stripeTotal) || 0
@@ -346,8 +345,10 @@ export function DailyClient({
         { salesCategory: 'other_sales', amount: otherSalesNum },
       ],
       cashCounts,
+      // A day taken over: the server works the cash figure out from this choice, not from countedAmount.
+      ...(takenOver ? { cashCountIncludesFloat: countIncludesFloat } : {}),
     }
-  }, [autoNotes, cardNum, cashCountedTotal, cashExpectedNum, cashValues, drinksSalesNum, foodSalesNum, notes, otherSalesNum, sessionDate, siteId, stripeNum])
+  }, [autoNotes, cardNum, cashCountedTotal, cashExpectedNum, cashValues, countIncludesFloat, drinksSalesNum, foodSalesNum, notes, otherSalesNum, sessionDate, siteId, stripeNum, takenOver])
 
   const handleSave = useCallback(async () => {
     setSaving(true)
@@ -832,6 +833,21 @@ export function DailyClient({
 
             {/* Cash totals */}
             <div className="pt-2 border-t border-border space-y-1.5">
+              {takenOver && tillFloat > 0 && (
+                <div className="space-y-1">
+                  <Checkbox
+                    label={`My count includes the till float of £${fmt(tillFloat)}`}
+                    checked={countIncludesFloat}
+                    onChange={setCountIncludesFloat}
+                    disabled={fieldsDisabled}
+                  />
+                  <p className="text-xs text-text-muted">
+                    {countIncludesFloat
+                      ? `Your count includes the till float of £${fmt(tillFloat)}. The float is taken off to give the cash figure.`
+                      : 'Your count is cash only. Nothing is taken off.'}
+                  </p>
+                </div>
+              )}
               <div className="flex justify-between items-center">
                 <span className="text-xs font-semibold text-text-strong">Total counted:</span>
                 <span className="font-mono font-bold text-base">£{fmt(cashCountedTotal)}</span>

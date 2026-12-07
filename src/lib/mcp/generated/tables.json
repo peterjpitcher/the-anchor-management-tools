@@ -1788,6 +1788,10 @@
     "type": "string | null"
    },
    {
+    "name": "till_count_includes_float",
+    "type": "boolean | null"
+   },
+   {
     "name": "till_float_amount",
     "type": "number | null"
    },

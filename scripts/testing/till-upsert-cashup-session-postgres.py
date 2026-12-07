@@ -18,7 +18,9 @@ CREATE OR REPLACE FUNCTION block out of supabase/migrations/20260725030000_cashu
      with no change to any row;
   6. a failure after the inner write (close no 0, null close no, null reference) leaves no session
      row at all, so a retry with good values succeeds;
-  6b. a negative sales amount hits the sales table's existing amount >= 0 check and leaves no row;
+  6b. (LA18, A2) with 20261205100400 loaded, a day of net refunds (a negative sales amount) is stored;
+  6c. (LA18, A3) with 20261205100500 loaded, the till's own replace still works, and a direct
+      upsert_cashup_session_atomic call on a till-sent row is refused with CASHUP_TILL_SENT;
   7. a hand-made row for the date makes a create raise "A session for this site and date already
      exists.";
   8. EXECUTE is refused to anon and authenticated and allowed to service_role; the function is
@@ -36,6 +38,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 COLUMNS = ROOT / 'supabase/migrations/20261205100100_cashup_sessions_till_columns.sql'
 WRAPPER = ROOT / 'supabase/migrations/20261205100200_till_upsert_cashup_session.sql'
+TAKEOVER = ROOT / 'supabase/migrations/20261205100300_till_cashup_takeover.sql'
+NEGATIVE = ROOT / 'supabase/migrations/20261205100400_cashup_sales_breakdowns_allow_negative.sql'
+GUARD = ROOT / 'supabase/migrations/20261205100500_cashup_upsert_refuses_till_sent.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'
@@ -185,6 +190,10 @@ def main() -> None:
 
             sql(COLUMNS.read_text())
             sql(WRAPPER.read_text())
+            # The rest of the release, in order, so every case below runs against what ships.
+            sql(TAKEOVER.read_text())
+            sql(NEGATIVE.read_text())
+            sql(GUARD.read_text())
 
             # 2. Existing rows and hand entries.
             check("select source from public.cashup_sessions where id = 'aaaaaaaa-0000-4000-8000-000000000001';",
@@ -259,12 +268,25 @@ def main() -> None:
             retry = sql(call_sql('null', '2026-11-20'))
             check(f"select source from public.cashup_sessions where id = '{retry}';", 'oj_epos', 'a retry with good values succeeds')
 
-            # The sales table keeps the check of 20260701000007_greene_king_pnl_benchmark.sql (amount >= 0),
-            # so a day of net refunds, which the route accepts, cannot be stored yet. It fails whole and
-            # leaves no row, so the till's retry is safe. Reported to the lead; no existing migration is changed.
+            # 6b. 20261205100400 drops the amount >= 0 check, so a day of net refunds is stored as sent.
             negative_sales = call_sql('null', '2026-11-21').replace("amount\":17.00", "amount\":-17.00")
-            refuses(negative_sales, 'cashup_sales_breakdowns_amount_check', 'a negative sales amount is refused by the sales table check')
-            check("select count(*) from public.cashup_sessions where session_date = '2026-11-21';", '0', 'a negative sales amount leaves no session row')
+            negative = sql(negative_sales)
+            check(f"select amount from public.cashup_sales_breakdowns where cashup_session_id = '{negative}' and sales_category = 'other_sales';",
+                  '-17.00', 'a negative sales amount from the till is stored')
+
+            # 6c. A direct write to a till-sent row is refused; the till's own write is not.
+            before = snapshot()
+            refuses(f"""select public.upsert_cashup_session_atomic('{negative}', '{SITE}', '2026-11-21', 'draft', 'Overwrite',
+                '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '{USER}');""", 'CASHUP_TILL_SENT', 'a direct write to a till-sent row is refused')
+            if snapshot() != before:
+                raise AssertionError('a refused direct write changed a row')
+            # One session: the call, then the marker as that session sees it afterwards.
+            replaced_again = sql('begin;\n' + call_sql(f"'{negative}'", '2026-11-21', status='draft')
+                                 + "\nselect '[' || coalesce(current_setting('app.till_cashup_write', true), '') || ']';\ncommit;")
+            if replaced_again != f'{negative}\n[]':
+                raise AssertionError(f"the till's own replace answered {replaced_again!r}")
+            print('PASS no till marker is left set after the call')
+            check(f"select status from public.cashup_sessions where id = '{negative}';", 'draft', "the till's own replace of a till-sent row still works")
 
             # 7. A hand-made row for the date.
             refuses(call_sql('null', '2026-11-01'), 'A session for this site and date already exists.', 'a create over a hand-made row raises the race message')

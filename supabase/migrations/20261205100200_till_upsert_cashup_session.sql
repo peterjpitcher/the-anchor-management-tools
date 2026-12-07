@@ -67,10 +67,19 @@ begin
     end if;
   end if;
 
+  -- From 20261205100500 upsert_cashup_session_atomic refuses a till-sent row unless this marker
+  -- names that row, so only the till's own write can replace it. Transaction-local, set for this one
+  -- call and cleared straight after it.
+  if p_existing_id is not null then
+    perform set_config('app.till_cashup_write', p_existing_id::text, true);
+  end if;
+
   v_id := public.upsert_cashup_session_atomic(
     p_existing_id, p_site_id, p_session_date, p_status, p_notes,
     p_payment_breakdowns, p_cash_counts, p_sales_breakdowns, p_user_id
   );
+
+  perform set_config('app.till_cashup_write', '', true);
 
   update public.cashup_sessions
      set source = 'oj_epos',

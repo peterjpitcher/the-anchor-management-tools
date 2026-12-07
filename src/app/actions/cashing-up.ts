@@ -344,38 +344,21 @@ export async function takeOverTillCashup(
       }
     }
 
+    // The database function writes the audit row (action, reason, previous status, whether it was
+    // voided, the till reference) in the same transaction as the take-over, so a failed audit undoes
+    // the take-over and a retry starts clean (LA18). These are the request details it adds.
+    const requestContext = await AuditService.requestContext();
     await CashingUpService.takeOverTillSession(
       createAdminClient(),
       sessionId,
       user.id,
       trimmedReason,
       session.status,
+      { user_email: user.email ?? null, ...requestContext },
     );
 
     revalidatePath('/cashing-up');
     revalidateTag('dashboard');
-    try {
-      await AuditService.logAuditEventOrThrow({
-        operation_type: 'update',
-        resource_type: 'cashup_session',
-        resource_id: sessionId,
-        operation_status: 'success',
-        additional_info: {
-          action: 'take_over_from_till',
-          reason: trimmedReason,
-          previous_status: session.status,
-          was_voided: Boolean(session.voided_at),
-          till_reference: session.till_reference ?? null,
-        },
-      });
-    } catch (auditError: unknown) {
-      // Fail closed: the takeover is already on the row, but a missing audit record must be seen.
-      console.error('Take over cashup audit error:', auditError);
-      return {
-        success: false,
-        error: 'The day was taken over, but the audit record could not be written. Tell the owner before doing anything else.',
-      };
-    }
     return { success: true };
   } catch (error: unknown) {
     console.error('Take over cashup error:', error);

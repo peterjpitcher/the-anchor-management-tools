@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  */
 
 const state = vi.hoisted(() => ({
-  user: { id: 'user-1' } as { id: string } | null,
+  user: { id: 'user-1', email: 'manager@example.test' } as { id: string; email?: string } | null,
   permissions: { manage: true, approve: true } as Record<string, boolean>,
   row: null as unknown,
   readError: null as unknown,
@@ -42,7 +42,14 @@ vi.mock('@/services/cashing-up.service', () => ({
   CashingUpService: { takeOverTillSession: (...args: unknown[]) => state.takeOver(...args) },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: state.revalidatePath, revalidateTag: state.revalidateTag }))
-vi.mock('@/services/audit', () => ({ AuditService: { logAuditEventOrThrow: (...args: unknown[]) => state.audit(...args) } }))
+// The audit row is written by till_cashup_take_over itself, in the same transaction (LA18, A4). The
+// action only gathers the request details for it.
+vi.mock('@/services/audit', () => ({
+  AuditService: {
+    logAuditEventOrThrow: (...args: unknown[]) => state.audit(...args),
+    requestContext: async () => ({ ip_address: '203.0.113.9', user_agent: 'Fixture browser', additional_info: {} }),
+  },
+}))
 
 import { takeOverTillCashup } from '@/app/actions/cashing-up'
 
@@ -56,7 +63,7 @@ const tillRow = (over: Record<string, unknown> = {}) => ({
 })
 
 beforeEach(() => {
-  state.user = { id: 'user-1' }
+  state.user = { id: 'user-1', email: 'manager@example.test' }
   state.permissions = { manage: true, approve: true }
   state.row = tillRow()
   state.readError = null
@@ -130,22 +137,16 @@ describe('takeOverTillCashup refusals never reach the database function', () => 
 })
 
 describe('takeOverTillCashup', () => {
-  it('takes a submitted till-sent day over through the admin client and audits it', async () => {
+  it('takes a submitted till-sent day over through the admin client, passing the audit details to the function', async () => {
     expect(await call('  Counted wrongly at close  ')).toEqual({ success: true })
-    expect(state.takeOver).toHaveBeenCalledWith(state.adminClient, 'session-1', 'user-1', 'Counted wrongly at close', 'submitted')
-    expect(state.audit).toHaveBeenCalledWith({
-      operation_type: 'update',
-      resource_type: 'cashup_session',
-      resource_id: 'session-1',
-      operation_status: 'success',
-      additional_info: {
-        action: 'take_over_from_till',
-        reason: 'Counted wrongly at close',
-        previous_status: 'submitted',
-        was_voided: false,
-        till_reference: 'c0de0000-0000-4000-8000-000000000006',
-      },
+    expect(state.takeOver).toHaveBeenCalledWith(state.adminClient, 'session-1', 'user-1', 'Counted wrongly at close', 'submitted', {
+      user_email: 'manager@example.test',
+      ip_address: '203.0.113.9',
+      user_agent: 'Fixture browser',
+      additional_info: {},
     })
+    // No second audit row from the action: the function wrote it inside the take-over (LA18, A4).
+    expect(state.audit).not.toHaveBeenCalled()
     expect(state.revalidatePath).toHaveBeenCalledWith('/cashing-up')
     expect(state.revalidateTag).toHaveBeenCalledWith('dashboard')
   })
@@ -153,15 +154,7 @@ describe('takeOverTillCashup', () => {
   it('takes an approved day over for a user with approve permission, passing the status it checked', async () => {
     state.row = tillRow({ status: 'approved' })
     expect(await call()).toEqual({ success: true })
-    expect(state.takeOver).toHaveBeenCalledWith(state.adminClient, 'session-1', 'user-1', 'Counted wrongly at close', 'approved')
-  })
-
-  it('records that a voided day was voided', async () => {
-    state.row = tillRow({ voided_at: '2026-12-01T10:00:00+00:00' })
-    expect(await call()).toEqual({ success: true })
-    expect(state.audit).toHaveBeenCalledWith(
-      expect.objectContaining({ additional_info: expect.objectContaining({ was_voided: true }) }),
-    )
+    expect(state.takeOver).toHaveBeenCalledWith(state.adminClient, 'session-1', 'user-1', 'Counted wrongly at close', 'approved', expect.any(Object))
   })
 
   it('answers with the error when the database function fails (failing dependency)', async () => {
@@ -174,13 +167,12 @@ describe('takeOverTillCashup', () => {
     expect(state.revalidatePath).not.toHaveBeenCalled()
   })
 
-  it('fails closed and logs when the audit write fails (failing dependency)', async () => {
-    state.audit.mockRejectedValue(new Error('audit down'))
+  it('a failed audit insert fails the whole take-over, which the function rolls back (failing dependency)', async () => {
+    // till_cashup_take_over raises when its audit insert fails, so the day stays as the till sent it.
+    state.takeOver.mockRejectedValue(new Error('audit down'))
     const result = await call()
-    expect(result).toEqual({
-      success: false,
-      error: 'The day was taken over, but the audit record could not be written. Tell the owner before doing anything else.',
-    })
+    expect(result).toEqual({ success: false, error: 'audit down' })
+    expect(state.revalidatePath).not.toHaveBeenCalled()
     expect(state.consoleError).toHaveBeenCalled()
   })
 })
