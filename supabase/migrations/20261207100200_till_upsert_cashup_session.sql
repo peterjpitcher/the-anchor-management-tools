@@ -67,7 +67,7 @@ begin
     end if;
   end if;
 
-  -- From 20261205100500 upsert_cashup_session_atomic refuses a till-sent row unless this marker
+  -- From 20261207100500 upsert_cashup_session_atomic refuses a till-sent row unless this marker
   -- names that row, so only the till's own write can replace it. Transaction-local, set for this one
   -- call and cleared straight after it.
   if p_existing_id is not null then

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the A14 voucher migration in an isolated socket-only PostgreSQL database.
 
-supabase/migrations/20261205100000_voucher_till_qr.sql gives every voucher its own QR code, adds the
+supabase/migrations/20261207100000_voucher_till_qr.sql gives every voucher its own QR code, adds the
 till's rules to voucher types, and adds voucher_till_undo_redeem (the till's undo, tied to the till's
 transaction reference). The harness builds the voucher tables by cutting the CREATE TABLE statements out
 of 20260802000001_voucher_foundation.sql, and loads voucher_generate_batch, voucher_redeem and
@@ -42,7 +42,7 @@ MIGRATIONS = ROOT / 'supabase/migrations'
 FOUNDATION = MIGRATIONS / '20260802000001_voucher_foundation.sql'
 RPCS = MIGRATIONS / '20260802000002_voucher_rpcs.sql'
 LIFECYCLE = MIGRATIONS / '20261102210508_return_visit_lifecycle.sql'
-QR_MIGRATION = MIGRATIONS / '20261205100000_voucher_till_qr.sql'
+QR_MIGRATION = MIGRATIONS / '20261207100000_voucher_till_qr.sql'
 
 USER = '22222222-2222-4222-8222-222222222222'
 EMPLOYEE = '33333333-3333-4333-8333-333333333333'

@@ -91,7 +91,7 @@ export interface VoucherTypeRow {
   discount_kind: VoucherDiscountKind
   percent_off: number | null
   digital_only: boolean
-  // The till's rules for this type (A14, migration 20261205100000). Empty or null: no rule of that kind.
+  // The till's rules for this type (A14, migration 20261207100000). Empty or null: no rule of that kind.
   till_product_ids: string[]
   till_category_codes: string[]
   till_weekdays: number[]

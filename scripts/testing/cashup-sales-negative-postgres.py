@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 20261205100400_cashup_sales_breakdowns_allow_negative.sql in isolated socket-only PostgreSQL.
+"""Run 20261207100400_cashup_sales_breakdowns_allow_negative.sql in isolated socket-only PostgreSQL.
 
 The migration drops the amount >= 0 check on cashup_sales_breakdowns so a day of net refunds from the
 till can be stored (LA18, A2). A drop by a wrong name would be silent, so the migration then raises if
@@ -23,7 +23,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-MIGRATION = ROOT / 'supabase/migrations/20261205100400_cashup_sales_breakdowns_allow_negative.sql'
+MIGRATION = ROOT / 'supabase/migrations/20261207100400_cashup_sales_breakdowns_allow_negative.sql'
 
 SESSION = '11111111-1111-4111-8111-111111111111'
 

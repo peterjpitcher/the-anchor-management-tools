@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run the A16 take-over migration in an isolated socket-only PostgreSQL database.
 
-supabase/migrations/20261205100300_till_cashup_takeover.sql lets a manager take a till-sent cash-up
+supabase/migrations/20261207100300_till_cashup_takeover.sql lets a manager take a till-sent cash-up
 day over by hand. The harness builds the minimum cash-up schema, loads upsert_cashup_session_atomic by
 cutting its block out of supabase/migrations/20260725030000_cashup_session_void.sql, then the two till
-migrations (20261205100100, 20261205100200) and this one, all read from their files, and proves:
+migrations (20261207100100, 20261207100200) and this one, all read from their files, and proves:
 
   1. a rolled-back run of the migration leaves the schema as it was;
   2. a till-sent submitted row is taken over: same id, manual, draft, four columns set, the snapshot
@@ -24,7 +24,7 @@ migrations (20261205100100, 20261205100200) and this one, all read from their fi
      works the cash figure out on the server (count less the float, or the count when the manager
      says it is cash only), gives the same figure on a repeat save, ignores the cash figure sent,
      refuses a count below the float, and refuses a day that was not taken over.
- 12. (LA18, A3) with 20261205100400 and 20261205100500 loaded after it, a direct
+ 12. (LA18, A3) with 20261207100400 and 20261207100500 loaded after it, a direct
      upsert_cashup_session_atomic call on a till-sent row is refused, while the hand save after a
      take-over (case 6) still works.
 
@@ -38,11 +38,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-COLUMNS = ROOT / 'supabase/migrations/20261205100100_cashup_sessions_till_columns.sql'
-WRAPPER = ROOT / 'supabase/migrations/20261205100200_till_upsert_cashup_session.sql'
-TAKEOVER = ROOT / 'supabase/migrations/20261205100300_till_cashup_takeover.sql'
-NEGATIVE = ROOT / 'supabase/migrations/20261205100400_cashup_sales_breakdowns_allow_negative.sql'
-GUARD = ROOT / 'supabase/migrations/20261205100500_cashup_upsert_refuses_till_sent.sql'
+COLUMNS = ROOT / 'supabase/migrations/20261207100100_cashup_sessions_till_columns.sql'
+WRAPPER = ROOT / 'supabase/migrations/20261207100200_till_upsert_cashup_session.sql'
+TAKEOVER = ROOT / 'supabase/migrations/20261207100300_till_cashup_takeover.sql'
+NEGATIVE = ROOT / 'supabase/migrations/20261207100400_cashup_sales_breakdowns_allow_negative.sql'
+GUARD = ROOT / 'supabase/migrations/20261207100500_cashup_upsert_refuses_till_sent.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'

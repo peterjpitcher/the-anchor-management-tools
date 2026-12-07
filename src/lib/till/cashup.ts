@@ -59,7 +59,7 @@ export const tillCashupBodySchema = z
         'a denomination is sent twice',
       ),
     // A negative figure (a day with more refunds than sales) is accepted: migration
-    // 20261205100400 drops the table's amount >= 0 check in the same release (LA18).
+    // 20261207100400 drops the table's amount >= 0 check in the same release (LA18).
     sales_breakdowns: z
       .array(z.object({
           sales_category: z.enum(SALES_CATEGORIES),

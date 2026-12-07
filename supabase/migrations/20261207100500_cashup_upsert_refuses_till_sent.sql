@@ -6,7 +6,7 @@
 --   * the row has been taken over by hand (till_taken_over_at set; the take-over also makes it
 --     source = 'manual', so this is belt and braces), or
 --   * the call comes from till_upsert_cashup_session, which sets the transaction-local marker
---     app.till_cashup_write to the row's id for its one call and clears it after (20261205100200).
+--     app.till_cashup_write to the row's id for its one call and clears it after (20261207100200).
 -- A new row (p_existing_id null) is never till-sent, so creating is unchanged.
 --
 -- Everything else is the definition from 20260725030000_cashup_session_void.sql (the latest migration
@@ -15,7 +15,7 @@
 -- 20260827115216, granted to authenticated and service_role). The body was taken from the file, not
 -- from pg_get_functiondef on production: compare the two before applying.
 --
--- Needs 20261205100100 (source) and 20261205100300 (till_taken_over_at). Release order: 100000,
+-- Needs 20261207100100 (source) and 20261207100300 (till_taken_over_at). Release order: 100000,
 -- 100100, 100200, 100300, 100400, 100500. Tested by scripts/testing/till-upsert-cashup-session-postgres.py
 -- and scripts/testing/till-cashup-takeover-postgres.py.
 

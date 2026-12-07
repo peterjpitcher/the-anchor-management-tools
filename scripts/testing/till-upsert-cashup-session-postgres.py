@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the till cash-up migrations in an isolated socket-only PostgreSQL database.
 
-supabase/migrations/20261205100100_cashup_sessions_till_columns.sql marks the cash-ups the new till
-(OJ-EPOS) writes, and supabase/migrations/20261205100200_till_upsert_cashup_session.sql is the till's
+supabase/migrations/20261207100100_cashup_sessions_till_columns.sql marks the cash-ups the new till
+(OJ-EPOS) writes, and supabase/migrations/20261207100200_till_upsert_cashup_session.sql is the till's
 one-transaction write (spec part 2 sections 15.6 and 15.8). The harness builds the minimum of the
 cash-up schema (sites, employees, cashup_sessions with the void columns and the unique index on site
 and date, and the three child tables), loads upsert_cashup_session_atomic by cutting its
@@ -18,8 +18,8 @@ CREATE OR REPLACE FUNCTION block out of supabase/migrations/20260725030000_cashu
      with no change to any row;
   6. a failure after the inner write (close no 0, null close no, null reference) leaves no session
      row at all, so a retry with good values succeeds;
-  6b. (LA18, A2) with 20261205100400 loaded, a day of net refunds (a negative sales amount) is stored;
-  6c. (LA18, A3) with 20261205100500 loaded, the till's own replace still works, and a direct
+  6b. (LA18, A2) with 20261207100400 loaded, a day of net refunds (a negative sales amount) is stored;
+  6c. (LA18, A3) with 20261207100500 loaded, the till's own replace still works, and a direct
       upsert_cashup_session_atomic call on a till-sent row is refused with CASHUP_TILL_SENT;
   7. a hand-made row for the date makes a create raise "A session for this site and date already
      exists.";
@@ -36,11 +36,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-COLUMNS = ROOT / 'supabase/migrations/20261205100100_cashup_sessions_till_columns.sql'
-WRAPPER = ROOT / 'supabase/migrations/20261205100200_till_upsert_cashup_session.sql'
-TAKEOVER = ROOT / 'supabase/migrations/20261205100300_till_cashup_takeover.sql'
-NEGATIVE = ROOT / 'supabase/migrations/20261205100400_cashup_sales_breakdowns_allow_negative.sql'
-GUARD = ROOT / 'supabase/migrations/20261205100500_cashup_upsert_refuses_till_sent.sql'
+COLUMNS = ROOT / 'supabase/migrations/20261207100100_cashup_sessions_till_columns.sql'
+WRAPPER = ROOT / 'supabase/migrations/20261207100200_till_upsert_cashup_session.sql'
+TAKEOVER = ROOT / 'supabase/migrations/20261207100300_till_cashup_takeover.sql'
+NEGATIVE = ROOT / 'supabase/migrations/20261207100400_cashup_sales_breakdowns_allow_negative.sql'
+GUARD = ROOT / 'supabase/migrations/20261207100500_cashup_upsert_refuses_till_sent.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'
@@ -268,7 +268,7 @@ def main() -> None:
             retry = sql(call_sql('null', '2026-11-20'))
             check(f"select source from public.cashup_sessions where id = '{retry}';", 'oj_epos', 'a retry with good values succeeds')
 
-            # 6b. 20261205100400 drops the amount >= 0 check, so a day of net refunds is stored as sent.
+            # 6b. 20261207100400 drops the amount >= 0 check, so a day of net refunds is stored as sent.
             negative_sales = call_sql('null', '2026-11-21').replace("amount\":17.00", "amount\":-17.00")
             negative = sql(negative_sales)
             check(f"select amount from public.cashup_sales_breakdowns where cashup_session_id = '{negative}' and sales_category = 'other_sales';",

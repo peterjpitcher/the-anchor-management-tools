@@ -2,7 +2,7 @@
 -- 20260701000007_greene_king_pnl_benchmark.sql (amount >= 0) makes that write fail whole, so the
 -- till's cash-up for such a day could never be stored. This release ships it with the till route's
 -- min(0) on sales_breakdowns.amount_pence removed (src/lib/till/cashup.ts), in the order
--- 20261205100000, 100100, 100200, 100300, 100400, 100500 (LA18).
+-- 20261207100000, 100100, 100200, 100300, 100400, 100500 (LA18).
 --
 -- The live constraint is cashup_sales_breakdowns_amount_check, CHECK (amount >= 0) (checked by the
 -- lead against production). A drop by a wrong name would be silent, so after the drop the migration

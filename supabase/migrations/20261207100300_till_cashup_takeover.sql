@@ -9,7 +9,7 @@
 -- till's figures once in till_snapshot, records that the count includes the float (the till's
 -- denominations are the whole drawer), and writes the take-over's audit_logs row (LA18). A failed
 -- audit insert fails the whole take-over, so a take-over is never left unaudited. The till columns of
--- 20261205100100 stay as they were. After that the till's own write is refused by the existing
+-- 20261207100100 stay as they were. After that the till's own write is refused by the existing
 -- till_upsert_cashup_session (TILL_CASHUP_NOT_WRITABLE:manual_session), so the till can never
 -- overwrite the hand entry.
 --
