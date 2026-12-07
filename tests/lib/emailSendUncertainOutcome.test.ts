@@ -214,6 +214,110 @@ describe('sendEmail tells a refusal from an unknown outcome', () => {
     })
   })
 
+  // LA18: the log write failing after the provider took the email. Graph's sendMail answers 202
+  // with no id, so before this a Graph send that could not be logged looked like a plain failure
+  // and the till retried it, sending the report twice.
+  describe('when the email log cannot be written', () => {
+    function failLogWrites() {
+      const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+      const logWrite = vi.fn(() => {
+        throw new Error('log down')
+      })
+      createAdminClient.mockReturnValue({
+        from: vi.fn((table: string) => {
+          if (table === 'email_suppressions') {
+            return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle }) }) }
+          }
+          if (table === 'email_messages') {
+            return { insert: logWrite, upsert: logWrite }
+          }
+          throw new Error(`Unexpected table: ${table}`)
+        }),
+      })
+    }
+
+    it('Graph accepted it (no id) and the sent log failed: uncertain', async () => {
+      failLogWrites()
+      graphPost.mockResolvedValue(undefined)
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'graph', requireLog: true })
+
+      expect(graphPost).toHaveBeenCalledTimes(1)
+      expect(result).toMatchObject({ success: false, uncertain: true })
+      expect(result.messageId).toBeUndefined()
+    })
+
+    it('Resend accepted it and the sent log failed: uncertain', async () => {
+      failLogWrites()
+      resendSend.mockResolvedValue({ data: { id: 'resend-1' }, error: null })
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'resend', requireLog: true })
+
+      expect(result).toMatchObject({ success: false, uncertain: true, messageId: 'resend-1' })
+    })
+
+    it('a Graph timeout whose failure log also failed: still uncertain', async () => {
+      failLogWrites()
+      graphPost.mockRejectedValue(Object.assign(new Error('ETIMEDOUT'), { statusCode: -1 }))
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'graph', requireLog: true })
+
+      expect(result).toMatchObject({ success: false, uncertain: true })
+    })
+
+    it('a Resend network error whose failure log also failed: still uncertain', async () => {
+      failLogWrites()
+      resendSend.mockRejectedValue(new Error('fetch failed'))
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'resend', requireLog: true })
+
+      expect(result).toMatchObject({ success: false, uncertain: true })
+    })
+
+    it('a Resend dropped connection whose failure log also failed: still uncertain', async () => {
+      failLogWrites()
+      resendSend.mockResolvedValue({
+        data: null,
+        error: { name: 'application_error', statusCode: null, message: 'Unable to fetch data.' },
+      })
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'resend', requireLog: true })
+
+      expect(result).toMatchObject({ success: false, uncertain: true })
+    })
+
+    it('a definite refusal whose failure log also failed: still definite', async () => {
+      failLogWrites()
+      graphPost.mockRejectedValue(Object.assign(new Error('refused'), { statusCode: 400 }))
+      resendSend.mockResolvedValue({ data: null, error: { name: 'validation_error', statusCode: 422, message: 'Invalid `to` field' } })
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const graph = await sendEmail({ ...message, provider: 'graph', requireLog: true })
+      const resend = await sendEmail({ ...message, provider: 'resend', requireLog: true })
+
+      expect(graph.success).toBe(false)
+      expect(graph.uncertain).toBeUndefined()
+      expect(resend.success).toBe(false)
+      expect(resend.uncertain).toBeUndefined()
+    })
+
+    it('a Graph sign-in failure whose failure log also failed: still definite', async () => {
+      failLogWrites()
+      getToken.mockRejectedValue(new Error('AADSTS7000222: the client secret has expired'))
+      const { sendEmail } = await import('@/lib/email/emailService')
+
+      const result = await sendEmail({ ...message, provider: 'graph', requireLog: true })
+
+      expect(result.success).toBe(false)
+      expect(result.uncertain).toBeUndefined()
+    })
+  })
+
   it('a kill switch refusal is definite: nothing left the building', async () => {
     process.env.SUSPEND_ALL_EMAIL = 'true'
     const { sendEmail } = await import('@/lib/email/emailService')

@@ -391,6 +391,14 @@ describe('when sendEmail does not succeed', () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'SENT_NOT_LOGGED', details: { uncertain: true } } })
   })
 
+  // LA18: how sendEmail now reports a Microsoft Graph send whose log failed (Graph gives no id).
+  it('a Graph send that could not be logged answers 502 SENT_NOT_LOGGED with uncertain true', async () => {
+    sendEmailMock.mockResolvedValue({ success: false, uncertain: true, error: 'Email sent state could not be logged', emailMessageId: null })
+    const response = await POST(request())
+    expect(response.status).toBe(502)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'SENT_NOT_LOGGED', details: { uncertain: true } } })
+  })
+
   it('a throw answers 502 SENT_NOT_LOGGED with uncertain true and does not reach the guard', async () => {
     sendEmailMock.mockRejectedValue(new Error('Email sent state could not be logged'))
     const response = await POST(request())

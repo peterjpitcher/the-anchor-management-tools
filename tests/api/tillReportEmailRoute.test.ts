@@ -364,6 +364,15 @@ describe('what sendEmail says', () => {
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'REPORT_EMAIL_UNCERTAIN' } })
   })
+
+  // Microsoft Graph gives no message id, so this is how sendEmail now reports a Graph send whose
+  // log failed (LA18). The till must not get a 502 it would retry.
+  it('answers 409 REPORT_EMAIL_UNCERTAIN for a Graph send that could not be logged (no message id)', async () => {
+    sendEmailMock.mockResolvedValue({ success: false, uncertain: true, error: 'Email sent state could not be logged', emailMessageId: null })
+    const response = await POST(request())
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'REPORT_EMAIL_UNCERTAIN' } })
+  })
 })
 
 describe('the logs', () => {
