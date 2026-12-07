@@ -11,6 +11,75 @@ import { addDays, endOfMonth, subDays, format, subMonths } from 'date-fns';
 import { normalizeCashCountInputs } from '@/lib/cashing-up/cash-counts';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { CHART_SERIES } from '@/lib/brand/palette';
+import { createAdminClient } from '@/lib/supabase/admin';
+
+/**
+ * A cash-up the till (OJ-EPOS) sent is read-only here: the till's count includes the float and a
+ * save from the daily screen would change the cash figure by the float and wipe the till's rows.
+ * The refusal sits in the service so every save path meets it (the actions and the import).
+ */
+export const TILL_SENT_CASHUP_MESSAGE =
+  'This cash-up was sent by the till and cannot be changed here. To correct it, take it over by hand.';
+export const TILL_SENT_CASHUP_DELETE_MESSAGE =
+  'This cash-up was sent by the till and cannot be deleted here. To correct it, void it.';
+export const TILL_TAKEN_OVER_DELETE_MESSAGE =
+  'This day came from the till and was taken over by hand. It cannot be deleted. To correct it, edit it or void it.';
+
+/** The sentences for the `TILL_CASHUP_TAKEOVER:<reason>` errors of till_cashup_take_over (A16). */
+export const TILL_TAKEOVER_MESSAGES: Record<string, string> = {
+  reason_required: 'Give a reason for taking this day over by hand.',
+  not_till_sent: 'This day was not sent by the till.',
+  locked: 'Unlock this day first.',
+  changed: 'This day changed while you were taking it over. Refresh the page and try again.',
+};
+
+/**
+ * The sentences for the `TILL_CASHUP_SAVE:<reason>` errors of till_cashup_save_taken_over (LA18): the
+ * hand save of a day taken over from the till, whose cash figure the database works out.
+ */
+export const TILL_TAKEN_OVER_SAVE_MESSAGES: Record<string, string> = {
+  count_below_float:
+    'The count is less than the till float. Count the whole drawer, float included, or untick "My count includes the till float".',
+  float_choice_required: 'Say whether your count includes the till float.',
+  not_taken_over: 'This day was not taken over by hand. Refresh the page and try again.',
+};
+
+/** The request details for the audit row till_cashup_take_over writes in its own transaction (LA18). */
+export interface TakeOverAuditContext {
+  user_email?: string | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  additional_info?: Record<string, unknown>;
+}
+
+type ExistingCashupRow = {
+  source?: string;
+  till_taken_over_at?: string | null;
+  till_count_includes_float?: boolean | null;
+};
+
+/**
+ * Throws `message` when the row `id` was sent by the till. A failed read throws too, so a save is
+ * never let through on a row whose source is unknown. A row that is not there passes: the write
+ * that follows reports it in its own words.
+ */
+async function refuseTillSent(
+  supabase: SupabaseClient,
+  id: string,
+  message: string,
+  takenOverMessage?: string,
+): Promise<void> {
+  const result = await supabase
+    .from('cashup_sessions')
+    .select(takenOverMessage ? 'source, till_taken_over_at' : 'source')
+    .eq('id', id)
+    .maybeSingle();
+  if (result?.error) throw result.error;
+  const row = result?.data as { source?: string; till_taken_over_at?: string | null } | null | undefined;
+  if (row?.source === 'oj_epos') throw new Error(message);
+  // A taken-over day holds the till's record in its snapshot, so it is never deleted (A16).
+  if (takenOverMessage && row?.till_taken_over_at) throw new Error(takenOverMessage);
+}
 
 const SALES_CATEGORIES: CashupSalesCategory[] = ['drinks_sales', 'food_sales', 'other_sales'];
 // The chart series the insights page draws: sky for drinks, the brand green for food, amber for other.
@@ -54,8 +123,14 @@ function roundCurrency(value: number): number {
   return Number(value.toFixed(2));
 }
 
+/**
+ * `allowNegative` is only for a day taken over from the till (LA18): the till sent a negative
+ * category for a day of net refunds, and refusing it would leave that day unsaveable. A day typed
+ * in by staff keeps refusing negatives.
+ */
 function normaliseSalesBreakdowns(
-  salesBreakdowns: UpsertCashupSessionDTO['salesBreakdowns']
+  salesBreakdowns: UpsertCashupSessionDTO['salesBreakdowns'],
+  { allowNegative = false }: { allowNegative?: boolean } = {}
 ): Array<{ sales_category: CashupSalesCategory; amount: number }> {
   if (!salesBreakdowns) return [];
 
@@ -69,7 +144,7 @@ function normaliseSalesBreakdowns(
     }
 
     const amount = Number(item.amount);
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || (amount < 0 && !allowNegative)) {
       throw new Error('Sales split values must be valid positive numbers');
     }
 
@@ -457,7 +532,21 @@ export class CashingUpService {
   }
 
   static async upsertSession(supabase: SupabaseClient, data: UpsertCashupSessionDTO, userId: string, existingId?: string) {
-    const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns);
+    let existing: ExistingCashupRow | null = null;
+    if (existingId) {
+      // A failed read throws, so a save is never let through on a row whose source is unknown.
+      const result = await supabase
+        .from('cashup_sessions')
+        .select('source, till_taken_over_at, till_count_includes_float')
+        .eq('id', existingId)
+        .maybeSingle();
+      if (result?.error) throw result.error;
+      existing = (result?.data as ExistingCashupRow | null | undefined) ?? null;
+      if (existing?.source === 'oj_epos') throw new Error(TILL_SENT_CASHUP_MESSAGE);
+    }
+    const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns, {
+      allowNegative: Boolean(existingId && existing?.till_taken_over_at),
+    });
     const paymentBreakdowns = data.paymentBreakdowns.map(b => ({
       payment_type_code: b.paymentTypeCode,
       payment_type_label: b.paymentTypeLabel,
@@ -471,6 +560,32 @@ export class CashingUpService {
       quantity: c.quantity,
       total_amount: c.totalAmount
     }));
+
+    // A day taken over from the till (LA18): the database works the cash figure out from the
+    // denominations and the row's float, and stores whether the count includes the float, in one
+    // transaction. The cash figure the screen sends is not used. Service role only, so the admin client.
+    if (existingId && existing?.till_taken_over_at) {
+      const { data: savedId, error: saveError } = await createAdminClient().rpc('till_cashup_save_taken_over', {
+        p_session_id: existingId,
+        p_status: data.status || 'draft',
+        p_notes: data.notes ?? null,
+        p_payment_breakdowns: paymentBreakdowns,
+        p_cash_counts: cashCounts,
+        p_sales_breakdowns: salesBreakdownRows,
+        p_user_id: userId,
+        p_count_includes_float: data.cashCountIncludesFloat ?? existing.till_count_includes_float ?? null,
+      });
+      if (saveError) {
+        const match = /TILL_CASHUP_SAVE:([a-z_]+)/.exec(saveError.message ?? '');
+        const sentence = match ? TILL_TAKEN_OVER_SAVE_MESSAGES[match[1]] : undefined;
+        if (sentence) throw new Error(sentence);
+        throw saveError;
+      }
+      if (!savedId) {
+        throw new Error('Failed to save cash-up session');
+      }
+      return this.getSession(supabase, savedId);
+    }
 
     const { data: sessionId, error } = await supabase.rpc('upsert_cashup_session_atomic', {
       p_existing_id: existingId ?? null,
@@ -489,6 +604,42 @@ export class CashingUpService {
     }
     if (!sessionId) {
       throw new Error('Failed to save cash-up session');
+    }
+
+    return this.getSession(supabase, sessionId);
+  }
+
+  /**
+   * A manager takes a till-sent day over by hand (A16): one database function under a row lock turns
+   * it into a manual draft and keeps the till's figures in `till_snapshot`. `expectedStatus` is the
+   * status the caller's permission checks were made on; if the day moved since, the function refuses.
+   * Call it with the admin client: the function is granted to the service role only.
+   */
+  static async takeOverTillSession(
+    supabase: SupabaseClient,
+    id: string,
+    userId: string,
+    reason: string,
+    expectedStatus: string,
+    audit: TakeOverAuditContext | null = null,
+  ) {
+    // The function writes the take-over's audit row in its own transaction, with these details.
+    const { data: sessionId, error } = await supabase.rpc('till_cashup_take_over', {
+      p_session_id: id,
+      p_user_id: userId,
+      p_reason: reason,
+      p_expected_status: expectedStatus,
+      p_audit: audit,
+    });
+
+    if (error) {
+      const match = /TILL_CASHUP_TAKEOVER:([a-z_]+)/.exec(error.message ?? '');
+      const sentence = match ? TILL_TAKEOVER_MESSAGES[match[1]] : undefined;
+      if (sentence) throw new Error(sentence);
+      throw error;
+    }
+    if (!sessionId) {
+      throw new Error('Failed to take the cash-up over by hand');
     }
 
     return this.getSession(supabase, sessionId);
@@ -561,6 +712,7 @@ export class CashingUpService {
   }
 
   static async deleteSession(supabase: SupabaseClient, id: string) {
+    await refuseTillSent(supabase, id, TILL_SENT_CASHUP_DELETE_MESSAGE, TILL_TAKEN_OVER_DELETE_MESSAGE);
     const { data: deletedRow, error } = await supabase
       .from('cashup_sessions')
       .delete()

@@ -36,6 +36,9 @@ import { GUEST } from '@/lib/brand/palette'
 export interface VoucherCardInput {
   voucherNumber: string
   typeId: string
+  // The voucher's own QR as a data URI (src/lib/vouchers/qr.ts). A voucher with none prints
+  // no voucher QR rather than failing (A14).
+  qrDataUri?: string | null
 }
 
 export interface VoucherBatchHtmlParams {
@@ -43,6 +46,8 @@ export interface VoucherBatchHtmlParams {
   typeDefinitions: Record<string, unknown>
   termsVersion: string
   termsClauses: TermsClause[]
+  // The till rules in words, by type id (voucher_types.till_rules_text). A type with none prints no rules.
+  tillRulesText?: Record<string, string | null>
 }
 
 export interface TermsSheetHtmlParams {
@@ -206,10 +211,20 @@ body{font-family:var(--font-body);color:var(--ink);-webkit-print-color-adjust:ex
 .present-p{font-size:13.5px;line-height:1.5;color:var(--ink-soft);margin:0}
 .present-p b{color:var(--ink);font-weight:600}
 .det-foot{margin-top:auto;padding-top:3.6mm;border-top:1.4px solid var(--ink);display:flex;align-items:center;justify-content:space-between;gap:4.4mm}
+.det-row{display:flex;align-items:center;gap:4.4mm}
+.det-foot--two{flex-direction:column;align-items:stretch;gap:2.6mm}
+.det-qrs{display:flex;justify-content:space-between;gap:5mm}
+.det-qrs .det-row{flex:1;min-width:0;gap:3mm}
+.det-qrs .det-qr{width:18mm;height:18mm}
+.present-rules{margin-top:2.4mm;font-size:12.5px}
+.panel--rules .det-body{padding-bottom:2.4mm}
+.panel--rules .present{margin-top:5mm}
+.panel--rules .present + .present{margin-top:3mm}
 .det-qr{width:20mm;height:20mm;display:block;flex-shrink:0}
 .det-foot .qr-h{font-weight:600;font-size:11px;letter-spacing:.02em;color:var(--ink);margin:0 0 .8mm}
 .det-foot p{margin:0;font-size:11px;line-height:1.5;color:var(--ink-mute)}
 .det-foot b{color:var(--ink);font-weight:600}
+.det-foot .det-terms{font-size:10px}
 .det-foot .ver{text-align:right;white-space:nowrap;font-size:10px}
 .terms-head{padding-bottom:2.6mm;margin-bottom:3.6mm;border-bottom:1.4px solid var(--ink);flex-shrink:0}
 .terms-title{font-family:var(--font-display);font-weight:400;font-size:23px;line-height:1;letter-spacing:-.02em;color:var(--ink);margin:1.2mm 0 0}
@@ -246,6 +261,8 @@ interface CardPagesParams {
   termsVersion: string
   termsHtml: string
   cardIndex: number
+  qrDataUri: string | null
+  rulesText: string | null
 }
 
 // Page 1 of the card: outside sheet, back cover (terms) left + front cover right.
@@ -275,8 +292,30 @@ function outsidePageHtml(params: CardPagesParams): string {
 // and issued by are hand-written at issue, so they print as ruled blanks with
 // the data-field hooks kept on the blanks (handoff merge-field table).
 function insidePageHtml(params: CardPagesParams): string {
-  const { definition, voucherNumber, cardIndex } = params
+  const { definition, voucherNumber, cardIndex, qrDataUri, rulesText } = params
   const safeNumber = escapeHtml(voucherNumber)
+  // Printed under "Before you order" so the guest reads the rules before asking at the bar.
+  const rulesLine = rulesText
+    ? `<p class="present-p present-rules" data-field="tillRules"><b>Where and when:</b> ${escapeHtml(rulesText)}</p>`
+    : ''
+  // The voucher's own QR, scanned by the till. Only a data: URI is ever accepted here.
+  const hasVoucherQr = Boolean(qrDataUri && qrDataUri.startsWith('data:image/png;base64,'))
+  const eventsImg = `<img class="det-qr" src="${QR_EVENTS_BOOKING_DATA_URI}" alt="Scan to see what is on and to book">`
+  // With the voucher's own QR the two codes sit side by side, so the foot stays short enough for a
+  // card that also carries the booking box and the rules. Without it the foot is as it always was.
+  const footHtml = hasVoucherQr
+    ? `<div class="det-foot det-foot--two">
+<div class="det-qrs">
+<div class="det-row"><img class="det-qr" src="${escapeHtml(qrDataUri as string)}" alt="Voucher QR code"><div><p class="qr-h">Show this at the bar</p><p>One use only.</p></div></div>
+<div class="det-row">${eventsImg}<div><p class="qr-h">Scan for what&rsquo;s on, and to book</p></div></div>
+</div>
+<p class="det-terms"><b>Full terms on the back.</b> ${PROMOTER}</p>
+</div>`
+    : `<div class="det-foot">
+${eventsImg}
+<div><p class="qr-h">Scan for what&rsquo;s on, and to book</p>
+<p><b>Full terms on the back.</b> ${PROMOTER}</p></div>
+</div>`
   const bookingBox = definition.requiresBooking
     ? '<div class="present"><p class="present-h">Booking required</p><p class="present-p">This voucher needs an advance booking and is subject to availability. <b>Please book with us before your visit.</b></p></div>'
     : ''
@@ -289,7 +328,7 @@ function insidePageHtml(params: CardPagesParams): string {
 <div class="pz-foot"><p class="pz-comm" data-field="communityLine">${escapeHtml(definition.copy.community)}</p>
 <p class="pz-sign">${SIGN_OFF_HTML}</p></div>
 </div></div>
-<div class="panel">
+<div class="panel${rulesText ? ' panel--rules' : ''}">
 <div class="panel-inner">
 <div class="det-head"><p class="kick">Your voucher</p><h2 class="det-title">The details</h2></div>
 <div class="det-body">
@@ -299,14 +338,10 @@ function insidePageHtml(params: CardPagesParams): string {
 <div class="field"><p class="field-lab">Issued by</p><div class="field-write" data-field="issuedBy"></div><div class="field-line"></div></div>
 <div class="field field--wide"><p class="field-lab">Won at (event and date)</p><div class="field-write" data-field="wonAt"></div><div class="field-line"></div></div>
 </div>
-<div class="present"><p class="present-h">Before you order</p><p class="present-p">Please present this voucher to a member of our team <b>before ordering, paying or booking.</b></p></div>
+<div class="present"><p class="present-h">Before you order</p><p class="present-p">Please present this voucher to a member of our team <b>before ordering, paying or booking.</b></p>${rulesLine}</div>
 ${bookingBox}
 </div>
-<div class="det-foot">
-<img class="det-qr" src="${QR_EVENTS_BOOKING_DATA_URI}" alt="Scan to see what is on and to book">
-<div><p class="qr-h">Scan for what&rsquo;s on, and to book</p>
-<p><b>Full terms on the back.</b> ${PROMOTER}</p></div>
-</div>
+${footHtml}
 </div></div>
 </div>`
 }
@@ -315,7 +350,7 @@ ${bookingBox}
 // sort_order, then first appearance), and each card contributes an adjacent
 // outside/inside page pair, so 1 card = 1 A4 sheet = 2 PDF pages (F01).
 export function buildVoucherBatchHtml(params: VoucherBatchHtmlParams): string {
-  const { vouchers, typeDefinitions, termsVersion, termsClauses } = params
+  const { vouchers, typeDefinitions, termsVersion, termsClauses, tillRulesText } = params
 
   if (vouchers.length === 0) {
     throw new Error('Cannot build a voucher batch document with no vouchers')
@@ -359,6 +394,8 @@ export function buildVoucherBatchHtml(params: VoucherBatchHtmlParams): string {
         termsVersion,
         termsHtml,
         cardIndex,
+        qrDataUri: voucher.qrDataUri ?? null,
+        rulesText: tillRulesText?.[typeId] ?? null,
       }
       pages.push(outsidePageHtml(cardParams))
       pages.push(insidePageHtml(cardParams))

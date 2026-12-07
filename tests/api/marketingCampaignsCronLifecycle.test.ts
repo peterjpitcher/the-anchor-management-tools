@@ -17,6 +17,9 @@ vi.mock('@/lib/email/unsubscribe', () => ({
 }))
 vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: vi.fn(async () => true) }))
 vi.mock('@/lib/business-hours/day-hours', () => ({ loadDayHours: vi.fn() }))
+// VOUCHER_QR_ENABLED is read through src/lib/env.ts at load (LA18), so the switch is set here.
+const qrSwitch = vi.hoisted(() => ({ on: false }))
+vi.mock('@/lib/vouchers/qr-switch', () => ({ voucherQrEnabled: () => qrSwitch.on }))
 
 import { GET } from '@/app/api/cron/marketing-campaigns/route'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -65,6 +68,9 @@ interface FakeState {
   attemptCount: number
   voucherId: string | null
   voucherStatus: string
+  /** What the voucher read gives back for its QR code, and its type's till rules in words. */
+  qrCode: string | null
+  rulesText: string | null
   issueResult: Record<string, unknown>
   calls: Call[]
 }
@@ -114,7 +120,15 @@ function fakeDb(state: FakeState) {
         }
       }
       if (table === 'vouchers') {
-        return { data: { voucher_number: 'AN-2611-0007', status: state.voucherStatus }, error: null }
+        return {
+          data: {
+            voucher_number: 'AN-2611-0007',
+            status: state.voucherStatus,
+            qr_code: state.qrCode,
+            voucher_type: { till_rules_text: state.rulesText },
+          },
+          error: null,
+        }
       }
       return { data: null, error: null }
     }
@@ -203,6 +217,8 @@ describe('marketing cron, return-visit campaigns', () => {
       attemptCount: 0,
       voucherId: null,
       voucherStatus: 'issued',
+      qrCode: '0123456789abcdef0123456789abcdef',
+      rulesText: 'Only on: Mains. Monday to Friday, 12:00 to 15:00.',
       issueResult: {
         success: true,
         voucher_id: VOUCHER_ID,
@@ -224,6 +240,7 @@ describe('marketing cron, return-visit campaigns', () => {
   })
 
   afterEach(() => {
+    qrSwitch.on = false
     for (const name of MANAGED_ENV) {
       if (saved[name] === undefined) delete process.env[name]
       else process.env[name] = saved[name]
@@ -254,6 +271,46 @@ describe('marketing cron, return-visit campaigns', () => {
     expect(sent.html).toContain('party_size=4')
     expect(sent.idempotencyKey).toBe(`marketing:${CAMPAIGN_ID}:${CUSTOMER_ID}:${RECIPIENT_ID}`)
     expect(rpcCalls('voucher_cancel')).toHaveLength(0)
+  })
+
+  it('puts the voucher QR image and the till rules on the voucher card, without the stored campaign saying so (switch on)', async () => {
+    qrSwitch.on = true
+    vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
+
+    await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
+
+    const sent = vi.mocked(sendEmail).mock.calls[0][0]
+    expect(sent.html).toContain('src="https://example.com/api/vouchers/qr/0123456789abcdef0123456789abcdef"')
+    expect(sent.html).toContain('Show this at the bar')
+    expect(sent.html).toContain('Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+    expect(sent.text).toContain('Where and when: Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+  })
+
+  it('with the switch off (the default) sends no QR but still the till rules, as before the QR existed', async () => {
+    qrSwitch.on = false
+    vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
+
+    await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
+
+    const sent = vi.mocked(sendEmail).mock.calls[0][0]
+    expect(sent.html).not.toContain('/api/vouchers/qr/')
+    expect(sent.html).not.toContain('Voucher QR code')
+    expect(sent.html).not.toContain('Show this at the bar')
+    expect(sent.html).toContain('Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+  })
+
+  it('still sends the voucher, without a QR, when the voucher has no code or the type has no rules', async () => {
+    vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
+    state.qrCode = null
+    state.rulesText = null
+
+    const response = await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
+
+    expect((await response.json()).sent).toBe(1)
+    const sent = vi.mocked(sendEmail).mock.calls[0][0]
+    expect(sent.html).toContain('AN-2611-0007')
+    expect(sent.html).not.toContain('Voucher QR code')
+    expect(sent.html).not.toContain('Where and when')
   })
 
   it('holds the campaign through a long closure: nothing promoted, nothing issued, nothing sent', async () => {

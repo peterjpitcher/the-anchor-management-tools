@@ -22,6 +22,8 @@ import { normaliseVoucherNumberInput, isFullVoucherNumber } from '@/lib/vouchers
 import { quickAddVoucherCustomer, QuickAddCustomerError } from '@/lib/vouchers/customer-quick-add'
 import { completedLondonDaysSince, ageBucket, humaniseAge } from '@/lib/vouchers/age'
 import { MAX_DISCOUNT_GIVEN_PENCE } from '@/lib/vouchers/discount'
+import { TILL_PRODUCT_LIST_UNREADABLE, rulesInWords, tillRulesInputSchema, type RuleNames } from '@/lib/vouchers/till-rules'
+import { getTillCatalogue } from '@/lib/till/catalogue'
 import {
   mapVoucherRow,
   mapVoucherBatchRow,
@@ -917,6 +919,75 @@ export async function listVoucherTypes(): Promise<{ success?: boolean; error?: s
     .order('sort_order', { ascending: true })
   if (error) return { error: 'Could not load voucher types.' }
   return { success: true, data: ((data ?? []) as VoucherTypeRow[]).map(mapVoucherTypeRow) }
+}
+
+const updateTillRulesSchema = z.object({
+  typeId: z.string().trim().min(1).max(100),
+  rules: tillRulesInputSchema,
+})
+
+/**
+ * Sets the till's rules on one voucher type: which products and categories the voucher may come
+ * off, and when. The words the card prints are written here from the till's own names, never taken
+ * from the browser. Fails closed: with the till's product list unreadable, nothing is saved. An
+ * empty set of rules clears them (the printed terms only).
+ */
+export async function updateVoucherTypeTillRules(
+  input: unknown
+): Promise<{ success?: boolean; error?: string; data?: { text: string | null } }> {
+  const ctx = await requireVouchersManage()
+  if (!ctx) return { error: 'You do not have permission to change voucher types.' }
+
+  const parsed = updateTillRulesSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the rules and try again.' }
+  const { typeId, rules } = parsed.data
+
+  const feed = await getTillCatalogue()
+  if (!feed.ok) return { error: TILL_PRODUCT_LIST_UNREADABLE }
+
+  // Every id and code must be one the till has (a product it no longer sells is still listed).
+  const productNames: Record<string, string> = {}
+  for (const product of feed.catalogue.products) productNames[product.id] = product.name
+  const categoryNames: Record<string, string> = {}
+  for (const category of feed.catalogue.categories) categoryNames[category.code] = category.name
+  if (rules.productIds.some((id) => !(id in productNames))) {
+    return { error: 'A product you chose is not in the till\'s product list. Refresh and choose again.' }
+  }
+  if (rules.categoryCodes.some((code) => !(code in categoryNames))) {
+    return { error: 'A category you chose is not in the till\'s product list. Refresh and choose again.' }
+  }
+
+  const names: RuleNames = { products: productNames, categories: categoryNames }
+  const text = rulesInWords(rules, names)
+
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('voucher_types')
+    .update({
+      till_product_ids: rules.productIds,
+      till_category_codes: rules.categoryCodes,
+      till_weekdays: rules.weekdays,
+      till_time_from: rules.timeFrom,
+      till_time_to: rules.timeTo,
+      till_rules_text: text,
+    })
+    .eq('id', typeId)
+    .select('id')
+    .maybeSingle()
+  if (error) return { error: 'Could not save the rules. Try again.' }
+  if (!data) return { error: 'Voucher type not found.' }
+
+  await auditVoucherMutation(ctx, 'update_till_rules', typeId, {
+    type_id: typeId,
+    product_count: rules.productIds.length,
+    category_codes: rules.categoryCodes,
+    weekdays: rules.weekdays,
+    time_from: rules.timeFrom,
+    time_to: rules.timeTo,
+    text,
+  })
+  revalidatePath('/vouchers/types')
+  return { success: true, data: { text } }
 }
 
 export async function getTermsVersions(): Promise<{ success?: boolean; error?: string; data?: TermsVersion[] }> {

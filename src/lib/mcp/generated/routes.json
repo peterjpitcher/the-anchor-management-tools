@@ -1218,6 +1218,23 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/alerts",
+  "module": "api/till/alerts/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/cashups/[session_date]",
+  "module": "api/till/cashups/[session_date]/route",
+  "methods": [
+   "GET",
+   "PUT"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/availability",
   "module": "api/till/foh/availability/route",
   "methods": [
@@ -1437,6 +1454,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/by-qr",
+  "module": "api/till/foh/vouchers/by-qr/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/customer",
   "module": "api/till/foh/vouchers/customer/route",
   "methods": [
@@ -1493,8 +1518,32 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/till-undo",
+  "module": "api/till/foh/vouchers/till-undo/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/undo-redeem",
   "module": "api/till/foh/vouchers/undo-redeem/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/purchase-orders/send",
+  "module": "api/till/purchase-orders/send/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/report-emails/send",
+  "module": "api/till/report-emails/send/route",
   "methods": [
    "POST"
   ],
@@ -1602,6 +1651,14 @@
   "module": "api/vouchers/batches/[id]/render/route",
   "methods": [
    "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/vouchers/qr/[code]",
+  "module": "api/vouchers/qr/[code]/route",
+  "methods": [
+   "GET"
   ],
   "auth": "other"
  },

@@ -887,6 +887,21 @@
   "readOnly": false
  },
  {
+  "name": "cashing-up.takeOverTillCashup",
+  "module": "cashing-up",
+  "export": "takeOverTillCashup",
+  "params": [
+   {
+    "name": "{ sessionId, reason }",
+    "type": "{ sessionId: string; reason: string }",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Take a day the till sent over by hand (A16): it becomes a normal draft the manager can edit,\nsubmit and approve. The till's figures are kept on the row. Needs `cashing_up` `manage`, and\n`approve` as well for an approved day (as voiding one does). The database function does the work\nunder a row lock and is granted to the service role only, so it is called with the admin client\nafter the checks here.",
+  "readOnly": false
+ },
+ {
   "name": "cashing-up.unlockSessionAction",
   "module": "cashing-up",
   "export": "unlockSessionAction",
@@ -918,7 +933,7 @@
    }
   ],
   "typeRefs": {
-   "UpsertCashupSessionDTO": "interface UpsertCashupSessionDTO {\n  siteId: string;\n  sessionDate: string;\n  status?: CashupStatus;\n  notes?: string | null;\n  paymentBreakdowns: {\n    paymentTypeCode: string;\n    paymentTypeLabel: string;\n    expectedAmount: number;\n    countedAmount: number;\n  }[];\n  cashCounts: {\n    denomination: number;\n    totalAmount: number;\n  }[];\n  salesBreakdowns?: {\n    salesCategory: CashupSalesCategory;\n    amount: number;\n  }[];\n  /**\n   * The note the member of staff wrote themselves, without the auto-detected events added to\n   * `notes`. Read only to check that a gap over £5 between till sales and takings is explained\n   * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.\n   */\n  gapNote?: string | null;\n}",
+   "UpsertCashupSessionDTO": "interface UpsertCashupSessionDTO {\n  siteId: string;\n  sessionDate: string;\n  status?: CashupStatus;\n  notes?: string | null;\n  paymentBreakdowns: {\n    paymentTypeCode: string;\n    paymentTypeLabel: string;\n    expectedAmount: number;\n    countedAmount: number;\n  }[];\n  cashCounts: {\n    denomination: number;\n    totalAmount: number;\n  }[];\n  salesBreakdowns?: {\n    salesCategory: CashupSalesCategory;\n    amount: number;\n  }[];\n  /**\n   * The note the member of staff wrote themselves, without the auto-detected events added to\n   * `notes`. Read only to check that a gap over £5 between till sales and takings is explained\n   * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.\n   */\n  gapNote?: string | null;\n  /**\n   * Only for a day taken over from the till (LA18): whether the denominations include the till float.\n   * The server works the cash figure out from this and the row's float; the screen's own cash figure\n   * is not used for such a day. Left out, the choice stored on the row stands.\n   */\n  cashCountIncludesFloat?: boolean;\n}",
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
@@ -942,7 +957,7 @@
    }
   ],
   "typeRefs": {
-   "UpsertCashupSessionDTO": "interface UpsertCashupSessionDTO {\n  siteId: string;\n  sessionDate: string;\n  status?: CashupStatus;\n  notes?: string | null;\n  paymentBreakdowns: {\n    paymentTypeCode: string;\n    paymentTypeLabel: string;\n    expectedAmount: number;\n    countedAmount: number;\n  }[];\n  cashCounts: {\n    denomination: number;\n    totalAmount: number;\n  }[];\n  salesBreakdowns?: {\n    salesCategory: CashupSalesCategory;\n    amount: number;\n  }[];\n  /**\n   * The note the member of staff wrote themselves, without the auto-detected events added to\n   * `notes`. Read only to check that a gap over £5 between till sales and takings is explained\n   * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.\n   */\n  gapNote?: string | null;\n}",
+   "UpsertCashupSessionDTO": "interface UpsertCashupSessionDTO {\n  siteId: string;\n  sessionDate: string;\n  status?: CashupStatus;\n  notes?: string | null;\n  paymentBreakdowns: {\n    paymentTypeCode: string;\n    paymentTypeLabel: string;\n    expectedAmount: number;\n    countedAmount: number;\n  }[];\n  cashCounts: {\n    denomination: number;\n    totalAmount: number;\n  }[];\n  salesBreakdowns?: {\n    salesCategory: CashupSalesCategory;\n    amount: number;\n  }[];\n  /**\n   * The note the member of staff wrote themselves, without the auto-detected events added to\n   * `notes`. Read only to check that a gap over £5 between till sales and takings is explained\n   * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.\n   */\n  gapNote?: string | null;\n  /**\n   * Only for a day taken over from the till (LA18): whether the denominations include the till float.\n   * The server works the cash figure out from this and the row's float; the screen's own cash figure\n   * is not used for such a day. Left out, the choice stored on the row stands.\n   */\n  cashCountIncludesFloat?: boolean;\n}",
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
@@ -15085,6 +15100,21 @@
   ],
   "typeRefs": {},
   "doc": "",
+  "readOnly": false
+ },
+ {
+  "name": "vouchers.updateVoucherTypeTillRules",
+  "module": "vouchers",
+  "export": "updateVoucherTypeTillRules",
+  "params": [
+   {
+    "name": "input",
+    "type": "unknown",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Sets the till's rules on one voucher type: which products and categories the voucher may come\noff, and when. The words the card prints are written here from the till's own names, never taken\nfrom the browser. Fails closed: with the till's product list unreadable, nothing is saved. An\nempty set of rules clears them (the printed terms only).",
   "readOnly": false
  }
 ]

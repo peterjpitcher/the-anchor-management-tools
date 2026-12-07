@@ -645,6 +645,74 @@ export async function withTillTradingDaysAuth(
   );
 }
 
+/**
+ * The guard for POST /api/till/alerts, the till's way of asking for an alert email or text. Same
+ * answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
+ * `write:till_alerts` by name, so the website's key can never send a till alert.
+ */
+export async function withTillAlertsAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, 'write:till_alerts', 'This key does not have till alerts access', handler);
+}
+
+/** The scopes that open /api/till/cashups/{session_date}. See src/lib/api/scopes.ts. */
+export type TillCashupScope = Extract<ApiKeyScope, 'read:till_cashup' | 'write:till_cashup'>;
+
+/**
+ * The guard for /api/till/cashups/{session_date}, the till's cash-up write and read. Same answers
+ * as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold the scope by name,
+ * so the website's key can never write a cash-up.
+ */
+export async function withTillCashupAuth(
+  request: Request,
+  label: string,
+  scope: TillCashupScope,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, scope, 'This key does not have till cash-up access', handler);
+}
+
+/**
+ * The guard for POST /api/till/purchase-orders/send, the till's way of emailing a supplier order.
+ * Same answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
+ * `write:till_purchase_orders` by name, so the website's key can never send a supplier order.
+ */
+export async function withTillPurchaseOrderAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(
+    request,
+    label,
+    'write:till_purchase_orders',
+    'This key does not have till purchase order access',
+    handler
+  );
+}
+
+/**
+ * The guard for POST /api/till/report-emails/send, the till's way of having a cash-up or weekly
+ * sales email sent. Same answers as withTillStaffAuth, and the '*' wildcard does not open it: a key
+ * must hold `write:till_report_emails` by name, so the website's key can never send a till report.
+ */
+export async function withTillReportEmailAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(
+    request,
+    label,
+    'write:till_report_emails',
+    'This key does not have till report email access',
+    handler
+  );
+}
+
 /** A key that must hold `scope` by name: '*' is not enough. */
 async function withNamedScopeAuth(
   request: Request,

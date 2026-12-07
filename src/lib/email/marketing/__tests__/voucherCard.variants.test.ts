@@ -86,3 +86,67 @@ describe('the voucher card phone rules', () => {
     expect(handover).toContain(VOUCHER_SHELL_RULES)
   })
 })
+
+/**
+ * A14: the voucher's own QR and the till rules, put on the card per guest at send time. These rows
+ * are not in the designer's handover, so the fixture is this repository's own render of the sample
+ * with both set; a card with neither is still the designer's card byte for byte (the tests above).
+ */
+describe('the voucher card with a QR and the till rules', () => {
+  const CODE = '0123456789abcdef0123456789abcdef'
+  const QR_URL = `https://management.example.com/api/vouchers/qr/${CODE}`
+  const RULES = 'Only on: Mains. Monday to Friday, 12:00 to 15:00.'
+
+  it('reproduces lib_voucher_card_qr.html byte for byte', () => {
+    expect(render({ qr_url: QR_URL, rules_text: RULES })).toBe(fixture('lib_voucher_card_qr.html'))
+  })
+
+  it('shows the QR image from /api/vouchers/qr/<code> under Show this at the bar, with the rules in words', () => {
+    const html = render({ qr_url: QR_URL, rules_text: RULES })
+    expect(html).toContain(`<img src="${QR_URL}" width="168" height="168" alt="Voucher QR code"`)
+    expect(html).toContain('Show this at the bar')
+    expect(html).toContain('Where and when:</span> Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+    expect(html).not.toMatch(/undefined|NaN|Invalid Date|£0\.00|&pound;0\.00|\[object/)
+  })
+
+  it('puts the QR and the rules between the how-to line and the conditions', () => {
+    const html = render({ qr_url: QR_URL, rules_text: RULES })
+    const how = html.indexOf('Book a table, then show this email at the bar.')
+    const qr = html.indexOf('Show this at the bar')
+    const rules = html.indexOf('Where and when:')
+    const conditions = html.indexOf('>Conditions<')
+    expect(how).toBeGreaterThan(-1)
+    expect(how).toBeLessThan(qr)
+    expect(qr).toBeLessThan(rules)
+    expect(rules).toBeLessThan(conditions)
+  })
+
+  it('adds nothing when there is no code or no rules', () => {
+    const plain = render({})
+    expect(plain).not.toContain('Voucher QR code')
+    expect(plain).not.toContain('Where and when')
+    expect(render({ rules_text: RULES })).not.toContain('Voucher QR code')
+    expect(render({ qr_url: QR_URL })).not.toContain('Where and when')
+  })
+
+  it('escapes the rules text and the image address', () => {
+    const html = render({ qr_url: `${QR_URL}?a=1&b="2"`, rules_text: 'Only on: <b>x</b> & y.' })
+    expect(html).toContain('Only on: &lt;b&gt;x&lt;/b&gt; &amp; y.')
+    expect(html).not.toContain('<b>x</b>')
+    expect(html).toContain('?a=1&amp;b=&quot;2&quot;')
+    expect(html).not.toContain('b="2"')
+  })
+
+  it('refuses a QR address that is not http or https, and rules over 300 characters', () => {
+    expect(voucherCard.schema.safeParse({ ...voucherCard.sample, qr_url: 'javascript:alert(1)' }).success).toBe(false)
+    expect(voucherCard.schema.safeParse({ ...voucherCard.sample, qr_url: 'data:image/png;base64,AAAA' }).success).toBe(false)
+    expect(voucherCard.schema.safeParse({ ...voucherCard.sample, rules_text: 'x'.repeat(301) }).success).toBe(false)
+  })
+
+  it('adds the rules to the plain text version, and no QR line', () => {
+    const text = voucherCard.text(voucherCard.schema.parse({ ...voucherCard.sample, qr_url: QR_URL, rules_text: RULES })) as string
+    expect(text).toContain(`Where and when: ${RULES}`)
+    expect(text).not.toContain('api/vouchers/qr')
+    expect(text).not.toMatch(/undefined|NaN|Invalid Date/)
+  })
+})

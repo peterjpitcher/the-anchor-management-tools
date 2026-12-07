@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { GUEST } from '@/lib/brand/palette'
 
-import { escapeEmailText } from '../escape'
+import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
 
 /**
@@ -21,6 +21,10 @@ import { defineBlock } from './types'
  * row is dropped and the headline takes its bottom padding) and logo (optional; the masthead
  * already carries the wordmark and an image-blocked Outlook shows an empty box, so it is off
  * by default). Each variant has its own fixture, checked in `voucherCard.variants.test.ts`.
+ *
+ * A14 adds two optional rows, filled for each guest at send time: the voucher's own QR ("Show this at
+ * the bar", an image served by /api/vouchers/qr/<code>) and the till rules in words. A card with
+ * neither is the designer's card byte for byte.
  *
  * The card carries no link on purpose. The Book a table button underneath is the tap target,
  * and a linked number would open a browser on a long press instead of selecting the text.
@@ -48,12 +52,43 @@ export const voucherCardSchema = z.object({
   /** The 3-day reminder treatment: dark gold date band reading "Expiring soon". */
   expiring: z.boolean().optional(),
   show_logo: z.boolean().optional(),
+  /**
+   * The voucher's own QR as an image address: `<app>/api/vouchers/qr/<code>` (src/lib/vouchers/qr.ts,
+   * route /api/vouchers/qr/[code]). An image address, not a data: URI, because many email apps do not
+   * show data: images. Filled per guest at send time (withVoucherExtras), never in the stored campaign.
+   * Absent: no QR row, and the card is the designer's card byte for byte.
+   */
+  qr_url: z
+    .string()
+    .url()
+    .max(300)
+    .regex(/^https?:\/\//)
+    .optional(),
+  /** The till rules in words ("Only on: Mains. Monday to Friday, 12:00 to 15:00."), also filled at send time. */
+  rules_text: z.string().min(1).max(300).optional(),
 })
 
 export type VoucherCardData = z.infer<typeof voucherCardSchema>
 
 function conditionRow(condition: string): string {
   return `<tr><td width="14" valign="top" style="width:14px;padding:4px 0 0;font-family:${BODY_FONT};font-size:14px;line-height:22px;mso-line-height-rule:exactly;color:${GUEST.accentText}">&bull;</td><td valign="top" style="padding:4px 0 0;font-family:${BODY_FONT};font-size:14px;line-height:22px;mso-line-height-rule:exactly;color:${GUEST.textMuted}">${escapeEmailText(condition)}</td></tr>
+`
+}
+
+const SMALL_LABEL = `font-family:${BODY_FONT};font-size:11px;font-weight:600;line-height:16px;mso-line-height-rule:exactly;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.accentText}`
+
+/** The QR, under the how-to-use line: "Show this at the bar". Nothing when the voucher has no code. */
+function qrRows(qrUrl: string | undefined): string {
+  if (!qrUrl) return ''
+  return `<tr><td align="center" style="padding:20px 28px 0;${SMALL_LABEL}">Show this at the bar</td></tr>
+<tr><td align="center" style="padding:10px 28px 0"><img src="${escapeEmailUrl(qrUrl)}" width="168" height="168" alt="Voucher QR code" style="display:block;width:168px;height:168px;border:0;margin:0 auto"></td></tr>
+`
+}
+
+/** Where and when the voucher can be used. Nothing when the type has no till rules. */
+function rulesRows(rulesText: string | undefined): string {
+  if (!rulesText) return ''
+  return `<tr><td align="center" style="padding:20px 28px 0;font-family:${BODY_FONT};font-size:15px;line-height:24px;mso-line-height-rule:exactly;color:${GUEST.text}"><span style="font-weight:600">Where and when:</span> ${escapeEmailText(rulesText)}</td></tr>
 `
 }
 
@@ -109,7 +144,7 @@ ${nameRow}<tr><td align="center" bgcolor="${GUEST.green}" style="background-colo
 <tr><td align="center" bgcolor="${band}" style="background-color:${band};padding:16px 12px 0;font-family:${BODY_FONT};font-size:11px;font-weight:600;line-height:16px;mso-line-height-rule:exactly;letter-spacing:0.18em;text-transform:uppercase;color:${bandText}">${expiryLabel}</td></tr>
 <tr><td align="center" bgcolor="${band}" class="vc-date" style="background-color:${band};padding:2px 12px 18px;font-family:${BODY_FONT};font-size:20px;line-height:28px;mso-line-height-rule:exactly;color:${bandText};font-weight:600">${escapeEmailText(expiryLine)}</td></tr>
 <tr><td align="center" style="padding:22px 28px 0;font-family:${BODY_FONT};font-size:15px;line-height:24px;mso-line-height-rule:exactly;color:${GUEST.text}">${escapeEmailText(data.how_to_use)}</td></tr>
-<tr><td style="padding:20px 28px 26px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;border-top:1px solid ${GUEST.border}"><tbody>
+${qrRows(data.qr_url)}${rulesRows(data.rules_text)}<tr><td style="padding:20px 28px 26px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;border-top:1px solid ${GUEST.border}"><tbody>
 <tr><td colspan="2" style="padding:18px 0 4px;font-family:${BODY_FONT};font-size:11px;font-weight:600;line-height:16px;mso-line-height-rule:exactly;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.accentText}">Conditions</td></tr>
 ${data.conditions.map(conditionRow).join('')}</tbody></table></td></tr>
 </tbody></table></td></tr>
@@ -124,6 +159,7 @@ ${data.conditions.map(conditionRow).join('')}</tbody></table></td></tr>
       `Voucher number: ${data.number}`,
       data.expiring ? `Expiring soon. Valid until ${data.expiry_date}` : `Valid until ${data.expiry_date}`,
       data.how_to_use,
+      ...(data.rules_text ? [`Where and when: ${data.rules_text}`] : []),
       'Conditions:',
       ...data.conditions.map((condition) => `- ${condition}`),
     ]

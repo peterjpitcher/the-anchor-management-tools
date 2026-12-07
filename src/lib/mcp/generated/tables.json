@@ -1772,8 +1772,52 @@
     "type": "string"
    },
    {
+    "name": "source",
+    "type": "string"
+   },
+   {
     "name": "status",
     "type": "string"
+   },
+   {
+    "name": "till_close_no",
+    "type": "number | null"
+   },
+   {
+    "name": "till_closed_by_employee_id",
+    "type": "string | null"
+   },
+   {
+    "name": "till_count_includes_float",
+    "type": "boolean | null"
+   },
+   {
+    "name": "till_float_amount",
+    "type": "number | null"
+   },
+   {
+    "name": "till_reference",
+    "type": "string | null"
+   },
+   {
+    "name": "till_service_charge_amount",
+    "type": "number | null"
+   },
+   {
+    "name": "till_snapshot",
+    "type": "Json | null"
+   },
+   {
+    "name": "till_taken_over_at",
+    "type": "string | null"
+   },
+   {
+    "name": "till_taken_over_by",
+    "type": "string | null"
+   },
+   {
+    "name": "till_takeover_reason",
+    "type": "string | null"
    },
    {
     "name": "total_counted_amount",
@@ -20768,6 +20812,30 @@
     "type": "number"
    },
    {
+    "name": "till_category_codes",
+    "type": "string[]"
+   },
+   {
+    "name": "till_product_ids",
+    "type": "string[]"
+   },
+   {
+    "name": "till_rules_text",
+    "type": "string | null"
+   },
+   {
+    "name": "till_time_from",
+    "type": "string | null"
+   },
+   {
+    "name": "till_time_to",
+    "type": "string | null"
+   },
+   {
+    "name": "till_weekdays",
+    "type": "number[]"
+   },
+   {
     "name": "updated_at",
     "type": "string"
    },
@@ -20836,6 +20904,10 @@
    {
     "name": "marketing_recipient_id",
     "type": "string | null"
+   },
+   {
+    "name": "qr_code",
+    "type": "string"
    },
    {
     "name": "redeemed_at",

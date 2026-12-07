@@ -1921,7 +1921,18 @@ export type Database = {
           prepared_by_user_id: string
           session_date: string
           site_id: string
+          source: string
           status: string
+          till_close_no: number | null
+          till_closed_by_employee_id: string | null
+          till_count_includes_float: boolean | null
+          till_float_amount: number | null
+          till_reference: string | null
+          till_service_charge_amount: number | null
+          till_snapshot: Json | null
+          till_taken_over_at: string | null
+          till_taken_over_by: string | null
+          till_takeover_reason: string | null
           total_counted_amount: number
           total_expected_amount: number
           total_variance_amount: number
@@ -1941,7 +1952,18 @@ export type Database = {
           prepared_by_user_id: string
           session_date: string
           site_id: string
+          source?: string
           status: string
+          till_close_no?: number | null
+          till_closed_by_employee_id?: string | null
+          till_count_includes_float?: boolean | null
+          till_float_amount?: number | null
+          till_reference?: string | null
+          till_service_charge_amount?: number | null
+          till_snapshot?: Json | null
+          till_taken_over_at?: string | null
+          till_taken_over_by?: string | null
+          till_takeover_reason?: string | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -1960,7 +1982,18 @@ export type Database = {
           prepared_by_user_id?: string
           session_date?: string
           site_id?: string
+          source?: string
           status?: string
+          till_close_no?: number | null
+          till_closed_by_employee_id?: string | null
+          till_count_includes_float?: boolean | null
+          till_float_amount?: number | null
+          till_reference?: string | null
+          till_service_charge_amount?: number | null
+          till_snapshot?: Json | null
+          till_taken_over_at?: string | null
+          till_taken_over_by?: string | null
+          till_takeover_reason?: string | null
           total_counted_amount?: number
           total_expected_amount?: number
           total_variance_amount?: number
@@ -21725,6 +21758,12 @@ export type Database = {
           percent_off: number | null
           requires_booking: boolean
           sort_order: number
+          till_category_codes: string[]
+          till_product_ids: string[]
+          till_rules_text: string | null
+          till_time_from: string | null
+          till_time_to: string | null
+          till_weekdays: number[]
           updated_at: string
           value_pence: number | null
         }
@@ -21744,6 +21783,12 @@ export type Database = {
           percent_off?: number | null
           requires_booking: boolean
           sort_order: number
+          till_category_codes?: string[]
+          till_product_ids?: string[]
+          till_rules_text?: string | null
+          till_time_from?: string | null
+          till_time_to?: string | null
+          till_weekdays?: number[]
           updated_at?: string
           value_pence?: number | null
         }
@@ -21762,6 +21807,12 @@ export type Database = {
           percent_off?: number | null
           requires_booking?: boolean
           sort_order?: number
+          till_category_codes?: string[]
+          till_product_ids?: string[]
+          till_rules_text?: string | null
+          till_time_from?: string | null
+          till_time_to?: string | null
+          till_weekdays?: number[]
           updated_at?: string
           value_pence?: number | null
         }
@@ -21783,6 +21834,7 @@ export type Database = {
           issued_by_name: string | null
           issued_by_user_id: string | null
           marketing_recipient_id: string | null
+          qr_code: string
           redeemed_at: string | null
           redeemed_by: string | null
           redeemed_by_name: string | null
@@ -21815,6 +21867,7 @@ export type Database = {
           issued_by_name?: string | null
           issued_by_user_id?: string | null
           marketing_recipient_id?: string | null
+          qr_code?: string
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_by_name?: string | null
@@ -21846,6 +21899,7 @@ export type Database = {
           issued_by_name?: string | null
           issued_by_user_id?: string | null
           marketing_recipient_id?: string | null
+          qr_code?: string
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_by_name?: string | null
@@ -26199,6 +26253,48 @@ export type Database = {
       }
       table_names_in_order: { Args: { p_ids: string[] }; Returns: string[] }
       tables_are_connected: { Args: { p_ids: string[] }; Returns: boolean }
+      till_cashup_save_taken_over: {
+        Args: {
+          p_cash_counts: Json
+          p_count_includes_float: boolean
+          p_notes: string
+          p_payment_breakdowns: Json
+          p_sales_breakdowns: Json
+          p_session_id: string
+          p_status: string
+          p_user_id: string
+        }
+        Returns: string
+      }
+      till_cashup_take_over: {
+        Args: {
+          p_audit?: Json
+          p_expected_status: string
+          p_reason: string
+          p_session_id: string
+          p_user_id: string
+        }
+        Returns: string
+      }
+      till_upsert_cashup_session: {
+        Args: {
+          p_cash_counts: Json
+          p_existing_id: string
+          p_notes: string
+          p_payment_breakdowns: Json
+          p_sales_breakdowns: Json
+          p_session_date: string
+          p_site_id: string
+          p_status: string
+          p_till_close_no: number
+          p_till_closed_by_employee_id: string
+          p_till_float_amount: number
+          p_till_reference: string
+          p_till_service_charge_amount: number
+          p_user_id: string
+        }
+        Returns: string
+      }
       training_retention_purge: {
         Args: { p_employee_id: string }
         Returns: Json
@@ -26501,6 +26597,17 @@ export type Database = {
           p_replacement_number: string
           p_source: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      voucher_till_undo_redeem: {
+        Args: {
+          p_actor_name: string
+          p_employee_id: string
+          p_idempotency_key: string
+          p_transaction_ref: string
+          p_user_id: string
+          p_voucher_number: string
         }
         Returns: Json
       }

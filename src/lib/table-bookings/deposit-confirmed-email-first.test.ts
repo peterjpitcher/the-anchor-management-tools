@@ -162,6 +162,10 @@ function buildDb(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // Pin the clock well before the fixtures' Christmas food deadline (Saturday 5 December 2026,
+  // noon London) so no test depends on today's date. Tests about the deadline passing set their own.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-20T12:00:00.000Z'))
   claims.clear()
   loggedEmails = new Set()
   tokenCounter = 0
@@ -384,6 +388,10 @@ describe('Christmas deposit received (owner decision D3)', () => {
     expect(String(email.text)).not.toContain("everyone's food")
     expect(db.queries.some((query) => query.table === 'booking_periods')).toBe(false)
   })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('Christmas deposit received after the food deadline', () => {

@@ -431,10 +431,12 @@ async function sendEmailViaResend(options: EmailOptions): Promise<EmailSendResul
           error: error.message,
         });
       } catch (logError) {
+        // The failure log not being written does not make an unknown outcome definite (LA18).
         return {
           success: false,
           error: logError instanceof Error ? logError.message : error.message,
           ...refusal,
+          ...(providerGaveNoDefiniteAnswer(statusCode) ? { uncertain: true } : {}),
         }
       }
       return {
@@ -453,11 +455,13 @@ async function sendEmailViaResend(options: EmailOptions): Promise<EmailSendResul
         messageId: data?.id ?? null,
       });
     } catch (logError) {
+      // Resend took the email; only the log failed. It was sent, so a retry would send it twice (LA18).
       return {
         success: false,
         error: logError instanceof Error ? logError.message : 'Email logging failed',
         messageId: data?.id,
         emailMessageId: null,
+        uncertain: true,
       }
     }
 
@@ -478,9 +482,11 @@ async function sendEmailViaResend(options: EmailOptions): Promise<EmailSendResul
         error: message,
       });
     } catch (logError) {
+      // The failure log not being written does not make an unknown outcome definite (LA18).
       return {
         success: false,
         error: logError instanceof Error ? logError.message : message,
+        ...(submitted ? { uncertain: true } : {}),
       }
     }
     return {
@@ -617,11 +623,14 @@ async function sendEmailViaGraph(options: EmailOptions): Promise<EmailSendResult
         messageId: response?.id ?? null,
       });
     } catch (logError) {
+      // Graph accepted the email (sendMail answers 202 with no id); only the log failed. It was
+      // sent, so a retry would send it twice (LA18).
       return {
         success: false,
         error: logError instanceof Error ? logError.message : 'Email logging failed',
         messageId: response?.id,
         emailMessageId: null,
+        uncertain: true,
       }
     }
 
@@ -638,6 +647,9 @@ async function sendEmailViaGraph(options: EmailOptions): Promise<EmailSendResult
     if (signInFailed) code = 'email_sign_in_failed';
     else if ((error as { code?: unknown } | null)?.code === 'ErrorInvalidRecipients') code = 'recipient_rejected';
     const refusal = { ...providerStatusOf(statusCode), ...(code ? { code } : {}) };
+    const outcome = submitted && !signInFailed && providerGaveNoDefiniteAnswer(statusCode)
+      ? { uncertain: true as const }
+      : {};
     try {
       await recordEmailOutcome(options, {
         status: 'failed',
@@ -645,19 +657,19 @@ async function sendEmailViaGraph(options: EmailOptions): Promise<EmailSendResult
         error: message,
       });
     } catch (logError) {
+      // The failure log not being written does not make an unknown outcome definite (LA18).
       return {
         success: false,
         error: logError instanceof Error ? logError.message : message,
         ...refusal,
+        ...outcome,
       }
     }
     return {
       success: false,
       error: message,
       ...refusal,
-      ...(submitted && !signInFailed && providerGaveNoDefiniteAnswer(statusCode)
-        ? { uncertain: true }
-        : {}),
+      ...outcome,
     };
   }
 }

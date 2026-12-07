@@ -4,6 +4,28 @@ export type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';
 export type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';
 export type CashupInsightsPeriod = '30d' | '90d' | '180d' | '365d' | '12m';
 
+/** What the till sent, kept once when a manager took the day over by hand (A16). */
+export interface TillCashupSnapshot {
+  taken_at_status: CashupStatus;
+  notes: string | null;
+  total_expected_amount: number;
+  total_counted_amount: number;
+  total_variance_amount: number;
+  approved_by_user_id: string | null;
+  voided_at: string | null;
+  voided_by: string | null;
+  void_reason: string | null;
+  payment_breakdowns: Array<{
+    payment_type_code: string;
+    payment_type_label: string;
+    expected_amount: number;
+    counted_amount: number;
+    variance_amount: number;
+  }>;
+  cash_counts: Array<{ denomination: number; quantity: number; total_amount: number }>;
+  sales_breakdowns: Array<{ sales_category: CashupSalesCategory; amount: number }>;
+}
+
 export interface CashupSession {
   id: string;
   site_id: string;
@@ -18,6 +40,25 @@ export interface CashupSession {
   voided_at?: string | null;
   voided_by?: string | null;
   void_reason?: string | null;
+  /** Who wrote the cash-up: 'manual' (the daily screen or an import) or 'oj_epos' (the till, read-only here). */
+  source?: 'manual' | 'oj_epos';
+  till_reference?: string | null;
+  till_close_no?: number | null;
+  till_closed_by_employee_id?: string | null;
+  /** Cash in the counted drawer that is not this session's takings, in pounds. */
+  till_float_amount?: number | null;
+  /** The till's discretionary service charge for the day, in pounds, kept apart from sales. */
+  till_service_charge_amount?: number | null;
+  /** Set when a manager took a till-sent day over by hand (A16): when, who, why, and what the till sent. */
+  till_taken_over_at?: string | null;
+  till_taken_over_by?: string | null;
+  till_takeover_reason?: string | null;
+  till_snapshot?: TillCashupSnapshot | null;
+  /**
+   * On a day taken over by hand (LA18): true when the drawer count includes the till float, which is
+   * taken off to give the cash figure; false when the count is cash only. Null on every other day.
+   */
+  till_count_includes_float?: boolean | null;
   created_at: string;
   created_by_user_id: string;
   updated_at: string;
@@ -95,6 +136,12 @@ export interface UpsertCashupSessionDTO {
    * at submit (BK-119, D33); it is saved as part of `notes`, not on its own.
    */
   gapNote?: string | null;
+  /**
+   * Only for a day taken over from the till (LA18): whether the denominations include the till float.
+   * The server works the cash figure out from this and the row's float; the screen's own cash figure
+   * is not used for such a day. Left out, the choice stored on the row stands.
+   */
+  cashCountIncludesFloat?: boolean;
 }
 
 interface CashupDashboardStats {

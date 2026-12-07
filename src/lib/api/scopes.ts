@@ -69,6 +69,23 @@ const SCOPE_DEFINITIONS = [
   // POST /api/till/staff/{id}/clock: clock in and out from the till, which has checked the PIN
   // itself. Never granted by the '*' wildcard: the key is the identity check.
   { value: 'write:till_staff_clock', label: 'Till: Clock Staff In and Out', usedByRoutes: true },
+  // POST /api/till/alerts: the till (OJ-EPOS) asks this app to email, and for two checks text, a fault
+  // it has found. Held by name on the till's key only; the '*' wildcard does not open it, so the
+  // website's key can never send a till alert.
+  { value: 'write:till_alerts', label: 'Till: Send Till Alerts', usedByRoutes: true },
+  // GET and PUT /api/till/cashups/{session_date}: the till's end of day count reaches this app, and
+  // the till reads back what this app holds for a date. Both are held by name on the till's key
+  // only; the '*' wildcard does not open them.
+  { value: 'read:till_cashup', label: 'Till: Read Cash-up Status', usedByRoutes: true },
+  { value: 'write:till_cashup', label: 'Till: Write Cash-up', usedByRoutes: true },
+  // POST /api/till/purchase-orders/send: the till (OJ-EPOS) asks this app to email a supplier order
+  // from the pub's mailbox. Held by name on the till's key only; the '*' wildcard does not open it.
+  // Whether anything reaches a supplier is the switch TILL_SUPPLIER_EMAIL_MODE (off, test, live).
+  { value: 'write:till_purchase_orders', label: 'Till: Email Supplier Orders', usedByRoutes: true },
+  // POST /api/till/report-emails/send: the till (OJ-EPOS) hands this app a finished cash-up or weekly
+  // sales email to send from the pub's mailbox, so the till holds no mail secret. Held by name on the
+  // till's key only; the '*' wildcard does not open it. TILL_REPORT_EMAIL_MODE decides where it goes.
+  { value: 'write:till_report_emails', label: 'Till: Send Report Emails', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

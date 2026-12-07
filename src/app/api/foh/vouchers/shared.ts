@@ -3,6 +3,9 @@
 
 import { NextResponse } from 'next/server'
 import type { createAdminClient } from '@/lib/supabase/admin'
+import { getLondonDateIso } from '@/lib/foh/api-auth'
+import { completedLondonDaysSince, humaniseAge } from '@/lib/vouchers/age'
+import { rulesFromRow, type VoucherTillRules, type VoucherTypeRulesRow } from '@/lib/vouchers/till-rules'
 import { mapVoucherRow } from '@/types/vouchers'
 import type { VoucherErrorCode, VoucherRow, VoucherStatus } from '@/types/vouchers'
 import { UNDO_WINDOW_SECONDS } from '@/lib/vouchers/constants'
@@ -32,6 +35,7 @@ const ERROR_MESSAGES: Partial<Record<VoucherErrorCode, string>> = {
   UNDO_WINDOW_CLOSED: `More than ${UNDO_WINDOW_SECONDS} seconds ago - ask a manager`,
   ALREADY_ISSUED: 'This voucher has already been handed out',
   NOT_REDEEMED: 'This voucher has not been marked as used',
+  TRANSACTION_MISMATCH: 'This voucher was used on a different order, so the till cannot put it back',
   BATCH_NOT_READY: 'This batch is not ready to hand out yet - ask a manager',
   VALIDATION_ERROR: 'Invalid request',
   FORBIDDEN: 'You do not have permission to do that'
@@ -131,4 +135,183 @@ export function buildCustomerName(
 ): string {
   const parts = [firstName ?? '', lastName ?? ''].map((part) => part.trim()).filter(Boolean)
   return parts.length > 0 ? parts.join(' ') : 'Unknown customer'
+}
+
+// ---------------------------------------------------------------------------
+// The lookup item: one voucher as the FOH iPad and the till read it. Shared by
+// the number lookup (/api/foh/vouchers/lookup) and the till's exact lookup by
+// QR code (/api/till/foh/vouchers/by-qr) so the two shapes cannot drift.
+// ---------------------------------------------------------------------------
+
+// Amber "expires in N days" threshold, in London days (spec section 4).
+const EXPIRING_SOON_DAYS = 7
+
+const MS_PER_DAY = 86_400_000
+
+function isoDateToUtcMs(isoDate: string): number {
+  const [year, month, day] = isoDate.split('-').map(Number)
+  return Date.UTC(year, month - 1, day)
+}
+
+function daysBetweenIsoDates(fromIso: string, toIso: string): number {
+  return Math.round((isoDateToUtcMs(toIso) - isoDateToUtcMs(fromIso)) / MS_PER_DAY)
+}
+
+// Snapshot entries in voucher_batches.type_definitions are to_jsonb(voucher_types row),
+// so they carry the same snake_case shape as the live table (F04).
+type TypeInfo = {
+  display_title?: string
+  entitlement_html?: string
+  alcohol?: boolean
+  requires_booking?: boolean
+  value_pence?: number | null
+  // Added with the return-visit vouchers (migration 20261102210508); older snapshots lack them.
+  discount_kind?: string
+  percent_off?: number | null
+}
+
+export type LookupRow = {
+  id: string
+  voucher_number: string
+  type_id: string
+  status: VoucherStatus
+  value_pence: number | null
+  issued_at: string | null
+  issued_by_name: string | null
+  won_at_label: string | null
+  expiry_date: string | null
+  redeemed_at: string | null
+  redeemed_by_name: string | null
+  cancelled_at: string | null
+  cancelled_reason: string | null
+  replaced_by_id: string | null
+  customer: { id: string; first_name: string | null; last_name: string | null } | null
+  batch: { pdf_status: string; digital: boolean; type_definitions: Record<string, TypeInfo> | null } | null
+  voucher_type: (TypeInfo & VoucherTypeRulesRow) | null
+}
+
+// The columns both lookups select. The rules come from the live voucher type, not the batch
+// snapshot, so a rule changed in AMS applies to vouchers that were printed earlier.
+export const LOOKUP_SELECT = `id, voucher_number, type_id, status, value_pence,
+       issued_at, issued_by_name, won_at_label, expiry_date,
+       redeemed_at, redeemed_by_name, cancelled_at, cancelled_reason, replaced_by_id,
+       customer:customers!vouchers_customer_id_fkey(id, first_name, last_name),
+       batch:voucher_batches!vouchers_batch_id_fkey(pdf_status, digital, type_definitions),
+       voucher_type:voucher_types!vouchers_type_id_fkey(display_title, entitlement_html, alcohol, requires_booking, value_pence, discount_kind, percent_off, till_product_ids, till_category_codes, till_weekdays, till_time_from, till_time_to, till_rules_text)`
+
+export interface LookupItem {
+  number: string
+  typeId: string
+  typeTitle: string
+  entitlementHtml: string
+  status: VoucherStatus
+  storedStatus: VoucherStatus
+  ageDays: number | null
+  ageLabel: string | null
+  issuedAt: string | null
+  issuedByName: string | null
+  wonAtLabel: string | null
+  expiryDate: string | null
+  expiresInDays: number | null
+  expiringSoon: boolean
+  customer: { id: string; name: string } | null
+  alcohol: boolean
+  requiresBooking: boolean
+  valuePence: number | null
+  redeemedAt: string | null
+  redeemedByName: string | null
+  cancelledAt: string | null
+  cancelledReason: string | null
+  replacementNumber: string | null
+  batchReady: boolean
+  percentOff: number | null
+  digital: boolean
+  /** The till's rules for this voucher type, or null when it has none. */
+  rules: VoucherTillRules | null
+}
+
+export function toLookupItem(
+  row: LookupRow,
+  replacementNumbers: Map<string, string>,
+  londonToday: string
+): LookupItem {
+  const snapshot = row.batch?.type_definitions?.[row.type_id]
+  const typeInfo: TypeInfo = snapshot ?? row.voucher_type ?? {}
+
+  // Lookup treats a past expiry as expired regardless of the nightly cron (spec 2.5/4).
+  const pastExpiry =
+    row.expiry_date !== null && daysBetweenIsoDates(row.expiry_date, londonToday) > 0
+  const status: VoucherStatus =
+    row.status === 'issued' && pastExpiry ? 'expired' : row.status
+
+  const ageDays = row.issued_at ? completedLondonDaysSince(row.issued_at) : null
+  const expiresInDays =
+    row.expiry_date !== null ? daysBetweenIsoDates(londonToday, row.expiry_date) : null
+  const expiringSoon =
+    status === 'issued' &&
+    expiresInDays !== null &&
+    expiresInDays >= 0 &&
+    expiresInDays <= EXPIRING_SOON_DAYS
+
+  return {
+    number: row.voucher_number,
+    typeId: row.type_id,
+    typeTitle: typeInfo.display_title ?? row.type_id,
+    entitlementHtml: typeInfo.entitlement_html ?? '',
+    status,
+    storedStatus: row.status,
+    ageDays,
+    ageLabel: ageDays !== null ? humaniseAge(ageDays) : null,
+    issuedAt: row.issued_at,
+    issuedByName: row.issued_by_name,
+    wonAtLabel: row.won_at_label,
+    expiryDate: row.expiry_date,
+    expiresInDays,
+    expiringSoon,
+    customer: row.customer
+      ? { id: row.customer.id, name: buildCustomerName(row.customer.first_name, row.customer.last_name) }
+      : null,
+    alcohol: typeInfo.alcohol ?? false,
+    requiresBooking: typeInfo.requires_booking ?? false,
+    valuePence: row.value_pence ?? typeInfo.value_pence ?? null,
+    redeemedAt: row.redeemed_at,
+    redeemedByName: row.redeemed_by_name,
+    cancelledAt: row.cancelled_at,
+    cancelledReason: row.cancelled_reason,
+    replacementNumber: row.replaced_by_id
+      ? replacementNumbers.get(row.replaced_by_id) ?? null
+      : null,
+    batchReady: row.batch?.pdf_status === 'ready',
+    percentOff: typeInfo.discount_kind === 'percent' ? typeInfo.percent_off ?? null : null,
+    digital: row.batch?.digital ?? false,
+    rules: rulesFromRow(row.voucher_type),
+  }
+}
+
+// Builds the items for a set of rows. Replacement numbers come from a second query:
+// vouchers carries two self-FKs, and a self-referencing embed is direction-ambiguous in
+// PostgREST, so resolve by id. Returns null when that query fails.
+export async function toLookupItems(supabase: AdminClient, rows: LookupRow[]): Promise<LookupItem[] | null> {
+  const replacementIds = rows
+    .map((row) => row.replaced_by_id)
+    .filter((value): value is string => Boolean(value))
+  const replacementNumbers = new Map<string, string>()
+
+  if (replacementIds.length > 0) {
+    const { data: replacements, error: replacementsError } = await supabase
+      .from('vouchers')
+      .select('id, voucher_number')
+      .in('id', replacementIds)
+
+    if (replacementsError) {
+      return null
+    }
+
+    for (const replacement of (replacements ?? []) as Array<{ id: string; voucher_number: string }>) {
+      replacementNumbers.set(replacement.id, replacement.voucher_number)
+    }
+  }
+
+  const londonToday = getLondonDateIso()
+  return rows.map((row) => toLookupItem(row, replacementNumbers, londonToday))
 }

@@ -10,6 +10,7 @@ import { requireModulePermission, type PermissionCheckResult } from '@/lib/api/p
 import { generatePDFFromHTML } from '@/lib/pdf-generator'
 import { buildVoucherBatchHtml } from '@/lib/voucher-card-template'
 import { PDF_PAGES_PER_CARD } from '@/lib/vouchers/constants'
+import { cardQrDataUri } from '@/lib/vouchers/qr'
 import type {
   TermsClause,
   VoucherBatchRow,
@@ -50,6 +51,8 @@ interface BatchVoucherRecord {
   voucher_number: string
   type_id: string
   status: VoucherStatus
+  // The voucher's own QR code (A14), printed on its card as a data: URI.
+  qr_code: string | null
 }
 
 // POST /api/vouchers/batches/[id]/render
@@ -115,7 +118,7 @@ export async function POST(
 
   const { data: voucherRows, error: vouchersError } = await supabase
     .from('vouchers')
-    .select('id, voucher_number, type_id, status')
+    .select('id, voucher_number, type_id, status, qr_code')
     .eq('batch_id', batchId)
     .order('voucher_number', { ascending: true })
 
@@ -158,6 +161,29 @@ export async function POST(
 }
 
 type AdminClient = Extract<PermissionCheckResult, { ok: true }>['supabase']
+
+// What the card template needs beyond the batch snapshot: each voucher's own QR as a data URI, and
+// the till rules in words, read live from the voucher type so a rule set after the batch was
+// generated still prints. Throws on a failed read: a card must never print without its rules.
+async function cardInputs(supabase: AdminClient, vouchers: BatchVoucherRecord[]) {
+  const typeIds = Array.from(new Set(vouchers.map(voucher => voucher.type_id)))
+  const { data, error } = await supabase.from('voucher_types').select('id, till_rules_text').in('id', typeIds)
+  if (error) {
+    throw new Error(`Failed to read voucher type rules: ${error.message}`)
+  }
+  const tillRulesText: Record<string, string | null> = {}
+  for (const row of (data ?? []) as Array<{ id: string; till_rules_text: string | null }>) {
+    tillRulesText[row.id] = row.till_rules_text
+  }
+  const cards = await Promise.all(
+    vouchers.map(async voucher => ({
+      voucherNumber: voucher.voucher_number,
+      typeId: voucher.type_id,
+      qrDataUri: await cardQrDataUri(voucher.qr_code),
+    }))
+  )
+  return { cards, tillRulesText }
+}
 
 interface RenderContext {
   supabase: AdminClient
@@ -261,11 +287,13 @@ async function renderFullBatch(context: RenderContext) {
   const objectPath = `batches/${batch.id}/render-${attempt}.pdf`
 
   try {
+    const { cards, tillRulesText } = await cardInputs(supabase, vouchers)
     const html = buildVoucherBatchHtml({
-      vouchers: vouchers.map(voucher => ({ voucherNumber: voucher.voucher_number, typeId: voucher.type_id })),
+      vouchers: cards,
       typeDefinitions: batch.type_definitions,
       termsVersion: batch.terms_version,
       termsClauses,
+      tillRulesText,
     })
 
     const pdf = await generatePDFFromHTML(html, CARD_PDF_OPTIONS)
@@ -367,11 +395,13 @@ async function renderReprint(context: ReprintContext) {
   const objectPath = `batches/${batch.id}/reprint-${Date.now()}.pdf`
 
   try {
+    const { cards, tillRulesText } = await cardInputs(supabase, subset)
     const html = buildVoucherBatchHtml({
-      vouchers: subset.map(voucher => ({ voucherNumber: voucher.voucher_number, typeId: voucher.type_id })),
+      vouchers: cards,
       typeDefinitions: batch.type_definitions,
       termsVersion: batch.terms_version,
       termsClauses,
+      tillRulesText,
     })
 
     const pdf = await generatePDFFromHTML(html, CARD_PDF_OPTIONS)

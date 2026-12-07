@@ -1,12 +1,14 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUser } from '@/lib/supabase/current-user';
 import { PermissionService } from '@/services/permission';
 import { CashingUpService } from '@/services/cashing-up.service';
 import { type CashupInsightsPeriod, UpsertCashupSessionDTO } from '@/types/cashing-up';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
+import { AuditService } from '@/services/audit';
 import { getErrorCode, getErrorMessage } from '@/lib/errors';
 import { isMatchingCashupSubmissionRetry } from '@/lib/cashing-up/submission-retry';
 import { cashupSalesGap, needsSalesGapNote, salesGapNoteMessage } from '@/lib/cashing-up/sales-gap';
@@ -298,6 +300,68 @@ export async function voidCashupSession(
     return { success: true };
   } catch (error: unknown) {
     console.error('Void cashup error:', error);
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Take a day the till sent over by hand (A16): it becomes a normal draft the manager can edit,
+ * submit and approve. The till's figures are kept on the row. Needs `cashing_up` `manage`, and
+ * `approve` as well for an approved day (as voiding one does). The database function does the work
+ * under a row lock and is granted to the service role only, so it is called with the admin client
+ * after the checks here.
+ */
+export async function takeOverTillCashup(
+  { sessionId, reason }: { sessionId: string; reason: string }
+): Promise<{ success?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const { user } = await getCurrentUser();
+
+  if (!user) return { success: false, error: 'Unauthorized' };
+
+  const hasManagePermission = await PermissionService.checkUserPermission('cashing_up', 'manage', user.id);
+  if (!hasManagePermission) return { success: false, error: 'Forbidden' };
+
+  const trimmedReason = reason?.trim();
+  if (!trimmedReason) return { success: false, error: 'Give a reason for taking this day over by hand.' };
+
+  try {
+    const { data: session, error: fetchError } = await supabase
+      .from('cashup_sessions')
+      .select('id, status, source, voided_at, till_reference')
+      .eq('id', sessionId)
+      .maybeSingle();
+
+    if (fetchError) throw fetchError;
+    if (!session) return { success: false, error: 'Session not found' };
+    if (session.source !== 'oj_epos') return { success: false, error: 'This day was not sent by the till.' };
+    if (session.status === 'locked') return { success: false, error: 'Unlock this day first.' };
+
+    if (session.status === 'approved') {
+      const canApprove = await PermissionService.checkUserPermission('cashing_up', 'approve', user.id);
+      if (!canApprove) {
+        return { success: false, error: 'Approved days can only be taken over by users with approve permission' };
+      }
+    }
+
+    // The database function writes the audit row (action, reason, previous status, whether it was
+    // voided, the till reference) in the same transaction as the take-over, so a failed audit undoes
+    // the take-over and a retry starts clean (LA18). These are the request details it adds.
+    const requestContext = await AuditService.requestContext();
+    await CashingUpService.takeOverTillSession(
+      createAdminClient(),
+      sessionId,
+      user.id,
+      trimmedReason,
+      session.status,
+      { user_email: user.email ?? null, ...requestContext },
+    );
+
+    revalidatePath('/cashing-up');
+    revalidateTag('dashboard');
+    return { success: true };
+  } catch (error: unknown) {
+    console.error('Take over cashup error:', error);
     return { success: false, error: getErrorMessage(error) };
   }
 }
