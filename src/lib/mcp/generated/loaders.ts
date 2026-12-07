@@ -170,6 +170,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/boh/table-bookings/[id]/party-size/route': () => import('@/app/api/boh/table-bookings/[id]/party-size/route'),
   'api/boh/table-bookings/[id]/pin/route': () => import('@/app/api/boh/table-bookings/[id]/pin/route'),
   'api/boh/table-bookings/[id]/preorder/route': () => import('@/app/api/boh/table-bookings/[id]/preorder/route'),
+  'api/boh/table-bookings/[id]/request-deposit/route': () => import('@/app/api/boh/table-bookings/[id]/request-deposit/route'),
   'api/boh/table-bookings/[id]/sms/route': () => import('@/app/api/boh/table-bookings/[id]/sms/route'),
   'api/boh/table-bookings/[id]/status/route': () => import('@/app/api/boh/table-bookings/[id]/status/route'),
   'api/boh/table-bookings/booking-sheets/route': () => import('@/app/api/boh/table-bookings/booking-sheets/route'),

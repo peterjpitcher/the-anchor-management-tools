@@ -19,6 +19,7 @@ import { GUEST } from '@/lib/brand/palette'
 import { formatDateInLondon, formatTime12Hour, formatTimeInLondon, isValidIsoDate } from '@/lib/dateUtils'
 import { GUEST_EMAIL_SIGN_OFF, guestContactHtmlBlock, guestContactTextLine } from '@/lib/email/guest-footer'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
+import { LARGE_GROUP_DEPOSIT_THRESHOLD } from '@/lib/table-bookings/deposit'
 import { depositPurposeLine, depositRefundLine, depositTermsLines } from '@/lib/table-bookings/deposit-terms'
 import {
   CHRISTMAS_FOOD_DEADLINE_PASSED_LINE,
@@ -638,11 +639,34 @@ export function buildTableBookingDepositRequestEmail(
        * must not say the party size was updated.
        */
       christmasDiners?: number | null
+      /**
+       * The party size has not changed: the booking was taken before the group deposit applied to
+       * a party its size, and staff are asking for it now (owner decision, 7 December 2026). The
+       * booking stays confirmed, and the email must not say the party size was updated.
+       */
+      ruleNowApplies?: boolean
     }
 ): TableBookingEmail {
   const partySize = Math.max(1, Math.floor(Number(input.partySize ?? 1)) || 1)
   const seatWord = partySize === 1 ? 'person' : 'people'
   const christmasDiners = Number(input.christmasDiners)
+
+  if (input.ruleNowApplies) {
+    const moment = formatBookingMomentForEmail(input.bookingDate, input.bookingTime, input.startDateTime)
+    return renderDepositRequestEmail({
+      ...input,
+      partySize,
+      stillBooked: true,
+      payByIso: null,
+      subject: 'Your booking at The Anchor now has a deposit to pay',
+      heading: 'A deposit to pay',
+      lead:
+        `Hi ${input.firstName}, since you booked your table for ${partySize} ${seatWord}${moment ? ` on ${moment}` : ''}, ` +
+        `we have started taking a deposit for groups of ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more. ` +
+        `Your table is still booked. There's now a ${input.depositKindLabel} of ${input.depositLabel}` +
+        `${input.breakdownNote} to pay.`,
+    })
+  }
 
   if (Number.isInteger(christmasDiners) && christmasDiners >= 1 && christmasDiners < partySize) {
     const moment = formatBookingMomentForEmail(input.bookingDate, input.bookingTime, input.startDateTime)

@@ -20,7 +20,11 @@ import {
   christmasDinersSentence,
 } from '@/lib/table-bookings/christmas'
 import { buildConfirmReminderMessage } from '@/lib/table-bookings/confirm-reminder'
-import { GROUP_DEPOSIT_REFUND_CUTOFF_DAYS, LARGE_GROUP_DEPOSIT_PER_PERSON_GBP } from '@/lib/table-bookings/deposit'
+import {
+  GROUP_DEPOSIT_REFUND_CUTOFF_DAYS,
+  LARGE_GROUP_DEPOSIT_PER_PERSON_GBP,
+  LARGE_GROUP_DEPOSIT_THRESHOLD,
+} from '@/lib/table-bookings/deposit'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
 
 /** The number the reply instruction names, read exactly as the table booking texts always have. */
@@ -365,8 +369,20 @@ export function buildPartySizeDepositText(input: {
   paymentUrl: string
   /** The booking stays confirmed while the deposit is owed (owner decision D20, BK-044). */
   stillBooked?: boolean
+  /**
+   * The party size has not changed: the booking was taken before the group deposit applied to a
+   * party its size, and staff are asking for the deposit now (owner decision, 7 December 2026). It
+   * stays booked, and the text must not say the party size was updated.
+   */
+  ruleNowApplies?: boolean
 }): string {
   const { wording } = input
+  if (input.ruleNowApplies) {
+    return ensureReplyInstruction(
+      `The Anchor: Hi ${input.firstName}, since you booked your table for ${wording.newPartySize} ${wording.seatWord}, we have started taking a deposit for groups of ${LARGE_GROUP_DEPOSIT_THRESHOLD} or more. Your table is still booked. There's now a ${wording.depositKindLabel} of ${wording.depositLabel}${wording.breakdownNote} to pay before your visit. Pay here: ${input.paymentUrl}`,
+      supportPhone()
+    )
+  }
   if (wording.christmasDiners) {
     return ensureReplyInstruction(
       `The Anchor: Hi ${input.firstName}, your table for ${wording.newPartySize} ${wording.seatWord} is now booked for Christmas dinner, with ${wording.christmasDiners} of you having it. Your table is still booked. There's now a ${wording.depositKindLabel} of ${wording.depositLabel}${wording.breakdownNote} to pay before your visit. Pay here: ${input.paymentUrl}`,
