@@ -1,7 +1,7 @@
 import type { createAdminClient } from '@/lib/supabase/admin'
 import type { GuestShortLinkKind } from '@/lib/guest/guest-short-link'
 import { buildShortLinkUrl } from '@/lib/short-links/base-url'
-import { getSmartFirstName } from '@/lib/sms/name-utils'
+import { getPresentableFirstName, getSmartFirstName } from '@/lib/sms/name-utils'
 import { isChristmasBookingType } from '@/lib/table-bookings/christmas'
 import { getPreorderCompleteness, getPreorderCutoff, loadPreorderOrder } from '@/lib/table-bookings/preorder'
 import { resolveTableBookingGuestSmsTo } from '@/lib/table-bookings/guest-notify'
@@ -156,6 +156,57 @@ async function readFoodChoices(
   return { outstanding: !cutoff.closed, settled: false, closesAt }
 }
 
+/**
+ * The deposit request, rebuilt. `ruleNowApplies` is the request to a booking taken before the
+ * group deposit applied to a party its size (requestDepositFromExistingBooking): the party size
+ * has not changed, so its text never says it was updated.
+ */
+function depositRequestSpec(ruleNowApplies: boolean): MessageSpec {
+  const spec: MessageSpec = {
+    link: { kind: 'table_payment', tokenAction: 'payment', optional: false, doneWhenUsed: true },
+    mobileFirst: 'mobile_e164',
+    expectCancelled: false,
+    assess: ({ booking }) => ({
+      facts: partySizeDepositRequestFacts({
+        partySize: booking.party_size,
+        depositAmount: booking.deposit_amount,
+        holdExpiresAt: booking.hold_expires_at,
+        awaitingPayment: isAwaitingTableDeposit(booking),
+      }),
+      // "Pay now" holds only while the payment link does, and the link runs out with the hold.
+      validUntil: isoInstant(booking.hold_expires_at),
+      // Paid, or the deposit cleared since: there is nothing left to ask for.
+      noLongerNeeded: !isAwaitingTableDeposit(booking),
+    }),
+    text: ({ booking, customer }, link) => {
+      const partySize = Number(booking.party_size)
+      const depositAmount = Number(booking.deposit_amount)
+      // Never a request for nothing: a GBP 0 text is refused even if the booking still reads as owing.
+      if (!link || !Number.isFinite(partySize) || partySize <= 0 || !Number.isFinite(depositAmount) || depositAmount <= 0) {
+        return null
+      }
+      const wording = describePartySizeDeposit({
+        newPartySize: partySize,
+        depositAmount,
+        isChristmas: isChristmasBookingType(booking.booking_type),
+        bookingType: booking.booking_type,
+        // A booking staff converted to Christmas: the text says so, as the email did.
+        christmasDiners: booking.christmas_diner_count ?? null,
+      })
+      return buildPartySizeDepositText({
+        firstName: ruleNowApplies ? getPresentableFirstName(customer.first_name) : getSmartFirstName(customer.first_name),
+        wording,
+        paymentUrl: link,
+        // A confirmed booking that grew into owing the deposit stays booked (D20), as the email said.
+        stillBooked: booking.status === 'confirmed',
+        ruleNowApplies,
+      })
+    },
+    smsMetadata: () => ({ trigger: ruleNowApplies ? 'deposit_rule_now_applies' : 'party_size_threshold_crossed' }),
+  }
+  return spec
+}
+
 const MESSAGE_SPECS: Record<TableBookingFallbackMessage, MessageSpec> = {
   // sendTableBookingCancelledEmailFirst in bookings.ts
   cancellation: {
@@ -197,47 +248,10 @@ const MESSAGE_SPECS: Record<TableBookingFallbackMessage, MessageSpec> = {
   },
 
   // sendPartySizeDepositRequestEmailFirst in staff-deposit-transitions.ts
-  party_size_deposit_request: {
-    link: { kind: 'table_payment', tokenAction: 'payment', optional: false, doneWhenUsed: true },
-    mobileFirst: 'mobile_e164',
-    expectCancelled: false,
-    assess: ({ booking }) => ({
-      facts: partySizeDepositRequestFacts({
-        partySize: booking.party_size,
-        depositAmount: booking.deposit_amount,
-        holdExpiresAt: booking.hold_expires_at,
-        awaitingPayment: isAwaitingTableDeposit(booking),
-      }),
-      // "Pay now" holds only while the payment link does, and the link runs out with the hold.
-      validUntil: isoInstant(booking.hold_expires_at),
-      // Paid, or the deposit cleared since: there is nothing left to ask for.
-      noLongerNeeded: !isAwaitingTableDeposit(booking),
-    }),
-    text: ({ booking, customer }, link) => {
-      const partySize = Number(booking.party_size)
-      const depositAmount = Number(booking.deposit_amount)
-      // Never a request for nothing: a GBP 0 text is refused even if the booking still reads as owing.
-      if (!link || !Number.isFinite(partySize) || partySize <= 0 || !Number.isFinite(depositAmount) || depositAmount <= 0) {
-        return null
-      }
-      const wording = describePartySizeDeposit({
-        newPartySize: partySize,
-        depositAmount,
-        isChristmas: isChristmasBookingType(booking.booking_type),
-        bookingType: booking.booking_type,
-        // A booking staff converted to Christmas: the text says so, as the email did.
-        christmasDiners: booking.christmas_diner_count ?? null,
-      })
-      return buildPartySizeDepositText({
-        firstName: getSmartFirstName(customer.first_name),
-        wording,
-        paymentUrl: link,
-        // A confirmed booking that grew into owing the deposit stays booked (D20), as the email said.
-        stillBooked: booking.status === 'confirmed',
-      })
-    },
-    smsMetadata: () => ({ trigger: 'party_size_threshold_crossed' }),
-  },
+  party_size_deposit_request: depositRequestSpec(false),
+
+  // requestDepositFromExistingBooking in request-deposit-existing-booking.ts
+  rule_change_deposit_request: depositRequestSpec(true),
 
   // sendDepositHoldReminder in lib/table-bookings/deposit-hold-reminder.ts (BK-088)
   deposit_hold_reminder: {

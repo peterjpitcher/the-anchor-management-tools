@@ -26,3 +26,18 @@ export function buildSmartFullName(
   const full = [smartFirst, smartLast].filter(Boolean).join(' ')
   return full || 'Customer'
 }
+
+/**
+ * A first name fit to print after "Hi": a name typed all in capitals or all in lower case
+ * ("KATHRYN", "christian") is given a leading capital on each part. A name that already mixes
+ * cases ("McKee", "DeShawn") is left exactly as the guest typed it.
+ */
+export function getPresentableFirstName(firstName: string | null | undefined): string {
+  const name = getSmartFirstName(firstName)
+  if (name === 'there') return name
+  const oneCase = name === name.toUpperCase() || name === name.toLowerCase()
+  if (!oneCase) return name
+  return name
+    .toLowerCase()
+    .replace(/(^|[\s'-])(\p{L})/gu, (_match, lead: string, letter: string) => `${lead}${letter.toUpperCase()}`)
+}
