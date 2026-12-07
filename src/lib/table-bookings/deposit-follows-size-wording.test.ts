@@ -230,3 +230,61 @@ describe('the deposit-received message for 12 seats with 9 Christmas dinners', (
     expect(text).not.toMatch(/undefined|NaN|Invalid Date|£7\.50/)
   })
 })
+
+/**
+ * Owner decision, 7 December 2026: the bookings of 7 to 14 taken while the group deposit started
+ * at 15 are asked for it. Their party size has not changed, so the request says the rule came in
+ * after they booked. Fixture renders either side of the clock change.
+ */
+describe('the deposit request for a booking taken before the rule applied to it', () => {
+  it.each([
+    { label: 'GMT', bookingDate: '2026-12-13', bookingTime: '13:30:00', moment: 'Sunday 13 December 2026 at 1:30pm' },
+    { label: 'British Summer Time', bookingDate: '2027-07-22', bookingTime: '14:00:00', moment: 'Thursday 22 July 2027 at 2pm' },
+  ])('$label: says why, that the table is still booked, and never that the party size changed', ({ bookingDate, bookingTime, moment }) => {
+    const email = buildTableBookingDepositRequestEmail({
+      firstName: 'Kathryn',
+      bookingReference: 'TB-EARLY',
+      bookingDate,
+      bookingTime,
+      partySize: 10,
+      depositKindLabel: 'table deposit',
+      depositLabel: '£100.00',
+      breakdownNote: ' (10 x GBP 10)',
+      paymentLink: 'https://l.the-anchor.pub/pay1',
+      payByIso: '2026-12-08T12:00:00.000Z',
+      stillBooked: false,
+      isChristmas: false,
+      perPersonGbp: 10,
+      refundCutoffDays: null,
+      ruleNowApplies: true,
+    })
+
+    assertCleanRender(email)
+    expect(email.subject).toBe('Your booking at The Anchor now has a deposit to pay')
+    expect(email.text).toContain(
+      `Hi Kathryn, since you booked your table for 10 people on ${moment}, we have started taking a deposit for groups of 7 or more. ` +
+        "Your table is still booked. There's now a table deposit of £100.00 (10 x GBP 10) to pay."
+    )
+    expect(email.text).toContain(`Date: ${expectedLongDate(bookingDate)}`)
+    // Stays booked whatever the caller passed: no deadline and no hold.
+    expect(email.text).toContain('Your table stays booked. Please pay the deposit before your visit.')
+    expect(email.text).not.toMatch(/party size has been updated|secure|hold/)
+    expect(email.text).toContain('Pay your deposit: https://l.the-anchor.pub/pay1')
+  })
+
+  it('the text says the same, with no date and no "updated"', () => {
+    const body = buildPartySizeDepositText({
+      firstName: 'Christian',
+      wording: describePartySizeDeposit({ newPartySize: 7, depositAmount: 70, isChristmas: false, bookingType: 'regular' }),
+      paymentUrl: 'https://l.the-anchor.pub/pay1',
+      stillBooked: true,
+      ruleNowApplies: true,
+    })
+    expect(body).toContain(
+      'Hi Christian, since you booked your table for 7 people, we have started taking a deposit for groups of 7 or more. ' +
+        "Your table is still booked. There's now a table deposit of £70.00 (7 x GBP 10) to pay before your visit. " +
+        'Pay here: https://l.the-anchor.pub/pay1'
+    )
+    expect(body).not.toMatch(/party size has been updated|secure/)
+  })
+})

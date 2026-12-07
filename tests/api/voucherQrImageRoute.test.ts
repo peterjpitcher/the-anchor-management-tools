@@ -95,7 +95,8 @@ describe('GET /api/vouchers/qr/[code]', () => {
     }
     expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true)
     expect(statuses[60]).toBe(429)
-    // 61 QR images are drawn here. Under coverage on CI that outran the default 5 seconds on
-    // every run from 7 December 2026 and held up unrelated merges.
+    // Sixty real QR images are drawn here, one after another. Under coverage on a CI runner that
+    // takes longer than the default 5 seconds (it timed out on main, 7 December 2026), so this
+    // test has its own limit. Nothing is being waited for: the work itself is slow.
   }, 30_000)
 })
