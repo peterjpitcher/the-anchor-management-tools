@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getSmartFirstName } from '@/lib/sms/bulk'
+import { getPresentableFirstName } from '@/lib/sms/name-utils'
 import { createTablePaymentToken } from '@/lib/table-bookings/bookings'
 import {
   computeDepositAmount,
@@ -52,6 +53,9 @@ import { AuditService } from '@/services/audit'
  *    would cancel a table hours before the party arrives.
  *  - A booking that was already over the line and owes nothing is left alone: it was taken before
  *    the rule moved from 15 to 7, or without a deposit on purpose.
+ *    The one deliberate way to ask such a booking is a manager's request
+ *    (request-deposit-existing-booking.ts, owner decision of 7 December 2026); a party-size change
+ *    never does it.
  *  - A party already at its table is never sent to a payment screen (22 November 2026).
  *  - A booking that declined the Christmas menu follows the ordinary 7-or-more rule. The seasonal
  *    branch used to key on booking_period_id, which every booking in the Christmas window carries,
@@ -310,7 +314,7 @@ export async function sendPartySizeDepositRequestEmailFirst(
     /** Christmas conversion only: how many of the seats are having Christmas dinner. */
     christmasDiners?: number | null
     /** What caused the request; it names the idempotency key and the audit trail. */
-    trigger?: 'party_size_threshold_crossed' | 'converted_to_christmas'
+    trigger?: 'party_size_threshold_crossed' | 'converted_to_christmas' | 'deposit_rule_now_applies'
     /** The per-head rate the deposit was charged at, when the caller knows it. */
     perPersonGbp?: number | null
   }
@@ -357,7 +361,9 @@ export async function sendPartySizeDepositRequestEmailFirst(
     }
 
     const customer = customerRow as GuestChannelCustomer
-    const firstName = getSmartFirstName(customer.first_name)
+    // The party size has not changed: the booking predates the rule (owner decision, 7 December 2026).
+    const ruleNowApplies = trigger === 'deposit_rule_now_applies'
+    const firstName = ruleNowApplies ? getPresentableFirstName(customer.first_name) : getSmartFirstName(customer.first_name)
     const payment = await buildGuestShortLink({
       longUrl: input.paymentUrl,
       linkKind: 'table_payment',
@@ -385,6 +391,7 @@ export async function sendPartySizeDepositRequestEmailFirst(
       perPersonGbp: input.perPersonGbp ?? depositPerPerson(input.depositAmount, input.newPartySize),
       refundCutoffDays: bookingRow?.deposit_refund_cutoff_days ?? null,
       christmasDiners: input.christmasDiners ?? null,
+      ruleNowApplies,
     })
 
     return await notifyTableBookingGuestEmailFirst({
@@ -400,6 +407,7 @@ export async function sendPartySizeDepositRequestEmailFirst(
           wording: input.wording,
           paymentUrl: payment.url,
           stillBooked: input.stillBooked,
+          ruleNowApplies,
         }),
         metadata: { trigger },
       },
@@ -408,10 +416,12 @@ export async function sendPartySizeDepositRequestEmailFirst(
       idempotencyKey:
         trigger === 'converted_to_christmas'
           ? `${templateKey}:christmas_conversion:${tableBookingId}:${Math.round(input.depositAmount * 100)}`
+          : ruleNowApplies
+            ? `${templateKey}:rule_now_applies:${tableBookingId}:${Math.round(input.depositAmount * 100)}`
           : `${templateKey}:party_size:${tableBookingId}:${input.holdExpiresAt}:${Math.round(input.depositAmount * 100)}`,
       auditContext: { trigger, short_link_fallback: !payment.shortened, still_booked: input.stillBooked },
       fallback: {
-        message: 'party_size_deposit_request',
+        message: ruleNowApplies ? 'rule_change_deposit_request' : 'party_size_deposit_request',
         // The booking was set to owe this amount, with this payment window, just before this call.
         facts: partySizeDepositRequestFacts({
           partySize: input.newPartySize,

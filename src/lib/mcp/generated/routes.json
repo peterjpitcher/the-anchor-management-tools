@@ -100,6 +100,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/boh/table-bookings/[id]/request-deposit",
+  "module": "api/boh/table-bookings/[id]/request-deposit/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/boh/table-bookings/[id]/sms",
   "module": "api/boh/table-bookings/[id]/sms/route",
   "methods": [

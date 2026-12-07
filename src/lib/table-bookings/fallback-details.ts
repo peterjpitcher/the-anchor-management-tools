@@ -24,6 +24,7 @@ export type TableBookingFallbackMessage =
   | 'cancellation'
   | 'deposit_confirmed'
   | 'party_size_deposit_request'
+  | 'rule_change_deposit_request'
   | 'confirm_reminder'
   | 'preorder_reminder'
   | 'deposit_hold_reminder'
@@ -33,6 +34,7 @@ export const TABLE_BOOKING_FALLBACK_TEMPLATE_KEYS: Record<TableBookingFallbackMe
   cancellation: 'table_booking_cancelled',
   deposit_confirmed: 'table_booking_deposit_confirmed',
   party_size_deposit_request: 'table_booking_pending_payment',
+  rule_change_deposit_request: 'table_booking_pending_payment',
   confirm_reminder: 'table_booking_confirm_reminder',
   preorder_reminder: 'table_booking_preorder_reminder',
   deposit_hold_reminder: 'table_booking_deposit_reminder',

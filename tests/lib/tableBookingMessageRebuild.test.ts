@@ -511,6 +511,7 @@ const RAW_TOKEN = 'raw-token-for-tests'
 const LINKS: Partial<Record<TableBookingFallbackMessage, { kind: string; action: string; path: string }>> = {
   deposit_confirmed: { kind: 'table_manage', action: 'manage', path: 'table-manage' },
   party_size_deposit_request: { kind: 'table_payment', action: 'payment', path: 'table-payment' },
+  rule_change_deposit_request: { kind: 'table_payment', action: 'payment', path: 'table-payment' },
   confirm_reminder: { kind: 'booking_confirm', action: 'booking_confirm', path: 'confirm-booking' },
   preorder_reminder: { kind: 'table_manage', action: 'manage', path: 'table-manage' },
   deposit_hold_reminder: { kind: 'table_payment', action: 'payment', path: 'table-payment' },
@@ -530,6 +531,14 @@ function scenario(message: TableBookingFallbackMessage, overrides: Record<string
       deposit_amount: 160,
       hold_expires_at: '2026-10-21T10:00:00+00:00',
     },
+    // Asked for a deposit the rule did not ask for when it booked: it stays confirmed, deposit owed.
+    rule_change_deposit_request: {
+      party_size: 10,
+      status: 'confirmed',
+      payment_status: 'pending',
+      deposit_amount: 100,
+      hold_expires_at: '2026-10-21T10:00:00+00:00',
+    },
     confirm_reminder: {},
     preorder_reminder: {},
     deposit_hold_reminder: {
@@ -546,6 +555,8 @@ function scenario(message: TableBookingFallbackMessage, overrides: Record<string
     deposit_confirmed: () => depositConfirmedFacts(booking as never),
     party_size_deposit_request: () =>
       partySizeDepositRequestFacts({ partySize: 16, depositAmount: 160, holdExpiresAt: booking.hold_expires_at, awaitingPayment: true }),
+    rule_change_deposit_request: () =>
+      partySizeDepositRequestFacts({ partySize: 10, depositAmount: 100, holdExpiresAt: booking.hold_expires_at, awaitingPayment: true }),
     confirm_reminder: () => confirmReminderFacts(booking as never),
     preorder_reminder: () =>
       preorderReminderFacts({ bookingDate: booking.booking_date, bookingTime: booking.booking_time, choicesOutstanding: true }),
@@ -1135,3 +1146,32 @@ describe('end to end: a bounced deposit request becomes the text it replaced', (
     expect(ShortLinkService.createShortLinkInternal).toHaveBeenCalledTimes(1)
   })
 })
+
+// ---------------------------------------------------------------------------
+// The deposit asked of a booking taken before the rule applied to it (7 December 2026)
+// ---------------------------------------------------------------------------
+
+describe('rule_change_deposit_request: rebuilt after a bounce', () => {
+  it('says the rule came in after the booking, never that the party size was updated', async () => {
+    seedScenario('rule_change_deposit_request', { customers: [{ ...GUEST, first_name: 'KATHRYN' }] })
+
+    const render = ready(await rebuild())
+    const body = render.sms.body
+
+    expectCleanText(body)
+    expect(body).toContain(
+      'Hi Kathryn, since you booked your table for 10 people, we have started taking a deposit for groups of 7 or more. ' +
+        "Your table is still booked. There's now a table deposit of £100.00 (10 x GBP 10) to pay before your visit."
+    )
+    expect(body).not.toMatch(/party size has been updated|secure/)
+  })
+
+  it('is not sent once the deposit has been paid', async () => {
+    seedScenario('rule_change_deposit_request', { booking: { status: 'confirmed', payment_status: 'completed' } })
+
+    const result = await rebuild()
+
+    expect(result.kind).not.toBe('ready')
+  })
+})
+
