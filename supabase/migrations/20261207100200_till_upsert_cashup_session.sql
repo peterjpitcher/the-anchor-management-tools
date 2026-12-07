@@ -68,8 +68,10 @@ begin
   end if;
 
   -- From 20261207100500 upsert_cashup_session_atomic refuses a till-sent row unless this marker
-  -- names that row, so only the till's own write can replace it. Transaction-local, set for this one
-  -- call and cleared straight after it.
+  -- names that row, and from 20261207100600 the table triggers refuse any change to a till-sent day's
+  -- rows, and to source and the till columns of any day, unless it does. So only the till's own write
+  -- can replace a till-sent day or mark a day as the till's. Transaction-local, set for this write
+  -- (and, for a new day, from when it has an id) and cleared straight after.
   if p_existing_id is not null then
     perform set_config('app.till_cashup_write', p_existing_id::text, true);
   end if;
@@ -79,7 +81,7 @@ begin
     p_payment_breakdowns, p_cash_counts, p_sales_breakdowns, p_user_id
   );
 
-  perform set_config('app.till_cashup_write', '', true);
+  perform set_config('app.till_cashup_write', v_id::text, true);
 
   update public.cashup_sessions
      set source = 'oj_epos',
@@ -90,6 +92,8 @@ begin
          till_service_charge_amount = coalesce(p_till_service_charge_amount, 0)
    where id = v_id;
   get diagnostics v_updated = row_count;
+
+  perform set_config('app.till_cashup_write', '', true);
 
   if v_updated <> 1 then
     raise exception 'Could not mark the cash-up as sent by the till';

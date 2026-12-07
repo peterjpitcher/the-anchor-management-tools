@@ -24,7 +24,7 @@ migrations (20261207100100, 20261207100200) and this one, all read from their fi
      works the cash figure out on the server (count less the float, or the count when the manager
      says it is cash only), gives the same figure on a repeat save, ignores the cash figure sent,
      refuses a count below the float, and refuses a day that was not taken over.
- 12. (LA18, A3) with 20261207100400 and 20261207100500 loaded after it, a direct
+ 12. (LA18, A3) with 20261207100400, 20261207100500 and 20261207100600 loaded after it, a direct
      upsert_cashup_session_atomic call on a till-sent row is refused, while the hand save after a
      take-over (case 6) still works.
 
@@ -43,6 +43,7 @@ WRAPPER = ROOT / 'supabase/migrations/20261207100200_till_upsert_cashup_session.
 TAKEOVER = ROOT / 'supabase/migrations/20261207100300_till_cashup_takeover.sql'
 NEGATIVE = ROOT / 'supabase/migrations/20261207100400_cashup_sales_breakdowns_allow_negative.sql'
 GUARD = ROOT / 'supabase/migrations/20261207100500_cashup_upsert_refuses_till_sent.sql'
+TABLE_GUARDS = ROOT / 'supabase/migrations/20261207100600_cashup_till_sent_table_guards.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'
@@ -226,6 +227,7 @@ def main() -> None:
             # The rest of the release, in order, so every case below runs against what ships.
             sql(NEGATIVE.read_text())
             sql(GUARD.read_text())
+            sql(TABLE_GUARDS.read_text())
 
             # 2. A submitted till-sent row.
             row = sql(call_sql('null', '2026-11-10'))
@@ -304,12 +306,19 @@ def main() -> None:
                 raise AssertionError('the refused re-send changed a row')
             print('PASS the refused re-send changed nothing')
 
-            # 8. The check.
+            # 8. The check. From 20261207100600 the table trigger refuses these writes first unless the
+            # till's marker names the row, so each runs as one of the three marked functions would, to
+            # prove the check itself still holds for them; the trigger's own refusal is proved first.
+            def marked(session: str, statement: str) -> str:
+                return f"begin;\nselect set_config('app.till_cashup_write', '{session}', true);\n{statement}\ncommit;"
+
             refuses(f"update public.cashup_sessions set till_taken_over_at = now() where id = '{manual}';",
+                    'CASHUP_TILL_COLUMNS', 'an unmarked write to a takeover column is refused by the table trigger')
+            refuses(marked(manual, f"update public.cashup_sessions set till_taken_over_at = now() where id = '{manual}';"),
                     'cashup_sessions_till_takeover_check', 'only some takeover columns set is refused')
-            refuses(f"update public.cashup_sessions set till_snapshot = '{{}}'::jsonb where id = '{fresh}';",
+            refuses(marked(fresh, f"update public.cashup_sessions set till_snapshot = '{{}}'::jsonb where id = '{fresh}';"),
                     'cashup_sessions_till_takeover_check', 'a snapshot on an oj_epos row is refused')
-            refuses(f"update public.cashup_sessions set till_taken_over_at = now(), till_taken_over_by = '{MANAGER}', till_takeover_reason = '  ', till_snapshot = '{{}}'::jsonb where id = '{manual}';",
+            refuses(marked(manual, f"update public.cashup_sessions set till_taken_over_at = now(), till_taken_over_by = '{MANAGER}', till_takeover_reason = '  ', till_snapshot = '{{}}'::jsonb where id = '{manual}';"),
                     'cashup_sessions_till_takeover_check', 'a blank reason is refused by the check')
 
             # 10. The audit row (A4).
@@ -348,7 +357,7 @@ def main() -> None:
             # 11. The float on a day taken over (A1).
             check(f"select till_count_includes_float::text from public.cashup_sessions where id = '{row}';", 'true',
                   'a take-over records that the count includes the float')
-            refuses(f"update public.cashup_sessions set till_count_includes_float = true where id = '{manual}';",
+            refuses(marked(manual, f"update public.cashup_sessions set till_count_includes_float = true where id = '{manual}';"),
                     'cashup_sessions_till_takeover_check', 'the float choice on a day not taken over is refused')
 
             def save(session: str, includes_float: str, counts: str, status: str = 'draft') -> str:

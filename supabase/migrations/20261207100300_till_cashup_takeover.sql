@@ -133,6 +133,10 @@ begin
     )
   );
 
+  -- From 20261207100600 the table trigger refuses a change to source and the till columns unless
+  -- this transaction-local marker names the row. Set for this one update, cleared straight after.
+  perform set_config('app.till_cashup_write', p_session_id::text, true);
+
   update public.cashup_sessions
      set source = 'manual',
          status = 'draft',
@@ -149,6 +153,8 @@ begin
          updated_at = now()
    where id = p_session_id;
   get diagnostics v_updated = row_count;
+
+  perform set_config('app.till_cashup_write', '', true);
 
   if v_updated <> 1 then
     raise exception 'Could not take the cash-up over by hand';
@@ -268,10 +274,16 @@ begin
     v_payments, p_cash_counts, p_sales_breakdowns, p_user_id
   );
 
+  -- The float choice is a till column: the 20261207100600 trigger lets it change only while this
+  -- marker names the row. Set for this one update, cleared straight after.
+  perform set_config('app.till_cashup_write', v_id::text, true);
+
   update public.cashup_sessions
      set till_count_includes_float = p_count_includes_float
    where id = v_id;
   get diagnostics v_updated = row_count;
+
+  perform set_config('app.till_cashup_write', '', true);
 
   if v_updated <> 1 then
     raise exception 'Could not record whether the count includes the float';

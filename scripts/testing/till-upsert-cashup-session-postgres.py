@@ -19,7 +19,7 @@ CREATE OR REPLACE FUNCTION block out of supabase/migrations/20260725030000_cashu
   6. a failure after the inner write (close no 0, null close no, null reference) leaves no session
      row at all, so a retry with good values succeeds;
   6b. (LA18, A2) with 20261207100400 loaded, a day of net refunds (a negative sales amount) is stored;
-  6c. (LA18, A3) with 20261207100500 loaded, the till's own replace still works, and a direct
+  6c. (LA18, A3) with 20261207100500 and 20261207100600 loaded, the till's own replace still works, and a direct
       upsert_cashup_session_atomic call on a till-sent row is refused with CASHUP_TILL_SENT;
   7. a hand-made row for the date makes a create raise "A session for this site and date already
      exists.";
@@ -41,6 +41,7 @@ WRAPPER = ROOT / 'supabase/migrations/20261207100200_till_upsert_cashup_session.
 TAKEOVER = ROOT / 'supabase/migrations/20261207100300_till_cashup_takeover.sql'
 NEGATIVE = ROOT / 'supabase/migrations/20261207100400_cashup_sales_breakdowns_allow_negative.sql'
 GUARD = ROOT / 'supabase/migrations/20261207100500_cashup_upsert_refuses_till_sent.sql'
+TABLE_GUARDS = ROOT / 'supabase/migrations/20261207100600_cashup_till_sent_table_guards.sql'
 VOID_MIGRATION = ROOT / 'supabase/migrations/20260725030000_cashup_session_void.sql'
 
 SITE = '11111111-1111-4111-8111-111111111111'
@@ -194,6 +195,7 @@ def main() -> None:
             sql(TAKEOVER.read_text())
             sql(NEGATIVE.read_text())
             sql(GUARD.read_text())
+            sql(TABLE_GUARDS.read_text())
 
             # 2. Existing rows and hand entries.
             check("select source from public.cashup_sessions where id = 'aaaaaaaa-0000-4000-8000-000000000001';",
@@ -201,11 +203,18 @@ def main() -> None:
             sql(f"""insert into public.cashup_sessions (site_id, session_date, status, prepared_by_user_id, created_by_user_id, updated_by_user_id, source)
                     values ('{SITE}', '2026-11-02', 'draft', '{USER}', '{USER}', '{USER}', 'manual');""")
             print('PASS a manual row with null till fields passes the check')
-            refuses(f"""insert into public.cashup_sessions (site_id, session_date, status, prepared_by_user_id, created_by_user_id, updated_by_user_id, source)
-                        values ('{SITE}', '2026-11-03', 'draft', '{USER}', '{USER}', '{USER}', 'oj_epos');""",
+            # From 20261207100600 the table trigger refuses a new row that is not plain 'manual' before
+            # any check runs. The trigger's refusal is proved, then the checks with it switched off for
+            # that one transaction, so they still hold as a second line.
+            oj_epos_insert = f"""insert into public.cashup_sessions (site_id, session_date, status, prepared_by_user_id, created_by_user_id, updated_by_user_id, source)
+                        values ('{SITE}', '2026-11-03', 'draft', '{USER}', '{USER}', '{USER}', 'oj_epos');"""
+            other_insert = oj_epos_insert.replace("'oj_epos');", "'other');")
+            refuses(oj_epos_insert, 'CASHUP_TILL_COLUMNS', 'a new oj_epos row is refused by the table trigger')
+            refuses(other_insert, 'CASHUP_TILL_COLUMNS', 'a new row with an unknown source is refused by the table trigger')
+            without_trigger = 'begin;\nalter table public.cashup_sessions disable trigger cashup_sessions_till_guard;\n{}\ncommit;'
+            refuses(without_trigger.format(oj_epos_insert),
                     'cashup_sessions_till_fields_check', 'an oj_epos row with null till fields is refused')
-            refuses(f"""insert into public.cashup_sessions (site_id, session_date, status, prepared_by_user_id, created_by_user_id, updated_by_user_id, source)
-                        values ('{SITE}', '2026-11-03', 'draft', '{USER}', '{USER}', '{USER}', 'other');""",
+            refuses(without_trigger.format(other_insert),
                     'cashup_sessions_source_check', 'an unknown source is refused')
 
             # 3. Create.

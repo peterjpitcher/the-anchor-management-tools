@@ -16,7 +16,7 @@
 -- from pg_get_functiondef on production: compare the two before applying.
 --
 -- Needs 20261207100100 (source) and 20261207100300 (till_taken_over_at). Release order: 100000,
--- 100100, 100200, 100300, 100400, 100500. Tested by scripts/testing/till-upsert-cashup-session-postgres.py
+-- 100100, 100200, 100300, 100400, 100500, 100600. Tested by scripts/testing/till-upsert-cashup-session-postgres.py
 -- and scripts/testing/till-cashup-takeover-postgres.py.
 
 CREATE OR REPLACE FUNCTION public.upsert_cashup_session_atomic(

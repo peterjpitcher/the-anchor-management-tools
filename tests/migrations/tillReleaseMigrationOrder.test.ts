@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The till release's six migrations were written before later migrations
+// The till release's migrations were written before later migrations
 // reached main. Supabase applies files in name order, so each must sort after
 // the newest migration already on main (20261206194203) and keep its order.
 const RELEASE_SUFFIXES = [
@@ -12,6 +12,7 @@ const RELEASE_SUFFIXES = [
   'till_cashup_takeover',
   'cashup_sales_breakdowns_allow_negative',
   'cashup_upsert_refuses_till_sent',
+  'cashup_till_sent_table_guards',
 ];
 const NEWEST_ON_MAIN = '20261206194203';
 
@@ -41,6 +42,7 @@ describe('till release migration order', () => {
       '20261207100300',
       '20261207100400',
       '20261207100500',
+      '20261207100600',
     ]);
   });
 
