@@ -4,16 +4,21 @@
 -- Additive only, one transaction. Nothing is dropped and no existing function is replaced:
 -- voucher_redeem, voucher_undo_redeem and voucher_generate_batch are untouched (a new voucher takes
 -- its qr_code from the column default).
+--
+-- Safe to run twice (LA18): each check is dropped if it exists and added again. The backfill does
+-- not update any voucher row, so no voucher's updated_at moves (the vouchers_set_updated_at trigger
+-- would stamp every row): adding the column with its volatile default gives every existing row its
+-- own random code as part of the add.
 
 begin;
 
 -- 1. The voucher's own QR code: 128 random bits as 32 lower-case hex characters. The QR itself
 --    holds 'ANV1-' followed by this code, never the voucher number, so a QR cannot be made from a
 --    guessed number. Every voucher gets one, used or not.
-alter table public.vouchers add column if not exists qr_code text;
-update public.vouchers set qr_code = encode(gen_random_bytes(16), 'hex') where qr_code is null;
+alter table public.vouchers add column if not exists qr_code text default encode(gen_random_bytes(16), 'hex');
 alter table public.vouchers alter column qr_code set default encode(gen_random_bytes(16), 'hex');
 alter table public.vouchers alter column qr_code set not null;
+alter table public.vouchers drop constraint if exists vouchers_qr_code_shape;
 alter table public.vouchers add constraint vouchers_qr_code_shape check (qr_code ~ '^[0-9a-f]{32}$');
 create unique index if not exists vouchers_qr_code_key on public.vouchers (qr_code);
 
@@ -27,10 +32,13 @@ alter table public.voucher_types
   add column if not exists till_time_from time,
   add column if not exists till_time_to time,
   add column if not exists till_rules_text text;
+alter table public.voucher_types drop constraint if exists voucher_types_till_weekdays_range;
 alter table public.voucher_types add constraint voucher_types_till_weekdays_range
   check (till_weekdays <@ array[0,1,2,3,4,5,6]::smallint[]);
+alter table public.voucher_types drop constraint if exists voucher_types_till_times_pair;
 alter table public.voucher_types add constraint voucher_types_till_times_pair
   check ((till_time_from is null) = (till_time_to is null));
+alter table public.voucher_types drop constraint if exists voucher_types_till_rules_text_length;
 alter table public.voucher_types add constraint voucher_types_till_rules_text_length
   check (till_rules_text is null or length(btrim(till_rules_text)) between 1 and 300);
 

@@ -24,6 +24,8 @@ copy), then proves:
   9. the rules columns refuse a bad weekday, one-sided times and an over-long text, and accept good rules;
  10. EXECUTE is refused to anon and authenticated and allowed to service_role; the function is
      SECURITY DEFINER with search_path = public.
+ 11. (LA18, A5) with the live updated_at trigger on vouchers, the migration leaves every voucher's
+     updated_at as it was, and a second run of the whole migration succeeds and changes no code.
 
 Run with: LC_ALL=C python3 scripts/testing/voucher-till-undo-postgres.py
 """
@@ -138,6 +140,9 @@ def main() -> None:
         try:
             sql(SETUP)
             sql(foundation_tables())
+            # The live trigger (20260802000001, "updated_at maintenance"), so a backfill that touches
+            # every voucher shows up as a changed updated_at.
+            sql('create trigger vouchers_set_updated_at before update on public.vouchers for each row execute function public.update_updated_at_column();')
             # Columns the return-visit migration added that the functions read or write.
             sql("""alter table public.voucher_types add column discount_kind text not null default 'fixed', add column percent_off smallint;
                    alter table public.vouchers add column redeemed_value_pence integer;""")
@@ -156,6 +161,8 @@ def main() -> None:
             sql(f"update public.vouchers set status = 'issued', issued_at = now(), issued_by_name = 'Test Person', won_at_label = 'Test', expiry_date = '2027-12-31' where voucher_number in ({','.join(repr(n) for n in numbers[:5])});")
             sql(f"update public.vouchers set status = 'issued', issued_at = now(), issued_by_name = 'Test Person', won_at_label = 'Test', expiry_date = '2027-12-31' where voucher_number = '{numbers[5]}';")
             before_count = sql('select count(*) from public.vouchers;')
+            sql("update public.vouchers set updated_at = '2026-01-01 00:00:00+00';")
+            stamps_before = sql("select md5(string_agg(id::text || '=' || updated_at::text, ',' order by id)) from public.vouchers;")
 
             # 1. Rolled back, the migration leaves nothing behind.
             body = '\n'.join(line for line in QR_MIGRATION.read_text().splitlines() if line.strip() not in ('begin;', 'commit;'))
@@ -166,6 +173,17 @@ def main() -> None:
                   '0', 'a rolled-back run leaves no function behind')
 
             sql(QR_MIGRATION.read_text())
+
+            # 11. No updated_at moved, and the whole migration runs again without error or change.
+            check("select md5(string_agg(id::text || '=' || updated_at::text, ',' order by id)) from public.vouchers;", stamps_before,
+                  'the migration leaves every voucher updated_at as it was')
+            codes_before = sql("select md5(string_agg(id::text || '=' || qr_code, ',' order by id)) from public.vouchers;")
+            sql(QR_MIGRATION.read_text())
+            print('PASS the migration runs a second time without error')
+            check("select md5(string_agg(id::text || '=' || qr_code, ',' order by id)) from public.vouchers;", codes_before,
+                  'a second run changes no code')
+            check("select md5(string_agg(id::text || '=' || updated_at::text, ',' order by id)) from public.vouchers;", stamps_before,
+                  'a second run leaves every voucher updated_at as it was')
 
             # 2. Codes.
             check('select count(*) from public.vouchers where qr_code is null;', '0', 'every voucher has a qr_code after the migration')
