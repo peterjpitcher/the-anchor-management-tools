@@ -76,6 +76,8 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     booking_period_answer: false,
     event_id: null,
     is_venue_event: false,
+    seated_at: null,
+    left_at: null,
     ...overrides,
   }
 }
@@ -243,6 +245,7 @@ describe('asking an existing booking for the group deposit', () => {
     ['an accepted seasonal menu', { booking_period_answer: true }, /seasonal menu/],
     ['an event table', { event_id: 'event-1' }, /Event tables/],
     ['a venue event', { is_venue_event: true }, /Event tables/],
+    ['a party seated before its booked time', { seated_at: '2026-12-07T11:55:00.000Z' }, /already been seated/],
     ['a booking with no customer', { customer_id: null }, /no customer/],
     ['a booking that has started', { start_datetime: '2026-12-07T11:00:00.000Z' }, /already started/],
   ])('refuses %s, writes nothing and sends nothing', async (_label, overrides, message) => {

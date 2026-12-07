@@ -26,8 +26,8 @@ import { sendPartySizeDepositRequestEmailFirst } from '@/lib/table-bookings/staf
  * first, which says the rule came in after they booked and never that their party size changed.
  *
  * Only the ordinary group rule is asked for here. A Christmas booking, a booking on an accepted
- * seasonal menu, an event table, a waived deposit, a paid deposit and a booking that already owes
- * one are all refused with a sentence staff can act on.
+ * seasonal menu, an event table, a party already seated, a waived deposit, a paid deposit and a
+ * booking that already owes one are all refused with a sentence staff can act on.
  */
 
 export type RequestDepositFromExistingBookingResult =
@@ -47,7 +47,7 @@ export type RequestDepositFromExistingBookingResult =
 const BOOKING_COLUMNS =
   'id, booking_reference, customer_id, party_size, status, payment_status, booking_type, booking_date, start_datetime, ' +
   'deposit_amount, deposit_amount_locked, deposit_waived, deposit_rule, paypal_deposit_capture_id, ' +
-  'booking_period_id, booking_period_name, booking_period_answer, event_id, is_venue_event'
+  'booking_period_id, booking_period_name, booking_period_answer, event_id, is_venue_event, seated_at, left_at'
 
 type ExistingBooking = {
   id: string
@@ -69,6 +69,8 @@ type ExistingBooking = {
   booking_period_answer: boolean | null
   event_id: string | null
   is_venue_event: boolean | null
+  seated_at: string | null
+  left_at: string | null
 }
 
 function formatGbp(amount: number): string {
@@ -80,6 +82,9 @@ function refusal(booking: ExistingBooking, partySize: number, depositAmount: num
   if (booking.status !== 'confirmed') {
     return `Only a confirmed booking can be asked for a deposit. This one is ${String(booking.status || 'not confirmed').replace(/_/g, ' ')}.`
   }
+  // A party already at its table is never sent to a payment screen (owner decision, 22 November
+  // 2026). Seating keeps the status confirmed, so the status check above does not catch it.
+  if (booking.seated_at || booking.left_at) return 'This party has already been seated, so no deposit is asked for.'
   if (booking.deposit_waived === true) return 'The deposit on this booking has been waived.'
   if (booking.paypal_deposit_capture_id || booking.payment_status) {
     return 'This booking already has a deposit owed or paid. Use the deposit actions on the booking instead.'
@@ -144,6 +149,8 @@ export async function requestDepositFromExistingBooking(
     .eq('deposit_waived', false)
     .is('payment_status', null)
     .is('paypal_deposit_capture_id', null)
+    // Seated since the read above: leave it alone.
+    .is('seated_at', null)
     .select('id')
     .maybeSingle()
 
