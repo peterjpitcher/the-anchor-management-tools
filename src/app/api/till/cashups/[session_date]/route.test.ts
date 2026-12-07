@@ -517,9 +517,14 @@ describe('PUT validation', () => {
     expect((await fieldsRefused((body) => (body.service_charge_pence = -5))).map((d) => d.field)).toContain('service_charge_pence')
   })
 
-  it('refuses a negative sales amount with a 422 that names the field, never a 500 the till would retry', async () => {
-    const details = await fieldsRefused((body) => (body.sales_breakdowns[2].amount_pence = -500))
-    expect(details).toEqual([{ field: 'sales_breakdowns.2.amount_pence', message: 'cannot be negative: the cash-up table holds no negative sales' }])
+  it('accepts a negative sales amount (a day of net refunds) and writes it as pounds (LA18, A2)', async () => {
+    const body = tillCashupBody() as { sales_breakdowns: Array<{ sales_category: string; amount_pence: number }> }
+    body.sales_breakdowns[2].amount_pence = -500
+    const res = await put(body)
+    expect(res.status).toBe(200)
+    expect(state.rpcCalls).toHaveLength(1)
+    const args = state.rpcCalls[0].args as { p_sales_breakdowns: Array<{ sales_category: string; amount: string }> }
+    expect(args.p_sales_breakdowns[2]).toEqual({ sales_category: body.sales_breakdowns[2].sales_category, amount: '-5.00' })
   })
 
   it('refuses a count that is a penny out against the CASH counted amount', async () => {

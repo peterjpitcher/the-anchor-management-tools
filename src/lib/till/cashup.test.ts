@@ -72,7 +72,7 @@ describe('tillCashupBodySchema', () => {
     ).toContain('payment_breakdowns.1.payment_type_code')
   })
 
-  it('needs each sales category exactly once, and refuses a negative sales amount', () => {
+  it('needs each sales category exactly once, and accepts a negative sales amount (a day of net refunds, LA18 A2)', () => {
     expect(fieldsOf(parse((body) => body.sales_breakdowns.pop()))).toContain('sales_breakdowns')
     expect(
       fieldsOf(
@@ -84,7 +84,8 @@ describe('tillCashupBodySchema', () => {
     const negative = parse((body) => {
       body.sales_breakdowns[2].amount_pence = -500
     })
-    expect(fieldsOf(negative)).toEqual(['sales_breakdowns.2.amount_pence'])
+    expect(negative.success).toBe(true)
+    expect(fieldsOf(parse((body) => (body.sales_breakdowns[2].amount_pence = -0.5)))).toEqual(['sales_breakdowns.2.amount_pence'])
   })
 
   it('refuses a denomination that is not one of the twelve, and a negative or fractional quantity', () => {
