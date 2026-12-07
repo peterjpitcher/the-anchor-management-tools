@@ -68,26 +68,28 @@ export function CustomerForm({ customer, onSubmit, onCancel, framed = false, for
 
   const fields = (
     <>
-      <Input
-        label="First Name"
-        type="text"
-        id="first_name"
-        name="first_name"
-        autoComplete="given-name"
-        value={firstName}
-        onChange={(e) => { setFirstName(e.target.value); setNameError(null) }}
-        error={nameError ?? undefined}
-      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          label="First Name"
+          type="text"
+          id="first_name"
+          name="first_name"
+          autoComplete="given-name"
+          value={firstName}
+          onChange={(e) => { setFirstName(e.target.value); setNameError(null) }}
+          error={nameError ?? undefined}
+        />
 
-      <Input
-        label="Last Name"
-        type="text"
-        id="last_name"
-        name="last_name"
-        autoComplete="family-name"
-        value={lastName}
-        onChange={(e) => setLastName(e.target.value)}
-      />
+        <Input
+          label="Last Name"
+          type="text"
+          id="last_name"
+          name="last_name"
+          autoComplete="family-name"
+          value={lastName}
+          onChange={(e) => setLastName(e.target.value)}
+        />
+      </div>
 
       <Input
         label="Mobile Number"
@@ -96,11 +98,11 @@ export function CustomerForm({ customer, onSubmit, onCancel, framed = false, for
         name="mobile_number"
         value={mobileNumber}
         onChange={(e) => setMobileNumber(e.target.value)}
-        placeholder="+1 415 555 2671 or 07700 900123"
+        placeholder="07700 900123"
         required
         autoComplete="tel"
         inputMode="tel"
-        hint="Enter an international number (e.g. +1...) or a local number (defaults to +44)"
+        hint="A UK number can start 07. For a number from abroad, start with + and the country code, for example +33."
         error={phoneError ?? undefined}
       />
 

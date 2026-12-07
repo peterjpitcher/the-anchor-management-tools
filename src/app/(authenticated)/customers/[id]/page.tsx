@@ -36,7 +36,7 @@ import { DataTable } from '@/ds'
 import { Empty } from '@/ds'
 import { Modal } from '@/ds'
 import { Select } from '@/ds'
-import { Section, Stat, StatGrid } from '@/ds'
+import { Section, Stat, StatGrid, SubHeading } from '@/ds'
 import { Textarea } from '@/ds'
 import { Input } from '@/ds'
 import { MessageThread } from '@/components/features/messages/MessageThread'
@@ -293,6 +293,7 @@ export default function CustomerViewPage() {
   const canViewConsentAudit = hasPermission('messages', 'view_consent_audit')
   const canExportConsentAudit = hasPermission('messages', 'export_consent_audit')
   const canEmailCustomer = hasPermission('messages', 'send_transactional') || hasPermission('messages', 'manage')
+  const canViewContactPreferences = hasPermission('customers', 'view_contact_preferences')
 
   const [customer, setCustomer] = useState<Customer | null>(null)
   // BK-163: upcoming private hires still carrying the phone or email just changed on the customer.
@@ -771,6 +772,15 @@ export default function CustomerViewPage() {
       setEmailBlockLoading(false)
     }
   }, [])
+
+  // The Contact Preferences card shows the email state too, so it loads with the page and not
+  // only when the compose box opens.
+  const customerEmail = customer?.email ?? null
+  const loadedCustomerId = customer?.id ?? null
+  useEffect(() => {
+    if (!loadedCustomerId || !customerEmail || !canViewContactPreferences) return
+    void loadEmailBlock(loadedCustomerId)
+  }, [canViewContactPreferences, customerEmail, loadEmailBlock, loadedCustomerId])
 
   const openCustomerEmail = () => {
     if (!customer) return
@@ -1262,13 +1272,20 @@ export default function CustomerViewPage() {
 
   const smsState = customer.sms_opt_in !== false ? 'active' : 'inactive'
   const whatsAppState = customer.whatsapp_opt_in === true ? 'active' : 'inactive'
+  const emailMarketingOn = Boolean(emailBlock?.marketingOptIn && !emailBlock.marketingOptedOutAt)
+  const emailMarketingLabel = emailMarketingOn
+    ? 'Opted In'
+    : emailBlock?.marketingOptedOutAt
+      ? 'Unsubscribed'
+      : 'Not Opted In'
+  const emailMarketingTone = emailMarketingOn ? 'success' : 'neutral'
 
   return (
     <PageLayout
       {...layoutProps}
       subtitle={customer.mobile_number || 'No mobile number'}
       headerActions={
-        (canEmailCustomer && customer.email) || canManageCustomers || canMergeCustomers ? (
+        (canEmailCustomer && customer.email) || canMergeCustomers ? (
           <>
             {canEmailCustomer && customer.email && (
               <Button
@@ -1278,16 +1295,6 @@ export default function CustomerViewPage() {
                 onClick={openCustomerEmail}
               >
                 Email Customer
-              </Button>
-            )}
-            {canManageCustomers && (
-              <Button
-                variant="secondary"
-                size="sm"
-                type="button"
-                onClick={() => setIsEditingCustomer(true)}
-              >
-                Edit
               </Button>
             )}
             {canMergeCustomers && (
@@ -1304,85 +1311,70 @@ export default function CustomerViewPage() {
         ) : undefined
       }
     >
+        {/*
+          Details and notes come first in the markup so that on a phone they sit above the
+          message thread. From xl up the thread takes the left two columns and both side blocks
+          stack in the third. Each grid item carries min-w-0: without it a long email address
+          widens the single phone column past the screen.
+        */}
         <div className="grid gap-6 xl:grid-cols-3">
-          <Card className="xl:col-span-2">
-            <CardHeader
-              title="Messages"
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={loadMessages}
-                  loading={messagesLoading}
-                >
-                  Refresh
-                </Button>
-              }
-            />
-            <MessageThread
-              messages={messages}
-              customerId={customer.id}
-              customerName={customerName}
-              canReply={customer.sms_opt_in !== false}
-              onMessageSent={async () => {
-                await loadMessages()
-              }}
-            />
-          </Card>
-
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6 xl:col-start-3 xl:row-start-1">
             <Card>
-              <CardBody>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <Icon name="message" size={20} className="text-text-subtle" />
-                    <Badge tone={CONTACT_CHANNEL_TONE[smsState]}>
-                      SMS {smsState === 'active' ? 'Active' : 'Inactive'}
-                    </Badge>
+              <CardHeader
+                title="Customer Details"
+                action={
+                  canManageCustomers ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() => setIsEditingCustomer(true)}
+                    >
+                      Edit Details
+                    </Button>
+                  ) : undefined
+                }
+              />
+              <CardBody className="space-y-4">
+                <dl className="space-y-3 text-sm">
+                  <div className="flex items-start justify-between gap-4">
+                    <dt className="font-medium text-text-muted">Name</dt>
+                    <dd className="text-right text-text">{customerName || 'No name'}</dd>
                   </div>
-                  {customer.sms_delivery_failures && customer.sms_delivery_failures > 0 && (
-                    <span className="text-sm text-warning-fg">
-                      {customer.sms_delivery_failures} failed deliveries
-                    </span>
-                  )}
-                </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <dt className="font-medium text-text-muted">Mobile</dt>
+                    <dd className="text-right text-text">
+                      {customer.mobile_number || <span className="text-text-soft italic">No mobile number</span>}
+                    </dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <dt className="font-medium text-text-muted">Email</dt>
+                    <dd className="min-w-0 break-all text-right text-text">
+                      {customer.email || <span className="text-text-soft italic">No email</span>}
+                    </dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <dt className="font-medium text-text-muted">Customer since</dt>
+                    <dd className="text-right text-text">{formatDateForMetric(customer.created_at)}</dd>
+                  </div>
+                </dl>
+
+                {hasPermission('customers', 'manage') && (
+                  <div className="space-y-2 border-t border-border pt-4">
+                    <SubHeading>Labels</SubHeading>
+                    <CustomerLabelSelector
+                      customerId={customer.id}
+                      canEdit
+                      initialLabels={availableLabels}
+                      initialAssignments={customerLabelAssignments}
+                      onLabelsChange={(updatedAssignments) => {
+                        setCustomerLabelAssignments(updatedAssignments)
+                      }}
+                    />
+                  </div>
+                )}
               </CardBody>
             </Card>
-
-            <Card>
-              <CardBody>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <Icon name="message" size={20} className="text-text-subtle" />
-                    <Badge tone={CONTACT_CHANNEL_TONE[whatsAppState]}>
-                      WhatsApp {whatsAppState === 'active' ? 'Active' : 'Inactive'}
-                    </Badge>
-                  </div>
-                  {customer.whatsapp_delivery_failures && customer.whatsapp_delivery_failures > 0 && (
-                    <span className="text-sm text-warning-fg">
-                      {customer.whatsapp_delivery_failures} failed deliveries
-                    </span>
-                  )}
-                </div>
-              </CardBody>
-            </Card>
-
-            {hasPermission('customers', 'manage') && (
-              <Card>
-                <CardHeader title="Customer Labels" />
-                <CardBody>
-                  <CustomerLabelSelector
-                    customerId={customer.id}
-                    canEdit
-                    initialLabels={availableLabels}
-                    initialAssignments={customerLabelAssignments}
-                    onLabelsChange={(updatedAssignments) => {
-                      setCustomerLabelAssignments(updatedAssignments)
-                    }}
-                  />
-                </CardBody>
-              </Card>
-            )}
 
             {canManageCustomers && (
               <Card>
@@ -1436,135 +1428,189 @@ export default function CustomerViewPage() {
                 </CardBody>
               </Card>
             )}
+          </div>
 
+          <Card className="min-w-0 xl:col-span-2 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+            <CardHeader
+              title="Messages"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={loadMessages}
+                  loading={messagesLoading}
+                >
+                  Refresh
+                </Button>
+              }
+            />
+            <MessageThread
+              messages={messages}
+              customerId={customer.id}
+              customerName={customerName}
+              canReply={customer.sms_opt_in !== false}
+              onMessageSent={async () => {
+                await loadMessages()
+              }}
+            />
+          </Card>
+
+          <div className="min-w-0 space-y-6 xl:col-start-3 xl:row-start-2">
             <Card>
               <CardHeader
-                title="Booking Snapshot"
-                subtitle="Quick totals across all booking types"
-                action={<Badge size="sm">{bookingInsights.totalBookings}</Badge>}
+                title="Contact Preferences"
+                subtitle="Whether each way of reaching this customer is switched on, and how it is doing"
               />
-              <CardBody>
-                <div className="space-y-2 text-sm text-text">
-                  <div className="flex items-center justify-between">
-                    <span>Event bookings</span>
-                    <span className="font-medium">{bookingInsights.sourceCounts.event}</span>
+              <div className="divide-y divide-border">
+                <section aria-label="SMS" className="space-y-4 px-pad-card py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <Icon name="message" size={20} className="text-text-subtle" />
+                      <Badge tone={CONTACT_CHANNEL_TONE[smsState]}>
+                        SMS {smsState === 'active' ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </div>
+                    {canManageContactPreferences && (
+                      <Button
+                        onClick={handleToggleSms}
+                        loading={togglingSmsSetting}
+                        variant={customer.sms_opt_in !== false ? 'secondary' : 'primary'}
+                        size="sm"
+                      >
+                        {customer.sms_opt_in !== false ? 'Deactivate SMS' : 'Activate SMS'}
+                      </Button>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span>Table bookings</span>
-                    <span className="font-medium">{bookingInsights.sourceCounts.table}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Private bookings</span>
-                    <span className="font-medium">{bookingInsights.sourceCounts.private}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Parking bookings</span>
-                    <span className="font-medium">{bookingInsights.sourceCounts.parking}</span>
-                  </div>
-                </div>
-              </CardBody>
-            </Card>
-
-            <Card>
-              <CardHeader
-                title="SMS Messaging Status"
-                subtitle="Control whether this customer receives SMS notifications and replies"
-                action={
-                  canManageContactPreferences ? (
-                    <Button
-                      onClick={handleToggleSms}
-                      loading={togglingSmsSetting}
-                      variant={customer.sms_opt_in !== false ? 'secondary' : 'primary'}
-                      size="sm"
-                    >
-                      {customer.sms_opt_in !== false ? 'Deactivate SMS' : 'Activate SMS'}
-                    </Button>
-                  ) : undefined
-                }
-              />
-              {(smsStats || customer.sms_deactivation_reason) && (
-                <CardBody className="space-y-4">
-                  {smsStats && (
-                    <dl className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <dt className="text-sm font-medium text-text-muted">Total Messages</dt>
-                        <dd className="mt-1 text-sm text-text">{smsStats.stats?.totalMessages || 0}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-sm font-medium text-text-muted">Delivered</dt>
-                        <dd className="mt-1 text-sm text-text">{smsStats.stats?.deliveredMessages || 0}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-sm font-medium text-text-muted">Failed</dt>
-                        <dd className="mt-1 text-sm text-text">{smsStats.stats?.failedMessages || 0}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-sm font-medium text-text-muted">Delivery Rate</dt>
-                        <dd className="mt-1 text-sm text-text">{smsStats.stats?.deliveryRate || 0}%</dd>
-                      </div>
-                    </dl>
+                  {customer.sms_delivery_failures != null && customer.sms_delivery_failures > 0 && (
+                    <p className="text-sm text-warning-fg">
+                      {customer.sms_delivery_failures} failed deliveries
+                    </p>
                   )}
-
-                  {customer.sms_deactivation_reason && (
-                    <Alert tone="danger" title="Auto-deactivated">
-                      {customer.sms_deactivation_reason}
-                      {customer.last_sms_failure_reason && (
-                        <p className="mt-1">
-                          Last error: {customer.last_sms_failure_reason}
-                        </p>
+                  {(smsStats || customer.sms_deactivation_reason) && (
+                    <div className="space-y-4">
+                      {smsStats && (
+                        <dl className="grid gap-4 sm:grid-cols-2">
+                          <div>
+                            <dt className="text-sm font-medium text-text-muted">Total Messages</dt>
+                            <dd className="mt-1 text-sm text-text">{smsStats.stats?.totalMessages || 0}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-sm font-medium text-text-muted">Delivered</dt>
+                            <dd className="mt-1 text-sm text-text">{smsStats.stats?.deliveredMessages || 0}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-sm font-medium text-text-muted">Failed</dt>
+                            <dd className="mt-1 text-sm text-text">{smsStats.stats?.failedMessages || 0}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-sm font-medium text-text-muted">Delivery Rate</dt>
+                            <dd className="mt-1 text-sm text-text">{smsStats.stats?.deliveryRate || 0}%</dd>
+                          </div>
+                        </dl>
                       )}
-                    </Alert>
-                  )}
-                </CardBody>
-              )}
-            </Card>
 
-            <Card>
-              <CardHeader
-                title="WhatsApp Messaging Status"
-                subtitle="Control whether this customer receives transactional WhatsApp messages"
-                action={
-                  canManageWhatsAppOptIn ? (
-                    <Button
-                      onClick={handleToggleWhatsApp}
-                      loading={togglingWhatsAppSetting}
-                      variant={customer.whatsapp_opt_in === true ? 'secondary' : 'primary'}
-                      size="sm"
-                    >
-                      {customer.whatsapp_opt_in === true ? 'Deactivate WhatsApp' : 'Activate WhatsApp'}
-                    </Button>
-                  ) : undefined
-                }
-              />
-              <CardBody className="space-y-4">
-                <dl className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <dt className="text-sm font-medium text-text-muted">Status</dt>
-                    <dd className="mt-1 text-sm text-text">{customer.whatsapp_status || 'unknown'}</dd>
+                      {customer.sms_deactivation_reason && (
+                        <Alert tone="danger" title="Auto-deactivated">
+                          {customer.sms_deactivation_reason}
+                          {customer.last_sms_failure_reason && (
+                            <p className="mt-1">
+                              Last error: {customer.last_sms_failure_reason}
+                            </p>
+                          )}
+                        </Alert>
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                <section aria-label="WhatsApp" className="space-y-4 px-pad-card py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <Icon name="message" size={20} className="text-text-subtle" />
+                      <Badge tone={CONTACT_CHANNEL_TONE[whatsAppState]}>
+                        WhatsApp {whatsAppState === 'active' ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </div>
+                    {canManageWhatsAppOptIn && (
+                      <Button
+                        onClick={handleToggleWhatsApp}
+                        loading={togglingWhatsAppSetting}
+                        variant={customer.whatsapp_opt_in === true ? 'secondary' : 'primary'}
+                        size="sm"
+                      >
+                        {customer.whatsapp_opt_in === true ? 'Deactivate WhatsApp' : 'Activate WhatsApp'}
+                      </Button>
+                    )}
                   </div>
-                  <div>
-                    <dt className="text-sm font-medium text-text-muted">Failed</dt>
-                    <dd className="mt-1 text-sm text-text">{customer.whatsapp_delivery_failures || 0}</dd>
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <dt className="text-sm font-medium text-text-muted">Status</dt>
+                      <dd className="mt-1 text-sm text-text">{customer.whatsapp_status || 'unknown'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm font-medium text-text-muted">Failed</dt>
+                      <dd className="mt-1 text-sm text-text">{customer.whatsapp_delivery_failures || 0}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm font-medium text-text-muted">Last success</dt>
+                      <dd className="mt-1 text-sm text-text">
+                        {customer.last_successful_whatsapp_at ? formatLondonDateTime(customer.last_successful_whatsapp_at) : 'Never'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm font-medium text-text-muted">Last inbound</dt>
+                      <dd className="mt-1 text-sm text-text">
+                        {customer.last_whatsapp_inbound_at ? formatLondonDateTime(customer.last_whatsapp_inbound_at) : 'Never'}
+                      </dd>
+                    </div>
+                  </dl>
+                  {customer.last_whatsapp_failure_reason && (
+                    <p className="text-sm text-warning-fg">
+                      Last failure: {customer.last_whatsapp_failure_reason}
+                    </p>
+                  )}
+                </section>
+
+                {/*
+                  Email has no on/off button here: a customer's marketing email choice is theirs,
+                  recorded when they opt in or unsubscribe, and nothing on this page writes it.
+                  Reading it needs customers view_contact_preferences, which the Deputy role
+                  does not hold: they are shown no email line, not a message that reads as a fault.
+                */}
+                {canViewContactPreferences && (
+                <section aria-label="Email" className="space-y-3 px-pad-card py-4">
+                  <div className="flex items-center gap-3">
+                    <Icon name="mail" size={20} className="text-text-subtle" />
+                    {!customer.email ? (
+                      <Badge>No Email Address</Badge>
+                    ) : emailBlock ? (
+                      <Badge tone={emailMarketingTone}>Marketing Email {emailMarketingLabel}</Badge>
+                    ) : (
+                      <span className="text-sm text-text-muted">
+                        {emailBlockLoading ? 'Checking email status' : 'Email status not available'}
+                      </span>
+                    )}
                   </div>
-                  <div>
-                    <dt className="text-sm font-medium text-text-muted">Last success</dt>
-                    <dd className="mt-1 text-sm text-text">
-                      {customer.last_successful_whatsapp_at ? formatLondonDateTime(customer.last_successful_whatsapp_at) : 'Never'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-sm font-medium text-text-muted">Last inbound</dt>
-                    <dd className="mt-1 text-sm text-text">
-                      {customer.last_whatsapp_inbound_at ? formatLondonDateTime(customer.last_whatsapp_inbound_at) : 'Never'}
-                    </dd>
-                  </div>
-                </dl>
-                {customer.last_whatsapp_failure_reason && (
-                  <p className="text-sm text-warning-fg">
-                    Last failure: {customer.last_whatsapp_failure_reason}
-                  </p>
+                  {customer.email && emailBlock && (
+                    <>
+                      <p className="text-sm text-text">
+                        Delivery: <span className="font-medium">{emailBlock.emailStatus ?? 'unknown'}</span>
+                        {emailBlock.deliveryFailures > 0
+                          ? ` (${emailBlock.deliveryFailures} failed ${emailBlock.deliveryFailures === 1 ? 'send' : 'sends'})`
+                          : ''}
+                      </p>
+                      {(emailBlock.suppressed || emailBlock.deactivatedAt) && (
+                        <Alert tone="danger" size="sm">
+                          Email to this address is blocked
+                          {emailBlock.suppressionReason ? ` (${emailBlock.suppressionReason})` : ''}
+                          {emailBlock.lastFailureReason ? `: ${emailBlock.lastFailureReason}` : '.'}
+                        </Alert>
+                      )}
+                    </>
+                  )}
+                </section>
                 )}
-              </CardBody>
+              </div>
             </Card>
 
             {canViewConsentAudit && (
@@ -1633,11 +1679,11 @@ export default function CustomerViewPage() {
 
             <div className="grid gap-6 lg:grid-cols-3">
               <Card>
-                <CardHeader title="Behavior Signals" />
+                <CardHeader title="Behaviour Signals" />
                 <CardBody>
                   <div className="space-y-2 text-sm text-text">
                     <p>
-                      Favorite category:{' '}
+                      Favourite category:{' '}
                       <span className="font-medium">
                         {bookingInsights.topCategory
                           ? `${bookingInsights.topCategory.category_name} (${bookingInsights.topCategory.times_attended})`
@@ -1705,20 +1751,36 @@ export default function CustomerViewPage() {
               </Card>
 
               <Card>
-                <CardHeader title="Booking Status Mix" />
-                <CardBody>
-                  {bookingInsights.statusMix.length === 0 ? (
-                    <Empty size="sm" title="No booking statuses yet" />
-                  ) : (
-                    <div className="space-y-2">
-                      {bookingInsights.statusMix.map(([status, count]) => (
+                <CardHeader title="Booking Mix" />
+                <CardBody className="space-y-4">
+                  {/* The by-type counts used to sit in their own Booking Snapshot card in the side column. */}
+                  <div className="space-y-2">
+                    <SubHeading>By type</SubHeading>
+                    {([
+                      ['Event bookings', bookingInsights.sourceCounts.event],
+                      ['Table bookings', bookingInsights.sourceCounts.table],
+                      ['Private bookings', bookingInsights.sourceCounts.private],
+                      ['Parking bookings', bookingInsights.sourceCounts.parking],
+                    ] as const).map(([label, count]) => (
+                      <div key={label} className="flex items-center justify-between text-sm text-text">
+                        <span>{label}</span>
+                        <span className="font-medium">{count}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-2 border-t border-border pt-4">
+                    <SubHeading>By status</SubHeading>
+                    {bookingInsights.statusMix.length === 0 ? (
+                      <Empty size="sm" title="No booking statuses yet" />
+                    ) : (
+                      bookingInsights.statusMix.map(([status, count]) => (
                         <div key={status} className="flex items-center justify-between text-sm text-text">
                           <span>{status}</span>
                           <span className="font-medium">{count}</span>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      ))
+                    )}
+                  </div>
                 </CardBody>
               </Card>
             </div>
