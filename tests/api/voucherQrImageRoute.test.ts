@@ -95,5 +95,7 @@ describe('GET /api/vouchers/qr/[code]', () => {
     }
     expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true)
     expect(statuses[60]).toBe(429)
-  })
+    // 61 QR images are drawn here. Under coverage on CI that outran the default 5 seconds on
+    // every run from 7 December 2026 and held up unrelated merges.
+  }, 30_000)
 })
