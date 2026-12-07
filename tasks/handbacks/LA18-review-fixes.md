@@ -19,7 +19,7 @@ Release order of the migrations, all unapplied: `20261207100000`, `2026120710010
 
 - **Migration rename.** The six files were `20261205100000` to `20261205100500`, older than `20261206194203_group_deposit_threshold_7.sql` from main, which production already has. They are now `20261207100000` to `20261207100500`, same suffixes, same order, by `git mv`. Every current reference moved with them: the four Postgres harnesses, the comments in `src/lib/till/cashup.ts`, `src/types/vouchers.ts` and the migrations themselves, and this handback. The historical handbacks (`A06-3-dec.md`, `A14.md`, `A16.md`, `LA14.md`) keep their old text and gain a closing line naming the new names. A grep for `20261205100` now finds only those four handbacks. The MCP manifest and `database.generated.ts` named no migration file, so neither changed. New guard `tests/migrations/tillReleaseMigrationOrder.test.ts` holds the order: each release file sorts after `20261206194203`, the six keep their order, and no `20261205100` file is left. Red against the old names (3 failed, `LA18c-red-order.log`), green after.
 - **Negative sales on a hand save of a day taken over.** `normaliseSalesBreakdowns` in `src/services/cashing-up.service.ts` takes `allowNegative`, set only when the save is to an existing row that has `till_taken_over_at`. Such a day was sent by the till, which may send a negative category; refusing it left the day unsaveable. Staff-entered days and new days still refuse negatives. Three tests in `cashingUpTillSent.test.ts`: accepted on a day taken over (the RPC gets `other: -17`), refused on a staff-entered day, refused on a new day. Red: 1 failed, "Sales split values must be valid positive numbers" (`LA18b-red-negative.log`).
-- The Systems map change is the lead's, at apply time. The Graph `uncertain` flag (below) is left for the lead to raise.
+- The Systems map change is the lead's, at apply time. The Graph `uncertain` flag was fixed in the third round (below).
 
 ## Review gaps (lead's third round, 7 December 2026)
 
@@ -72,7 +72,7 @@ The database changes are in a new `20261207100600_cashup_till_sent_table_guards.
       - an existing staff day through the hand save;
       - a direct update;
       - a direct insert.
-  - Red: the same harness run. It stopped at item 1's first attack, so item 2's cases had no separate red. Before `100600` nothing in the database looked at the sign once `100400` dropped the check.
+  - Red (`LA18d-red-pg-negative.log`): a scratch copy of the harness ran against a scratch `100600` with only the negative constraint trigger taken out. Every item 1 case passed (55 PASS lines), then it stopped at "a new staff day with a negative category is refused: expected an error containing 'CASHUP_SALES_NEGATIVE', got success". The scratch files are in the scratchpad `LA18d-red-negative/`; nothing in the tree changed for it.
 - **3. Report email double send on Microsoft Graph.**
   - Red (`LA18d-red-email.log`): 5 failed in `tests/lib/emailSendUncertainOutcome.test.ts`. Each expected `uncertain: true` and got none:
     - Graph accepted with no id, then the sent log failed;
@@ -201,4 +201,6 @@ Cashing Up, Daily, on a day taken over from the till. Under the cash denominatio
 ## Blocked or left
 
 - **Supplier route status.** On an uncertain send it answers 502 `SENT_NOT_LOGGED` with `uncertain: true`, not the report route's 409. Left as its existing contract with the till; the lead decides.
+- **Deleting a session directly.** No migration creates a DELETE (or ALL) policy on `cashup_sessions`, and row level security stays on (`20251123120000_squashed.sql` line 15604; a search of every migration for `create policy ... on cashup_sessions ... for delete|all` found none). So a signed-in user cannot delete a session directly, and `100600` adds no delete guard on it. The service role can, and the child guard lets that cascade through. Not checked against production: compare `pg_policies` for `cashup_sessions` at apply time.
+- **The triggers bind every caller, the service role and SQL run by hand included.** A future data fix on a till-sent day must go through the till's write or the take-over, or set `app.till_cashup_write` to the row's id in its own transaction, and say so in what Peter approves.
 - **`npx tsx scripts/security/assert-anon-surface.ts`** is owed after the apply: `100600` adds three SECURITY DEFINER trigger functions (EXECUTE revoked from anon and authenticated).
