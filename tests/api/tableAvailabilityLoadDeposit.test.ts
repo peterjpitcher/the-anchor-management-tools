@@ -63,7 +63,7 @@ describe('GET /api/table-bookings/load quotes the deposit AMS charges', () => {
     db.onRpc((name, args) => {
       calls.push({ name, args })
       if (name === 'resolve_table_booking_deposit') {
-        return { data: { ok: true, required: true, amount: 160, rule: 'group', reason: 'Parties of 15 or more pay GBP 10.00 per guest.' }, error: null }
+        return { data: { ok: true, required: true, amount: 160, rule: 'group', reason: 'Parties of 7 or more pay GBP 10.00 per guest.' }, error: null }
       }
       return availability()
     })
@@ -76,7 +76,7 @@ describe('GET /api/table-bookings/load quotes the deposit AMS charges', () => {
       required: true,
       amount: 160,
       rule: 'group',
-      reason: 'Parties of 15 or more pay GBP 10.00 per guest.',
+      reason: 'Parties of 7 or more pay GBP 10.00 per guest.',
     })
     expect(calls.find((call) => call.name === 'resolve_table_booking_deposit')?.args).toEqual({
       p_party_size: 16,

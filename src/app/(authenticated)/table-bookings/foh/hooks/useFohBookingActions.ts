@@ -86,7 +86,9 @@ function buildActionSuccessMessage(successMessage: string, result: unknown): str
   // An unpaid deposit that followed the new party size (D20), or one not asked for because the
   // party is already at its table.
   if (
-    (transition?.state === 'deposit_repriced' || transition?.state === 'deposit_not_required_seated')
+    (transition?.state === 'deposit_repriced'
+      || transition?.state === 'deposit_not_required_seated'
+      || transition?.state === 'deposit_part_refunded')
     && typeof payload?.depositNote === 'string'
   ) {
     return `${successMessage}. ${payload.depositNote}`

@@ -4,8 +4,11 @@ import { getSmartFirstName } from '@/lib/sms/bulk'
 import { createTablePaymentToken } from '@/lib/table-bookings/bookings'
 import {
   computeDepositAmount,
+  GROUP_DEPOSIT_REFUND_CUTOFF_DAYS,
   LARGE_GROUP_DEPOSIT_PER_PERSON_GBP,
 } from '@/lib/table-bookings/deposit'
+import { refundDepositForSmallerParty } from '@/lib/table-bookings/refunds'
+import { londonCalendarDaysUntil } from '@/lib/dateUtils'
 import { depositPerPerson } from '@/lib/table-bookings/deposit-terms'
 import {
   buildPartySizeDepositText,
@@ -32,12 +35,25 @@ import { AuditService } from '@/services/audit'
  *  - An UNPAID deposit follows the new size. A booking that owes one (waiting for it, or confirmed
  *    with it owed) is re-priced, or cleared when the new size owes nothing. The PayPal order is
  *    dropped so the next payment is for the new figure.
- *  - A PAID deposit stays exactly as it is, is settled on the bill, and the booking is flagged for a
- *    manager (deposit_review_needed_at) until one has checked it. Nothing is charged or refunded.
- *  - A CONFIRMED booking that grows into owing a deposit stays confirmed with the deposit owed. It
- *    used to become a 24-hour unpaid hold that the timeout cron cancelled, so a party of 12 that
- *    added four friends could lose its whole table a day later (BK-044).
- *  - A booking that declined the Christmas menu follows the ordinary 15-or-more rule. The seasonal
+ *  - A PAID deposit is never charged again. When a paid group deposit's party gets smaller 2 or more
+ *    days before the booking and still owes a deposit, the deposit for the places dropped goes back
+ *    to the guest's PayPal at once (owner decision, 6 December 2026; refundDepositForSmallerParty
+ *    has the limits). In every other case it stays exactly as it is, is settled on the bill, and
+ *    the booking is flagged for a manager (deposit_review_needed_at) until one has checked it.
+ *  - A CONFIRMED booking that grows ACROSS the line into owing a deposit becomes a hold, exactly as
+ *    a new booking of that size would be: it waits for its deposit until the sooner of its start
+ *    and 24 hours, and the timeout cron cancels it if nothing is paid (owner decision, 6 December
+ *    2026). From 26 October to 6 December 2026 it stayed confirmed with the deposit merely owed
+ *    (BK-044), which let a party book six, add two the next day and never pay: the deposit is
+ *    there to stop larger groups not turning up, so it has to be paid for the table to be kept.
+ *    Dropping back under the line before paying clears the hold and confirms the booking again.
+ *    The one exception is a change made inside 24 hours of the booking's start: that booking stays
+ *    confirmed with the deposit owed (owner decision, 6 December 2026), because a hold that short
+ *    would cancel a table hours before the party arrives.
+ *  - A booking that was already over the line and owes nothing is left alone: it was taken before
+ *    the rule moved from 15 to 7, or without a deposit on purpose.
+ *  - A party already at its table is never sent to a payment screen (22 November 2026).
+ *  - A booking that declined the Christmas menu follows the ordinary 7-or-more rule. The seasonal
  *    branch used to key on booking_period_id, which every booking in the Christmas window carries,
  *    so a declined party of 11 growing to 16 was never asked for the group deposit (BK-042).
  *
@@ -86,7 +102,12 @@ export type PartySizeDepositTransitionResult =
        * email" or ask staff to send the link themselves. Absent when staff chose not to notify.
        */
       notification?: GuestNotificationOutcome
-      /** The booking stayed confirmed, with the deposit owed (D20). */
+      /**
+       * False for a party-size change made 24 hours or more before the start: the booking is now a
+       * hold that lapses at holdExpiresAt unless the deposit is paid. True for a change made
+       * inside 24 hours of the start, and for the Christmas conversion: the booking stays
+       * confirmed with the deposit owed.
+       */
       stillConfirmed: boolean
     }
   | {
@@ -98,6 +119,17 @@ export type PartySizeDepositTransitionResult =
     }
   | {
       state: 'deposit_cleared'
+    }
+  | {
+      /**
+       * A paid group deposit followed a party that got smaller in time: the deposit for the places
+       * dropped went back to the guest's PayPal (owner decision, 6 December 2026).
+       */
+      state: 'deposit_part_refunded'
+      refundedAmount: number
+      /** What is still held, and comes off the bill. */
+      depositAmount: number
+      message: string
     }
   | {
       /**
@@ -122,6 +154,29 @@ export type PartySizeDepositTransitionResult =
     }
 
 const PAID_PAYMENT_STATUSES = new Set(['completed', 'partial_refund', 'refunded'])
+
+const DEPOSIT_HOLD_MS = 24 * 60 * 60 * 1000
+
+/**
+ * When a hold made by a party-size change runs out: the sooner of the booking's start and 24 hours
+ * from now, the same window a new booking that owes a deposit gets. Null when the booking has
+ * already started (or has no readable start), when there is nothing left to hold.
+ */
+export function partySizeDepositHoldExpiry(startDateTime: string | null | undefined, now: Date = new Date()): string | null {
+  const startMs = startDateTime ? Date.parse(startDateTime) : Number.NaN
+  if (!Number.isFinite(startMs) || startMs <= now.getTime()) return null
+  return new Date(Math.min(startMs, now.getTime() + DEPOSIT_HOLD_MS)).toISOString()
+}
+
+/**
+ * True when a party-size change is made inside 24 hours of the booking's start. Such a booking is
+ * not held: it stays confirmed with the deposit owed until it starts (owner decision, 6 December
+ * 2026), so the timeout job never cancels a table hours before the party arrives.
+ */
+export function partySizeChangeKeepsBooking(startDateTime: string | null | undefined, now: Date = new Date()): boolean {
+  const startMs = startDateTime ? Date.parse(startDateTime) : Number.NaN
+  return Number.isFinite(startMs) && startMs > now.getTime() && startMs - now.getTime() < DEPOSIT_HOLD_MS
+}
 
 function toAmount(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined || value === '') return null
@@ -247,7 +302,10 @@ export async function sendPartySizeDepositRequestEmailFirst(
     paymentUrl: string
     holdExpiresAt: string
     wording: PartySizeDepositWording
-    /** The booking stays confirmed while the deposit is owed (D20). */
+    /**
+     * The booking stays confirmed while the deposit is owed: the Christmas conversion only. A
+     * party-size change makes a hold, and the request states its deadline.
+     */
     stillBooked: boolean
     /** Christmas conversion only: how many of the seats are having Christmas dinner. */
     christmasDiners?: number | null
@@ -419,6 +477,40 @@ export async function applyPartySizeDepositTransition(
   if (paid) {
     const paidAmount = lockedAmount ?? storedAmount
     const wouldOwe = priced.ok ? priced.amount : null
+    const shrinking = newPartySize < previousPartySize
+    let refundProblem = ''
+
+    // A smaller party that still owes a group deposit gets the difference back, when it is far
+    // enough ahead. The refund decides for itself whether the booking qualifies and refuses when
+    // it does not, in which case the deposit is left for a manager exactly as before.
+    if (shrinking && priced.ok && priced.rule === 'group' && priced.amount > 0) {
+      const refund = await refundDepositForSmallerParty(booking.id, {
+        newPartySize,
+        owedAtNewSizeGbp: priced.amount,
+      })
+      if (refund.refunded) {
+        return {
+          state: 'deposit_part_refunded',
+          refundedAmount: refund.amountGbp,
+          depositAmount: refund.heldGbp,
+          message:
+            `${formatGbp(refund.amountGbp)} of the deposit has been refunded to the guest's PayPal for the places dropped. ` +
+            `${formatGbp(refund.heldGbp)} is still held and comes off the bill.`,
+        }
+      }
+      if (refund.reason === 'refund_failed' && refund.amountGbp) {
+        refundProblem = ` The guest is due ${formatGbp(refund.amountGbp)} back for the places dropped, but PayPal could not send it: refund it from the booking.`
+      }
+    }
+
+    // Under the line and in time: the guest is due the whole deposit back, and a person sends it.
+    const daysBefore = booking.booking_date ? londonCalendarDaysUntil(booking.booking_date) : null
+    const dueBackInFull =
+      shrinking
+      && wouldOwe === 0
+      && booking.deposit_rule === 'group'
+      && daysBefore !== null
+      && daysBefore >= GROUP_DEPOSIT_REFUND_CUTOFF_DAYS
     const newSizeClause =
       wouldOwe === null || wouldOwe === paidAmount
         ? ''
@@ -427,7 +519,11 @@ export async function applyPartySizeDepositTransition(
           : `; for ${newPartySize} people it would be ${formatGbp(wouldOwe)}`
     const note =
       `${sizeLine} ${paidAmount !== null ? `The ${formatGbp(paidAmount)} deposit is paid` : 'The deposit is paid'}` +
-      `${newSizeClause}. Settle the difference on the bill.`
+      `${newSizeClause}. ` +
+      (dueBackInFull
+        ? `The change is ${GROUP_DEPOSIT_REFUND_CUTOFF_DAYS} or more days before the booking, so the guest is due it back: refund it from the booking.`
+        : 'Settle the difference on the bill.') +
+      refundProblem
     await flagDepositForReview(supabase, booking.id, note, {
       reason: 'paid_deposit_party_size_changed',
       previousPartySize,
@@ -463,6 +559,15 @@ export async function applyPartySizeDepositTransition(
   }
 
   const owedNow = booking.status === 'pending_payment' || booking.payment_status === 'pending'
+
+  // The group deposit is asked for when a party grows ACROSS the line, never because it is already
+  // over it. A booking that was over the line at its old size and owes nothing was deliberately
+  // taken without a deposit: one made before the threshold moved from 15 to 7 (owner decision,
+  // 6 December 2026: existing bookings are left alone). Without this, a party of 10 booked in
+  // November that dropped to 9 would be sent a deposit request for a table it already holds.
+  if (!owedNow && priced.amount > 0 && priced.rule === 'group' && computeDepositAmount(previousPartySize) > 0) {
+    return { state: 'unchanged' }
+  }
 
   // A party already at its table that grows into the deposit rule is not sent to a payment screen
   // (owner decision, 22 November 2026: skip the deposit when they are already here). The deposit is
@@ -572,9 +677,9 @@ export async function applyPartySizeDepositTransition(
     return { state: 'unchanged' }
   }
 
-  // Nothing was owed, and the new size owes a deposit. A confirmed booking STAYS confirmed with the
-  // deposit owed (D20, BK-044): no hold, nothing for the timeout cron to cancel. Only a confirmed
-  // booking is asked; any other state is left for a manager.
+  // Nothing was owed, and the new size owes a deposit: the booking becomes a hold until it is paid,
+  // as a new booking of this size would be. Only a confirmed booking is asked; any other state is
+  // left for a manager.
   if (booking.status !== 'confirmed') {
     const note = `${sizeLine} The new size owes a ${formatGbp(priced.amount)} deposit, but the booking is ${String(booking.status || 'not confirmed').replace(/_/g, ' ')}. Check it with the guest.`
     await flagDepositForReview(supabase, booking.id, note, {
@@ -591,26 +696,30 @@ export async function applyPartySizeDepositTransition(
     throw new Error('Cannot request a deposit because the booking has no customer.')
   }
 
-  // The payment link stays usable until the booking starts: the deposit is owed, not a hold.
-  const startMs = booking.start_datetime ? Date.parse(booking.start_datetime) : Number.NaN
-  if (!Number.isFinite(startMs) || startMs <= Date.now()) {
+  const changeTime = new Date()
+  const holdExpiresAt = partySizeDepositHoldExpiry(booking.start_datetime, changeTime)
+  if (!holdExpiresAt) {
     throw new Error('Cannot request a deposit for a booking that has already started.')
   }
-  const payByIso = new Date(startMs).toISOString()
+  // Inside 24 hours of the start the booking is not held: it stays confirmed with the deposit
+  // owed, and holdExpiresAt (the start) is only how long the payment link accepts the payment.
+  const staysBooked = partySizeChangeKeepsBooking(booking.start_datetime, changeTime)
 
   const token = await createTablePaymentToken(createAdminClient(), {
     customerId: booking.customer_id,
     tableBookingId: booking.id,
-    holdExpiresAt: payByIso,
+    holdExpiresAt,
     appBaseUrl: input.appBaseUrl,
   })
 
-  const { error: owedUpdateError } = await supabase
+  const { error: holdUpdateError } = await supabase
     .from('table_bookings')
     .update({
+      // A hold: the timeout cron cancels it once hold_expires_at has passed unpaid, and paying
+      // confirms it again (capture-deposit.ts), as for a new booking. Not when the change is
+      // inside 24 hours of the start: the status stays confirmed, so nothing cancels it.
+      ...(staysBooked ? {} : { status: 'pending_payment' }),
       payment_status: 'pending',
-      // Not a hold: the status stays confirmed, so nothing cancels the booking at this time. It is
-      // how long the payment link and the PayPal capture accept the payment.
       hold_expires_at: token.expiresAt,
       deposit_amount: priced.amount,
       deposit_rule: priced.rule,
@@ -621,8 +730,8 @@ export async function applyPartySizeDepositTransition(
     .eq('id', booking.id)
     .eq('status', 'confirmed')
 
-  if (owedUpdateError) {
-    throw new Error(`Failed to record the deposit owed: ${owedUpdateError.message}`)
+  if (holdUpdateError) {
+    throw new Error(`Failed to hold the booking for its deposit: ${holdUpdateError.message}`)
   }
 
   await AuditService.logAuditEvent({
@@ -630,9 +739,9 @@ export async function applyPartySizeDepositTransition(
     resource_type: 'table_booking',
     resource_id: booking.id,
     operation_status: 'success',
-    old_values: { party_size: previousPartySize },
-    new_values: { party_size: newPartySize, deposit_amount: priced.amount },
-    additional_info: { rule: priced.rule, stays_confirmed: true },
+    old_values: { party_size: previousPartySize, status: 'confirmed' },
+    new_values: { party_size: newPartySize, status: staysBooked ? 'confirmed' : 'pending_payment', deposit_amount: priced.amount },
+    additional_info: { rule: priced.rule, stays_confirmed: staysBooked, hold_expires_at: token.expiresAt },
   })
 
   let smsSent = false
@@ -655,7 +764,7 @@ export async function applyPartySizeDepositTransition(
       paymentUrl: token.url,
       holdExpiresAt: token.expiresAt,
       wording: depositWording,
-      stillBooked: true,
+      stillBooked: staysBooked,
     })
     smsSent = notification.status === 'sent' && notification.channel === 'sms'
   }
@@ -666,7 +775,7 @@ export async function applyPartySizeDepositTransition(
     depositAmount: priced.amount,
     holdExpiresAt: token.expiresAt,
     smsSent,
-    stillConfirmed: true,
+    stillConfirmed: staysBooked,
     ...(notification ? { notification } : {}),
   }
 }

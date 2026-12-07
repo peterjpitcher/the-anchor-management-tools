@@ -232,12 +232,12 @@ export type DepositTermsFacts = {
   payByIso?: string | null
   /**
    * Which rule the booking function charged by ('group', 'period'). Only the group rule is
-   * described as "Groups of 15 or more" (BK-049); left out, the group wording stays as it was.
+   * described as "Groups of 7 or more" (BK-049); left out, the group wording stays as it was.
    */
   depositRule?: string | null
   /**
    * The booking stays confirmed while the deposit is owed (owner decision D20): a confirmed party
-   * that grew to 15 or more. There is no hold to run out, so no deadline is stated.
+   * that grew to 7 or more. There is no hold to run out, so no deadline is stated.
    */
   stillBooked?: boolean | null
   /** A Christmas table with more seats than Christmas dinners: the deposit is per dinner. */

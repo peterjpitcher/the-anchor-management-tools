@@ -92,17 +92,18 @@ describe('resolveTableBookingDeposit: the party-size rule on its own', () => {
     expect(deposit.rule).toBe('none')
   })
 
-  it('charges GBP 10 a head from 15 guests', () => {
-    const deposit = expectOk(resolve({ partySize: 15 }))
-    expect(deposit.amount).toBe(150)
+  it('charges GBP 10 a head from 7 guests', () => {
+    const deposit = expectOk(resolve({ partySize: 7 }))
+    expect(deposit.amount).toBe(70)
     expect(deposit.rule).toBe('group')
     expect(deposit.basis).toBe('per_head')
   })
 
-  it('charges nothing at fourteen, the guest immediately below the threshold', () => {
-    // The boundary itself, pinned. Fourteen used to pay GBP 140 and now pays nothing;
-    // an off-by-one here is a payment screen in front of an ordinary family Sunday.
-    const deposit = expectOk(resolve({ partySize: 14 }))
+  it('charges nothing at six, the guest immediately below the threshold', () => {
+    // The boundary itself, pinned. The threshold moved from 15 to 7 on 6 December 2026, so six
+    // is the largest party that pays nothing; an off-by-one here is a payment screen in front of
+    // a table the owner decided not to charge.
+    const deposit = expectOk(resolve({ partySize: 6 }))
     expect(deposit.required).toBe(false)
     expect(deposit.amount).toBe(0)
     expect(deposit.rule).toBe('none')
@@ -199,25 +200,25 @@ describe('resolveTableBookingDeposit: largest wins, never stacks', () => {
 
   it('leaves an ordinary large-group deposit on the terms it has always had', () => {
     // No period, so no seasonal promise was ever made. Inventing one here would change the refund
-    // rule for every fifteen-plus booking in the pub, which is not what this feature is for.
+    // rule for every seven-plus booking in the pub, which is not what this feature is for.
     const deposit = expectOk(resolve({ partySize: 16, period: null }))
     expect(deposit.rule).toBe('group')
     expect(deposit.refundCutoffDays).toBeNull()
     expect(deposit.refundPolicy).toBeNull()
   })
 
-  it('THE TIE: a party of 15 inside Christmas pays GBP 150 once, never GBP 300', () => {
+  it('THE TIE: a party of 7 inside Christmas pays GBP 70 once, never GBP 140', () => {
     // Christmas is GBP 10 per head and the party-size rule is GBP 10 per head, so both routes
     // produce the identical number. That equality makes a double-charge bug invisible unless it is
     // tested for deliberately. This is that test.
     //
-    // The tie sat at 12 until the group threshold moved to 15 on 2026-08-09. Below 15 the
-    // party-size rule now yields nothing, so there is no longer anything for Christmas to tie
-    // with; 15 is the smallest party where both rules fire and the double-charge is possible.
-    const deposit = expectOk(resolve({ partySize: 15, period: christmasPeriod(), periodAccepted: true }))
+    // The tie follows the group threshold: it sat at 15 from 2026-08-09 and moved to 7 on
+    // 2026-12-06. Below 7 the party-size rule yields nothing, so there is nothing for Christmas
+    // to tie with; 7 is the smallest party where both rules fire and the double-charge is possible.
+    const deposit = expectOk(resolve({ partySize: 7, period: christmasPeriod(), periodAccepted: true }))
 
-    expect(deposit.amount).toBe(150)
-    expect(deposit.amount).not.toBe(300)
+    expect(deposit.amount).toBe(70)
+    expect(deposit.amount).not.toBe(140)
     // A tie resolves to the period so the guest-facing wording names the season.
     expect(deposit.rule).toBe('period')
     expect(deposit.reason).toContain('matches the large-group deposit rather than adding to it')
@@ -229,7 +230,7 @@ describe('resolveTableBookingDeposit: largest wins, never stacks', () => {
     for (let partySize = 6; partySize <= 20; partySize += 1) {
       const deposit = expectOk(resolve({ partySize, period: christmasPeriod(), periodAccepted: true }))
       const periodAmount = partySize * 10
-      const groupAmount = partySize >= 10 ? partySize * 10 : 0
+      const groupAmount = partySize >= 7 ? partySize * 10 : 0
       expect(deposit.amount).toBe(Math.max(periodAmount, groupAmount))
     }
   })

@@ -861,6 +861,8 @@ export async function updateTableBookingByRawToken(
    * flags the cases a person has to decide.
    */
   let depositPaymentUrl: string | null = null
+  // The party grew across the deposit line, so the booking is now a hold until the deposit is paid.
+  let heldForDeposit = false
   let depositReview: string | null = null
   let bookingFacts: { booking_reference?: string | null; booking_date?: string | null } | null = null
   try {
@@ -889,6 +891,7 @@ export async function updateTableBookingByRawToken(
       })
       if (transition.state === 'deposit_required') {
         depositPaymentUrl = transition.depositUrl
+        heldForDeposit = transition.stillConfirmed === false
       }
       // A seasonal deposit is left for a person to check. That message used to be dropped here.
       if (transition.state === 'manual_review') depositReview = transition.message
@@ -920,7 +923,7 @@ export async function updateTableBookingByRawToken(
     state: 'updated',
     table_booking_id: bookingId,
     customer_id: customerId,
-    status: 'confirmed',
+    status: heldForDeposit ? 'pending_payment' : 'confirmed',
     old_party_size: oldPartySize,
     new_party_size: newPartySize,
     committed_party_size: nextCommittedSize,

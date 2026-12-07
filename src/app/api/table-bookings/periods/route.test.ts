@@ -258,7 +258,7 @@ describe('GET /api/table-bookings/periods', () => {
     const res = await GET(makeRequest('?date=2026-12-05&party_size=16'))
     const json = await res.json()
 
-    // GBP 10 per head across 16 guests is 160 by the period rule AND 160 by the 15-or-more rule.
+    // GBP 10 per head across 16 guests is 160 by the period rule AND 160 by the 7-or-more rule.
     // One charge, not the sum of two.
     expect(json.data.deposit.if_accepted.amount).toBe(160)
     expect(json.data.deposit.if_accepted.amount).not.toBe(320)
@@ -272,19 +272,21 @@ describe('GET /api/table-bookings/periods', () => {
     const res = await GET(makeRequest('?date=2026-12-05&party_size=16'))
     const json = await res.json()
 
-    // Declining in December is a supported answer: the 10-or-more rule still applies, the
+    // Declining in December is a supported answer: the 7-or-more rule still applies, the
     // seasonal one does not, and the total is the same single 160.
     expect(json.data.deposit.if_declined.amount).toBe(160)
     expect(json.data.deposit.if_declined.rule).toBe('group')
   })
 
   it('charges a small festive party on the period rule alone', async () => {
-    const res = await GET(makeRequest('?date=2026-12-05&party_size=8'))
+    // Six, not eight: the group rule starts at 7 (owner decision, 6 December 2026), so six is the
+    // largest party the period rule prices on its own. The period's minimum party size is 4.
+    const res = await GET(makeRequest('?date=2026-12-05&party_size=6'))
     const json = await res.json()
 
-    expect(json.data.deposit.if_accepted.amount).toBe(80)
+    expect(json.data.deposit.if_accepted.amount).toBe(60)
     expect(json.data.deposit.if_accepted.rule).toBe('period')
-    // The same eight guests owe nothing if they are not having the festive menu.
+    // The same six guests owe nothing if they are not having the festive menu.
     expect(json.data.deposit.if_declined.amount).toBe(0)
     expect(json.data.deposit.if_declined.rule).toBe('none')
   })
