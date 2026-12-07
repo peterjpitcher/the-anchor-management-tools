@@ -213,6 +213,17 @@ describe('customer page: details and contact preferences', () => {
     expect(screen.getByText('lovedeep@example.com')).toBeInTheDocument()
   })
 
+  it('shows no email line to a role that may not read contact preferences', async () => {
+    // The live Deputy role holds customers view without view_contact_preferences.
+    state.permissions = new Set(['customers.manage'])
+    await renderPage()
+
+    expect(screen.queryByRole('region', { name: 'Email' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Email status not available')).not.toBeInTheDocument()
+    expect(actions.getCustomerEmailBlock).not.toHaveBeenCalled()
+    expect(screen.getByRole('region', { name: 'SMS' })).toBeInTheDocument()
+  })
+
   it('opens the edit form from the details card with the saved values in it', async () => {
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }))

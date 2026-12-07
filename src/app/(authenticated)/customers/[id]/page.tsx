@@ -1574,7 +1574,10 @@ export default function CustomerViewPage() {
                 {/*
                   Email has no on/off button here: a customer's marketing email choice is theirs,
                   recorded when they opt in or unsubscribe, and nothing on this page writes it.
+                  Reading it needs customers view_contact_preferences, which the Deputy role
+                  does not hold: they are shown no email line, not a message that reads as a fault.
                 */}
+                {canViewContactPreferences && (
                 <section aria-label="Email" className="space-y-3 px-pad-card py-4">
                   <div className="flex items-center gap-3">
                     <Icon name="mail" size={20} className="text-text-subtle" />
@@ -1606,6 +1609,7 @@ export default function CustomerViewPage() {
                     </>
                   )}
                 </section>
+                )}
               </div>
             </Card>
 
