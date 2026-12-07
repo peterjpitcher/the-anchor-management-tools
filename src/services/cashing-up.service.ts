@@ -123,8 +123,14 @@ function roundCurrency(value: number): number {
   return Number(value.toFixed(2));
 }
 
+/**
+ * `allowNegative` is only for a day taken over from the till (LA18): the till sent a negative
+ * category for a day of net refunds, and refusing it would leave that day unsaveable. A day typed
+ * in by staff keeps refusing negatives.
+ */
 function normaliseSalesBreakdowns(
-  salesBreakdowns: UpsertCashupSessionDTO['salesBreakdowns']
+  salesBreakdowns: UpsertCashupSessionDTO['salesBreakdowns'],
+  { allowNegative = false }: { allowNegative?: boolean } = {}
 ): Array<{ sales_category: CashupSalesCategory; amount: number }> {
   if (!salesBreakdowns) return [];
 
@@ -138,7 +144,7 @@ function normaliseSalesBreakdowns(
     }
 
     const amount = Number(item.amount);
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || (amount < 0 && !allowNegative)) {
       throw new Error('Sales split values must be valid positive numbers');
     }
 
@@ -538,7 +544,9 @@ export class CashingUpService {
       existing = (result?.data as ExistingCashupRow | null | undefined) ?? null;
       if (existing?.source === 'oj_epos') throw new Error(TILL_SENT_CASHUP_MESSAGE);
     }
-    const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns);
+    const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns, {
+      allowNegative: Boolean(existingId && existing?.till_taken_over_at),
+    });
     const paymentBreakdowns = data.paymentBreakdowns.map(b => ({
       payment_type_code: b.paymentTypeCode,
       payment_type_label: b.paymentTypeLabel,

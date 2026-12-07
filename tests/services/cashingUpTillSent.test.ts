@@ -146,6 +146,43 @@ describe('upsertSession on a day taken over by hand (LA18, A1)', () => {
     admin.error = null
   })
 
+  // LA18 follow-up: the till already sent this day's negative category (a day of net refunds);
+  // refusing it would leave the day unsaveable once taken over.
+  it('accepts a negative sales category on a day taken over from the till', async () => {
+    admin.rpc.mockReset()
+    admin.error = null
+    const { supabase } = client({ source: takenOver })
+    await CashingUpService.upsertSession(
+      supabase,
+      { ...handDto, salesBreakdowns: [{ salesCategory: 'drinks_sales', amount: 120 }, { salesCategory: 'other_sales', amount: -17 }] },
+      'user-1',
+      'session-1',
+    )
+    expect(admin.rpc.mock.calls[0][1]).toMatchObject({
+      p_sales_breakdowns: [
+        { sales_category: 'drinks_sales', amount: 120 },
+        { sales_category: 'food_sales', amount: 0 },
+        { sales_category: 'other_sales', amount: -17 },
+      ],
+    })
+  })
+
+  it('still refuses a negative sales category on a staff-entered day', async () => {
+    const { supabase, calls } = client({ source: { source: 'manual', till_taken_over_at: null } })
+    await expect(
+      CashingUpService.upsertSession(supabase, { ...handDto, salesBreakdowns: [{ salesCategory: 'other_sales', amount: -17 }] }, 'user-1', 'session-1'),
+    ).rejects.toThrow('Sales split values must be valid positive numbers')
+    expect(calls.rpc).not.toHaveBeenCalled()
+  })
+
+  it('still refuses a negative sales category on a new day', async () => {
+    const { supabase, calls } = client({})
+    await expect(
+      CashingUpService.upsertSession(supabase, { ...handDto, salesBreakdowns: [{ salesCategory: 'other_sales', amount: -17 }] }, 'user-1'),
+    ).rejects.toThrow('Sales split values must be valid positive numbers')
+    expect(calls.rpc).not.toHaveBeenCalled()
+  })
+
   it('says plainly when the count is below the float', () => {
     expect(TILL_TAKEN_OVER_SAVE_MESSAGES.count_below_float).toBe(
       'The count is less than the till float. Count the whole drawer, float included, or untick "My count includes the till float".'
