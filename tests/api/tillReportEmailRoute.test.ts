@@ -335,13 +335,34 @@ describe('what sendEmail says', () => {
     expect(JSON.stringify(json)).not.toMatch(/provider said no|owner@example\.test/)
   })
 
-  it('answers 500 INTERNAL_ERROR with nothing personal when sendEmail throws', async () => {
+  // LA18, A6: sendEmail throws after the provider may have sent (the required log row failing). A
+  // plain failure would let the till retry and send twice, so it answers "it may have been sent".
+  it('answers 409 REPORT_EMAIL_UNCERTAIN with nothing personal when sendEmail throws', async () => {
     sendEmailMock.mockRejectedValue(new Error('boom for owner@example.test'))
     const response = await POST(request())
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(409)
     const text = await response.text()
-    expect(text).toContain('INTERNAL_ERROR')
+    expect(text).toContain('REPORT_EMAIL_UNCERTAIN')
     expect(text).not.toMatch(/owner@example\.test|boom/)
+  })
+
+  it('asks sendEmail to refuse a send it cannot log (requireLog)', async () => {
+    await POST(request())
+    expect(sendEmailMock.mock.calls[0][0].requireLog).toBe(true)
+  })
+
+  it('answers 409 REPORT_EMAIL_UNCERTAIN when the provider took it but no log row was written', async () => {
+    sendEmailMock.mockResolvedValue({ success: true, messageId: 'msg-1', emailMessageId: null })
+    const response = await POST(request())
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'REPORT_EMAIL_UNCERTAIN' } })
+  })
+
+  it('answers 409 REPORT_EMAIL_UNCERTAIN when the log failed after the provider gave a message id', async () => {
+    sendEmailMock.mockResolvedValue({ success: false, error: 'Email sent state could not be logged', messageId: 'msg-1', emailMessageId: null })
+    const response = await POST(request())
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'REPORT_EMAIL_UNCERTAIN' } })
   })
 })
 

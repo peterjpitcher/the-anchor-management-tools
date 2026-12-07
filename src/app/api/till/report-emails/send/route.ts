@@ -37,10 +37,19 @@ export const dynamic = 'force-dynamic'
  * One address off the list refuses the whole send with 409 REPORT_EMAIL_RECIPIENT_NOT_ALLOWED.
  *
  * A repeat is safe: the same idempotency_key and mode within 14 days answers with the earlier send
- * and sends nothing. No log line names an address, the subject or the body.
+ * and sends nothing. A send that may have gone out but could not be logged (sendEmail throwing, or a
+ * provider message id with no log row) answers 409 REPORT_EMAIL_UNCERTAIN, never a plain failure the
+ * till would retry. No log line names an address, the subject or the body.
  */
 
 const REPLAY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
+
+/** The till's "it may have been sent" answer (409 REPORT_EMAIL_UNCERTAIN), from the one mapping. */
+function uncertainResponse(): Response {
+  const answer = answerFor({ success: false, uncertain: true })
+  if (answer.ok) throw new Error('An uncertain send cannot be answered as sent')
+  return createErrorResponse(answer.message, answer.code, answer.status)
+}
 
 export async function POST(request: NextRequest): Promise<Response> {
   return withTillReportEmailAuth(request, '/api/till/report-emails/send', async () => {
@@ -155,17 +164,39 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
 
       const [first, ...rest] = recipients
-      const result = await sendEmail({
-        to: first,
-        cc: rest.length > 0 ? rest : undefined,
-        subject: subjectFor(mode, body.subject),
-        html: body.html,
-        text: body.text,
-        commType: TILL_REPORT_COMM_TYPE,
-        // No address in the metadata. `recipients` is a count, kept so a replay can answer with it.
-        metadata: { idempotency_key: body.idempotency_key, kind, period, mode, recipients: recipients.length },
-        idempotencyKey: body.idempotency_key,
-      })
+      let result: Awaited<ReturnType<typeof sendEmail>>
+      try {
+        result = await sendEmail({
+          to: first,
+          cc: rest.length > 0 ? rest : undefined,
+          subject: subjectFor(mode, body.subject),
+          html: body.html,
+          text: body.text,
+          commType: TILL_REPORT_COMM_TYPE,
+          // No address in the metadata. `recipients` is a count, kept so a replay can answer with it.
+          metadata: { idempotency_key: body.idempotency_key, kind, period, mode, recipients: recipients.length },
+          idempotencyKey: body.idempotency_key,
+          // The repeat check above reads the log, so a send that cannot be logged must not count as
+          // a plain failure the till retries (LA18, as the supplier order route does).
+          requireLog: true,
+        })
+      } catch (sendError) {
+        // A throw after the provider answered is the log row failing: it may have gone.
+        logger.error('Till report email send threw: it may have been sent', {
+          error: sendError instanceof Error ? sendError : new Error(String(sendError)),
+          metadata: { kind, period, mode, recipients: recipients.length, outcome: 'uncertain' },
+        })
+        return uncertainResponse()
+      }
+
+      // The provider took it (it gave a message id) but no log row was written: a retry would not
+      // find it in the repeat check and would send it again, so answer "it may have been sent".
+      if ((result.success && !result.emailMessageId) || (!result.success && result.messageId)) {
+        logger.error('Till report email sent but not logged', {
+          metadata: { kind, period, mode, recipients: recipients.length, outcome: 'uncertain' },
+        })
+        return uncertainResponse()
+      }
 
       const answer = answerFor(result)
       if (!answer.ok) {
