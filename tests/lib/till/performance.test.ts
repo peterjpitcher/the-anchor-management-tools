@@ -83,6 +83,23 @@ describe('getTillPerformance', () => {
     expect(unknown.ok && unknown.view.hours).toEqual({ unknown: true })
   })
 
+  it('reads the Tabology dates, null, or a till that does not send them, and refuses a bad date', async () => {
+    const tabology = { from: '2026-11-09', to: '2026-11-28' }
+    fetchMock.mockResolvedValue(jsonResponse(200, { success: true, data: { ...view(), tabology } }))
+    const withDates = await getTillPerformance()
+    expect(withDates.ok && withDates.view.tabology).toEqual(tabology)
+
+    fetchMock.mockResolvedValue(jsonResponse(200, { success: true, data: { ...view(), tabology: null } }))
+    const none = await getTillPerformance()
+    expect(none.ok && none.view.tabology).toBeNull()
+
+    fetchMock.mockResolvedValue(jsonResponse(200, { success: true, data: view() }))
+    expect((await getTillPerformance()).ok).toBe(true)
+
+    fetchMock.mockResolvedValue(jsonResponse(200, { success: true, data: { ...view(), tabology: { from: '9 Nov', to: '2026-11-28' } } }))
+    expect(await getTillPerformance()).toEqual({ ok: false, reason: 'malformed', status: 200 })
+  })
+
   it('gives an error result on 401, and logs the status but never the key', async () => {
     fetchMock.mockResolvedValue(jsonResponse(401, { success: false, error: 'Not allowed', code: 'not_allowed' }))
     expect(await getTillPerformance()).toEqual({ ok: false, reason: 'bad_status', status: 401 })

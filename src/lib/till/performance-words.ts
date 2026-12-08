@@ -1,6 +1,6 @@
 import { formatCurrency } from '@/lib/format'
 import { formatDateInLondon, formatDateTimeInLondon } from '@/lib/dateUtils'
-import type { TillAgainstTarget, TillHours } from './performance'
+import type { TillAgainstTarget, TillHours, TillTabologyDates } from './performance'
 
 /**
  * The words the Performance page shows for the till's figures. Pure, so it is tested on its own.
@@ -46,6 +46,18 @@ export function hoursWords(hours: TillHours): string {
 /** A trading date such as "Monday 30 November". */
 export function tradingDateWords(isoDate: string): string {
   return formatDateInLondon(`${isoDate}T12:00:00Z`, { weekday: 'long', day: 'numeric', month: 'long' })
+}
+
+/**
+ * Which dates' takings came from Tabology, the old till, imported into the new one:
+ * "Includes takings imported from Tabology, Monday 9 November to Saturday 28 November."
+ */
+export function tabologyWords(dates: TillTabologyDates): string {
+  const span =
+    dates.from === dates.to
+      ? `on ${tradingDateWords(dates.from)}`
+      : `${tradingDateWords(dates.from)} to ${tradingDateWords(dates.to)}`
+  return `Includes takings imported from Tabology, ${span}.`
 }
 
 /** When the till last copied hours and targets, on the London clock: "30 Nov 2026, 14:05". */

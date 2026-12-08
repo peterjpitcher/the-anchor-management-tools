@@ -5,6 +5,7 @@ import {
   hoursWords,
   progressPercent,
   syncedAtWords,
+  tabologyWords,
   targetWords,
   tradingDateWords,
 } from '@/lib/till/performance-words'
@@ -113,6 +114,11 @@ export function PerformanceView({ view }: { view: TillPerformanceView }): React.
       {view.practiceTargets && (
         <Alert tone="info" size="sm" role="status">
           Practice opening hours and targets.
+        </Alert>
+      )}
+      {view.tabology && (
+        <Alert tone="info" size="sm" role="status">
+          {tabologyWords(view.tabology)}
         </Alert>
       )}
 

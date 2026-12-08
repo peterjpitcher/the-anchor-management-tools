@@ -50,6 +50,9 @@ const viewSchema = z.object({
   targetsHandLoaded: z.boolean(),
   practiceTargets: z.boolean(),
   rehearsal: z.boolean(),
+  // The first and last dates whose takings include Tabology history, imported into the till
+  // (owner, 8 December 2026). Null when none do; absent from a till that predates it.
+  tabology: z.object({ from: isoDate, to: isoDate }).nullable().optional(),
 })
 
 const envelopeSchema = z.object({ success: z.literal(true), data: viewSchema })
@@ -58,6 +61,7 @@ export type TillPerformanceView = z.infer<typeof viewSchema>
 export type TillAgainstTarget = z.infer<typeof againstTargetSchema>
 export type TillHours = TillPerformanceView['hours']
 export type TillChartPoint = z.infer<typeof pointSchema>
+export type TillTabologyDates = NonNullable<TillPerformanceView['tabology']>
 
 type TillPerformanceFailure = 'not_configured' | 'unreachable' | 'timeout' | 'bad_status' | 'malformed'
 
