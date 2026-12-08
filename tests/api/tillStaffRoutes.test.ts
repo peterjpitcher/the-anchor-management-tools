@@ -34,7 +34,7 @@ function chain(table: string) {
       return c
     }
   }
-  for (const method of ['select', 'eq', 'is', 'in', 'order', 'range', 'limit', 'gte', 'lt', 'filter']) {
+  for (const method of ['select', 'eq', 'is', 'in', 'order', 'range', 'limit', 'gte', 'lt', 'filter', 'or']) {
     c[method] = (...args: unknown[]) => {
       op.filters.push([method, ...args])
       return c
@@ -69,6 +69,7 @@ import { hashTimeclockPin } from '@/lib/timeclock/pin'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { GET as getStaff } from '@/app/api/till/staff/route'
 import { GET as getClockedIn } from '@/app/api/till/staff/clocked-in/route'
+import { GET as getClockSessions } from '@/app/api/till/staff/clock-sessions/route'
 import { POST as postPin } from '@/app/api/till/staff/[id]/pin/route'
 import { POST as postClock } from '@/app/api/till/staff/[id]/clock/route'
 
@@ -170,6 +171,8 @@ function staffTables(overrides: Partial<Record<'employees' | 'till_staff_access'
 const getRequest = () => new NextRequest('https://management.example.com/api/till/staff', { headers: { 'x-api-key': 'secret' } })
 const clockedInRequest = () =>
   new NextRequest('https://management.example.com/api/till/staff/clocked-in', { headers: { 'x-api-key': 'secret' } })
+const clockSessionsRequest = (query = 'from=2026-07-01&to=2026-07-07') =>
+  new NextRequest(`https://management.example.com/api/till/staff/clock-sessions?${query}`, { headers: { 'x-api-key': 'secret' } })
 const postRequest = (path: string, body: unknown) =>
   new NextRequest(`https://management.example.com${path}`, {
     method: 'POST',
@@ -192,6 +195,7 @@ describe('the guard on every till staff route', () => {
   const routes: Array<[string, () => Promise<Response>]> = [
     ['GET /api/till/staff', () => getStaff(getRequest())],
     ['GET /api/till/staff/clocked-in', () => getClockedIn(clockedInRequest())],
+    ['GET /api/till/staff/clock-sessions', () => getClockSessions(clockSessionsRequest())],
     ['POST pin', () => pin(PERSON, { pin: '1234', device_id: 'till-1', idempotency_key: 'k1' })],
     ['POST clock', () => clock(PERSON, { action: 'in', device_id: 'till-1', idempotency_key: 'k1' })],
   ]
@@ -216,6 +220,7 @@ describe('the guard on every till staff route', () => {
     state.keyRows = [{ ...TILL_KEY, permissions: ['write:till_staff_pin', 'write:till_staff_clock', 'till:foh'] }]
     expect((await getStaff(getRequest())).status).toBe(403)
     expect((await getClockedIn(clockedInRequest())).status).toBe(403)
+    expect((await getClockSessions(clockSessionsRequest())).status).toBe(403)
   })
 })
 
@@ -340,6 +345,123 @@ describe('GET /api/till/staff/clocked-in', () => {
     const text = await response.text()
     expect(JSON.parse(text)).toMatchObject({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Could not load who is clocked in' } })
     expect(text).not.toContain('statement timeout')
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GET /api/till/staff/clock-sessions', () => {
+  const rows = [
+    {
+      id: 'session-1',
+      employee_id: employees[1].employee_id,
+      clock_in_at: '2026-07-01T16:00:00+00:00',
+      clock_out_at: '2026-07-02T00:15:00+00:00',
+      employees: { first_name: 'Legalname', last_name: 'Manager', preferred_name: 'Pref' },
+    },
+    {
+      id: 'session-2',
+      employee_id: employees[0].employee_id,
+      clock_in_at: '2026-07-07T17:05:00+00:00',
+      clock_out_at: null,
+      employees: { first_name: 'Fixture', last_name: 'Person', preferred_name: null },
+    },
+  ]
+  const sessionReads = () => state.ops.filter((op) => op.table === 'timeclock_sessions')
+
+  it('lists every overlapping session, earliest first, with names, Z instants and null for still clocked in', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: rows, error: null } : undefined))
+
+    const response = await getClockSessions(clockSessionsRequest())
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = await response.json()
+    expect(body.success).toBe(true)
+    expect(typeof body.data.generated_at).toBe('string')
+    expect(body.data.sessions).toEqual([
+      {
+        employee_id: employees[1].employee_id,
+        session_id: 'session-1',
+        first_name: 'Pref',
+        last_name: 'Manager',
+        clock_in_at: '2026-07-01T16:00:00.000Z',
+        clock_out_at: '2026-07-02T00:15:00.000Z',
+      },
+      {
+        employee_id: employees[0].employee_id,
+        session_id: 'session-2',
+        first_name: 'Fixture',
+        last_name: 'Person',
+        clock_in_at: '2026-07-07T17:05:00.000Z',
+        clock_out_at: null,
+      },
+    ])
+    const ops = state.ops.filter((op) => !['api_keys', 'api_usage'].includes(op.table))
+    expect(ops.every((op) => op.table === 'timeclock_sessions' && op.action === 'select')).toBe(true)
+    expect(ops).toHaveLength(1)
+  })
+
+  it('reads from 00:00 London on from to 06:00 London the day after to, in summer time', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: [], error: null } : undefined))
+
+    await getClockSessions(clockSessionsRequest('from=2026-07-01&to=2026-07-07'))
+
+    const read = sessionReads()[0]
+    expect(read.filters).toContainEqual(['lt', 'clock_in_at', '2026-07-08T05:00:00.000Z'])
+    expect(read.filters).toContainEqual(['or', 'clock_out_at.is.null,clock_out_at.gt."2026-06-30T23:00:00.000Z"'])
+    expect(read.filters).toContainEqual(['order', 'clock_in_at', { ascending: true }])
+    expect(read.filters).toContainEqual(['order', 'id', { ascending: true }])
+    expect(read.filters.some(([method]) => method === 'range')).toBe(true)
+  })
+
+  it('uses London winter time when the clocks are on GMT', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: [], error: null } : undefined))
+
+    await getClockSessions(clockSessionsRequest('from=2026-12-01&to=2026-12-01'))
+
+    const read = sessionReads()[0]
+    expect(read.filters).toContainEqual(['lt', 'clock_in_at', '2026-12-02T06:00:00.000Z'])
+    expect(read.filters).toContainEqual(['or', 'clock_out_at.is.null,clock_out_at.gt."2026-12-01T00:00:00.000Z"'])
+  })
+
+  it('answers an empty list when nobody clocked in', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: [], error: null } : undefined))
+    const body = await (await getClockSessions(clockSessionsRequest())).json()
+    expect(body.data.sessions).toEqual([])
+  })
+
+  it('accepts dates exactly 400 days apart', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: [], error: null } : undefined))
+    expect((await getClockSessions(clockSessionsRequest('from=2026-01-01&to=2027-02-05'))).status).toBe(200)
+  })
+
+  it.each([
+    ['no dates', '', 'Give both from and to as dates, YYYY-MM-DD'],
+    ['no to', 'from=2026-07-01', 'Give both from and to as dates, YYYY-MM-DD'],
+    ['a badly written from', 'from=1/7/2026&to=2026-07-07', 'from must be a real date, YYYY-MM-DD'],
+    ['an impossible to', 'from=2026-02-01&to=2026-02-30', 'to must be a real date, YYYY-MM-DD'],
+    ['from after to', 'from=2026-07-08&to=2026-07-07', 'from must be on or before to'],
+    ['401 days apart', 'from=2026-01-01&to=2027-02-06', 'from and to must be at most 400 days apart'],
+  ])('refuses %s with a 400 and reads nothing', async (_name, query, message) => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: rows, error: null } : undefined))
+
+    const response = await getClockSessions(clockSessionsRequest(query))
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR', message } })
+    expect(sessionReads()).toEqual([])
+  })
+
+  it('answers a visible 500 when the read fails, never an empty list', async () => {
+    respondWith((op) => (op.table === 'timeclock_sessions' ? { data: null, error: DB_FAILURE } : undefined))
+
+    const response = await getClockSessions(clockSessionsRequest())
+
+    expect(response.status).toBe(500)
+    const text = await response.text()
+    expect(JSON.parse(text)).toMatchObject({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Could not load clock sessions' } })
+    expect(text).not.toContain('statement timeout')
+    expect(text).not.toContain('"sessions"')
     expect(logger.error).toHaveBeenCalledTimes(1)
   })
 })

@@ -352,6 +352,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/staff/route': () => import('@/app/api/till/staff/route'),
   'api/till/staff/[id]/clock/route': () => import('@/app/api/till/staff/[id]/clock/route'),
   'api/till/staff/[id]/pin/route': () => import('@/app/api/till/staff/[id]/pin/route'),
+  'api/till/staff/clock-sessions/route': () => import('@/app/api/till/staff/clock-sessions/route'),
   'api/till/staff/clocked-in/route': () => import('@/app/api/till/staff/clocked-in/route'),
   'api/till/tables/route': () => import('@/app/api/till/tables/route'),
   'api/till/trading-days/route': () => import('@/app/api/till/trading-days/route'),
