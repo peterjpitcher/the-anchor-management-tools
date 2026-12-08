@@ -26600,6 +26600,18 @@ export type Database = {
         }
         Returns: Json
       }
+      voucher_till_set_redeemed_value: {
+        Args: {
+          p_actor_name: string
+          p_employee_id: string
+          p_idempotency_key: string
+          p_redeemed_value_pence: number
+          p_transaction_ref: string
+          p_user_id: string
+          p_voucher_number: string
+        }
+        Returns: Json
+      }
       voucher_till_undo_redeem: {
         Args: {
           p_actor_name: string

@@ -357,3 +357,84 @@ describe('POST /api/till/foh/vouchers/till-undo', () => {
     expect(state.rpcCalls).toEqual([])
   })
 })
+
+// The till says what a voucher now takes off its order (Peter, 8 December 2026).
+describe('POST /api/till/foh/vouchers/till-worth', () => {
+  const body = {
+    number: 'an-2612-0001',
+    transactionRef: 'till:7:aaaaaaaa-0000-4000-8000-00000000000a',
+    employeeId: EMPLOYEE_ID,
+    idempotencyKey: 'worth:aaaaaaaa-0000-4000-8000-00000000000b:1',
+    redeemedValuePence: 600,
+  }
+
+  it('stores the new amount through voucher_till_set_redeemed_value', async () => {
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', body), {})
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ success: true })
+    expect(state.rpcCalls).toEqual([
+      {
+        name: 'voucher_till_set_redeemed_value',
+        args: {
+          p_voucher_number: 'AN-2612-0001',
+          p_transaction_ref: body.transactionRef,
+          p_redeemed_value_pence: 600,
+          p_user_id: FOH_LOGIN,
+          p_employee_id: EMPLOYEE_ID,
+          p_actor_name: 'Test',
+          p_idempotency_key: body.idempotencyKey,
+        },
+      },
+    ])
+  })
+
+  it.each(['TRANSACTION_MISMATCH', 'NOT_REDEEMED'])('answers 409 with the code %s for the till to stop sending', async (code) => {
+    state.rpcResult = { data: { success: false, error_code: code, current_status: code === 'NOT_REDEEMED' ? 'issued' : 'redeemed' }, error: null }
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', body), {})
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ success: false, errorCode: code })
+  })
+
+  it.each([
+    ['no amount', { ...body, redeemedValuePence: undefined }],
+    ['a negative amount', { ...body, redeemedValuePence: -1 }],
+    ['an amount in part pence', { ...body, redeemedValuePence: 6.5 }],
+    ['an amount over 10,000 pounds', { ...body, redeemedValuePence: 1_000_001 }],
+    ['no reference', { ...body, transactionRef: '' }],
+    ['a short key', { ...body, idempotencyKey: 'short' }],
+    ['a half voucher number', { ...body, number: 'AN-2612' }],
+  ])('answers 400 for %s and calls nothing', async (_label, bad) => {
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', bad), {})
+    expect(response.status).toBe(400)
+    expect(state.rpcCalls).toEqual([])
+  })
+
+  it('answers 400 for an unknown employee and calls nothing', async () => {
+    state.employee = null
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', body), {})
+    expect(response.status).toBe(400)
+    expect(state.rpcCalls).toEqual([])
+  })
+
+  it('fails visibly with a 500 when the database call fails', async () => {
+    state.rpcResult = { data: null, error: { message: 'connection lost' } }
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', body), {})
+    expect(response.status).toBe(500)
+    expect(await response.json()).toMatchObject({ success: false })
+  })
+
+  it('refuses a key that does not hold till:foh by name', async () => {
+    state.keyRows = [{ ...TILL_KEY, permissions: ['read:events'] }]
+    const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
+    const response = await POST(post('/api/till/foh/vouchers/till-worth', body), {})
+    expect(response.status).toBe(403)
+    expect(state.rpcCalls).toEqual([])
+  })
+})
