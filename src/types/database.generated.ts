@@ -26606,6 +26606,7 @@ export type Database = {
           p_employee_id: string
           p_idempotency_key: string
           p_redeemed_value_pence: number
+          p_revision: number
           p_transaction_ref: string
           p_user_id: string
           p_voucher_number: string

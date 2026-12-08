@@ -366,6 +366,7 @@ describe('POST /api/till/foh/vouchers/till-worth', () => {
     employeeId: EMPLOYEE_ID,
     idempotencyKey: 'worth:aaaaaaaa-0000-4000-8000-00000000000b:1',
     redeemedValuePence: 600,
+    revision: 1,
   }
 
   it('stores the new amount through voucher_till_set_redeemed_value', async () => {
@@ -381,6 +382,7 @@ describe('POST /api/till/foh/vouchers/till-worth', () => {
           p_voucher_number: 'AN-2612-0001',
           p_transaction_ref: body.transactionRef,
           p_redeemed_value_pence: 600,
+          p_revision: 1,
           p_user_id: FOH_LOGIN,
           p_employee_id: EMPLOYEE_ID,
           p_actor_name: 'Test',
@@ -407,6 +409,8 @@ describe('POST /api/till/foh/vouchers/till-worth', () => {
     ['no reference', { ...body, transactionRef: '' }],
     ['a short key', { ...body, idempotencyKey: 'short' }],
     ['a half voucher number', { ...body, number: 'AN-2612' }],
+    ['no revision', { ...body, revision: undefined }],
+    ['a revision of 0', { ...body, revision: 0 }],
   ])('answers 400 for %s and calls nothing', async (_label, bad) => {
     const { POST } = await import('@/app/api/till/foh/vouchers/till-worth/route')
     const response = await POST(post('/api/till/foh/vouchers/till-worth', bad), {})

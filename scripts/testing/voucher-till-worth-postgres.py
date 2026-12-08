@@ -11,7 +11,8 @@ migrations that define them (never a copy), as voucher-till-undo-postgres.py doe
      600, status, redeemed_at and transaction_ref unchanged, one 'edited' event with channel till,
      the reference, and before 1000 and after 600;
   3. the same key again is an idempotent replay and adds no event; a new key with the amount already
-     held is done and adds no event; a new key with a new amount changes it again;
+     held is done and adds no event; a new key with a new amount changes it again; an older revision
+     landing late is answered as done and leaves the newer amount;
   4. a different reference gives TRANSACTION_MISMATCH, an iPad redemption (no reference) too, and the
      amount stays as it was;
   5. an issued voucher gives NOT_REDEEMED, an unknown number NOT_FOUND, and a missing reference, key,
@@ -120,12 +121,17 @@ def main() -> None:
                 f"select public.voucher_redeem('{number}', '{EMPLOYEE}', 'Test Person', '{USER}', {ref_sql}, null, null, "
                 f"'2026-12-05', 'foh', '{key}', {pence_sql})::text;")
 
-        def worth(number: str, ref: str | None, pence: int | None, key: str | None) -> dict:
+        revisions = {'next': 0}
+
+        def worth(number: str, ref: str | None, pence: int | None, key: str | None, revision: int | None = None) -> dict:
             ref_sql = 'null' if ref is None else f"'{ref}'"
             key_sql = 'null' if key is None else f"'{key}'"
             pence_sql = 'null' if pence is None else str(pence)
+            if revision is None:
+                revisions['next'] += 1
+                revision = revisions['next']
             return call_json(
-                f"select public.voucher_till_set_redeemed_value('{number}', {ref_sql}, {pence_sql}, '{USER}', '{EMPLOYEE}', 'Test Person', {key_sql})::text;")
+                f"select public.voucher_till_set_redeemed_value('{number}', {ref_sql}, {pence_sql}, {revision}, '{USER}', '{EMPLOYEE}', 'Test Person', {key_sql})::text;")
 
         def amount(number: str) -> str:
             return sql(f"select coalesce(redeemed_value_pence::text, 'null') from public.vouchers where voucher_number = '{number}';")
@@ -183,7 +189,7 @@ def main() -> None:
                   f'foh|till|{ORDER_A}|1000|600', 'one edited event with channel till, the reference and both amounts')
 
             # 3. Replay, then a newer send.
-            replay = worth(n1, ORDER_A, 600, 'worth-key-0001')
+            replay = worth(n1, ORDER_A, 600, 'worth-key-0001', revision=1)
             assert replay['success'] is True and replay.get('idempotent_replay') is True, replay
             if events(n1, 'edited') != 1:
                 raise AssertionError('a replay added an event')
@@ -197,6 +203,13 @@ def main() -> None:
             check(f"select redeemed_value_pence from public.vouchers where voucher_number = '{n1}';", '450', 'a newer send with a new key changes it again')
             if events(n1, 'edited') != 2:
                 raise AssertionError('expected a second edited event')
+            # An older send (revision 1, 900) landing after the newer one changes nothing.
+            late = worth(n1, ORDER_A, 900, 'worth-key-0010', revision=1)
+            assert late['success'] is True and late.get('stale') is True, late
+            check(f"select redeemed_value_pence from public.vouchers where voucher_number = '{n1}';", '450', 'an older send landing late leaves the newer amount')
+            if events(n1, 'edited') != 2:
+                raise AssertionError('a late older send added an event')
+            print('PASS an older revision landing late is answered as done and adds no event')
 
             # 4. Another order or the iPad.
             assert redeem(n2, ORDER_A, 'redeem-key-2')['success']
@@ -228,6 +241,10 @@ def main() -> None:
                 result = worth(n2, ref, pence, key)
                 assert result['success'] is False and result['error_code'] == 'VALIDATION_ERROR', (label, result)
                 print(f'PASS {label} gives VALIDATION_ERROR')
+            for label, revision in (('a revision of 0', 0),):
+                result = worth(n2, ORDER_A, 300, 'worth-key-0011', revision=revision)
+                assert result['success'] is False and result['error_code'] == 'VALIDATION_ERROR', (label, result)
+                print(f'PASS {label} gives VALIDATION_ERROR')
             assert amount(n2) == '1000'
 
             # 6. Two sessions: a late send for A must not change a voucher now held by B.
@@ -254,7 +271,7 @@ commit;
             print(f'PASS the late send waited {waited:.1f}s on the row lock, then was refused')
 
             # 7. Grants and definition.
-            signature = 'public.voucher_till_set_redeemed_value(text, text, integer, uuid, uuid, text, text)'
+            signature = 'public.voucher_till_set_redeemed_value(text, text, integer, integer, uuid, uuid, text, text)'
             check(f"select has_function_privilege('anon', '{signature}', 'EXECUTE');", 'f', 'anon cannot execute the function')
             check(f"select has_function_privilege('authenticated', '{signature}', 'EXECUTE');", 'f', 'authenticated cannot execute the function')
             check(f"select has_function_privilege('service_role', '{signature}', 'EXECUTE');", 't', 'service_role can execute the function')

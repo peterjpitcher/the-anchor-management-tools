@@ -26,6 +26,8 @@ const TillWorthSchema = z.object({
   employeeId: z.string().uuid(),
   idempotencyKey: z.string().trim().min(8).max(64),
   redeemedValuePence: z.number().int().min(0).max(MAX_DISCOUNT_GIVEN_PENCE),
+  // The till's attempt number, which only rises: an older send landing late changes nothing.
+  revision: z.number().int().min(1).max(1_000_000),
 })
 
 async function tillWorth(request: NextRequest): Promise<NextResponse> {
@@ -61,6 +63,7 @@ async function tillWorth(request: NextRequest): Promise<NextResponse> {
     p_voucher_number: voucherNumber,
     p_transaction_ref: payload.transactionRef,
     p_redeemed_value_pence: payload.redeemedValuePence,
+    p_revision: payload.revision,
     p_user_id: auth.userId,
     p_employee_id: employee.id,
     p_actor_name: employee.name,
