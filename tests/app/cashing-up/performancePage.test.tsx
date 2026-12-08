@@ -99,6 +99,19 @@ describe('CashingUpPerformancePage', () => {
     expect(screen.getByText('Closed today')).toBeTruthy()
   })
 
+  it('names the dates whose takings came from Tabology, and says nothing when none did', async () => {
+    getTillPerformance.mockResolvedValue({ ok: true, view: view({ tabology: { from: '2026-11-09', to: '2026-11-28' } }) })
+    const { unmount } = render(await CashingUpPerformancePage())
+    expect(
+      screen.getByText('Includes takings imported from Tabology, Monday 9 November to Saturday 28 November.'),
+    ).toBeTruthy()
+    unmount()
+
+    getTillPerformance.mockResolvedValue({ ok: true, view: view({ tabology: null }) })
+    render(await CashingUpPerformancePage())
+    expect(screen.queryByText(/Tabology/)).toBeNull()
+  })
+
   it.each([
     ['not configured', { ok: false, reason: 'not_configured' }],
     ['refused', { ok: false, reason: 'bad_status', status: 401 }],

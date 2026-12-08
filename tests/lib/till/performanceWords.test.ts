@@ -6,6 +6,7 @@ import {
   progressPercent,
   syncedAtWords,
   targetWords,
+  tabologyWords,
   tradingDateWords,
 } from '@/lib/till/performance-words'
 import type { TillAgainstTarget } from '@/lib/till/performance'
@@ -69,5 +70,16 @@ describe('dates', () => {
   it('formats pence as pounds', () => {
     expect(formatPence(123_456)).toBe('£1,234.56')
     expect(formatPence(0)).toBe('£0.00')
+  })
+})
+
+describe('tabologyWords', () => {
+  it('names the first and last dates from Tabology, or the one date', () => {
+    expect(tabologyWords({ from: '2026-11-09', to: '2026-11-28' })).toBe(
+      'Includes takings imported from Tabology, Monday 9 November to Saturday 28 November.',
+    )
+    expect(tabologyWords({ from: '2026-11-28', to: '2026-11-28' })).toBe(
+      'Includes takings imported from Tabology, on Saturday 28 November.',
+    )
   })
 })
