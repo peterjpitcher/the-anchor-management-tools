@@ -10,8 +10,8 @@ migrations that define them (never a copy), as voucher-till-undo-postgres.py doe
   2. a voucher redeemed by the till for 1000 is set to 600 by the same reference: redeemed_value_pence
      600, status, redeemed_at and transaction_ref unchanged, one 'edited' event with channel till,
      the reference, and before 1000 and after 600;
-  3. the same key again is an idempotent replay and adds no event; a new key with a new amount
-     changes it again;
+  3. the same key again is an idempotent replay and adds no event; a new key with the amount already
+     held is done and adds no event; a new key with a new amount changes it again;
   4. a different reference gives TRANSACTION_MISMATCH, an iPad redemption (no reference) too, and the
      amount stays as it was;
   5. an issued voucher gives NOT_REDEEMED, an unknown number NOT_FOUND, and a missing reference, key,
@@ -188,6 +188,11 @@ def main() -> None:
             if events(n1, 'edited') != 1:
                 raise AssertionError('a replay added an event')
             print('PASS the same key again is an idempotent replay with no new event')
+            same = worth(n1, ORDER_A, 600, 'worth-key-0009')
+            assert same['success'] is True and same.get('unchanged') is True, same
+            if events(n1, 'edited') != 1:
+                raise AssertionError('a send of the amount already held added an event')
+            print('PASS a send of the amount already held, with a new key, is done and adds no event')
             assert worth(n1, ORDER_A, 450, 'worth-key-0002')['success']
             check(f"select redeemed_value_pence from public.vouchers where voucher_number = '{n1}';", '450', 'a newer send with a new key changes it again')
             if events(n1, 'edited') != 2:

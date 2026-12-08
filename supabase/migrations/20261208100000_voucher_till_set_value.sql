@@ -11,7 +11,8 @@ begin;
 
 -- Sets redeemed_value_pence on a voucher the till used, checking the transaction reference under the
 -- row lock as voucher_till_undo_redeem (20261207100000) does, so a late send can never change a
--- voucher that another order (or the iPad) used since. A repeat of the same key is answered as done.
+-- voucher that another order (or the iPad) used since. A repeat of the same key, or a send of the amount
+-- already held, is answered as done and adds nothing.
 -- The change is kept as an 'edited' event with the before and after amounts.
 create or replace function public.voucher_till_set_redeemed_value(p_voucher_number text, p_transaction_ref text, p_redeemed_value_pence integer, p_user_id uuid, p_employee_id uuid, p_actor_name text, p_idempotency_key text)
  RETURNS jsonb
@@ -63,6 +64,11 @@ begin
 
   if v_row.transaction_ref is distinct from btrim(p_transaction_ref) then
     return jsonb_build_object('success', false, 'error_code', 'TRANSACTION_MISMATCH', 'current_status', 'redeemed');
+  end if;
+
+  -- Already that amount (a send repeated after a lost answer): nothing to change and no history entry.
+  if v_row.redeemed_value_pence is not distinct from p_redeemed_value_pence then
+    return jsonb_build_object('success', true, 'voucher', to_jsonb(v_row), 'unchanged', true);
   end if;
 
   v_before := v_row.redeemed_value_pence;
