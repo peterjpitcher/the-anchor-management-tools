@@ -345,6 +345,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/foh/vouchers/redeem/route': () => import('@/app/api/till/foh/vouchers/redeem/route'),
   'api/till/foh/vouchers/summary/route': () => import('@/app/api/till/foh/vouchers/summary/route'),
   'api/till/foh/vouchers/till-undo/route': () => import('@/app/api/till/foh/vouchers/till-undo/route'),
+  'api/till/foh/vouchers/till-worth/route': () => import('@/app/api/till/foh/vouchers/till-worth/route'),
   'api/till/foh/vouchers/undo-redeem/route': () => import('@/app/api/till/foh/vouchers/undo-redeem/route'),
   'api/till/purchase-orders/send/route': () => import('@/app/api/till/purchase-orders/send/route'),
   'api/till/report-emails/send/route': () => import('@/app/api/till/report-emails/send/route'),

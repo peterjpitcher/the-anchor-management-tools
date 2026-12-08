@@ -1534,6 +1534,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/till-worth",
+  "module": "api/till/foh/vouchers/till-worth/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/undo-redeem",
   "module": "api/till/foh/vouchers/undo-redeem/route",
   "methods": [
