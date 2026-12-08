@@ -1590,6 +1590,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/staff/clock-sessions",
+  "module": "api/till/staff/clock-sessions/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/staff/clocked-in",
   "module": "api/till/staff/clocked-in/route",
   "methods": [
