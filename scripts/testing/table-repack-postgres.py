@@ -5,7 +5,7 @@ Part B of tasks/spec-2026-12-10-table-repack.md (owner decision, 10 December 202
 booking finds no table, move other bookings to make room, and refuse only when no valid set of moves
 exists.
 
-The two migrations (20261210193000_table_repack_planner.sql, 20261210193100_table_repack_booking_paths.sql)
+The two migrations (20261210200218_table_repack_planner.sql, 20261210200405_table_repack_booking_paths.sql)
 run against production's definitions as they stood on 10 December 2026. Those are rebuilt here from the
 migrations that made them, the way christmas-online-26-postgres.py does (its file constants and helpers are
 imported, not copied, so the two cannot drift): the real allocator (20260801000700 then 20261210191234),
@@ -46,8 +46,8 @@ spec.loader.exec_module(x)
 PG = x.PG
 MIGRATIONS = x.MIGRATIONS
 JOIN_PROTECT = MIGRATIONS / '20261210191234_table_join_protect.sql'
-PLANNER = MIGRATIONS / '20261210193000_table_repack_planner.sql'
-PATHS = MIGRATIONS / '20261210193100_table_repack_booking_paths.sql'
+PLANNER = MIGRATIONS / '20261210200218_table_repack_planner.sql'
+PATHS = MIGRATIONS / '20261210200405_table_repack_booking_paths.sql'
 ROLLBACK = ROOT / 'tasks/table-repack/rollback.sql'
 ALLOCATOR = MIGRATIONS / '20260801000700_allocation_candidates.sql'
 LIVENESS = MIGRATIONS / '20260801000600_booking_liveness_helpers.sql'

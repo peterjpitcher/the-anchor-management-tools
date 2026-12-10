@@ -1,5 +1,5 @@
 -- Table repack, step 2 of 2: use the planner. Part B of tasks/spec-2026-12-10-table-repack.md (owner decision,
--- 10 December 2026). Needs 20261210193000_table_repack_planner.sql first. Ships OFF: with the setting
+-- 10 December 2026). Needs 20261210200218_table_repack_planner.sql first. Ships OFF: with the setting
 -- table_repack_enabled false, plan_table_repack answers NULL and both functions behave exactly as before.
 --
 -- create_table_booking_core_v06. Where the allocator finds no table for an indoor booking, ask
@@ -34,7 +34,7 @@ DECLARE
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                  WHERE n.nspname = 'public' AND p.proname = 'plan_table_repack') THEN
-    RAISE EXCEPTION 'plan_table_repack is absent: apply 20261210193000_table_repack_planner.sql first.';
+    RAISE EXCEPTION 'plan_table_repack is absent: apply 20261210200218_table_repack_planner.sql first.';
   END IF;
 
   FOR v_row IN

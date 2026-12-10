@@ -1,4 +1,4 @@
--- Rollback for 20261210193000_table_repack_planner.sql and 20261210193100_table_repack_booking_paths.sql.
+-- Rollback for 20261210200218_table_repack_planner.sql and 20261210200405_table_repack_booking_paths.sql.
 -- Restores create_table_booking_core_v06, check_table_availability_v06 and table_booking_settings_keys to
 -- what production held on 10 December 2026 (md5(pg_get_functiondef) 1c2c635f3c2a742f04592818a21d8f03,
 -- a324a23907f63ccfb35546d488e2cdb2), and find_table_allocation_candidates to what 20261210191234 left

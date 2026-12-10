@@ -1,5 +1,5 @@
 -- Table repack, step 1 of 2: the planner. Part B of tasks/spec-2026-12-10-table-repack.md (owner decision,
--- 10 December 2026). Nothing calls the planner yet: step 2 (20261210193100_table_repack_booking_paths.sql)
+-- 10 December 2026). Nothing calls the planner yet: step 2 (20261210200405_table_repack_booking_paths.sql)
 -- wires it into the booking and the availability functions, and the whole feature ships OFF.
 --
 -- What this adds:
