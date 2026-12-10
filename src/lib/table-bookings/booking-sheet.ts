@@ -13,6 +13,7 @@ import { isFohOnlyUser } from '@/lib/foh/user-mode'
 import { mentionsAllergy } from '@/lib/table-bookings/allergy-words'
 import {
   describeCourseCount,
+  describeCoverMissingCourses,
   getPreorderCompleteness,
   getPreorderCutoff,
   getSeatCourseCount,
@@ -455,14 +456,48 @@ export function buildBookingSheetSeats(order: PreorderOrder): BookingSheetSeatRo
   })
 }
 
-/** "All 8 chosen", "5 of 8 chosen, 3 missing", or the line for a booking with no pre-order. */
+/**
+ * The Choices line in the header: "All 8 chosen" when every seat is complete, otherwise the food and
+ * the other gaps said separately, for example "All 8 meals chosen. Allergies not answered: 8".
+ *
+ * A seat counts as incomplete until its name and allergy answer are in too, so a party whose every
+ * dish is chosen used to read "0 of 8 chosen, 8 missing" on the kitchen's paper (10 December 2026).
+ * The food count here uses the same rule as `describeCoverMissingCourses`, with the name and allergy
+ * questions set aside; what is still owed for those is named on its own.
+ */
 export function describeChoicesStatus(order: PreorderOrder | null): string {
   if (!order) return 'No food choices for this booking'
   const completeness = getPreorderCompleteness(order)
-  const missing = completeness.seatsIncomplete.length
-  const chosen = Math.max(0, order.partySize - missing)
-  if (missing === 0 && completeness.complete) return `All ${order.partySize} chosen`
-  return `${chosen} of ${order.partySize} chosen, ${missing} missing`
+  const total = order.partySize
+  if (completeness.seatsIncomplete.length === 0 && completeness.complete) return `All ${total} chosen`
+
+  const coversByOrdinal = new Map(order.covers.map((cover) => [cover.ordinal, cover]))
+  let mealsMissing = 0
+  let allergiesNotAnswered = 0
+  let withoutName = 0
+  for (let ordinal = 1; ordinal <= total; ordinal += 1) {
+    const cover = coversByOrdinal.get(ordinal)
+    const courseCount = getSeatCourseCount(order, ordinal)
+    const foodGap = describeCoverMissingCourses({
+      selections: cover?.selections ?? [],
+      courseCount,
+      // Answered placeholders, so only the food is judged here.
+      guestName: 'named',
+      hasAllergies: false,
+      allergyDetail: null,
+    })
+    if (foodGap !== null) mealsMissing += 1
+    // A booking with no course list asks for neither, so neither is owed.
+    if (courseCount === null) continue
+    if (!cover?.guestName?.trim()) withoutName += 1
+    const hasAllergies = cover?.hasAllergies ?? null
+    if (hasAllergies === null || (hasAllergies === true && !cover?.allergyDetail?.trim())) allergiesNotAnswered += 1
+  }
+
+  const parts = [mealsMissing === 0 ? `All ${total} meals chosen` : `${total - mealsMissing} of ${total} meals chosen`]
+  if (allergiesNotAnswered > 0) parts.push(`Allergies not answered: ${allergiesNotAnswered}`)
+  if (withoutName > 0) parts.push(`No name: ${withoutName}`)
+  return parts.join('. ')
 }
 
 function buildAllergyBox(booking: BookingSheetBookingFacts, order: PreorderOrder | null): BookingSheetAllergyBox {
