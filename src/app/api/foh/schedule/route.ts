@@ -227,6 +227,7 @@ type PrivateBlockForTable = {
     high_chair_count: number
     is_outside_seating: boolean
     requires_accessible_table: boolean
+    table_pinned: boolean
   }
 }
 
@@ -255,7 +256,7 @@ async function loadScheduleBookingRows(
   date: string,
 ): Promise<{ data: any[]; error: unknown | null }> {
   const attempts = [
-    'id, booking_reference, booking_date, booking_time, party_size, booking_type, booking_purpose, status, payment_status, payment_method, deposit_amount, deposit_amount_locked, hold_expires_at, special_requirements, allergies, dietary_requirements, celebration_type, internal_notes, seated_at, left_at, no_show_at, start_datetime, end_datetime, event_id, deposit_waived, high_chair_count, is_outside_seating, requires_accessible_table, christmas_course_counts, guest_confirmed_at, customer:customers!table_bookings_customer_id_fkey(first_name,last_name,mobile_e164,mobile_number)',
+    'id, booking_reference, booking_date, booking_time, party_size, booking_type, booking_purpose, status, payment_status, payment_method, deposit_amount, deposit_amount_locked, hold_expires_at, special_requirements, allergies, dietary_requirements, celebration_type, internal_notes, seated_at, left_at, no_show_at, start_datetime, end_datetime, event_id, deposit_waived, high_chair_count, is_outside_seating, requires_accessible_table, table_pinned, christmas_course_counts, guest_confirmed_at, customer:customers!table_bookings_customer_id_fkey(first_name,last_name,mobile_e164,mobile_number)',
     'id, booking_reference, booking_date, booking_time, party_size, booking_type, booking_purpose, status, payment_status, payment_method, deposit_amount, hold_expires_at, special_requirements, seated_at, left_at, no_show_at, start_datetime, end_datetime, event_id, deposit_waived, customer:customers!table_bookings_customer_id_fkey(first_name,last_name)',
     'id, booking_reference, booking_date, booking_time, party_size, booking_type, booking_purpose, status, special_requirements, seated_at, left_at, no_show_at, start_datetime, end_datetime, event_id, customer:customers!table_bookings_customer_id_fkey(first_name,last_name)',
   ]
@@ -618,7 +619,8 @@ export async function GET(request: NextRequest) {
       private_booking_id: privateBooking.id,
       high_chair_count: 0,
       is_outside_seating: false,
-      requires_accessible_table: false
+      requires_accessible_table: false,
+      table_pinned: false
     })
     privateBlocksByTableId.set(block.table_id, current)
   }
@@ -724,7 +726,8 @@ export async function GET(request: NextRequest) {
       is_communal_event_block: true,
       high_chair_count: 0,
       is_outside_seating: false,
-      requires_accessible_table: false
+      requires_accessible_table: false,
+      table_pinned: false
     }
 
     const current = communalBookingsByTableId.get(group.tableId) || []
@@ -785,6 +788,7 @@ export async function GET(request: NextRequest) {
           high_chair_count: booking.high_chair_count ?? 0,
           is_outside_seating: booking.is_outside_seating ?? false,
           requires_accessible_table: booking.requires_accessible_table ?? false,
+          table_pinned: booking.table_pinned === true,
           christmas_course_counts: Array.isArray(booking.christmas_course_counts) ? booking.christmas_course_counts : null,
           guest_party_size_change: guestPartySizeChangeByBooking.get(booking.id) ?? null,
           // The guest tapped 'confirm' on the day-before text (BK-094).
@@ -867,6 +871,7 @@ export async function GET(request: NextRequest) {
       high_chair_count: booking.high_chair_count ?? 0,
       is_outside_seating: booking.is_outside_seating ?? false,
       requires_accessible_table: booking.requires_accessible_table ?? false,
+          table_pinned: booking.table_pinned === true,
       christmas_course_counts: Array.isArray(booking.christmas_course_counts) ? booking.christmas_course_counts : null,
       guest_party_size_change: guestPartySizeChangeByBooking.get(booking.id) ?? null,
       guest_confirmed_at: typeof booking.guest_confirmed_at === 'string' ? booking.guest_confirmed_at : null,
@@ -953,7 +958,8 @@ export async function GET(request: NextRequest) {
         event_seating_type: 'standing',
         high_chair_count: 0,
         is_outside_seating: false,
-        requires_accessible_table: false
+        requires_accessible_table: false,
+        table_pinned: false
       }
     })
 

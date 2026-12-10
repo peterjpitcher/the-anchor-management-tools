@@ -4,6 +4,7 @@ import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
 import { getTableBookingForFoh } from '@/lib/foh/bookings'
 import { logger } from '@/lib/logger'
 import { logAuditEvent } from '@/app/actions/audit'
+import { pinAfterStaffMove } from '@/lib/table-bookings/table-pin'
 import {
   getMoveTableAvailability,
   moveBookingAssignmentToTables,
@@ -177,6 +178,10 @@ export async function POST(
     return NextResponse.json({ error: mutation.error }, { status: mutation.status })
   }
 
+  // A staff move is a deliberate choice, so the system must not undo it (pinned bookings are never
+  // re-shuffled). Done here, not in the RPC, because the RPC also serves system moves.
+  const pin = await pinAfterStaffMove(auth.supabase, booking.id)
+
   await logAuditEvent({
     user_id: auth.userId,
     operation_type: 'move_table',
@@ -193,6 +198,7 @@ export async function POST(
       end_datetime: availability.bookingEndIso,
       table_end_datetime: availability.endIso,
       turnaround_minutes: availability.turnaroundMinutes,
+      table_pinned: pin.pinned,
     },
     additional_info: {
       surface: 'boh',
@@ -208,7 +214,8 @@ export async function POST(
       table_name: targetTable.name || targetTable.table_number,
       start_datetime: availability.startIso,
       end_datetime: availability.bookingEndIso,
-      table_end_datetime: availability.endIso
+      table_end_datetime: availability.endIso,
+      table_pinned: pin.pinned
     }
   })
 }
