@@ -50,7 +50,7 @@ export function bookingOnePagerStyles(options: Pick<BookingOnePagerOptions, 'all
 .bs-logo{ display:block; width:${options.forPdf ? '38mm' : '160px'}; height:auto; margin:0 0 8px; }
 .bs-kicker{ font-size:0.75em; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:${STAFF.textMuted}; }
 .bs-title{ font-size:1.75em; font-weight:700; line-height:1.15; margin:2px 0 10px; overflow-wrap:anywhere; }
-.bs-facts{ display:grid; grid-template-columns:repeat(auto-fit,minmax(${options.forPdf ? '42mm' : '200px'},1fr)); gap:0; border:1px solid ${STAFF.borderStrong}; }
+.bs-facts{ display:grid; grid-template-columns:repeat(auto-fit,minmax(${options.forPdf ? '52mm' : '200px'},1fr)); gap:0; border:1px solid ${STAFF.borderStrong}; }
 .bs-fact{ padding:8px 10px; border-right:1px solid ${STAFF.border}; border-bottom:1px solid ${STAFF.border}; min-width:0; }
 .bs-fact dt{ font-size:0.75em; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:${STAFF.textMuted}; }
 .bs-fact dd{ font-weight:600; overflow-wrap:anywhere; }
@@ -71,19 +71,31 @@ export function bookingOnePagerStyles(options: Pick<BookingOnePagerOptions, 'all
 .bs-missing{ font-weight:700; font-style:italic; }
 .bs-subhead{ font-size:0.8em; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:${STAFF.textMuted}; margin:6px 0 2px; }
 .bs-table-wrap{ overflow-x:auto; border:1px solid ${STAFF.borderStrong}; }
-.bs-table{ width:100%; min-width:${options.forPdf ? '0' : '880px'}; border-collapse:collapse; font-size:${options.forPdf ? '0.92em' : '0.95em'}; }
-.bs-table caption{ text-align:left; font-weight:600; padding:6px 8px; color:${STAFF.textMuted}; }
-.bs-table th,.bs-table td{ text-align:left; vertical-align:top; padding:6px 8px; border-top:1px solid ${STAFF.border}; overflow-wrap:break-word; }
-.bs-table thead th{ background:${STAFF.surface2}; font-size:0.85em; letter-spacing:.04em; text-transform:uppercase; border-top:0; white-space:nowrap; }
+.bs-table{ width:100%; min-width:${options.forPdf ? '0' : '880px'}; border-collapse:collapse; font-size:${options.forPdf ? '0.92em' : '0.95em'}; table-layout:${options.forPdf ? 'fixed' : 'auto'}; }
+.bs-table caption{ text-align:left; padding:6px 8px; color:${STAFF.textMuted}; }
+.bs-table th,.bs-table td{ text-align:left; vertical-align:top; padding:6px 8px; border-top:1px solid ${STAFF.borderStrong}; overflow-wrap:break-word; hyphens:auto; }
+.bs-table thead th{ background:${STAFF.surface2}; font-size:0.85em; letter-spacing:.04em; text-transform:uppercase; border-top:0; }
+.bs-table thead th:first-child{ white-space:nowrap; letter-spacing:0; padding-right:2px; }
+.bs-table tbody th{ font-size:1.25em; font-weight:700; }
 .bs-table tbody tr{ break-inside:avoid; page-break-inside:avoid; }
 .bs-table td.bs-cell-missing{ font-weight:700; font-style:italic; }
 .bs-table td.bs-cell-not-included{ color:${STAFF.textMuted}; }
 .bs-table td.bs-cell-off-menu{ font-weight:700; }
 .bs-table td.bs-cell-allergy{ font-weight:700; color:${STAFF.dangerFg}; }
 .bs-table td.bs-cell-unanswered{ font-weight:700; font-style:italic; }
-.bs-late{ display:block; font-size:0.85em; font-weight:700; }
+.bs-guest-name{ display:block; font-weight:700; }
+.bs-guest-meta{ display:block; font-size:0.85em; color:${STAFF.textMuted}; }
+.bs-late{ font-weight:700; color:${STAFF.text}; }
+.bs-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.bs-guests-head{ display:flex; flex-wrap:wrap; gap:2px 14px; align-items:baseline; margin:0 0 6px; }
+.bs-guests-head .bs-h2{ margin:0; }
+.bs-guests-meta{ font-weight:600; color:${STAFF.textMuted}; }
+.bs-col-seat{ width:6%; } .bs-col-guest{ width:13%; } .bs-col-starter{ width:14%; } .bs-col-main{ width:19%; }
+.bs-col-dessert{ width:14%; } .bs-col-extras{ width:13%; } .bs-col-allergy{ width:11%; } .bs-col-dietary{ width:10%; }
 .bs-foot{ margin-top:${options.forPdf ? '5mm' : '20px'}; font-size:0.8em; color:${STAFF.textMuted}; }
-.bs-print-refusal{ display:none; }`
+.bs-print-refusal{ display:none; }${options.forPdf ? `
+.bs-sheet{ background:none; }
+.bs-guests{ break-before:page; page-break-before:always; margin-top:0; }` : ''}`
 
   // D14: the shared front-of-house login views on screen only. The print stylesheet hides the
   // sheet and says why, so a browser print gives them no paper copy to leave on the pass.
@@ -92,15 +104,23 @@ export function bookingOnePagerStyles(options: Pick<BookingOnePagerOptions, 'all
     : `
 @media print{ .bs-sheet{ display:none !important; } .bs-print-refusal{ display:block !important; } }`
 
-  // Printing the on-screen sheet from a laptop (owner request, 7 November 2026): the app shell
-  // already drops out of print, and this drops the page header and its buttons too, so the paper
-  // copy is the sheet alone. The guest table drops its on-screen minimum width and scroll box, or
-  // A4 portrait would cut its right-hand columns off. The PDF is rendered on its own, so it needs
-  // none of this.
+  // Printing the on-screen sheet from a laptop (owner request, 7 November 2026). The app shell is
+  // already print:hidden. The page header around the sheet is removed from the paper outright, not
+  // only made invisible: an invisible header still took its room and left a band at the top of page
+  // one (10 December 2026). The visibility rule stays first as the fallback for a browser without
+  // :has(). Everything between the page and the sheet loses its padding and its off-white fill.
+  //
+  // Page one is the booking (facts, allergies, kitchen tally); the guest table starts page two, so
+  // the kitchen has every seat and its plates on one side (owner request, 10 December 2026). The
+  // table drops its on-screen minimum width and scroll box, and its columns are fixed so dish names
+  // wrap inside their own column rather than stretching the table off the A4 page. The PDF is
+  // rendered on its own and gets the same page break from the base styles.
   const sheetOnly =
     options.allowPrint && !options.forPdf
       ? `
-@media print{ body *{ visibility:hidden; } .bs-sheet, .bs-sheet *{ visibility:visible; } .bs-sheet{ max-width:none; font-size:12px; } .bs-table-wrap{ overflow:visible; } .bs-table{ min-width:0; table-layout:auto; } }`
+@media print{ body *{ visibility:hidden; } .bs-sheet, .bs-sheet *{ visibility:visible; } }
+@media print{ body *:not(:has(.bs-sheet)):not(.bs-sheet):not(.bs-sheet *){ display:none !important; } body *:has(.bs-sheet){ display:block !important; margin:0 !important; padding:0 !important; border:0 !important; box-shadow:none !important; background:none !important; max-width:none !important; min-height:0 !important; overflow:visible !important; } html, body{ background:none !important; } }
+@media print{ @page{ size:A4 portrait; margin:12mm; } .bs-sheet{ max-width:none; font-size:11px; background:none; } .bs-facts{ grid-template-columns:repeat(3,1fr); } .bs-table-wrap{ overflow:visible; } .bs-table{ min-width:0; table-layout:fixed; } .bs-guests{ break-before:page; page-break-before:always; margin-top:0; } }`
       : ''
 
   return `${base}${noPrint}${sheetOnly}`
@@ -118,7 +138,7 @@ function renderHeader(model: BookingSheetModel, options: BookingOnePagerOptions)
   return `
   <header class="bs-head">
     ${logo}
-    <p class="bs-kicker">Booking one-pager</p>
+    <p class="bs-kicker">Booking sheet</p>
     <h1 class="bs-title">${escapeHtml(h.organiserName)}</h1>
     <dl class="bs-facts">
       ${fact('Day and date', h.dayDate)}
@@ -216,47 +236,62 @@ function renderTally(tally: BookingSheetTally): string {
   </section>`
 }
 
+const NOT_INCLUDED = '<span aria-hidden="true">&ndash;</span><span class="bs-sr">Not included</span>'
+
 function courseCell(cell: BookingSheetCell): string {
+  if (cell.state === 'not_included') return `<td class="bs-cell-not-included">${NOT_INCLUDED}</td>`
   const cls =
-    cell.state === 'missing'
-      ? ' class="bs-cell-missing"'
-      : cell.state === 'not_included'
-        ? ' class="bs-cell-not-included"'
-        : cell.state === 'off_menu'
-          ? ' class="bs-cell-off-menu"'
-          : ''
+    cell.state === 'missing' ? ' class="bs-cell-missing"' : cell.state === 'off_menu' ? ' class="bs-cell-off-menu"' : ''
   return `<td${cls}>${escapeHtml(cell.text)}</td>`
+}
+
+/** "None" from the model, shown as a dash so the seats that do have something stand out. */
+function optionalCell(text: string): string {
+  return text === 'None' ? `<td class="bs-cell-not-included">${NOT_INCLUDED}</td>` : `<td>${escapeHtml(text)}</td>`
 }
 
 function renderSeatRow(seat: BookingSheetSeatRow): string {
   const allergyClass =
     seat.allergy.state === 'yes' ? ' class="bs-cell-allergy"' : seat.allergy.state === 'not_answered' ? ' class="bs-cell-unanswered"' : ''
+  const meta = [seat.courses ? escapeHtml(seat.courses) : '', seat.lateChange ? '<span class="bs-late">Late change</span>' : '']
+    .filter(Boolean)
+    .join(', ')
   return `
         <tr>
           <th scope="row">${seat.seat}</th>
-          <td>${escapeHtml(seat.name)}${seat.lateChange ? '<span class="bs-late">Changed after the cutoff</span>' : ''}</td>
-          <td>${escapeHtml(seat.courses)}</td>
+          <td><span class="bs-guest-name">${escapeHtml(seat.name)}</span>${meta ? `<span class="bs-guest-meta">${meta}</span>` : ''}</td>
           ${courseCell(seat.starter)}
           ${courseCell(seat.main)}
           ${courseCell(seat.dessert)}
-          <td>${escapeHtml(seat.extras)}</td>
+          ${optionalCell(seat.extras)}
           <td${allergyClass}>${escapeHtml(seat.allergy.text)}</td>
-          <td>${escapeHtml(seat.dietary)}</td>
+          ${optionalCell(seat.dietary)}
         </tr>`
 }
 
-function renderGuestTable(seats: BookingSheetSeatRow[]): string {
+function renderGuestTable(model: BookingSheetModel, seats: BookingSheetSeatRow[]): string {
+  const h = model.header
+  const anyLate = seats.some((seat) => seat.lateChange)
+  const caption = anyLate
+    ? 'One row per seat. Late change: changed after the pre-order cutoff, so the kitchen ordered before it.'
+    : 'One row per seat.'
   return `
-  <section class="bs-section" aria-labelledby="bs-guests-title">
-    <h2 class="bs-h2" id="bs-guests-title">Guests</h2>
+  <section class="bs-section bs-guests" aria-labelledby="bs-guests-title">
+    <div class="bs-guests-head">
+      <h2 class="bs-h2" id="bs-guests-title">Guests and their food</h2>
+      <p class="bs-guests-meta">${escapeHtml(h.organiserName)} &middot; ${escapeHtml(h.dayDate)}, ${escapeHtml(h.time)} &middot; ${escapeHtml(h.tables)} &middot; ${escapeHtml(h.reference)}</p>
+    </div>
     <div class="bs-table-wrap">
       <table class="bs-table">
-        <caption>One row per seat</caption>
+        <caption>${caption}</caption>
+        <colgroup>
+          <col class="bs-col-seat"><col class="bs-col-guest"><col class="bs-col-starter"><col class="bs-col-main">
+          <col class="bs-col-dessert"><col class="bs-col-extras"><col class="bs-col-allergy"><col class="bs-col-dietary">
+        </colgroup>
         <thead>
           <tr>
             <th scope="col">Seat</th>
-            <th scope="col">Name</th>
-            <th scope="col">Courses</th>
+            <th scope="col">Guest</th>
             <th scope="col">Starter</th>
             <th scope="col">Main</th>
             <th scope="col">Dessert</th>
@@ -275,7 +310,7 @@ function renderGuestTable(seats: BookingSheetSeatRow[]): string {
 /** The sheet itself, with its scoped styles. Safe to inject: every value is escaped. */
 export function renderBookingOnePager(model: BookingSheetModel, options: BookingOnePagerOptions): string {
   const food = model.preorder
-    ? `${renderTally(model.preorder.tally)}${renderGuestTable(model.preorder.seats)}`
+    ? `${renderTally(model.preorder.tally)}${renderGuestTable(model, model.preorder.seats)}`
     : `
   <section class="bs-section" aria-labelledby="bs-food-title">
     <h2 class="bs-h2" id="bs-food-title">Food</h2>
@@ -306,7 +341,7 @@ export function generateBookingOnePagerHTML(model: BookingSheetModel, options: O
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 @page{ size:A4 portrait; }
-html,body{ margin:0; padding:0; background:${STAFF.surface}; font-family:'Outfit', system-ui, -apple-system, sans-serif; }
+html,body{ margin:0; padding:0; background:none; font-family:'Outfit', system-ui, -apple-system, sans-serif; }
 </style>
 </head>
 <body>

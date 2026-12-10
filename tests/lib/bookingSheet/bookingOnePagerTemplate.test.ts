@@ -34,7 +34,7 @@ describe('renderBookingOnePager with fixture data', () => {
       '7pm',
       'Dining Room 1, Dining Room 2',
       '£60.00 paid, take it off the bill',
-      '3 of 6 chosen, 3 missing',
+      '3 of 6 meals chosen. Allergies not answered: 3. No name: 2',
     ]) {
       expect(html).toContain(text)
     }
@@ -71,7 +71,7 @@ describe('renderBookingOnePager with fixture data', () => {
 
   it('builds an accessible guest table with a row per seat', () => {
     expect(html).toContain('<thead>')
-    for (const heading of ['Seat', 'Name', 'Courses', 'Starter', 'Main', 'Dessert', 'Extras', 'Allergies', 'Dietary needs']) {
+    for (const heading of ['Seat', 'Guest', 'Starter', 'Main', 'Dessert', 'Extras', 'Allergies', 'Dietary needs']) {
       expect(html).toContain(`<th scope="col">${heading}</th>`)
     }
     expect(html.match(/<th scope="row">/g)).toHaveLength(6)
@@ -79,6 +79,35 @@ describe('renderBookingOnePager with fixture data', () => {
     expect(html).toContain('<td class="bs-cell-missing">Not chosen</td>')
     expect(html).toContain('<td class="bs-cell-allergy">Yes: Peanuts</td>')
     expect(html).toContain('<td class="bs-cell-unanswered">Not answered</td>')
+    // A course the seat's tier does not include is a dash on paper, and still words to a screen reader.
+    expect(html).toContain('<td class="bs-cell-not-included"><span aria-hidden="true">&ndash;</span><span class="bs-sr">Not included</span></td>')
+    // The tier sits under the name instead of in a column of its own.
+    expect(html).toContain('<span class="bs-guest-name">Guest One</span><span class="bs-guest-meta">3 courses</span>')
+  })
+
+  it('repeats who and when above the guest table, so page two stands on its own', () => {
+    const guests = html.slice(html.indexOf('bs-guests-title'))
+    expect(guests).toContain('Fixture Organiser')
+    expect(guests).toContain('TB-FIXTURE')
+    expect(guests).toContain('Dining Room 1, Dining Room 2')
+  })
+
+  it('starts the guest table on page two of the PDF and of the browser print, but not on screen', () => {
+    const pdf = renderBookingOnePager(model, { allowPrint: true, forPdf: true })
+    expect(pdf).toContain('.bs-guests{ break-before:page;')
+    const print = renderBookingOnePager(model, { allowPrint: true })
+    const printRules = print.slice(print.indexOf('@media print'))
+    expect(printRules).toContain('.bs-guests{ break-before:page;')
+    expect(print.slice(0, print.indexOf('@media print'))).not.toContain('break-before:page')
+  })
+
+  it('removes the page header from the browser print instead of leaving its space blank', () => {
+    const print = renderBookingOnePager(model, { allowPrint: true })
+    expect(print).toContain('body *:not(:has(.bs-sheet)):not(.bs-sheet):not(.bs-sheet *){ display:none !important; }')
+    // Front of house still gets no paper copy: none of the print layout reaches them.
+    const foh = renderBookingOnePager(model, { allowPrint: false })
+    expect(foh).not.toContain(':has(.bs-sheet)')
+    expect(foh).toContain('@media print{ .bs-sheet{ display:none !important; }')
   })
 
   it('escapes what guests typed', () => {

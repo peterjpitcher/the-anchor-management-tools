@@ -111,8 +111,26 @@ describe('buildBookingSheetSeats', () => {
 })
 
 describe('describeChoicesStatus', () => {
-  it('counts complete seats against the party', () => {
-    expect(describeChoicesStatus(christmasOrder())).toBe('3 of 6 chosen, 3 missing')
+  it('counts meals against the party and names the other gaps on their own', () => {
+    expect(describeChoicesStatus(christmasOrder())).toBe('3 of 6 meals chosen. Allergies not answered: 3. No name: 2')
+  })
+
+  it('does not call a party with every meal chosen "0 chosen" when only the allergy answers are missing', () => {
+    const order = christmasOrder({
+      partySize: 2,
+      courseCounts: [1, 2],
+      covers: [
+        cover(1, { guestName: 'Anisha', selections: [selection('c1', 'main', 'm-turkey', 'Fixture turkey')] }),
+        cover(2, {
+          guestName: 'Magda',
+          selections: [
+            selection('c2', 'main', 'm-turkey', 'Fixture turkey'),
+            selection('c2', 'dessert', 'm-pud', 'Fixture pudding'),
+          ],
+        }),
+      ],
+    })
+    expect(describeChoicesStatus(order)).toBe('All 2 meals chosen. Allergies not answered: 2')
   })
 
   it('says all chosen when every seat is complete', () => {
@@ -147,7 +165,7 @@ describe('buildBookingSheetModel', () => {
         tables: 'Dining Room 1, Dining Room 2',
         guests: '6',
         deposit: '£60.00 paid, take it off the bill',
-        choices: '3 of 6 chosen, 3 missing',
+        choices: '3 of 6 meals chosen. Allergies not answered: 3. No name: 2',
       }),
     )
     expect(model.header.dayDate).toMatch(/Thursday/)

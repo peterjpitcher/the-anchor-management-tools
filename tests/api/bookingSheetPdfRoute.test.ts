@@ -108,7 +108,7 @@ describe('GET /api/boh/table-bookings/booking-sheets/[id] (D14)', () => {
     const model = await mocks.load.mock.results[0].value
     // The screen's fragment, rendered for the PDF: same content, compact type, printable.
     const screen = renderBookingOnePager(model, { allowPrint: true })
-    for (const fragment of ['Seat 1, Guest One: Peanuts', '3 of 6 chosen, 3 missing', '<th scope="col">Dietary needs</th>']) {
+    for (const fragment of ['Seat 1, Guest One: Peanuts', '3 of 6 meals chosen. Allergies not answered: 3. No name: 2', '<th scope="col">Dietary needs</th>']) {
       expect(screen).toContain(fragment)
       expect(html).toContain(fragment)
     }
