@@ -32,7 +32,10 @@ const BOOKING_ID = '00000000-0000-4000-8000-000000000001'
 const TARGET_TABLE_ID = '11111111-1111-4111-8111-111111111111'
 const CURRENT_TABLE_ID = '22222222-2222-4222-8222-222222222222'
 
-function buildMoveTableSupabase() {
+// Every staff move pins the booking (table_pinned = true); the mock records the writes.
+const pinUpdates: Array<Record<string, unknown>> = []
+
+function buildMoveTableSupabase(opts: { moveFails?: boolean; pinFails?: boolean } = {}) {
   const tablesOrderSecond = vi.fn().mockResolvedValue({
     data: [
       {
@@ -106,12 +109,25 @@ function buildMoveTableSupabase() {
           select: vi.fn().mockReturnValue({
             in: vi.fn().mockResolvedValue({ data: [], error: null }),
           }),
+          update: vi.fn((payload: Record<string, unknown>) => {
+            pinUpdates.push(payload)
+            return {
+              eq: vi.fn().mockReturnValue({
+                eq: vi.fn().mockReturnValue({
+                  select: vi.fn().mockResolvedValue(
+                    opts.pinFails ? { data: null, error: { message: 'boom' } } : { data: [{ id: BOOKING_ID }], error: null }
+                  ),
+                }),
+              }),
+            }
+          }),
         }
       }
       throw new Error(`Unexpected table: ${table}`)
     }),
     rpc: vi.fn((fn: string) => {
       if (fn === 'move_table_booking_assignments_v05') {
+        if (opts.moveFails) return Promise.resolve({ data: null, error: { message: 'boom' } })
         return Promise.resolve({
           data: { state: 'moved', table_booking_id: BOOKING_ID, table_ids: [TARGET_TABLE_ID] },
           error: null,
@@ -125,6 +141,7 @@ function buildMoveTableSupabase() {
 describe('FOH/BOH move-table parity', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    pinUpdates.length = 0
     ;(getTableBookingForFoh as unknown as Mock).mockResolvedValue({
       id: BOOKING_ID,
       status: 'confirmed',
@@ -201,6 +218,9 @@ describe('FOH/BOH move-table parity', () => {
     expect(fohResponse.status).toBe(200)
     expect(bohResponse.status).toBe(200)
     expect(bohPayload).toEqual(fohPayload)
+    // One pin per staff move, on both surfaces, and the audit row says so.
+    expect(pinUpdates).toEqual([{ table_pinned: true }, { table_pinned: true }])
+    expect(fohPayload.data.table_pinned).toBe(true)
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       user_id: 'user-1',
       operation_type: 'move_table',
@@ -208,7 +228,7 @@ describe('FOH/BOH move-table parity', () => {
       resource_id: BOOKING_ID,
       operation_status: 'success',
       old_values: { table_ids: [CURRENT_TABLE_ID] },
-      new_values: expect.objectContaining({ table_id: TARGET_TABLE_ID }),
+      new_values: expect.objectContaining({ table_id: TARGET_TABLE_ID, table_pinned: true }),
       additional_info: { surface: 'foh' },
     }))
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -221,5 +241,48 @@ describe('FOH/BOH move-table parity', () => {
       new_values: expect.objectContaining({ table_id: TARGET_TABLE_ID }),
       additional_info: { surface: 'boh' },
     }))
+  })
+
+  async function postFoh(supabase: unknown) {
+    ;(requireFohPermission as unknown as Mock).mockResolvedValueOnce({ ok: true, userId: 'user-1', supabase })
+    const response = await postFohMoveTable(
+      new Request('http://localhost/x', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ table_id: TARGET_TABLE_ID }),
+      }) as any,
+      { params: Promise.resolve({ id: BOOKING_ID }) },
+    )
+    return { response, payload: await response.json() }
+  }
+
+  it('writes no pin when the move itself fails', async () => {
+    const { response } = await postFoh(buildMoveTableSupabase({ moveFails: true }))
+    expect(response.status).toBe(500)
+    expect(pinUpdates).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('says the booking is not pinned, in the response and the audit row, when the pin write fails', async () => {
+    const { response, payload } = await postFoh(buildMoveTableSupabase({ pinFails: true }))
+    expect(response.status).toBe(200)
+    expect(payload.data.table_pinned).toBe(false)
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      new_values: expect.objectContaining({ table_pinned: false }),
+    }))
+  })
+})
+
+describe('pinAfterStaffMove', () => {
+  it('reports an unpinned booking, loudly, when no indoor row matches (outside booking)', async () => {
+    const { pinAfterStaffMove } = await import('@/lib/table-bookings/table-pin')
+    const supabase = {
+      from: () => ({
+        update: () => ({
+          eq: () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }),
+        }),
+      }),
+    }
+    await expect(pinAfterStaffMove(supabase as any, BOOKING_ID)).resolves.toEqual({ pinned: false })
   })
 })

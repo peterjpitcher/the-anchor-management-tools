@@ -512,6 +512,12 @@ function BookingActions(props: {
   } = props
 
   const busy = Boolean(bookingActionInFlight)
+  const canLockTable =
+    selectedBooking.is_private_block !== true &&
+    selectedBooking.is_communal_event_block !== true &&
+    !selectedBooking.id.startsWith('communal-') &&
+    !selectedBooking.id.startsWith('standing-') &&
+    (selectedBooking.assigned_table_ids?.length ?? 0) > 0
   const actions = getFohPanelActions(selectedBooking, now ?? new Date())
   const guestLabel = selectedBooking.guest_name || selectedBooking.booking_reference || 'Booking'
   const bookingPath = `/api/foh/bookings/${selectedBooking.id}`
@@ -705,6 +711,36 @@ function BookingActions(props: {
               <p className="text-xs text-text-muted">Currently on {currentTableName}</p>
             ) : null}
           </div>
+
+          {/* The lock. A staff move sets it, so the system never undoes a deliberate choice. Only a
+              real booking that holds a table can be locked (the route refuses the rest). */}
+          {canLockTable ? (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-text-muted">
+              {selectedBooking.table_pinned === true
+                ? 'Locked to this table. The system will not move it.'
+                : 'Not locked. The system may move this booking to make room.'}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="min-h-touch"
+              disabled={Boolean(bookingActionInFlight)}
+              loading={bookingActionInFlight === 'pin'}
+              onClick={() => {
+                const lock = selectedBooking.table_pinned !== true
+                void onRunAction(
+                  () => postBookingAction(`/api/foh/bookings/${selectedBooking.id}/pin`, { pinned: lock }),
+                  lock ? 'Locked to this table' : 'The system can now move this booking',
+                  'pin'
+                )
+              }}
+            >
+              {selectedBooking.table_pinned === true ? 'Let the system move this booking' : 'Lock to this table'}
+            </Button>
+          </div>
+          ) : null}
 
           {loadingSelectedMoveOptions ? (
             <p className="mt-2 text-xs text-text-muted">Loading available tables...</p>
