@@ -34,6 +34,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -280,7 +281,10 @@ def main():
         work = Path(tmp)
         cluster, socket = work / 'data', work / 'socket'
         socket.mkdir()
-        env = dict(os.environ, LC_ALL=os.environ.get('LC_ALL') or 'en_US.UTF-8')
+        env = dict(os.environ)
+        if sys.platform == 'darwin' and not env.get('LC_ALL'):
+            # Homebrew's postmaster refuses to start on macOS without a valid locale in the environment.
+            env['LC_ALL'] = 'en_US.UTF-8'
         subprocess.run([str(PG / 'initdb'), '-D', str(cluster), '-A', 'trust', '--no-locale'], check=True, capture_output=True, env=env)
         subprocess.run([
             str(PG / 'pg_ctl'), '-D', str(cluster), '-l', str(work / 'log'),
@@ -483,6 +487,28 @@ def main():
 
             before = capture()
 
+            def behaviour():
+                """Everything a guest or a till can see, with the setting off, with ids and clocks removed."""
+                out = []
+                for floor in ('empty', 'six_december', 'dining_room_full'):
+                    clear()
+                    if floor == 'six_december':
+                        six_december()
+                    elif floor == 'dining_room_full':
+                        for key in DINING_ROOM:
+                            book(2, [key])
+                    for party, purpose in ((2, 'food'), (4, 'food'), (8, 'food'), (3, 'drinks')):
+                        raw = json.loads(sql(f"SELECT check_table_availability_v06('{DAY}', {party}, '{purpose}', false, false, 0, 'online')::text;"))
+                        out.append(json.dumps(raw, sort_keys=True))
+                        got = json.loads(sql(f"SELECT fixture_probe({literal(core_call(party, purpose=purpose))});"))
+                        for volatile in ('table_booking_id', 'booking_reference', 'hold_expires_at'):
+                            got.pop(volatile, None)
+                        out.append(json.dumps(got, sort_keys=True))
+                clear()
+                return out
+
+            behaviour_before = behaviour()
+
             # A migration rolled back changes nothing.
             sql('BEGIN;' + PLANNER.read_text().replace('\nBEGIN;\n', '\n', 1).replace('\nCOMMIT;\n', '\n') + 'ROLLBACK;')
             for name in ('find_table_allocation_candidates',):
@@ -614,13 +640,16 @@ def main():
                     'permission denied', 'a real call to v2 as anon is refused')
 
             # ---- setting OFF: identical behaviour ---------------------------------------------------------
+            if behaviour() != behaviour_before:
+                raise RuntimeError('FAIL with the setting off, availability or the booking function answers differently from before')
+            print('PASS setting off: the full availability JSON and the booking function result are identical to before the migrations '
+                  '(3 floors, 4 party and purpose pairs, every slot)')
             big_one, big_two, small_a, small_b = six_december()
             reference = state()
             off_core = core_probe(8)
             expect(f"{off_core['state']}:{off_core['reason']}", 'blocked:no_table', 'setting off: the 6 December party of 8 is refused no_table, as before')
             expect(state(), reference, 'setting off: the refused booking left nothing changed')
             off_slots = availability(8)
-            check("true", 'setting off: availability computed')
             if off_slots['19:00']['state'] != 'unavailable' or off_slots['19:00']['public_reason'] != 'tables_full':
                 raise RuntimeError(f"FAIL setting off: 19:00 should be tables_full for 8: {off_slots['19:00']}")
             print('PASS setting off: 19:00 is tables_full for a party of 8')
@@ -701,6 +730,20 @@ def main():
             second = core(8)
             expect(f"{second['state']}:{second.get('reason')}", 'blocked:no_table',
                    'a second party of 8 is refused: the freed tables are gone and the rest is full')
+
+            # The planner's worst case: a day on which every slot is full and no plan exists.
+            clear()
+            for block in ('12:00', '14:45', '17:30', '20:15'):
+                for key, cap in (('dr4a', 4), ('dr4b', 4), ('dr6a', 6), ('dr6b', 6), ('dr6c', 6), ('small', 5), ('big', 6), ('low4a', 4), ('low4b', 4), ('high4', 4)):
+                    book(cap, [key], start=block)
+            for party in (2, 4, 8):
+                started = time.perf_counter()
+                full_day = availability(party)
+                spent = time.perf_counter() - started
+                if any(slot['state'] == 'available' for slot in full_day.values()):
+                    raise RuntimeError(f'FAIL a saturated day offered a slot to a party of {party}')
+                print(f'INFO saturated day, party of {party}, setting on: every slot refused, whole day in {spent * 1000:.0f} ms')
+            clear()
 
             # ---- never moved ----------------------------------------------------------------------------
             def blocked_by(label, **flags):
