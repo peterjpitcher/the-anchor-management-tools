@@ -24340,6 +24340,32 @@ export type Database = {
           worst_priority: number
         }[]
       }
+      find_table_allocation_candidates_v2: {
+        Args: {
+          p_channel?: string
+          p_end_at: string
+          p_exclude_booking?: string
+          p_high_chair_count?: number
+          p_ignore_booking_ids?: string[]
+          p_now?: string
+          p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
+          p_party_size: number
+          p_preferred_table_ids?: string[]
+          p_purpose?: string
+          p_requires_accessible_table?: boolean
+          p_start_at: string
+          p_virtual_occupied_table_ids?: string[]
+        }
+        Returns: {
+          rank: number
+          reason_code: string
+          table_count: number
+          table_ids: string[]
+          table_names: string[]
+          total_capacity: number
+          worst_priority: number
+        }[]
+      }
       finish_private_booking_extra_delivery: {
         Args: {
           p_booking_id: string
@@ -25404,6 +25430,32 @@ export type Database = {
           blocked_start: string
           booking_id: string
         }[]
+      }
+      plan_table_repack: {
+        Args: {
+          p_channel?: string
+          p_end_at: string
+          p_high_chair_count?: number
+          p_now?: string
+          p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
+          p_party_size: number
+          p_purpose?: string
+          p_requires_accessible_table?: boolean
+          p_start_at: string
+        }
+        Returns: Json
+      }
+      plan_table_repack_relocate: {
+        Args: {
+          p_budget: number
+          p_ignore: string[]
+          p_index: number
+          p_members: Json
+          p_now: string
+          p_placed: Json
+          p_target_ids: string[]
+        }
+        Returns: Json
       }
       preorder_sync_covers: { Args: { p_booking_id: string }; Returns: Json }
       preview_customer_marketing_audience: {

@@ -78,3 +78,34 @@ describe('a guest changing their own party size (BK-091)', () => {
     expect(entry.actor).toBe('Guest')
   })
 })
+
+describe('a booking moved by the system to make room for another (table repack)', () => {
+  it('names the tables it moved from and to, and reads as the system', () => {
+    const [entry] = buildBookingAuditTrail([
+      log({
+        operation_type: 'system_table_move',
+        old_values: { table_ids: ['a'], table_names: ['Low 4a'] },
+        new_values: { table_ids: ['b'], table_names: ['High 4'] },
+        additional_info: { made_room_for_booking_id: 'new-booking' },
+      }),
+    ])
+
+    expect(entry.label).toBe('Moved from Low 4a to High 4 to make room for another booking')
+    expect(entry.actor).toBe('System')
+    expect(entry.meta).toMatchObject({ made_room_for_booking_id: 'new-booking' })
+  })
+
+  it('joins the tables of a joined set, and falls back to a plain label when none were recorded', () => {
+    const [joined] = buildBookingAuditTrail([
+      log({
+        operation_type: 'system_table_move',
+        old_values: { table_names: ['Low 4a', 'Low 4b'] },
+        new_values: { table_names: ['Small Bay'] },
+      }),
+    ])
+    expect(joined.label).toBe('Moved from Low 4a + Low 4b to Small Bay to make room for another booking')
+
+    const [bare] = buildBookingAuditTrail([log({ operation_type: 'system_table_move' })])
+    expect(bare.label).toBe('Moved to make room for another booking')
+  })
+})

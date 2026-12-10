@@ -346,10 +346,12 @@ export function AllocationSettings() {
               {numberField('hold_release_lead_hours', 'Release this many hours before', 24,
                 'So a couple is never turned away on the night to protect a large party who is not coming.')}
             </div>
-            <div>
+            <div className="space-y-3">
               {toggleField('table_holds_enabled', 'Honour held and blocked tables', false)}
+              {toggleField('table_repack_enabled', 'Move other bookings to make room', false,
+                'When a new booking finds no table, other bookings are moved to other tables so it can be taken, and it is refused only when no set of moves works. Never moved: a booking that is pinned, seated, outside, tied to an event or due within the hour. Times never change, at most three bookings move for one new booking, and nobody is told. The booking history shows each move.')}
             </div>
-            {saveButton('holds', ['hold_release_lead_hours','table_holds_enabled'])}
+            {saveButton('holds', ['hold_release_lead_hours','table_holds_enabled','table_repack_enabled'])}
           </CardBody>
         </Card>
 

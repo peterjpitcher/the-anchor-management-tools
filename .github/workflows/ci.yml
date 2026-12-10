@@ -114,7 +114,8 @@ jobs:
     # repository. Local machines run 17, which makes this the one place these migrations meet
     # production's major version before they ship.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # 15, not 5: the table repack harness alone takes two to three minutes (10 December 2026).
+    timeout-minutes: 15
     env:
       PG_BIN: /usr/lib/postgresql/15/bin
     steps:
