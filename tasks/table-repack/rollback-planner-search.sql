@@ -1,4 +1,4 @@
--- Rollback for 20261210202000_table_repack_planner_search.sql. Puts plan_table_repack back to the body of
+-- Rollback for 20261210202620_table_repack_planner_search.sql. Puts plan_table_repack back to the body of
 -- 20261210200218_table_repack_planner.sql (md5(pg_get_functiondef) 7e76c68fad70cebff8a79722c476bde5) and removes
 -- the relocation helper. Nothing else changes: the setting, the allocator and the booking functions stay as they are.
 

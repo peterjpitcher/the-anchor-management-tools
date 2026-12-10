@@ -27,7 +27,7 @@ What it proves:
   * availability and booking agree slot by slot; a failed move leaves nothing changed and answers no_table;
   * grants (anon and authenticated cannot execute any new or changed function), drift guards, a second run, and
     the rollback restoring every body byte for byte;
-  * 20261210202000_table_repack_planner_search.sql (applied after the first two, which are in production): the
+  * 20261210202620_table_repack_planner_search.sql (applied after the first two, which are in production): the
     planner backtracks over where each blocking booking can go, and tries joined sets when no single table can
     be freed. Both gaps are shown first against the planner as production holds it, then closed.
 """
@@ -51,7 +51,7 @@ MIGRATIONS = x.MIGRATIONS
 JOIN_PROTECT = MIGRATIONS / '20261210191234_table_join_protect.sql'
 PLANNER = MIGRATIONS / '20261210200218_table_repack_planner.sql'
 PATHS = MIGRATIONS / '20261210200405_table_repack_booking_paths.sql'
-SEARCH = MIGRATIONS / '20261210202000_table_repack_planner_search.sql'
+SEARCH = MIGRATIONS / '20261210202620_table_repack_planner_search.sql'
 ROLLBACK = ROOT / 'tasks/table-repack/rollback.sql'
 ROLLBACK_SEARCH = ROOT / 'tasks/table-repack/rollback-planner-search.sql'
 # md5(pg_get_functiondef(plan_table_repack)) as 20261210200218 left it, which is what production holds.

@@ -25445,6 +25445,18 @@ export type Database = {
         }
         Returns: Json
       }
+      plan_table_repack_relocate: {
+        Args: {
+          p_budget: number
+          p_ignore: string[]
+          p_index: number
+          p_members: Json
+          p_now: string
+          p_placed: Json
+          p_target_ids: string[]
+        }
+        Returns: Json
+      }
       preorder_sync_covers: { Args: { p_booking_id: string }; Returns: Json }
       preview_customer_marketing_audience: {
         Args: Record<PropertyKey, never>

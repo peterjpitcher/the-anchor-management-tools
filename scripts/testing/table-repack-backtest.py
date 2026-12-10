@@ -10,7 +10,7 @@ system_settings.json. Only structural columns are used (see the column lists in 
 Three scenarios replay the same event stream, each in its own database cloned from one base:
   A  the old ranking (20260801000700_allocation_candidates.sql, md5 9c3fdc510989515e14c6fe7317bd8d03), no repack
   B  the R1 ranking (20261210191234_table_join_protect.sql), no repack
-  C  R1 ranking plus the repack planner (20261210200218 and its search, 20261210202000), table_repack_enabled on
+  C  R1 ranking plus the repack planner (20261210200218 and its search, 20261210202620), table_repack_enabled on
 
 The functions are production's own bodies, loaded from the migrations the way table-repack-postgres.py loads
 them (its SETUP and file constants are imported, not copied). Stubbed, and the report says so:
