@@ -26,7 +26,10 @@ What it proves:
     to Small Bay or High 4; more than three moves is no_table; a private block is respected;
   * availability and booking agree slot by slot; a failed move leaves nothing changed and answers no_table;
   * grants (anon and authenticated cannot execute any new or changed function), drift guards, a second run, and
-    the rollback restoring every body byte for byte.
+    the rollback restoring every body byte for byte;
+  * 20261210202000_table_repack_planner_search.sql (applied after the first two, which are in production): the
+    planner backtracks over where each blocking booking can go, and tries joined sets when no single table can
+    be freed. Both gaps are shown first against the planner as production holds it, then closed.
 """
 import importlib.util
 import json
@@ -48,7 +51,11 @@ MIGRATIONS = x.MIGRATIONS
 JOIN_PROTECT = MIGRATIONS / '20261210191234_table_join_protect.sql'
 PLANNER = MIGRATIONS / '20261210200218_table_repack_planner.sql'
 PATHS = MIGRATIONS / '20261210200405_table_repack_booking_paths.sql'
+SEARCH = MIGRATIONS / '20261210202000_table_repack_planner_search.sql'
 ROLLBACK = ROOT / 'tasks/table-repack/rollback.sql'
+ROLLBACK_SEARCH = ROOT / 'tasks/table-repack/rollback-planner-search.sql'
+# md5(pg_get_functiondef(plan_table_repack)) as 20261210200218 left it, which is what production holds.
+PLANNER_V1_MD5 = '7e76c68fad70cebff8a79722c476bde5'
 ALLOCATOR = MIGRATIONS / '20260801000700_allocation_candidates.sql'
 LIVENESS = MIGRATIONS / '20260801000600_booking_liveness_helpers.sql'
 TRIGGER = MIGRATIONS / '20260801001000_trigger_liveness_parity.sql'
@@ -639,6 +646,134 @@ def main():
             refused(f"SET ROLE anon; SELECT * FROM find_table_allocation_candidates_v2('{DAY} 19:00+00', '{DAY} 21:45+00', 8);",
                     'permission denied', 'a real call to v2 as anon is refused')
 
+            # ---- the planner as production holds it misses two valid plans ----------------------------------
+            def scenario_a():
+                """A flexible party of 3 on Low 4a, an accessible party of 2 on Low 4b; Dining Room 4a, High 4 and
+                Small Bay free; every other table pinned and occupied."""
+                clear()
+                for key in ('dr4b', 'dr6a', 'dr6b', 'dr6c', 'big'):
+                    book(2, [key], pinned=True)
+                flexible = book(3, ['low4a'])
+                accessible = book(2, ['low4b'], accessible=True)
+                return flexible, accessible
+
+            def scenario_b():
+                """The Dining Room full and pinned; a party of 6 on Big Bay that has nowhere to go; parties of 2 on
+                Low 4a and Low 4b; High 4 and Small Bay free."""
+                clear()
+                for key in DINING_ROOM:
+                    book(2, [key], pinned=True)
+                big_bay = book(6, ['big'])
+                small_a = book(2, ['low4a'])
+                small_b = book(2, ['low4b'])
+                return big_bay, small_a, small_b
+
+            set_repack(True)
+            scenario_a()
+            if plan(8) is not None:
+                raise RuntimeError('FAIL scenario (a): the planner in production was expected to miss this plan')
+            scenario_b()
+            if plan(6) is not None:
+                raise RuntimeError('FAIL scenario (b): the planner in production was expected to miss this plan')
+            print('PASS before the search migration both reviewer scenarios (a: backtracking, b: joined sets) have no plan: the gaps are real')
+            set_repack(False)
+
+            # ---- the search migration -----------------------------------------------------------------------
+            search_text = SEARCH.read_text()
+            if re.search(r'\b(drop|delete)\b', search_text, re.I):
+                raise RuntimeError('FAIL the search migration text contains DROP or DELETE')
+            print('PASS the search migration text contains neither DROP nor DELETE')
+            expect(md5_of('plan_table_repack'), PLANNER_V1_MD5, 'plan_table_repack starts as 20261210200218 left it (the guard value)')
+            check(f"position('{PLANNER_V1_MD5}' in {literal(search_text)}) > 0", 'and the migration guards on exactly that md5')
+            planner_v1_def = sql("SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = 'plan_table_repack';")
+            sql(planner_v1_def.replace('constant integer := 10', 'constant integer := 11') + ';')
+            refused(search_text, 'has changed since this migration was written', 'a planner that has moved on makes the search migration fail loudly')
+            check("NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'plan_table_repack_relocate')", 'and the refused run created nothing')
+            sql(planner_v1_def + ';')
+            expect(md5_of('plan_table_repack'), PLANNER_V1_MD5, 'the original planner is back for the real run')
+            sql('BEGIN;' + search_text.replace('\nBEGIN;\n', '\n', 1).replace('\nCOMMIT;\n', '\n') + 'ROLLBACK;')
+            expect(md5_of('plan_table_repack'), PLANNER_V1_MD5, 'a rolled-back run leaves the planner alone')
+
+            sql(search_text)
+            planner_v2_md5 = md5_of('plan_table_repack')
+            if planner_v2_md5 == PLANNER_V1_MD5:
+                raise RuntimeError('FAIL the search migration did not change the planner')
+            print(f'INFO plan_table_repack md5 before {PLANNER_V1_MD5}, after {planner_v2_md5}')
+            check("(SELECT count(*) FROM pg_proc WHERE proname = 'plan_table_repack') = 1 AND "
+                  "(SELECT count(*) FROM pg_proc WHERE proname = 'plan_table_repack_relocate') = 1", 'one overload of the planner and of the helper')
+            refused(search_text, 'has changed since this migration was written', 'a second run of the search migration is refused')
+            for name in ('plan_table_repack', 'plan_table_repack_relocate'):
+                oid = f"(SELECT oid FROM pg_proc WHERE proname = '{name}')"
+                check(f"has_function_privilege('service_role', {oid}, 'EXECUTE') AND NOT has_function_privilege('anon', {oid}, 'EXECUTE') "
+                      f"AND NOT has_function_privilege('authenticated', {oid}, 'EXECUTE') "
+                      f"AND NOT EXISTS (SELECT 1 FROM pg_proc q, aclexplode(q.proacl) a WHERE q.oid = {oid} AND a.grantee = 0) "
+                      f"AND (SELECT prosecdef AND provolatile = 's' AND proconfig = ARRAY['search_path=public'] FROM pg_proc WHERE oid = {oid})",
+                      f'{name}: SECURITY DEFINER, STABLE, search_path public, service_role only')
+            refused(f"SET ROLE authenticated; SELECT plan_table_repack_relocate('[]'::jsonb, 1, ARRAY[]::uuid[], '[]'::jsonb, ARRAY[]::uuid[], now(), 60);",
+                    'permission denied', 'a real call to the helper as authenticated is refused')
+            expect(sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' "
+                       "AND p.prosecdef AND p.proconfig IS NULL;"), '0', 'no SECURITY DEFINER function has lost its search_path')
+
+            # The rollback of this migration alone, then the migration again.
+            sql(ROLLBACK_SEARCH.read_text())
+            if sql("SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = 'plan_table_repack';") != planner_v1_def:
+                raise RuntimeError('FAIL the search rollback did not restore the planner byte for byte')
+            expect(md5_of('plan_table_repack'), PLANNER_V1_MD5, 'the search rollback restores the planner byte for byte (md5 matches)')
+            check("NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'plan_table_repack_relocate')", 'and removes the helper')
+            check("has_function_privilege('service_role', 'plan_table_repack(timestamptz, timestamptz, integer, text, integer, boolean, text, public.table_allocation_overrides, timestamptz)'::regprocedure, 'EXECUTE') "
+                  "AND NOT has_function_privilege('anon', 'plan_table_repack(timestamptz, timestamptz, integer, text, integer, boolean, text, public.table_allocation_overrides, timestamptz)'::regprocedure, 'EXECUTE') "
+                  "AND NOT has_function_privilege('authenticated', 'plan_table_repack(timestamptz, timestamptz, integer, text, integer, boolean, text, public.table_allocation_overrides, timestamptz)'::regprocedure, 'EXECUTE')",
+                  'and the planner is still service_role only')
+            sql(search_text)
+            expect(md5_of('plan_table_repack'), planner_v2_md5, 'the search migration applies again after its rollback and gives the same planner')
+
+            # ---- the two reviewer scenarios, now planned ---------------------------------------------------
+            set_repack(True)
+            flexible, accessible = scenario_a()
+            started = time.perf_counter()
+            found = plan(8)
+            spent = time.perf_counter() - started
+            if not found:
+                raise RuntimeError('FAIL scenario (a): backtracking should find a plan')
+            expect(' + '.join(found['table_names']), 'Low 4a + Low 4b', 'scenario (a): the party of 8 takes Low 4a + Low 4b')
+            by_booking = {m['booking_id']: m for m in found['moves']}
+            expect(' '.join(by_booking[flexible]['to_table_names']), 'High 4', 'scenario (a): the flexible party of 3 goes to High 4, leaving Dining Room 4a')
+            expect(' '.join(by_booking[accessible]['to_table_names']), 'Dining Room 4a', 'scenario (a): the accessible party of 2 goes to Dining Room 4a')
+            print(f'INFO scenario (a) plan: {spent * 1000:.0f} ms through psql')
+            booked_a = core(8)
+            expect(booked_a['state'], 'pending_payment', 'scenario (a): the party of 8 books through the booking function')
+            expect(tables_of(accessible), 'Dining Room 4a', 'and the accessible party really sits on Dining Room 4a')
+            expect(tables_of(flexible), 'High 4', 'and the flexible party on High 4')
+            expect(tables_of(booked_a['table_booking_id']), 'Low 4a + Low 4b', 'and the new booking on Low 4a + Low 4b')
+
+            big_bay, small_a, small_b = scenario_b()
+            started = time.perf_counter()
+            found = plan(6)
+            spent = time.perf_counter() - started
+            if not found:
+                raise RuntimeError('FAIL scenario (b): the joined pass should find a plan')
+            expect(' + '.join(found['table_names']), 'Low 4a + Low 4b', 'scenario (b): the party of 6 takes Low 4a + Low 4b')
+            expect(','.join(sorted(m['booking_id'] for m in found['moves'])), ','.join(sorted([small_a, small_b])),
+                   'scenario (b): the two small parties move, the party on Big Bay does not')
+            expect(','.join(sorted(NAMES[t] for m in found['moves'] for t in m['to_table_ids'])), 'High 4,Small Bay',
+                   'scenario (b): to High 4 and Small Bay')
+            print(f'INFO scenario (b) plan: {spent * 1000:.0f} ms through psql')
+            booked_b = core(6)
+            expect(booked_b['state'], 'confirmed', 'scenario (b): the party of 6 books through the booking function')
+            expect(tables_of(big_bay), 'Big Bay', 'and the party on Big Bay stayed')
+            set_repack(False)
+
+            # The search is bounded: a day of parties with nowhere to go still answers fast.
+            clear()
+            for key in DINING_ROOM + ['small', 'big', 'low4a', 'low4b', 'high4']:
+                book(2, [key])
+            set_repack(True)
+            started = time.perf_counter()
+            none = plan(12)
+            spent = time.perf_counter() - started
+            print(f'INFO an impossible party of 12 on a floor of ten single bookings: {"no plan" if none is None else "a plan"} in {spent * 1000:.0f} ms')
+            set_repack(False)
+
             # ---- setting OFF: identical behaviour ---------------------------------------------------------
             if behaviour() != behaviour_before:
                 raise RuntimeError('FAIL with the setting off, availability or the booking function answers differently from before')
@@ -864,7 +999,7 @@ def main():
                 if current != sql(f"SELECT def FROM original WHERE name = '{name}';"):
                     raise RuntimeError(f'FAIL the rollback did not restore {name} byte for byte')
                 expect(md5_of(name), sql(f"SELECT sum FROM original WHERE name = '{name}';"), f'the rollback restores {name} byte for byte (md5 matches)')
-            check("NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname IN ('plan_table_repack', 'find_table_allocation_candidates_v2')) "
+            check("NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname IN ('plan_table_repack', 'plan_table_repack_relocate', 'find_table_allocation_candidates_v2')) "
                   "AND NOT EXISTS (SELECT 1 FROM system_settings WHERE key = 'table_repack_enabled')",
                   'the rollback removes both new functions and the setting')
             expect(sql("SELECT string_agg(proname || '=' || coalesce(proacl::text, 'null'), ' ' ORDER BY proname) FROM pg_proc "
@@ -878,6 +1013,8 @@ def main():
             # Both migrations apply again after a rollback, to the same definitions.
             sql(PLANNER.read_text())
             sql(PATHS.read_text())
+            sql(SEARCH.read_text())
+            expect(md5_of('plan_table_repack'), planner_v2_md5, 'plan_table_repack: all three migrations apply again after a rollback and give the same planner')
             for name, wanted in patched.items():
                 expect(md5_of(name), wanted, f'{name}: applying again after a rollback gives the same definition')
             expect(md5_of('find_table_allocation_candidates'), wrapper_md5, 'and the same wrapper')

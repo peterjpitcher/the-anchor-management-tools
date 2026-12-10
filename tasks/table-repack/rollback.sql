@@ -206,6 +206,10 @@ GRANT EXECUTE ON FUNCTION public.check_table_availability_v06(
 REVOKE ALL ON FUNCTION public.table_booking_settings_keys(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.table_booking_settings_keys(text) TO service_role;
 
+-- 2a. The relocation helper added by 20261210202000_table_repack_planner_search.sql, if it is there.
+DROP FUNCTION IF EXISTS public.plan_table_repack_relocate(
+  jsonb, integer, uuid[], jsonb, uuid[], timestamptz, integer);
+
 -- 2. Nothing calls the planner any more: drop it, then put the allocator's own body back and drop v2.
 DROP FUNCTION IF EXISTS public.plan_table_repack(
   timestamptz, timestamptz, integer, text, integer, boolean, text,
