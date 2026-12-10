@@ -1,3 +1,4 @@
+import { pinAfterStaffMove } from '@/lib/table-bookings/table-pin'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getAppUrl } from '@/lib/env'
@@ -176,6 +177,18 @@ export async function changeTableBookingPartySize(
       autoMoveTable: true,
       preferredTableIds: parsed.data.move_table_ids
     })
+
+    // Staff chose these tables for the larger party and they were the ones used: a deliberate
+    // choice, so the system must not move it. A fallback to another table is the system's pick.
+    const chosenIds = Array.from(new Set(parsed.data.move_table_ids ?? []))
+    const movedIds = result.auto_moved_table_ids ?? []
+    if (
+      chosenIds.length > 0 &&
+      movedIds.length === chosenIds.length &&
+      chosenIds.every((tableId) => movedIds.includes(tableId))
+    ) {
+      await pinAfterStaffMove(auth.supabase, id)
+    }
 
     if (result.state === 'blocked') {
       return NextResponse.json(

@@ -37,6 +37,8 @@ export type FohBooking = {
   high_chair_count?: number
   is_outside_seating?: boolean
   requires_accessible_table?: boolean
+  /** Staff have locked this booking to its table: the system never moves it. */
+  table_pinned?: boolean
   /** Christmas only: 1, 2 or 3 courses per guest, seat 1 first; null when none were recorded. */
   christmas_course_counts?: number[] | null
   /** The latest party-size change the guest made through their manage link (BK-091). */

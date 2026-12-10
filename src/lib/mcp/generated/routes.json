@@ -438,6 +438,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/foh/bookings/[id]/pin",
+  "module": "api/foh/bookings/[id]/pin/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/foh/bookings/[id]/seated",
   "module": "api/foh/bookings/[id]/seated/route",
   "methods": [
@@ -1335,6 +1343,14 @@
  {
   "path": "/api/till/foh/bookings/[id]/party-size",
   "module": "api/till/foh/bookings/[id]/party-size/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/bookings/[id]/pin",
+  "module": "api/till/foh/bookings/[id]/pin/route",
   "methods": [
    "POST"
   ],
