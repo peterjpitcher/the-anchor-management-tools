@@ -355,6 +355,26 @@ export function AllocationSettings() {
 
         {/* ---------------------------------------------------------------- */}
         <Card>
+          <CardHeader title="Making Room" />
+          <CardBody className="space-y-4">
+            <p className="text-sm text-text-muted">
+              When a new booking finds no table, move other bookings to other tables to make room, and refuse it only
+              when no set of moves works. Nobody is told: guests are never given table names.
+            </p>
+            <p className="text-sm text-text-muted">
+              Never moved: a booking that is pinned, seated, outside, tied to an event or due within the hour. A booking
+              keeps its time, and every move follows the same rules as a new booking. At most three bookings move for one
+              new booking. The booking&apos;s history shows each move.
+            </p>
+            <div>
+              {toggleField('table_repack_enabled', 'Move other bookings to make room', false)}
+            </div>
+            {saveButton('holds', ['table_repack_enabled'])}
+          </CardBody>
+        </Card>
+
+        {/* ---------------------------------------------------------------- */}
+        <Card>
           <CardHeader title="What the Customer Is Told" />
           <CardBody className="space-y-4">
             <p className="text-sm text-text-muted">Shown on the website when a time is unavailable. Plain text, 200 characters.</p>

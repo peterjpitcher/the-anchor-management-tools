@@ -54,6 +54,9 @@ const LABELS: Record<string, string> = {
   refund: 'Refund',
   email_sent: 'Email sent',
   move_table: 'Table moved',
+  // A booking moved by the system to make room for another (table_repack_enabled); the label is worded
+  // from the tables recorded, see moveLabel.
+  system_table_move: 'Moved to make room for another booking',
   change_time: 'Time changed',
   'table_booking.seated': 'Seated',
   'table_booking.left': 'Marked as left',
@@ -124,6 +127,23 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+/** "Dining Room 4a, Dining Room 4b" from a recorded list of table names, or null when none were recorded. */
+function tableNames(values: Record<string, unknown>): string | null {
+  const names = values.table_names
+  if (!Array.isArray(names)) return null
+  const clean = names.map((name) => text(name)).filter((name): name is string => name !== null)
+  return clean.length > 0 ? clean.join(' + ') : null
+}
+
+/** "Moved from Low 4a to High 4 to make room for another booking", for a system move. */
+function moveLabel(oldValues: Record<string, unknown>, newValues: Record<string, unknown>): string {
+  const from = tableNames(oldValues)
+  const to = tableNames(newValues)
+  return from && to
+    ? `Moved from ${from} to ${to} to make room for another booking`
+    : auditEventLabel('system_table_move')
+}
+
 export function buildBookingAuditTrail(
   auditLogs: AuditLogRow[],
   legacy: LegacyBookingAuditRow[] = [],
@@ -135,7 +155,7 @@ export function buildBookingAuditTrail(
     return {
       id: `log:${row.id}`,
       event: row.operation_type,
-      label: auditEventLabel(row.operation_type),
+      label: row.operation_type === 'system_table_move' ? moveLabel(oldValues, newValues) : auditEventLabel(row.operation_type),
       old_status: text(oldValues.status) ?? text(info.status_from) ?? text(info.previous_status),
       new_status: text(newValues.status) ?? text(info.status_to) ?? text(info.new_status),
       meta: { ...newValues, ...info },
