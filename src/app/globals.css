@@ -467,8 +467,9 @@ nav[aria-label="Mobile navigation"] {
 /* ================================================
    DESIGN SYSTEM SHELL: sidebar collapse and expand
    ================================================ */
-/* Transient expansion overlays the page. Only deliberately pinning the menu
-   reserves the expanded width, so ordinary navigation does not shift content. */
+/* The expanded rail always overlays the page and never reserves its width, so
+   opening it does not shift content. There is no pin (owner decision, 20
+   September 2026). */
 /* Compact rows share one fixed icon column. Hidden labels occupy no flex gap. */
 .ds-sidebar-rail {
   width: var(--spacing-sidebar-collapsed);
@@ -526,6 +527,15 @@ nav[aria-label="Mobile navigation"] {
 .ds-sidebar[data-expanded="true"] .ds-sidebar-footer { padding: 6px 12px; }
 .ds-sidebar :is(a, button):focus-visible { outline: 2px solid var(--color-sidebar-fg); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .ds-sidebar { transition: none; } }
+/* Touch screens wide enough for the rail cannot hover, so the rail's top button
+   shows a menu icon to open it and a close icon once it is open. A mouse keeps
+   the logo and opens the rail by hovering. */
+.ds-sidebar .ds-touch-only { display: none; }
+@media (hover: none) {
+  .ds-sidebar .ds-touch-only { display: grid; }
+  .ds-sidebar .ds-mouse-only { display: none; }
+  .ds-sidebar[data-expanded="true"] .ds-sidebar-toggle { padding-right: 48px; }
+}
 
 /* ================================================
    AMS RESPONSIVE MOBILE LAYER

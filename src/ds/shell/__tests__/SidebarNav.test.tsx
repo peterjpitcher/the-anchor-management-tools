@@ -258,6 +258,11 @@ describe('SidebarNav', () => {
     expect(screen.getByText('3')).toBeInTheDocument()
     // Customers has no count → no badge.
     expect(screen.queryByText('0')).not.toBeInTheDocument()
+    // The count is part of each link's name, so a screen reader hears it with
+    // the page name even while the rail is collapsed and the badge is hidden.
+    expect(screen.getByRole('link', { name: 'Events, 2 outstanding' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Messages, 3 outstanding' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Customers' })).toBeInTheDocument()
   })
 
   it('renders a failed maintenance read as unavailable, not as a zero badge', () => {
@@ -293,7 +298,7 @@ describe('SidebarNav', () => {
     expect(screen.getByText('!')).toBeInTheDocument()
     expect(screen.queryByText('0')).not.toBeInTheDocument()
     // Spelled out, so the state is not carried by a glyph alone.
-    expect(screen.getByLabelText('Maintenance count unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Maintenance, count unavailable' })).toBeInTheDocument()
   })
 })
 

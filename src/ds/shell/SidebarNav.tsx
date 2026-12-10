@@ -238,7 +238,12 @@ export function SidebarNav({ items, onNavigate, collapsedGroups = [], onToggleGr
                   if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onNavigate?.()
                 }}
                 data-compact-hidden={['users', 'roles', 'profile'].includes(item.id) || undefined}
-                aria-label={item.label}
+                // The label is hidden while the rail is collapsed, so the name is
+                // set here, and it carries the count: a name of the label alone hid
+                // every badge from a screen reader.
+                aria-label={count === 'unavailable'
+                  ? `${item.label}, count unavailable`
+                  : count ? `${item.label}, ${count} outstanding` : item.label}
                 title={count === 'unavailable' ? `${item.label}: count unavailable` : count ? `${item.label}: ${count} outstanding` : item.label}
                 aria-current={active ? 'page' : undefined}
                 className={`ds-nav-link rounded-default text-ui font-medium transition-colors focus-visible:outline-hidden focus-visible:shadow-ring ${
@@ -263,14 +268,9 @@ export function SidebarNav({ items, onNavigate, collapsedGroups = [], onToggleGr
                 {count ? (
                   <span
                     className="ds-label ds-nav-badge ml-auto inline-flex items-center justify-center h-5 min-w-5 px-1.5 rounded-full bg-sidebar-active-bg text-meta font-semibold text-text"
-                    // The state is spelled out for a screen reader rather than
-                    // left to a glyph, and "unavailable" is never dressed up as a
-                    // number.
-                    aria-label={
-                      count === 'unavailable'
-                        ? `${item.label} count unavailable`
-                        : `${count} outstanding in ${item.label}`
-                    }
+                    // The link's name already spells the count out, and
+                    // "unavailable" is never dressed up as a number there.
+                    aria-hidden="true"
                     title={count === 'unavailable' ? 'Count unavailable' : undefined}
                   >
                     {navBadgeText(count)}
