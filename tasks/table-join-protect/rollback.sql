@@ -1,4 +1,4 @@
--- Rollback for 20261210185449_table_join_protect.sql. Restores find_table_allocation_candidates exactly as
+-- Rollback for 20261210191234_table_join_protect.sql. Restores find_table_allocation_candidates exactly as
 -- 20260801000700_allocation_candidates.sql defined it (md5(pg_get_functiondef) 9c3fdc510989515e14c6fe7317bd8d03).
 
 BEGIN;

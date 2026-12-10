@@ -24,7 +24,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 MIGRATIONS = ROOT / 'supabase/migrations'
-MIGRATION = MIGRATIONS / '20261210185449_table_join_protect.sql'
+MIGRATION = MIGRATIONS / '20261210191234_table_join_protect.sql'
 ROLLBACK = ROOT / 'tasks/table-join-protect/rollback.sql'
 ALLOCATOR = MIGRATIONS / '20260801000700_allocation_candidates.sql'
 LIVENESS = MIGRATIONS / '20260801000600_booking_liveness_helpers.sql'
