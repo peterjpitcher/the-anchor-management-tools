@@ -14,8 +14,8 @@ The defect is shown first (the stale states as measured). Each guard is then pro
 measured row has moved on, or an extra row has appeared, the migration refuses and changes nothing.
 A rolled-back run changes nothing. The real run makes exactly the approved changes, leaves every
 look-alike alone, audits the hold changes, keeps full backups that only the service role can read,
-and accepts 'void' as a payment status. The rollback then puts every value back exactly, updated_at
-included, restores the payment status check and drops the backups.
+and accepts 'void' as a payment status. The rollback (rollback.sql) was retired on 11 December 2026
+when the backup tables were dropped, so it is no longer run or asserted here.
 """
 import os
 from pathlib import Path
@@ -26,7 +26,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 MIGRATION = ROOT / 'supabase/migrations/20261027232614_retire_old_booking_rows.sql'
-ROLLBACK = ROOT / 'tasks/retire-old-booking-rows/rollback.sql'
 
 UUID = r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'"
 
@@ -265,16 +264,6 @@ def main():
             if 'already exists' not in error:
                 raise RuntimeError(f'FAIL a second run did not stop: {error!r}')
             print('PASS a second run stops at once and changes nothing')
-
-            sql('BEGIN;\n' + ROLLBACK.read_text() + '\nCOMMIT;')
-            if sql(SNAPSHOT) != baseline:
-                raise RuntimeError('FAIL the rollback did not restore every value')
-            print('PASS the rollback puts every value back exactly, updated_at included, and drops the backups')
-            check(f"(SELECT count(*) FROM audit_logs) = {audits_before + 12}", 'the change back is audited too')
-            error = sql_error("INSERT INTO payments (id, status) VALUES (gen_random_uuid(), 'void');")
-            if 'payments_status_check' not in error:
-                raise RuntimeError(f"FAIL the rollback left 'void' allowed: {error!r}")
-            print("PASS the rollback restores the payment status check without 'void'")
         finally:
             subprocess.run([str(PG / 'pg_ctl'), '-D', str(cluster), '-m', 'immediate', 'stop'], capture_output=True)
 
