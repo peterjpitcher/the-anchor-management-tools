@@ -117,8 +117,8 @@ afterEach(() => {
 })
 
 describe('the kind', () => {
-  it('is one of seventeen kinds and the ninth with wording in a template', () => {
-    expect(SIGNING_KINDS).toHaveLength(17)
+  it('is one of nineteen kinds and the ninth with wording in a template', () => {
+    expect(SIGNING_KINDS).toHaveLength(19)
     expect(SIGNING_KINDS).toContain('deposit_deduction_agreement')
     expect(SIGNING_TEMPLATE_KINDS).toHaveLength(9)
     expect(SIGNING_TEMPLATE_KINDS).toContain('deposit_deduction_agreement')
