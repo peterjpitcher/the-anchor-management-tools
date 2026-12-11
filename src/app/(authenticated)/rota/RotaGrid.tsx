@@ -45,6 +45,8 @@ import { calculatePaidHours } from '@/lib/rota/pay-math';
 import { isInsideAcceptanceCutoff } from '@/lib/rota/acceptance-cutoff';
 import { countsTowardHours } from '@/lib/rota/shift-counting';
 import { displayName } from '@/lib/employees/display-name';
+import type { WorkingTimeWarning } from '@/lib/rota/working-time';
+import { WorkingTimeWarningList } from './_shared/WorkingTimeWarningList';
 import { SHIFT_TEMPLATE_COLOURS, getShiftColourLabel, resolveShiftColour, shiftColourNeedsLightText } from '@/lib/rota/shift-template-colours';
 import {
   ROTA_CALENDAR_NOTE_CLASSES,
@@ -105,6 +107,7 @@ interface RotaGridProps {
   openShiftRequests?: OpenShiftRequestSummary[];
   selectedShiftId?: string;
   rejectedShifts?: RejectedShiftRecord[];
+  workingTimeWarnings?: WorkingTimeWarning[];
 }
 
 type ActiveItem = { type: 'shift'; shift: RotaShift };
@@ -299,12 +302,15 @@ function DraggableShiftBlock({
   colour,
   disabled,
   isDraft,
+  warning,
   onClick,
 }: {
   shift: RotaShift;
   colour: string | null;
   disabled: boolean;
   isDraft: boolean;
+  /** Working-time warnings for this shift, shown as a marker with the text on hover. */
+  warning?: string;
   onClick: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
@@ -338,6 +344,11 @@ function DraggableShiftBlock({
       onClick={onClick}
     >
       <ShiftAcceptanceIcon shift={shift} />
+      {warning && (
+        <p className="mb-1 w-fit rounded-default bg-warning-soft px-1 text-2xs font-bold uppercase text-warning-fg" title={warning}>
+          Check hours<span className="sr-only">: {warning}</span>
+        </p>
+      )}
       {isDraft && (
         <p className={`mb-1 text-2xs font-bold uppercase leading-none ${lightText ? 'text-on-dark' : 'text-warning-fg'}`}>
           Unpublished
@@ -614,6 +625,7 @@ export default function RotaGrid({
   openShiftRequests = [],
   selectedShiftId,
   rejectedShifts = [],
+  workingTimeWarnings = [],
 }: RotaGridProps) {
   const router = useRouter();
   const [shifts, setShifts] = useState<RotaShift[]>(initialShifts);
@@ -686,6 +698,16 @@ export default function RotaGrid({
     () => Object.fromEntries(employeeNameById),
     [employeeNameById],
   );
+  const warningTextByShiftId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const warning of workingTimeWarnings) {
+      for (const id of warning.shiftIds) {
+        const existing = map.get(id);
+        map.set(id, existing ? `${existing} ${warning.message}` : warning.message);
+      }
+    }
+    return map;
+  }, [workingTimeWarnings]);
   const publishedShiftById = useMemo(
     () => new Map(publishedShifts.map(shift => [shift.id, shift])),
     [publishedShifts],
@@ -1128,6 +1150,16 @@ export default function RotaGrid({
                 </Alert>
               )}
 
+              {workingTimeWarnings.length > 0 && (
+                <Alert
+                  tone="warning"
+                  role="status"
+                  title={`${workingTimeWarnings.length} working hours warning${workingTimeWarnings.length === 1 ? '' : 's'} to check before publishing.`}
+                >
+                  <WorkingTimeWarningList warnings={workingTimeWarnings} employeeNameById={employeeNameById} />
+                </Alert>
+              )}
+
               {removedShifts.length > 0 && (
                 <Alert
                   tone="warning"
@@ -1445,6 +1477,7 @@ export default function RotaGrid({
                                           colour={shiftColour(s)}
                                           disabled={!canEdit || isPending || s.status !== 'scheduled'}
                                           isDraft={isShiftUnpublished(s)}
+                                          warning={warningTextByShiftId.get(s.id)}
                                           onClick={() => setSelectedShift(s)}
                                         />
                                       ))}

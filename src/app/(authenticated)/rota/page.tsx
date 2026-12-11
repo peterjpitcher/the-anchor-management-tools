@@ -26,6 +26,7 @@ import { getRotaOpeningExceptions } from '@/lib/rota/opening-exceptions-query';
 import type { PublishedShiftSnapshot } from '@/lib/rota/publish-status';
 import { getTodayIsoDate } from '@/lib/dateUtils';
 import { displayName } from '@/lib/employees/display-name';
+import { getRotaWorkingTimeCheck } from '@/lib/rota/working-time-query';
 
 export const dynamic = 'force-dynamic';
 
@@ -186,7 +187,7 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
 
   // Stage two: the reads that need the week row, its shifts or its staff list, all at once. The
   // shift audit history is not read here: the shift modal loads it when it opens.
-  const [summaryResult, { data: openShiftRequestRows }, { data: publishedShiftRows }] = await Promise.all([
+  const [summaryResult, { data: openShiftRequestRows }, { data: publishedShiftRows }, workingTimeCheck] = await Promise.all([
     getRotaSummaryForWeek(weekStart, days, employees),
     openShiftIds.length
       ? supabase
@@ -201,7 +202,12 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
           .select('id, employee_id, shift_date, start_time, end_time, unpaid_break_minutes, department, status, notes, is_overnight, is_open_shift, name')
           .eq('week_id', week.id)
       : Promise.resolve({ data: [] }),
+    // Young-worker and rest-break warnings, for the people who build and publish the rota.
+    canEdit || canPublish ? getRotaWorkingTimeCheck(admin, weekStart, shifts) : Promise.resolve(null),
   ]);
+  const workingTimeWarnings = workingTimeCheck?.ok ? workingTimeCheck.warnings : [];
+  const workingTimeCheckFailed = workingTimeCheck?.ok === false;
+  if (workingTimeCheckFailed) partialLoadFailures.push('working hours checks');
   const rotaSummary = summaryResult.success ? summaryResult.data : null;
   const canViewSpend = summaryResult.success ? summaryResult.canViewSpend : false;
   const canViewSalesTargets = summaryResult.success ? summaryResult.canViewSalesTargets : false;
@@ -263,7 +269,15 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
           </LinkButton>
           {/* For publishers, the primary Publish action, last. The week's status is the Badge on
               the Schedule card. */}
-          <RotaPublishStatus week={week} shifts={shifts} publishedShifts={publishedShifts} canPublish={canPublish} />
+          <RotaPublishStatus
+            week={week}
+            shifts={shifts}
+            publishedShifts={publishedShifts}
+            canPublish={canPublish}
+            employees={employees}
+            workingTimeWarnings={workingTimeWarnings}
+            workingTimeCheckFailed={workingTimeCheckFailed}
+          />
         </>
       }
     >
@@ -292,6 +306,7 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
         openShiftRequests={openShiftRequests}
         selectedShiftId={selectedShiftId}
         rejectedShifts={rejectedShifts}
+        workingTimeWarnings={workingTimeWarnings}
       />
     </PageLayout>
   );
