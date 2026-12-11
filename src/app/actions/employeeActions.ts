@@ -40,6 +40,10 @@ import {
   OnboardingChecklistField
 	} from '@/services/employees';
 import { getErrorMessage } from '@/lib/errors';
+import { sendKeyholderAgreement } from '@/app/actions/signing-staff';
+import { KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder';
+import { computeAgeAt } from '@/lib/worker-agreement';
+import { getTodayIsoDate } from '@/lib/dateUtils';
 
 const EMPLOYEE_ATTACHMENTS_BUCKET_NAME = 'employee-attachments';
 
@@ -448,6 +452,41 @@ function isPreferredNameClash(error: unknown): boolean {
     && String(error.message ?? '').includes('employees_preferred_name_active_unique');
 }
 
+/** True when a date of birth is known and the person is under 18 today (London). */
+function isKnownUnder18(dateOfBirth: string | null | undefined): boolean {
+  const age = computeAgeAt(dateOfBirth ?? null, getTodayIsoDate());
+  return age !== null && age < 18;
+}
+
+/**
+ * Sends the keyholder agreement after a save that made someone a keyholder, as the signed-in
+ * manager. The save has already happened, so this never throws and never undoes it: it returns
+ * the sentence to show the manager, and whether it is a warning. An agreement already out or
+ * signed is not an error, there is just nothing to send.
+ */
+async function issueKeyholderAgreementAfterSave(employeeId: string): Promise<{ warning: boolean; note: string | null }> {
+  try {
+    const sent = await sendKeyholderAgreement({ employeeId, onlyIfNone: true });
+    if (sent.skipped) return { warning: false, note: null };
+    if (sent.error) {
+      return {
+        warning: true,
+        note: `The keyholder agreement was not sent: ${sent.error.replace(/\.$/, '')}. Send it from the Signing tab once that is sorted.`,
+      };
+    }
+    if (sent.deliveryWarning) {
+      return { warning: true, note: `The keyholder agreement was created, but ${sent.deliveryWarning.charAt(0).toLowerCase()}${sent.deliveryWarning.slice(1)}` };
+    }
+    return { warning: false, note: 'The keyholder agreement has been sent for signing.' };
+  } catch (error) {
+    console.error('Keyholder agreement send failed after an employee save:', errorFields(error));
+    return {
+      warning: true,
+      note: 'The keyholder agreement was not sent because something went wrong. Send it from the Signing tab.',
+    };
+  }
+}
+
 // Employee Actions
 export async function addEmployee(prevState: ActionFormState, formData: FormData): Promise<ActionFormState> {
     const hasPermission = await checkUserPermission('employees', 'create');
@@ -503,6 +542,16 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
     const healthResult = HealthRecordSchema.omit({ employee_id: true }).partial().safeParse(healthData);
     if (!healthResult.success) {
         return { type: 'error', message: 'Please check the health details.', errors: healthResult.error.flatten().fieldErrors };
+    }
+
+    // Refused before anything is saved: a new keyholder must be 18 or over.
+    const makesKeyholder = result.data.keyholder_status === true;
+    if (makesKeyholder && isKnownUnder18(result.data.date_of_birth)) {
+        return {
+            type: 'error',
+            message: KEYHOLDER_UNDER_18_MESSAGE,
+            errors: { keyholder_status: [KEYHOLDER_UNDER_18_MESSAGE] }
+        };
     }
 
     const preferredName = normalisePreferredName(formData.get('preferred_name') as string | null);
@@ -567,14 +616,25 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
           }
       });
 
+      // A new keyholder is sent their agreement as the manager who added them. The employee is
+      // already saved, so a failure here is a warning, never an error.
+      const keyholder = makesKeyholder
+          ? await issueKeyholderAgreementAfterSave(newEmployee.employee_id)
+          : { warning: false, note: null };
+
       revalidatePath('/employees');
+      const followUps = [
+          ...(preferredNameWarning ? [`Preferred name: ${preferredNameWarning}`] : []),
+          ...(keyholder.warning && keyholder.note ? [`Keyholder agreement: ${keyholder.note}`] : []),
+      ];
       return {
           type: 'success',
-          message: preferredNameWarning
-              ? `Employee created successfully. ${preferredNameWarning}`
-              : 'Employee created successfully.',
+          message: [
+              preferredNameWarning ? `Employee created successfully. ${preferredNameWarning}` : 'Employee created successfully.',
+              keyholder.note,
+          ].filter(Boolean).join(' '),
           employeeId: newEmployee.employee_id,
-          ...(preferredNameWarning ? { warning: true, followUpError: `Preferred name: ${preferredNameWarning}` } : {}),
+          ...(followUps.length > 0 ? { warning: true, followUpError: followUps.join(' ') } : {}),
       };
     } catch (error: unknown) {
         // The error's own text used to be the fallback, so a non-database fault showed as raw
@@ -639,6 +699,34 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
                 message: preferredNameClashMessage(preferredName, holder),
                 errors: { preferred_name: ['Already in use by another current employee.'] }
             };
+        }
+    }
+
+    // Ticking keyholder on someone who was not one issues their agreement after the save. Read
+    // before anything is written, so under 18 is refused with nothing saved. A field the form did
+    // not send is no change, not "false".
+    let becomesKeyholder = false;
+    if (formData.has('keyholder_status') && result.data.keyholder_status === true) {
+        const { data: before, error: beforeError } = await createAdminClient()
+            .from('employees')
+            .select('keyholder_status, date_of_birth')
+            .eq('employee_id', employeeId)
+            .maybeSingle();
+        if (beforeError) {
+            console.error('Could not read the employee before the keyholder check:', beforeError);
+            return { type: 'error', message: 'The changes could not be saved. Please try again.' };
+        }
+        if (before && before.keyholder_status !== true) {
+            // The date of birth on the form wins where the form carries one.
+            const dateOfBirth = formData.has('date_of_birth') ? result.data.date_of_birth : before.date_of_birth;
+            if (isKnownUnder18(dateOfBirth)) {
+                return {
+                    type: 'error',
+                    message: KEYHOLDER_UNDER_18_MESSAGE,
+                    errors: { keyholder_status: [KEYHOLDER_UNDER_18_MESSAGE] }
+                };
+            }
+            becomesKeyholder = true;
         }
     }
 
@@ -721,6 +809,13 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
           });
       }
 
+      // The save has happened. A failed send is a warning on top of it, never an error that
+      // would make the manager save again.
+      const keyholder = becomesKeyholder
+          ? await issueKeyholderAgreementAfterSave(employeeId)
+          : { warning: false, note: null };
+      const keyholderSuffix = keyholder.note ? ` ${keyholder.note}` : '';
+
       revalidatePath(`/employees`);
       revalidatePath(`/employees/${employeeId}`);
       if (onboardingLinks && 'failed' in onboardingLinks) {
@@ -728,7 +823,7 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
           return {
               type: 'success',
               warning: true,
-              message: 'Employee updated and now Active, but their old onboarding link could not be closed. It no longer opens the form, but please tell an administrator.',
+              message: `Employee updated and now Active, but their old onboarding link could not be closed. It no longer opens the form, but please tell an administrator.${keyholderSuffix}`,
               employeeId,
           };
       }
@@ -739,7 +834,12 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
               : loginEmail
                   ? 'Employee updated. They now sign in with their new email address.'
                   : 'Employee updated successfully.';
-      return { type: 'success', message, employeeId };
+      return {
+          type: 'success',
+          message: `${message}${keyholderSuffix}`,
+          employeeId,
+          ...(keyholder.warning ? { warning: true } : {}),
+      };
     } catch (error: unknown) {
         // A preferred-name clash only reaches here if someone claimed the name between
         // the check above and the write. Say so plainly instead of leaking a 23505.

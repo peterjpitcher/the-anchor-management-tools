@@ -3,18 +3,24 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Alert, Button, Dropdown, DropdownItem, Input, Modal, Textarea, toast } from '@/ds'
-import { sendEmploymentAgreement, sendStaffTemplateDocument, type SendResult } from '@/app/actions/signing-staff'
+import { sendEmploymentAgreement, sendKeyholderAgreement, sendStaffTemplateDocument, type SendResult } from '@/app/actions/signing-staff'
 import type { SigningDocumentSummary } from '@/lib/signing/service'
 import { failedDeliveryToasts } from './delivery-outcome'
 import { SignaturePanel } from './SignaturePanel'
 
-type StaffKind = 'employment_agreement' | 'terms_variation' | 'deduction_consent' | 'working_time_opt_out' | 'guardian_consent'
+type StaffKind = 'employment_agreement' | 'keyholder_agreement' | 'terms_variation' | 'deduction_consent' | 'working_time_opt_out' | 'guardian_consent'
 
 const KIND_COPY: Record<StaffKind, { menu: string; title: string; description: string; confirm: string }> = {
   employment_agreement: {
     menu: 'Worker Agreement',
     title: 'Send the Worker Agreement',
     description: 'The zero-hours casual worker agreement, built from this record as it stands now.',
+    confirm: 'Send Agreement',
+  },
+  keyholder_agreement: {
+    menu: 'Keyholder Agreement',
+    title: 'Send the Keyholder Agreement',
+    description: 'How they look after the keys and access items they are given. You get the signed copy, then hand over the keys.',
     confirm: 'Send Agreement',
   },
   terms_variation: {
@@ -48,6 +54,8 @@ export interface EmployeeSigningTabProps {
   /** True, false, or null when we hold no date of birth. */
   isUnder18: boolean | null
   hasEmail: boolean
+  /** True when they are marked as a keyholder. The keyholder agreement is only offered then. */
+  isKeyholder?: boolean
   documents: SigningDocumentSummary[]
   canSend: boolean
   /** Why the list could not be loaded, if it could not. */
@@ -64,7 +72,7 @@ export interface EmployeeSigningTabProps {
  * options for the five staff document kinds. Policies are sent to everyone at once from the
  * policies page, and listed here once sent.
  */
-export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, documents, canSend, loadError, closedReason }: EmployeeSigningTabProps): React.JSX.Element {
+export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholder = false, documents, canSend, loadError, closedReason }: EmployeeSigningTabProps): React.JSX.Element {
   const router = useRouter()
   const [kind, setKind] = useState<StaffKind | null>(null)
   const [pending, startTransition] = useTransition()
@@ -104,7 +112,9 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, documents,
       const result =
         kind === 'employment_agreement'
           ? await sendEmploymentAgreement({ employeeId, ...(isUnder18 ? guardian : {}) })
-          : kind === 'terms_variation'
+          : kind === 'keyholder_agreement'
+            ? await sendKeyholderAgreement({ employeeId })
+            : kind === 'terms_variation'
             ? await sendStaffTemplateDocument({ kind, employeeId, changeSummary, effectiveDate })
             : kind === 'deduction_consent'
               ? await sendStaffTemplateDocument({ kind, employeeId, deductionDetails })
@@ -135,6 +145,15 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, documents,
     })
   }
 
+  // Offered to a keyholder with none out or signed. A declined, voided or expired one does not
+  // count, so a fresh one can go. The server refuses a second one regardless.
+  const hasLiveKeyholderAgreement = documents.some(
+    (document) =>
+      document.kind === 'keyholder_agreement' &&
+      ['sent', 'part_signed', 'completed', 'superseded'].includes(document.status)
+  )
+  const offerKeyholderAgreement = isKeyholder && isUnder18 !== true && !hasLiveKeyholderAgreement
+
   const needsGuardian = kind === 'guardian_consent' || (kind === 'employment_agreement' && isUnder18 === true)
   // Held after the dialog closes so its title does not blank during the exit fade.
   const [lastKind, setLastKind] = useState<StaffKind>('employment_agreement')
@@ -154,6 +173,7 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, documents,
         // The opt-out is not open to a worker under 18, and guardian consent is only for one.
         .filter((option) => !(option === 'working_time_opt_out' && isUnder18 === true))
         .filter((option) => !(option === 'guardian_consent' && isUnder18 === false))
+        .filter((option) => option !== 'keyholder_agreement' || offerKeyholderAgreement)
         .map((option) => (
           <DropdownItem
             key={option}
@@ -212,6 +232,12 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, documents,
             <p className="text-sm text-text-muted">
               Check the job title, start date, address and hourly rate on this record first. The agreement is built
               from them, and a signed agreement cannot be changed: a correction means sending a new version.
+            </p>
+          ) : null}
+          {kind === 'keyholder_agreement' ? (
+            <p className="text-sm text-text-muted">
+              Check the name, address and date of birth on this record first. The agreement is built from them, and a
+              signed agreement cannot be changed. Hand over the keys only once you have the signed copy.
             </p>
           ) : null}
           {kind === 'terms_variation' ? (

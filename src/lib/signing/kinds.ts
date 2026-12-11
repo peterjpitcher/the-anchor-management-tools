@@ -124,6 +124,19 @@ export const SIGNING_KIND_DEFINITIONS: Record<SigningKind, SigningKindDefinition
     sendPermission: { module: 'employees', action: 'edit' },
     viewPermission: { module: 'employees', action: 'view_documents' },
   },
+  keyholder_agreement: {
+    kind: 'keyholder_agreement',
+    label: 'Keyholder agreement',
+    mode: 'sign',
+    brand: 'staff',
+    subjectType: 'employee',
+    signerRoles: ['worker'],
+    companySigns: true,
+    source: 'generator',
+    // The manager who sent it gets the signed copy (the default, 'sender'), then hands over the keys.
+    sendPermission: { module: 'employees', action: 'edit' },
+    viewPermission: { module: 'employees', action: 'view_documents' },
+  },
   terms_variation: {
     kind: 'terms_variation',
     label: 'Change to terms',

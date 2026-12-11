@@ -3,7 +3,8 @@
  * supabase/migrations/20261013080854_document_signing_foundation.sql, with the kinds added since
  * (20261014084753_signing_deposit_deduction_agreement.sql, 20261103141853_training_signing_kinds.sql,
  * 20261204113020_document_signing_uploaded_document_kind.sql, which also adds the signing_upload
- * subject type and the field_saved and signature_added events); the guard test
+ *  subject type and the field_saved and signature_added events, and
+ * 20261211094010_signing_keyholder_agreement_kind.sql); the guard test
  * tests/guards/signing.test.ts fails if the two drift apart.
  */
 
@@ -24,6 +25,7 @@ export const SIGNING_KINDS = [
   'training_completion',
   'training_signoff',
   'uploaded_document',
+  'keyholder_agreement',
 ] as const
 export type SigningKind = (typeof SIGNING_KINDS)[number]
 
