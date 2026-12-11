@@ -34,6 +34,6 @@ Built on branch feat/staff-handbook-and-authorisation (not pushed, migration not
 - Cron `/api/cron/staff-handbook-annual` (`0 9 1 1 *`), gated on the London date, `?force=1` after auth, batched, alert through `reportCronFailure` and `withCronRun`.
 - Draft `staff-handbook` template retired in code (`retired.ts`) only; no migration touches the template row.
 - Health: five screens and three write paths now use the three current answers only; older answers are shown read-only to managers.
-- Migration `20261211150000_staff_handbook_and_alcohol_authorisation.sql`: checked twice over on a throwaway local Postgres, not on production.
+- Migration `20261211160029_staff_handbook_and_alcohol_authorisation.sql`: checked twice over on a throwaway local Postgres, not on production.
 
 - Gates on the final tree: lint 0, tsc 0, typecheck:tests 0, build 0, npm test 2027 files / 23413 passed, test:utc the same, test:pg exit 0 (2650 PASS lines). assert-anon-surface skipped (reads production; no table, view or function added).

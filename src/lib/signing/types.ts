@@ -5,7 +5,7 @@
  * 20261204113020_document_signing_uploaded_document_kind.sql, which also adds the signing_upload
  *  subject type and the field_saved and signature_added events, and
  * 20261211094010_signing_keyholder_agreement_kind.sql and
- * 20261211150000_staff_handbook_and_alcohol_authorisation.sql); the guard test
+ * 20261211160029_staff_handbook_and_alcohol_authorisation.sql); the guard test
  * tests/guards/signing.test.ts fails if the two drift apart.
  */
 
