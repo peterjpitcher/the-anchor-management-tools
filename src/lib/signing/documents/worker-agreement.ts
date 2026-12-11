@@ -25,6 +25,7 @@ export interface WorkerAgreementEmployee {
   date_of_birth: string | null
   employment_start_date: string | null
   auth_user_id: string | null
+  keyholder_status: boolean | null
 }
 
 /** The agreement as HTML, before it is printed, with what a caller needs to send it. */
@@ -86,7 +87,7 @@ export async function loadWorkerAgreement(
   const admin = createAdminClient()
   const { data, error } = await admin
     .from('employees')
-    .select('employee_id, first_name, last_name, email_address, job_title, address, post_code, date_of_birth, employment_start_date, auth_user_id')
+    .select('employee_id, first_name, last_name, email_address, job_title, address, post_code, date_of_birth, employment_start_date, auth_user_id, keyholder_status')
     .eq('employee_id', employeeId)
     .maybeSingle()
   if (error) throw new Error(`Could not read the employee: ${error.message}`)
@@ -117,6 +118,7 @@ export async function loadWorkerAgreement(
   const missing: string[] = []
   if (!employee.first_name?.trim() || !employee.last_name?.trim()) missing.push('full name')
   if (!employee.address?.trim() || !employee.post_code?.trim()) missing.push('home address and post code')
+  if (!employee.email_address?.trim()) missing.push('email address')
   if (!employee.date_of_birth) missing.push('date of birth')
   if (!employee.job_title?.trim()) missing.push('job title')
   if (!employee.employment_start_date) missing.push('start date')
@@ -127,6 +129,7 @@ export async function loadWorkerAgreement(
     lastName: employee.last_name,
     address: employee.address,
     postCode: employee.post_code,
+    email: employee.email_address,
     dateOfBirth: employee.date_of_birth,
     jobTitle: employee.job_title,
     employmentStartDate: employee.employment_start_date,
@@ -135,6 +138,7 @@ export async function loadWorkerAgreement(
     nmwBandLabel,
     managerName: options.issuer?.name?.trim() || AGREEMENT_ISSUING_MANAGER.name,
     managerEmail: options.issuer ? options.issuer.email?.trim() || AGREEMENT_ISSUING_MANAGER.email : AGREEMENT_ISSUING_MANAGER.email,
+    isKeyholder: employee.keyholder_status === true,
     logoUrl: CONTRACT_LOGO_DATA_URI,
   })
 
