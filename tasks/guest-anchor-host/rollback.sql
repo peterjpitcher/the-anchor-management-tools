@@ -1,4 +1,4 @@
--- Rollback for supabase/migrations/20261211120000_guest_short_links_to_anchor_host.sql
+-- Rollback for supabase/migrations/20261211112501_guest_short_links_to_anchor_host.sql
 --
 -- Points every guest short link back at the management host. The guest pages are served on both
 -- hosts, so this is only needed if the l.the-anchor.pub address has to be abandoned.
