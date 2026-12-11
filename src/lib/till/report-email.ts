@@ -4,12 +4,13 @@ import { isValidIsoDate } from '@/lib/dateUtils'
 
 /**
  * The pure parts of POST /api/till/report-emails/send: the till (OJ-EPOS, block L16) hands this
- * app a finished cash-up or weekly sales email and this app sends it from its own mailbox.
+ * app a finished cash-up, weekly sales or price change email and this app sends it from its own mailbox.
+ * The price change email (Peter, 11 December 2026) goes on the morning a scheduled price review applies.
  */
 
 export const TILL_REPORT_COMM_TYPE = 'till_report'
 
-export const REPORT_EMAIL_KINDS = ['cashup', 'weekly_sales'] as const
+export const REPORT_EMAIL_KINDS = ['cashup', 'weekly_sales', 'price_change'] as const
 
 export type ReportEmailKind = (typeof REPORT_EMAIL_KINDS)[number]
 
@@ -25,7 +26,7 @@ const lowerEmail = z
 export const reportEmailBodySchema = z
   .object({
     kind: z.enum(REPORT_EMAIL_KINDS),
-    // The trading date of a cash-up, or the Monday of a weekly email.
+    // The trading date of a cash-up or a price change, or the Monday of a weekly email.
     period: z.string().refine(isValidIsoDate, 'period must be a real date as YYYY-MM-DD'),
     to: z
       .array(lowerEmail)
