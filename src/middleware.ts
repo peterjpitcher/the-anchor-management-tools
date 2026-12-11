@@ -51,6 +51,32 @@ const PUBLIC_PATH_PREFIXES = [
   '/legacy-link',
 ];
 
+// The Anchor address guests are sent: l.the-anchor.pub, plus the apex and www, which only carry
+// /l/<code> (vercel.json rewrites it to /api/redirect). vip-club.uk is the retired short-link
+// domain and keeps its own handling, so it is deliberately not here.
+function isAnchorGuestHost(hostname: string) {
+  const host = hostname.split(':')[0]?.trim().toLowerCase() || ''
+  return host === 'the-anchor.pub' || host.endsWith('.the-anchor.pub')
+}
+
+// The only paths served on that host: the guest pages (they call nothing outside /g from the
+// browser), the redirector and the privacy page. Short codes are handled before this. Everything
+// else, staff pages and every other /api route included, is a 404 there, not a login redirect.
+// Known gap, unchanged by this guard: a bare single-segment path that looks like a short code
+// (/rota, /mileage, /portal and the like) is let through as a short code, as it always was, and
+// the page's own layout then sends a signed-out visitor to login. Nested staff paths do 404.
+const ANCHOR_GUEST_HOST_PREFIXES = ['/g', '/api/redirect', '/_next', '/static', '/privacy']
+
+function isAllowedOnAnchorGuestHost(pathname: string) {
+  if (ANCHOR_GUEST_HOST_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+    return true
+  }
+  // Public files (logos, robots.txt). Never under /api: a route ending in .json is still a route.
+  if (pathname === '/api' || pathname.startsWith('/api/')) return false
+  const lower = pathname.toLowerCase()
+  return PUBLIC_FILE_EXTENSIONS.some(ext => lower.endsWith(ext)) || isPublicStaticAsset(pathname)
+}
+
 const PUBLIC_FILE_EXTENSIONS = [
   '.png', '.jpg', '.jpeg', '.svg', '.gif', '.webp', '.ico', '.json', '.xml', '.txt', '.css', '.js'
 ];
@@ -240,6 +266,15 @@ export async function middleware(request: NextRequest) {
   const hostname = request.headers.get('host') || ''
   if (isShortLinkHost(hostname) && isShortLinkPath(request.nextUrl.pathname)) {
     return NextResponse.next()
+  }
+
+  // On The Anchor's guest address, serve guest pages and the redirector and nothing else. Guest
+  // pages are public (the token in the path is the credential), so no session check is needed.
+  if (isAnchorGuestHost(hostname)) {
+    if (isAllowedOnAnchorGuestHost(request.nextUrl.pathname)) {
+      return applyNoIndexHeader(NextResponse.next())
+    }
+    return applyNoIndexHeader(new NextResponse('Not found', { status: 404 }))
   }
 
   const onboardingRateLimitResponse = applyOnboardingTokenRateLimit(request)

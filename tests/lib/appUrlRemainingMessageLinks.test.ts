@@ -12,9 +12,12 @@ import { assertCleanRender, assertCleanText } from '../mocks/emailRenderChecks'
 // Set before any import, so env.ts validates this value rather than the suite default.
 vi.hoisted(() => {
   process.env.NEXT_PUBLIC_APP_URL = 'https://management.example.test/'
+  // Guest links (/g/...) are built on this host instead, never on the app URL.
+  process.env.NEXT_PUBLIC_GUEST_APP_URL = 'https://guest.example.test/'
 })
 
 const APP_URL = 'https://management.example.test'
+const GUEST_URL = 'https://guest.example.test'
 
 // A fixed guest token, so every guest link can be checked exactly.
 vi.mock('@/lib/guest/tokens', async (importOriginal) => ({
@@ -164,10 +167,10 @@ function shortLinkDestinations(): string[] {
   )
 }
 
-/** Every distinct link on the app's own host, in the order each first appears. */
+/** Every distinct link on the app's own host or the guest host, in the order each first appears. */
 function appLinksIn(body: string): string[] {
   const links = body.match(/https?:\/\/[^\s"'<>]+/g) ?? []
-  return [...new Set(links.filter((link) => link.startsWith(APP_URL)))]
+  return [...new Set(links.filter((link) => link.startsWith(APP_URL) || link.startsWith(GUEST_URL)))]
 }
 
 function expectNoBadLinks(body: string): void {
@@ -488,7 +491,7 @@ describe('private booking manager notifications', () => {
 
 describe('event reschedule', () => {
   const EVENT_BOOKING_ID = '3f2a9c1b-0d44-4a1e-9d3f-2b6c8a1e4f70'
-  const MANAGE_LINK = `${APP_URL}/g/guest-token/manage-booking`
+  const MANAGE_LINK = `${GUEST_URL}/g/guest-token/manage-booking`
 
   it('text and email to a guest whose Quiz Night moved', async () => {
     // Quiz Night on Wednesday 7 October 2026 at 7pm moves to Wednesday 14 October at 7:30pm.
@@ -698,7 +701,7 @@ describe('alert emails that show the app URL', () => {
 
 describe('SMS reply-to-book', () => {
   const REPLY_BOOKING_ID = '5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f'
-  const MANAGE_LINK = `${APP_URL}/g/guest-token/manage-booking`
+  const MANAGE_LINK = `${GUEST_URL}/g/guest-token/manage-booking`
   // Pay on the door, as the events promoted for a reply booking are.
   const CASH_EVENT: Row = { ...EVENT, payment_mode: 'cash_only', price: 5, price_per_seat: 5 }
 

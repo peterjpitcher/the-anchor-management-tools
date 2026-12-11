@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 import { recordAnalyticsEvent } from '@/lib/analytics/events'
 import { logger } from '@/lib/logger'
@@ -58,8 +58,9 @@ export type TableManageUpdateResult = {
   deposit_payment_url?: string | null
 }
 
-function resolveAppBaseUrl(appBaseUrl?: string): string {
-  return (appBaseUrl || getAppUrl()).replace(/\/+$/, '')
+/** The base for the guest's own links (/g/<token>/...): always the guest host, whatever the caller passed. */
+function resolveGuestBaseUrl(): string {
+  return getGuestAppUrl()
 }
 
 /**
@@ -341,7 +342,7 @@ export async function createTableManageToken(
     expiresAt
   })
 
-  const baseUrl = resolveAppBaseUrl(input.appBaseUrl)
+  const baseUrl = resolveGuestBaseUrl()
   return {
     rawToken: token.rawToken,
     url: `${baseUrl}/g/${token.rawToken}/table-manage`,
@@ -378,7 +379,7 @@ export async function createBookingConfirmToken(
     expiresAt
   })
 
-  const baseUrl = resolveAppBaseUrl(input.appBaseUrl)
+  const baseUrl = resolveGuestBaseUrl()
   return {
     rawToken: token.rawToken,
     url: `${baseUrl}/g/${token.rawToken}/confirm-booking`,
@@ -887,7 +888,7 @@ export async function updateTableBookingByRawToken(
         previousPartySize: oldPartySize,
         newPartySize,
         sendSms: true,
-        appBaseUrl: resolveAppBaseUrl(input.appBaseUrl),
+        appBaseUrl: resolveGuestBaseUrl(),
       })
       if (transition.state === 'deposit_required') {
         depositPaymentUrl = transition.depositUrl

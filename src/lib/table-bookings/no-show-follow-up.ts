@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { sendEmail } from '@/lib/email/emailService'
 import { isEmailSuppressed } from '@/lib/email/logging'
 import { currentEmailSuspensionReason } from '@/lib/email/suspension'
@@ -58,8 +58,8 @@ export function noShowFollowUpIdempotencyKey(tableBookingId: string): string {
   return `table-booking-no-show-follow-up:${tableBookingId}`
 }
 
-export function noShowFollowUpUrl(rawToken: string, appBaseUrl: string = getAppUrl()): string {
-  return `${appBaseUrl.replace(/\/+$/, '')}/g/${rawToken}/no-show-follow-up`
+export function noShowFollowUpUrl(rawToken: string): string {
+  return `${getGuestAppUrl()}/g/${rawToken}/no-show-follow-up`
 }
 
 /** True on the run that falls at 10:00 London. */
@@ -250,7 +250,7 @@ export async function runNoShowFollowUps(deps: NoShowFollowUpDeps): Promise<NoSh
         expiresAt,
       })
 
-      const email = buildNoShowFollowUpEmail({ ...facts, replyUrl: noShowFollowUpUrl(token.rawToken, deps.appBaseUrl) })
+      const email = buildNoShowFollowUpEmail({ ...facts, replyUrl: noShowFollowUpUrl(token.rawToken) })
 
       const sent = await send({
         to,

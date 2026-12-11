@@ -47,6 +47,43 @@ describe('getAppUrl', () => {
   })
 })
 
+describe('getGuestAppUrl', () => {
+  it('is the app URL when NEXT_PUBLIC_GUEST_APP_URL is unset, so local and preview links still work', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://management.example.test/')
+    vi.stubEnv('NEXT_PUBLIC_GUEST_APP_URL', undefined)
+
+    const { getGuestAppUrl } = await loadEnv()
+
+    expect(getGuestAppUrl()).toBe('https://management.example.test')
+  })
+
+  it('treats an empty value as unset', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://management.example.test')
+    vi.stubEnv('NEXT_PUBLIC_GUEST_APP_URL', '  ')
+
+    const { getGuestAppUrl } = await loadEnv()
+
+    expect(getGuestAppUrl()).toBe('https://management.example.test')
+  })
+
+  it('uses the guest address when set, without a trailing slash, and leaves getAppUrl alone', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://management.orangejelly.co.uk')
+    vi.stubEnv('NEXT_PUBLIC_GUEST_APP_URL', 'https://l.the-anchor.pub//')
+
+    const { getGuestAppUrl, getAppUrl } = await loadEnv()
+
+    expect(getGuestAppUrl()).toBe('https://l.the-anchor.pub')
+    expect(`${getGuestAppUrl()}/g/token/manage-booking`).toBe('https://l.the-anchor.pub/g/token/manage-booking')
+    expect(getAppUrl()).toBe('https://management.orangejelly.co.uk')
+  })
+
+  it('refuses a value that is not an absolute URL', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GUEST_APP_URL', 'l.the-anchor.pub')
+
+    await expect(loadEnv()).rejects.toThrow('NEXT_PUBLIC_GUEST_APP_URL must be a valid URL when set')
+  })
+})
+
 describe('Twilio status callback', () => {
   it('uses the app URL when no webhook override is set', async () => {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://management.orangejelly.co.uk')

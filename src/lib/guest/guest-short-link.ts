@@ -42,7 +42,7 @@
 import { randomInt } from 'crypto'
 import { hashGuestToken } from '@/lib/guest/tokens'
 import { logger } from '@/lib/logger'
-import { isShortLinkHost } from '@/lib/short-links/routing'
+import { isShortLinkHost, isShortLinkPath } from '@/lib/short-links/routing'
 import { ShortLinkService } from '@/services/short-links'
 
 export type GuestShortLinkKind =
@@ -176,8 +176,10 @@ export async function buildGuestShortLink(input: GuestShortLinkInput): Promise<G
   }
 
   // Already short. Not a failure, and not worth a second row: return it as it is
-  // and report success so the caller does not count a fallback.
-  if (isShortLinkHost(parsed.hostname)) {
+  // and report success so the caller does not count a fallback. Host AND path: the guest
+  // pages now live on l.the-anchor.pub too, so a guest-host /g/<token>/... URL is a long link
+  // that still needs shortening.
+  if (isShortLinkHost(parsed.hostname) && isShortLinkPath(parsed.pathname)) {
     return { url: longUrl, shortened: true }
   }
 
