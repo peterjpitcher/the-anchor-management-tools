@@ -11,7 +11,7 @@
  * any other seat.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 
 // `any` on purpose: the same loose client type the other guest token helpers take.
@@ -63,7 +63,7 @@ export async function createPreorderGuestToken(
     expiresAt,
   })
 
-  const baseUrl = (input.appBaseUrl || getAppUrl()).replace(/\/+$/, '')
+  const baseUrl = getGuestAppUrl()
   return {
     rawToken: token.rawToken,
     url: `${baseUrl}/g/${token.rawToken}/christmas-choice`,

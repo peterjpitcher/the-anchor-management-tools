@@ -3,7 +3,7 @@ import { waitUntil } from '@vercel/functions'
 import { logger } from '@/lib/logger'
 import { isDistributedRateLimitExhausted, recordDistributedRateLimitHit } from '@/lib/distributed-rate-limit'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createTablePaymentToken, getTablePaymentPreviewByRawToken } from '@/lib/table-bookings/bookings'
 import { parseTablePaymentLinkFromUrl } from '@/lib/table-bookings/payment-link'
 import { clipShortLinkClickRow } from '@/lib/short-links/click-row'
@@ -199,9 +199,11 @@ function buildBlockedTablePaymentUrl(
   rawToken: string,
   reason: string
 ): string {
+  // The guest host, not request.url: the request may arrive on the apex or the legacy domain, and
+  // the guest pages are only served on the guest host.
   return new URL(
     `/g/${encodeURIComponent(rawToken)}/table-payment?state=blocked&reason=${encodeURIComponent(reason)}`,
-    request.url
+    getGuestAppUrl()
   ).toString()
 }
 
@@ -288,7 +290,7 @@ async function attemptTablePaymentShortLinkRecovery(params: {
       customerId,
       tableBookingId,
       holdExpiresAt: booking.hold_expires_at,
-      appBaseUrl: getAppUrl(),
+      appBaseUrl: getGuestAppUrl(),
     })
   } catch {
     return {

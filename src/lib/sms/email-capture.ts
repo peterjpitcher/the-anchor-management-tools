@@ -11,7 +11,7 @@
  */
 
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { sendSMS } from '@/lib/twilio'
 import { logger } from '@/lib/logger'
 import { maskPhone } from '@/lib/phone/mask'
@@ -194,7 +194,7 @@ export async function sendEmailCaptureSms(options: {
     return stats
   }
 
-  const baseUrl = getAppUrl()
+  const baseUrl = getGuestAppUrl()
   const expiresAt = new Date(Date.now() + TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
   let processed = 0

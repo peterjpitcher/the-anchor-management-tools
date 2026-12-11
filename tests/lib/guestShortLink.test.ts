@@ -32,6 +32,33 @@ function ok() {
   })
 }
 
+describe('buildGuestShortLink: guest pages on the guest host', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ok()
+  })
+
+  it('still shortens a /g/ link that sits on l.the-anchor.pub, and keeps the guest host as the destination', async () => {
+    const longUrl = 'https://l.the-anchor.pub/g/tok/table-manage'
+
+    const result = await buildGuestShortLink({ longUrl, linkKind: 'table_manage', customerId: 'c1' })
+
+    expect(result).toEqual({ url: SHORT, shortened: true })
+    expect(createShortLinkInternalMock.mock.calls[0][0].destination_url).toBe(longUrl)
+  })
+
+  it('leaves a real short link on that host alone', async () => {
+    const result = await buildGuestShortLink({
+      longUrl: SHORT,
+      linkKind: 'table_manage',
+      customerId: 'c1',
+    })
+
+    expect(result).toEqual({ url: SHORT, shortened: true })
+    expect(createShortLinkInternalMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('buildGuestShortLink: the kinds it accepts', () => {
   beforeEach(() => {
     vi.clearAllMocks()

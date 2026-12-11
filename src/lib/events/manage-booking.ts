@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 import { refundPayPalPayment } from '@/lib/paypal'
 import { recordAnalyticsEvent } from '@/lib/analytics/events'
@@ -151,8 +151,9 @@ function roundCurrencyAmount(value: number): number {
   return Number(value.toFixed(2))
 }
 
-function resolveBaseUrl(appBaseUrl?: string): string {
-  return (appBaseUrl || getAppUrl()).replace(/\/+$/, '')
+/** The manage link is a guest link: always the guest host, whatever appBaseUrl the caller passed. */
+function resolveBaseUrl(): string {
+  return getGuestAppUrl()
 }
 
 function computeManageTokenExpiry(eventStartIso?: string | null): string {
@@ -807,7 +808,7 @@ export async function createEventManageToken(
     expiresAt
   })
 
-  const baseUrl = resolveBaseUrl(input.appBaseUrl)
+  const baseUrl = resolveBaseUrl()
   return {
     rawToken: token.rawToken,
     url: `${baseUrl}/g/${token.rawToken}/manage-booking`,
