@@ -326,6 +326,10 @@
       "schedule": "30 9 * * *"
     },
     {
+      "path": "/api/cron/staff-handbook-annual",
+      "schedule": "0 9 1 1 *"
+    },
+    {
       "path": "/api/cron/scheduled-jobs-check",
       "schedule": "40 7 * * *"
     },

@@ -212,8 +212,8 @@ describe('the policies staff training replaced', () => {
     expect(stored().is_active).toBe(false)
   })
 
-  it('leaves the staff handbook alone', async () => {
-    seed(templateRow({ slug: 'staff-handbook' }))
+  it('leaves a policy that was not retired alone', async () => {
+    seed(templateRow({ slug: 'policy-phones' }))
 
     const result = await setSigningTemplateActive({ id: TEMPLATE, active: true, version: 3 })
 

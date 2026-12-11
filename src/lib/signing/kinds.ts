@@ -8,6 +8,7 @@ import {
   type SigningCompletedEmailWording,
   type SigningWordingInput,
 } from './training-wording'
+import { alcoholAuthorisationCompanyWording, staffHandbookWording } from './staff-handbook-wording'
 import { uploadedOwnerAgreementText } from './uploads/wording'
 import {
   SIGNING_EXPIRY_DAYS,
@@ -136,6 +137,34 @@ export const SIGNING_KIND_DEFINITIONS: Record<SigningKind, SigningKindDefinition
     // The manager who sent it gets the signed copy (the default, 'sender'), then hands over the keys.
     sendPermission: { module: 'employees', action: 'edit' },
     viewPermission: { module: 'employees', action: 'view_documents' },
+  },
+  staff_handbook: {
+    kind: 'staff_handbook',
+    label: 'Staff handbook and privacy notice',
+    // The worker confirms they have read it. No company signature: it is not a contract.
+    mode: 'acknowledge',
+    brand: 'staff',
+    subjectType: 'employee',
+    signerRoles: ['worker'],
+    companySigns: false,
+    source: 'generator',
+    sendPermission: { module: 'employees', action: 'edit' },
+    viewPermission: { module: 'employees', action: 'view_documents' },
+    agreementWording: staffHandbookWording,
+  },
+  alcohol_sales_authorisation: {
+    kind: 'alcohol_sales_authorisation',
+    label: 'Alcohol sales authorisation',
+    mode: 'sign',
+    brand: 'staff',
+    subjectType: 'employee',
+    signerRoles: ['worker'],
+    // The sender signs for the business, and only the DPS may send it (the action checks).
+    companySigns: true,
+    source: 'generator',
+    sendPermission: { module: 'employees', action: 'edit' },
+    viewPermission: { module: 'employees', action: 'view_documents' },
+    companyAgreementWording: alcoholAuthorisationCompanyWording,
   },
   terms_variation: {
     kind: 'terms_variation',

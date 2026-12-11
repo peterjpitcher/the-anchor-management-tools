@@ -8,6 +8,11 @@ import { loadWorkerAgreement } from '@/lib/signing/documents/worker-agreement'
 import { loadKeyholderAgreement } from '@/lib/signing/documents/keyholder-agreement-source'
 import { KEYHOLDER_AGREEMENT_TITLE, KEYHOLDER_SLOTS } from '@/lib/signing/documents/keyholder-agreement'
 import { findLiveKeyholderAgreement, KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder'
+import { issueStaffHandbook } from '@/lib/signing/staff-handbook'
+import { ALCOHOL_SLOTS } from '@/lib/signing/documents/alcohol-sales-authorisation'
+import { findLiveAlcoholAuthorisation, loadAlcoholAuthorisation } from '@/lib/signing/alcohol-authorisation'
+import { DPS_ONLY_MESSAGE, isDesignatedPremisesSupervisor } from '@/lib/signing/dps'
+import { ALCOHOL_SALES_AUTHORISATION_TITLE } from '@/lib/signing/staff-handbook-wording'
 import { applyWorkerAgreementSigningSlots } from '@/lib/signing/documents/worker-agreement-slots'
 import { prepareSigningDocument } from '@/lib/signing/prepare'
 import { POLICY_BATCH_SIZE } from '@/lib/signing/policy'
@@ -250,7 +255,7 @@ export async function sendEmploymentAgreement(input: {
   employeeId: string
   guardianName?: string
   guardianEmail?: string
-}): Promise<StaffSendResult> {
+}): Promise<StaffSendResult & { handbookWarning?: string }> {
   // Set as the request is sent, so a failure after that is checked for one before it is reported.
   let attempt: SendAttempt | null = null
   try {
@@ -325,10 +330,43 @@ export async function sendEmploymentAgreement(input: {
     )
     if (checklistError) console.error('Could not tick the onboarding checklist after sending the agreement:', checklistError)
 
-    return { success: true, data: await recordSend(auth.user, 'employment_agreement', employee.employee_id, result) }
+    const sent = await recordSend(auth.user, 'employment_agreement', employee.employee_id, result)
+    // A new starter gets the staff handbook with their agreement. It is a separate send: a
+    // failure here never undoes the agreement that has just gone, it comes back as a warning.
+    const handbookWarning = await sendHandbookAlongsideAgreement(auth.user, employee)
+    return { success: true, data: sent, ...(handbookWarning ? { handbookWarning } : {}) }
   } catch (error) {
     return sendFailure(error, attempt)
   }
+}
+
+/**
+ * Issue the staff handbook after the staff agreement went. Skipped (no warning) when one is
+ * already waiting or was sent this year. Returns the warning to show, or null.
+ */
+async function sendHandbookAlongsideAgreement(user: SigningStaffUser, employee: StaffEmployee): Promise<string | null> {
+  try {
+    if (!(await canSendSigningKind('staff_handbook', user.id))) {
+      return 'The agreement was sent, but you cannot send the staff handbook. Ask someone who can to send it from the Signing tab.'
+    }
+    const outcome = await issueStaffHandbook({
+      employee,
+      sender: { id: user.id, name: user.name, position: user.position },
+      onlyIfNone: true,
+    })
+    if (outcome.status === 'skipped') return null
+    await recordSend(user, 'staff_handbook', employee.employee_id, outcome.result)
+    return handbookDeliveryWarning(outcome.result.deliveries)
+  } catch (error) {
+    console.error('Could not send the staff handbook after the agreement:', error)
+    return 'The agreement was sent, but the staff handbook could not be sent. Send it from the Signing tab.'
+  }
+}
+
+/** A handbook delivery that did not definitely go, for the warning that follows the agreement. */
+function handbookDeliveryWarning(deliveries: PartyDelivery[]): string | null {
+  const problem = keyholderDeliveryWarning(deliveries)
+  return problem ? `Staff handbook: ${problem}` : null
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +471,119 @@ export async function sendKeyholderAgreement(input: {
     const sent = await recordSend(auth.user, 'keyholder_agreement', employee.employee_id, result)
     const deliveryWarning = keyholderDeliveryWarning(sent.deliveries)
     return { success: true, data: sent, ...(deliveryWarning ? { deliveryWarning } : {}) }
+  } catch (error) {
+    return sendFailure(error, attempt)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Staff handbook and privacy notice
+// ---------------------------------------------------------------------------
+
+const HandbookSchema = z.object({ employeeId: UuidSchema })
+
+/**
+ * Send the staff handbook and privacy notice to confirm. Refused for a leaver and while one is
+ * already waiting to be confirmed; one confirmed in an earlier year does not stop a new one.
+ * With no email on the record it is still created, and the warning says to use "Sign in Person".
+ */
+export async function sendStaffHandbook(input: {
+  employeeId: string
+}): Promise<StaffSendResult & { deliveryWarning?: string }> {
+  let attempt: SendAttempt | null = null
+  try {
+    const parsed = HandbookSchema.safeParse(input)
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
+    const auth = await authorise('staff_handbook')
+    if ('error' in auth) return auth
+
+    const employee = await loadEmployee(parsed.data.employeeId)
+    if (!employee) return { error: 'Employee not found.' }
+    if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
+
+    attempt = startAttempt(employee.employee_id, 'staff_handbook')
+    const outcome = await issueStaffHandbook({
+      employee,
+      sender: { id: auth.user.id, name: auth.user.name, position: auth.user.position },
+    })
+    if (outcome.status === 'skipped') {
+      return { error: 'A staff handbook has already been sent and is waiting to be confirmed.' }
+    }
+    const sent = await recordSend(auth.user, 'staff_handbook', employee.employee_id, outcome.result)
+    const deliveryWarning = keyholderDeliveryWarning(sent.deliveries)
+    return { success: true, data: sent, ...(deliveryWarning ? { deliveryWarning } : {}) }
+  } catch (error) {
+    return sendFailure(error, attempt)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Alcohol sales authorisation
+// ---------------------------------------------------------------------------
+
+/**
+ * Send the alcohol sales authorisation. Only the Designated Premises Supervisor's own login may
+ * send it, because the sender signs for the business: Peter's login and the MCP server are
+ * refused. Also refused for a leaver, with no email on the record, and while one is already out
+ * or signed (one per worker). Workers under 18 are allowed: the text has a section for them.
+ */
+export async function sendAlcoholSalesAuthorisation(input: {
+  employeeId: string
+}): Promise<StaffSendResult> {
+  let attempt: SendAttempt | null = null
+  try {
+    const parsed = HandbookSchema.safeParse(input)
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
+    const auth = await authorise('alcohol_sales_authorisation')
+    if ('error' in auth) return auth
+    if (!isDesignatedPremisesSupervisor(auth.user.email)) return { error: DPS_ONLY_MESSAGE }
+
+    const employee = await loadEmployee(parsed.data.employeeId)
+    if (!employee) return { error: 'Employee not found.' }
+    if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
+    if (!employee.email_address?.trim()) {
+      return { error: 'There is no email address on their record. Add one first, so they can sign it.' }
+    }
+
+    const live = await findLiveAlcoholAuthorisation(employee.employee_id)
+    if (live) {
+      return {
+        error:
+          live === 'signed'
+            ? 'An alcohol sales authorisation has already been signed for this person.'
+            : 'An alcohol sales authorisation has already been sent and is waiting to be signed.',
+      }
+    }
+
+    const built = await loadAlcoholAuthorisation(employee.employee_id)
+    if (!built) return { error: 'Employee not found.' }
+    if (built.missing.length > 0) {
+      return { error: `Add these to the employee record first, so the authorisation has no blanks: ${built.missing.join('; ')}.` }
+    }
+
+    const parties: SigningPartyInput[] = [workerParty(employee)]
+    const prepared = await prepareSigningDocument({
+      source: { html: built.html, profile: 'a4_css_page', slots: ALCOHOL_SLOTS, hasInitials: false },
+      mode: 'sign',
+      parties: parties.map((party) => ({ role: party.role, name: party.name })),
+      sender: { name: auth.user.name, position: auth.user.position },
+    })
+
+    attempt = startAttempt(employee.employee_id, 'alcohol_sales_authorisation')
+    const result = await createSigningRequest({
+      kind: 'alcohol_sales_authorisation',
+      subjectId: employee.employee_id,
+      title: ALCOHOL_SALES_AUTHORISATION_TITLE,
+      summary: `Your authorisation to sell and supply alcohol at The Anchor, dated ${formatDateInLondon(built.agreementDate, { day: 'numeric', month: 'long', year: 'numeric' })}. It sets out the conditions you must follow.`,
+      pdf: prepared.pdf,
+      render: prepared.render,
+      parties,
+      createdBy: auth.user.id,
+      createdByName: auth.user.name,
+      createdByPosition: auth.user.position,
+      context: { authorisation_date: built.agreementDate },
+    })
+    return { success: true, data: await recordSend(auth.user, 'alcohol_sales_authorisation', employee.employee_id, result) }
   } catch (error) {
     return sendFailure(error, attempt)
   }

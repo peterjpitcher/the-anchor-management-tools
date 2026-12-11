@@ -63,6 +63,7 @@ const KIND_ADDITIONS: KindAddition[] = [
   // statement that only appends (see checkHistory).
   kindAddition('20261204113020_document_signing_uploaded_document_kind.sql', false),
   kindAddition('20261211094010_signing_keyholder_agreement_kind.sql', false),
+  kindAddition('20261211150000_staff_handbook_and_alcohol_authorisation.sql', false),
 ]
 /** The migration that adds the tables, columns and function for uploaded documents. */
 const UPLOADS = readFileSync(join(ROOT, 'supabase/migrations/20261204112959_document_signing_uploaded_documents.sql'), 'utf8')
@@ -183,10 +184,10 @@ describe('signing: code and database agree', () => {
     expect(sorted(kindCheckValues(table))).toEqual(sorted(values))
   })
 
-  it('holds seventeen kinds, nine of them with wording in a template', () => {
-    expect(SIGNING_KINDS).toHaveLength(17)
+  it('holds nineteen kinds, nine of them with wording in a template', () => {
+    expect(SIGNING_KINDS).toHaveLength(19)
     expect(SIGNING_TEMPLATE_KINDS).toHaveLength(9)
-    expect(kindCheckValues('signing_documents')).toHaveLength(17)
+    expect(kindCheckValues('signing_documents')).toHaveLength(19)
     expect(kindCheckValues('signing_templates')).toHaveLength(9)
   })
 

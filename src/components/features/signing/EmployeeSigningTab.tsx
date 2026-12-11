@@ -3,12 +3,23 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Alert, Button, Dropdown, DropdownItem, Input, Modal, Textarea, toast } from '@/ds'
-import { sendEmploymentAgreement, sendKeyholderAgreement, sendStaffTemplateDocument, type SendResult } from '@/app/actions/signing-staff'
+import {
+  sendAlcoholSalesAuthorisation,
+  sendEmploymentAgreement,
+  sendKeyholderAgreement,
+  sendStaffHandbook,
+  sendStaffTemplateDocument,   type SendResult,
+} from '@/app/actions/signing-staff'
 import type { SigningDocumentSummary } from '@/lib/signing/service'
 import { failedDeliveryToasts } from './delivery-outcome'
 import { SignaturePanel } from './SignaturePanel'
 
-type StaffKind = 'employment_agreement' | 'keyholder_agreement' | 'terms_variation' | 'deduction_consent' | 'working_time_opt_out' | 'guardian_consent'
+type StaffKind =
+  | 'employment_agreement'
+  | 'keyholder_agreement'
+  | 'staff_handbook'
+  | 'alcohol_sales_authorisation'
+  | 'terms_variation' | 'deduction_consent' | 'working_time_opt_out' | 'guardian_consent'
 
 const KIND_COPY: Record<StaffKind, { menu: string; title: string; description: string; confirm: string }> = {
   employment_agreement: {
@@ -22,6 +33,18 @@ const KIND_COPY: Record<StaffKind, { menu: string; title: string; description: s
     title: 'Send the Keyholder Agreement',
     description: 'How they look after the keys and access items they are given. You get the signed copy, then hand over the keys.',
     confirm: 'Send Agreement',
+  },
+  staff_handbook: {
+    menu: 'Staff Handbook',
+    title: 'Send the Staff Handbook and Privacy Notice',
+    description: 'The handbook and privacy notice. They confirm they have read them online; nobody signs for the business.',
+    confirm: 'Send Handbook',
+  },
+  alcohol_sales_authorisation: {
+    menu: 'Alcohol Sales Authorisation',
+    title: 'Send the Alcohol Sales Authorisation',
+    description: 'Authorises them to sell alcohol. Only the Designated Premises Supervisor (Billy Summers) can send it, from his own login, and it is signed for the business in his name.',
+    confirm: 'Send Authorisation',
   },
   terms_variation: {
     menu: 'Change to Terms',
@@ -114,6 +137,10 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
           ? await sendEmploymentAgreement({ employeeId, ...(isUnder18 ? guardian : {}) })
           : kind === 'keyholder_agreement'
             ? await sendKeyholderAgreement({ employeeId })
+            : kind === 'staff_handbook'
+            ? await sendStaffHandbook({ employeeId })
+            : kind === 'alcohol_sales_authorisation'
+            ? await sendAlcoholSalesAuthorisation({ employeeId })
             : kind === 'terms_variation'
             ? await sendStaffTemplateDocument({ kind, employeeId, changeSummary, effectiveDate })
             : kind === 'deduction_consent'
@@ -135,6 +162,8 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
         return
       }
       reportSent(result.data, sentKind)
+      // The agreement went; the staff handbook that goes with it may not have.
+      if ('handbookWarning' in result && typeof result.handbookWarning === 'string') toast.warning(result.handbookWarning)
       setKind(null)
       setChangeSummary('')
       setEffectiveDate('')
@@ -153,6 +182,18 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
       ['sent', 'part_signed', 'completed', 'superseded'].includes(document.status)
   )
   const offerKeyholderAgreement = isKeyholder && isUnder18 !== true && !hasLiveKeyholderAgreement
+
+  // One authorisation per worker: offered while none is out or signed. The server also refuses
+  // anyone but the Designated Premises Supervisor, and says so.
+  const hasLiveAlcoholAuthorisation = documents.some(
+    (document) =>
+      document.kind === 'alcohol_sales_authorisation' &&
+      ['sent', 'part_signed', 'completed', 'superseded'].includes(document.status)
+  )
+  // A handbook already waiting to be confirmed is not offered again.
+  const hasOpenHandbook = documents.some(
+    (document) => document.kind === 'staff_handbook' && ['sent', 'part_signed'].includes(document.status)
+  )
 
   const needsGuardian = kind === 'guardian_consent' || (kind === 'employment_agreement' && isUnder18 === true)
   // Held after the dialog closes so its title does not blank during the exit fade.
@@ -174,6 +215,8 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
         .filter((option) => !(option === 'working_time_opt_out' && isUnder18 === true))
         .filter((option) => !(option === 'guardian_consent' && isUnder18 === false))
         .filter((option) => option !== 'keyholder_agreement' || offerKeyholderAgreement)
+        .filter((option) => option !== 'staff_handbook' || !hasOpenHandbook)
+        .filter((option) => option !== 'alcohol_sales_authorisation' || !hasLiveAlcoholAuthorisation)
         .map((option) => (
           <DropdownItem
             key={option}
@@ -238,6 +281,12 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
             <p className="text-sm text-text-muted">
               Check the name, address and date of birth on this record first. The agreement is built from them, and a
               signed agreement cannot be changed. Hand over the keys only once you have the signed copy.
+            </p>
+          ) : null}
+          {kind === 'alcohol_sales_authorisation' ? (
+            <p className="text-sm text-text-muted">
+              Only Billy Summers can send this, from his own login. Check the name on this record first, and make
+              sure they have been trained in age checks, refusals and measures.
             </p>
           ) : null}
           {kind === 'terms_variation' ? (
