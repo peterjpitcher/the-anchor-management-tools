@@ -13,7 +13,10 @@ vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: mocks.checkUserPermi
 vi.mock('@/lib/guest/tokens', () => ({ createGuestToken: mocks.createGuestToken }))
 const admin = vi.hoisted(() => ({ client: {} as unknown }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => admin.client) }))
-vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.orangejelly.co.uk' }))
+vi.mock('@/lib/env', () => ({
+  getAppUrl: () => 'https://management.orangejelly.co.uk',
+  getGuestAppUrl: () => 'https://l.the-anchor.pub',
+}))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn(async () => undefined) }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 
@@ -69,6 +72,8 @@ describe('copying a deposit link', () => {
 
     expect(status).toBe(200)
     expect(body.expiresAt).toBe('2026-11-02T10:00:00.000Z')
+    // The copied link is the guest's own, so it is on the guest host, not the management app's.
+    expect(body.url).toMatch(/^https:\/\/l\.the-anchor\.pub\/g\/[^/]+\/table-payment$/)
     expect(db.tables.table_bookings[0].hold_expires_at).toBe('2026-11-02T10:00:00.000Z')
     expect(mocks.checkUserPermission).not.toHaveBeenCalled()
   })

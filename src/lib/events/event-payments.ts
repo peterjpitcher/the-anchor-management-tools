@@ -1,7 +1,7 @@
 import { formatEventWhenCompactLondon } from '@/lib/events/event-when'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'crypto'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 import {
   capturePayPalPayment,
@@ -84,8 +84,9 @@ function parseIsoDate(value: string | null | undefined): Date | null {
   return Number.isFinite(date.getTime()) ? date : null
 }
 
-function resolveBaseUrl(appBaseUrl?: string): string {
-  return (appBaseUrl || getAppUrl()).replace(/\/+$/, '')
+/** The payment link is a guest link: always the guest host, whatever appBaseUrl the caller passed. */
+function resolveBaseUrl(): string {
+  return getGuestAppUrl()
 }
 
 function amountsMatch(left: number, right: number): boolean {
@@ -249,7 +250,7 @@ export async function createEventPaymentToken(
     expiresAt: holdExpiry.toISOString()
   })
 
-  const baseUrl = resolveBaseUrl(input.appBaseUrl)
+  const baseUrl = resolveBaseUrl()
   return {
     rawToken,
     url: `${baseUrl}/g/${rawToken}/event-payment`,

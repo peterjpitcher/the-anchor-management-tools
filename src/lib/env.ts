@@ -7,6 +7,15 @@ const envSchema = z.object({
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1, 'NEXT_PUBLIC_SUPABASE_ANON_KEY is required'),
   NEXT_PUBLIC_APP_URL: z.string().url('NEXT_PUBLIC_APP_URL must be a valid URL'),
   NEXT_PUBLIC_CONTACT_PHONE_NUMBER: z.string().optional(),
+  // Base URL for links sent to guests (/g/<token>/...). Optional: unset (or empty) means the app
+  // URL, so local and preview builds keep working. Production sets https://l.the-anchor.pub.
+  NEXT_PUBLIC_GUEST_APP_URL: z
+    .string()
+    .optional()
+    .refine(
+      (value) => !value || value.trim() === '' || z.string().url().safeParse(value.trim()).success,
+      'NEXT_PUBLIC_GUEST_APP_URL must be a valid URL when set'
+    ),
   
   // Server-only variables
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
@@ -121,6 +130,21 @@ export const env = validateEnv();
  */
 export function getAppUrl(): string {
   return env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, '');
+}
+
+/**
+ * The base URL for every link a guest is sent (`/g/<token>/manage-booking`, table and event
+ * payment, confirm-booking and the rest), without a trailing slash. Customers see a The Anchor
+ * address (NEXT_PUBLIC_GUEST_APP_URL, https://l.the-anchor.pub in production) rather than the
+ * management app's own host.
+ *
+ * Unset or empty, it is the app URL, so local runs and previews still produce working links. Staff
+ * links, webhooks, CSP and CORS stay on getAppUrl(). Every function that writes a `/g/` URL must
+ * use this one; tests/guards/guest-link-base.test.ts fails if one reads the app URL instead.
+ */
+export function getGuestAppUrl(): string {
+  const configured = env.NEXT_PUBLIC_GUEST_APP_URL?.trim();
+  return (configured ? configured : env.NEXT_PUBLIC_APP_URL).replace(/\/+$/, '');
 }
 
 // Webhook callbacks default to the app's own URL, which is required, so there is no further

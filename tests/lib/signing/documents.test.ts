@@ -329,6 +329,8 @@ const ADULT: WorkerAgreementInput = {
   nmwBandLabel: '21 and over',
   managerName: 'Peter Pitcher',
   managerEmail: 'peter@orangejelly.co.uk',
+  email: 'alex@example.com',
+  isKeyholder: false,
   logoUrl: 'data:image/png;base64,LOGO',
 }
 /** Seventeen on the agreement date, so the Young Worker Schedule is included. */
@@ -479,7 +481,7 @@ describe('the worker agreement, rendered for signing online', () => {
   it('stops when a signature block appears twice', () => {
     const html = agreement(YOUNG).html
     // The signature page, and the Young Worker Schedule, printed a second time.
-    const signaturePage = html.slice(html.indexOf('Signed for and on behalf of Orange Jelly Limited'), html.indexOf('Where the Worker is aged 16 or 17'))
+    const signaturePage = html.slice(html.indexOf('Signed for and on behalf of Orange Jelly Limited'), html.indexOf('If you are 16 or 17, Schedule 2 applies'))
     const guardianBlock = html.slice(html.indexOf('Parent or guardian acknowledgement'))
     expect(signaturePage).toContain('Signed by the Worker')
 

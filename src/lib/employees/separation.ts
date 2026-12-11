@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import { logAuditEvent } from '@/app/actions/audit';
 import { formatDate, getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils';
+import { deleteBirthdayCalendarEvent } from '@/lib/google-calendar-birthdays';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -455,6 +456,12 @@ export async function finalizeEmployeeSeparation(
       );
     }
   }
+
+  // Their yearly birthday entry on the shared operations calendar has to go with them. It was
+  // only removed when the status was edited by hand or the record deleted, so everyone who left
+  // through this path stayed on the calendar (Paul Forster, 11 December 2026). Best-effort, like
+  // the sync that adds it: the helper logs and returns false rather than throwing.
+  await deleteBirthdayCalendarEvent(employeeId);
 
   if (source === 'automatic') {
     await settleWrite(

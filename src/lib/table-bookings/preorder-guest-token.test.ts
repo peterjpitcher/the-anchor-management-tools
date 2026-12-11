@@ -2,7 +2,13 @@
  * A guest's own food link: one seat, hashed at rest, and dead at the cutoff.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+// The guest link is built on the guest host whatever base the caller passes (the staff app URL).
+vi.mock('@/lib/env', () => ({
+  getAppUrl: () => 'https://app.example.test',
+  getGuestAppUrl: () => 'https://guest.example.test',
+}))
+
 import { createFakeSupabase } from '../../../tests/helpers/fakeSupabase'
 import { hashGuestToken } from '@/lib/guest/tokens'
 import { createPreorderGuestToken, resolvePreorderGuestToken } from './preorder-guest-token'
@@ -29,7 +35,7 @@ describe('createPreorderGuestToken', () => {
     const fake = db()
     const token = await created(fake)
 
-    expect(token.url).toBe(`https://app.example.test/g/${token.rawToken}/christmas-choice`)
+    expect(token.url).toBe(`https://guest.example.test/g/${token.rawToken}/christmas-choice`)
     expect(token.expiresAt).toBe(CUTOFF)
     expect(fake.tables.guest_tokens).toHaveLength(1)
     const [row] = fake.tables.guest_tokens

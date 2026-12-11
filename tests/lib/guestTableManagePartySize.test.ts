@@ -18,7 +18,10 @@ vi.mock('@/lib/guest/tokens', () => ({
   hashGuestToken: (token: string) => `hash-${token}`,
   createGuestToken: vi.fn(),
 }))
-vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example' }))
+vi.mock('@/lib/env', () => ({
+  getAppUrl: () => 'https://management.example',
+  getGuestAppUrl: () => 'https://guest.example',
+}))
 vi.mock('@/lib/analytics/events', () => ({ recordAnalyticsEvent: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/lib/table-bookings/staff-deposit-transitions', () => ({

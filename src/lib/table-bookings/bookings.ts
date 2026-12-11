@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fromZonedTime } from 'date-fns-tz'
 import { toLocalIsoDate } from '@/lib/dateUtils'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 import { buildGuestShortLink } from '@/lib/guest/guest-short-link'
 import { notifyCustomer } from '@/lib/notifications/notify'
@@ -220,8 +220,9 @@ function endOfLondonBookingDay(bookingDate: string): Date {
   return fromZonedTime(`${bookingDate}T23:59:59`, LONDON_TIMEZONE)
 }
 
-function resolveBaseUrl(appBaseUrl?: string | null): string {
-  return (appBaseUrl || getAppUrl()).replace(/\/+$/, '')
+/** The deposit link is a guest link: always the guest host, whatever appBaseUrl the caller passed. */
+function resolveBaseUrl(): string {
+  return getGuestAppUrl()
 }
 
 export function mapTableBookingBlockedReason(reason?: string | null):
@@ -288,7 +289,7 @@ export async function createTablePaymentToken(
     expiresAt: holdExpiry.toISOString(),
   })
 
-  const baseUrl = resolveBaseUrl(input.appBaseUrl)
+  const baseUrl = resolveBaseUrl()
 
   return {
     rawToken,
@@ -571,7 +572,6 @@ export async function sendTableBookingCreatedSmsIfAllowed(
         customerId: input.customerId,
         tableBookingId: input.bookingResult.table_booking_id,
         bookingStartIso: input.bookingResult.start_datetime || null,
-        appBaseUrl: process.env.NEXT_PUBLIC_APP_URL
       })
       // Shortened here rather than inside createTableManageToken: that URL is also
       // handed back to API callers, so the caller's copy must stay long. Doing it
@@ -1085,7 +1085,6 @@ async function sendTableBookingDepositConfirmedEmailFirst(
         customerId: customer.id,
         tableBookingId,
         bookingStartIso: booking.start_datetime || null,
-        appBaseUrl: process.env.NEXT_PUBLIC_APP_URL,
       })
       const shortened = await buildGuestShortLink({
         longUrl: token.url,
@@ -1507,7 +1506,6 @@ export async function sendTableBookingRescheduledNotificationIfAllowed(
         customerId: customer.id,
         tableBookingId: booking.id,
         bookingStartIso: booking.start_datetime || null,
-        appBaseUrl: process.env.NEXT_PUBLIC_APP_URL,
       })
       const shortened = await buildGuestShortLink({
         longUrl: token.url,
@@ -1549,7 +1547,6 @@ export async function sendTableBookingRescheduledNotificationIfAllowed(
           customerId: customer.id,
           tableBookingId: booking.id,
           holdExpiresAt: booking.hold_expires_at,
-          appBaseUrl: process.env.NEXT_PUBLIC_APP_URL,
         })
         const shortenedPayment = await buildGuestShortLink({
           longUrl: paymentToken.url,

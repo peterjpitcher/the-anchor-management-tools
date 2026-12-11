@@ -1,9 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 // env.ts reads the app URL once, when it is first imported, so it is set before any import. The
-// short link itself is on vip-club.uk: the reissued payment link must still use the app URL.
+// short link itself is on vip-club.uk: the reissued payment link must use the guest address, not
+// the short link's host and not the management app's.
 vi.hoisted(() => {
   process.env.NEXT_PUBLIC_APP_URL = 'https://management.orangejelly.co.uk'
+  process.env.NEXT_PUBLIC_GUEST_APP_URL = 'https://l.the-anchor.pub'
 })
 
 vi.mock('@supabase/supabase-js', () => ({
@@ -172,7 +174,7 @@ describe('redirect table-payment auto-reissue', () => {
       expect.objectContaining({
         customerId: 'customer-1',
         tableBookingId: 'booking-1',
-        appBaseUrl: 'https://management.orangejelly.co.uk',
+        appBaseUrl: 'https://l.the-anchor.pub',
       })
     )
     expect(supabaseStub.shortLinksUpdate).toHaveBeenCalledWith(
@@ -217,7 +219,7 @@ describe('redirect table-payment auto-reissue', () => {
     const response = await callRoute('abc124')
     const location = response.headers.get('location')
 
-    expect(location).toContain('/g/old-token/table-payment?state=blocked&reason=invalid_token')
+    expect(location).toBe('https://l.the-anchor.pub/g/old-token/table-payment?state=blocked&reason=invalid_token&short_code=abc124')
     expect(createTablePaymentToken).not.toHaveBeenCalled()
     expect(supabaseStub.shortLinksUpdate).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledWith(

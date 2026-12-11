@@ -26,6 +26,8 @@ export interface WorkerAgreementData {
   workerName: string
   /** Worker home address (address line + post code) */
   workerAddress: string
+  /** Worker email for written notices; blank when we hold none */
+  workerEmail: string
   /** Date of birth + age category, e.g. "14 March 2008 (16–17)"; blank if DOB unknown */
   dobLine: string
   jobTitle: string
@@ -43,6 +45,8 @@ export interface WorkerAgreementData {
   managerEmail: string
   /** Append Schedule 2 (Young Worker Schedule) — only when the worker is under 18 */
   includeYoungWorkerSchedule: boolean
+  /** Whether the worker is appointed as a keyholder (ticks the Schedule 1 keyholder row) */
+  isKeyholder: boolean
   /** Header logo (data URI or URL) */
   logoUrl: string
 }
@@ -53,6 +57,7 @@ export interface WorkerAgreementInput {
   lastName: string | null
   address: string | null
   postCode: string | null
+  email: string | null
   dateOfBirth: string | null // ISO date "YYYY-MM-DD"
   jobTitle: string | null
   employmentStartDate: string | null // ISO date
@@ -61,6 +66,8 @@ export interface WorkerAgreementInput {
   nmwBandLabel: string | null
   managerName: string | null
   managerEmail: string | null
+  /** employees.keyholder_status */
+  isKeyholder: boolean
   logoUrl: string
 }
 
@@ -88,7 +95,7 @@ export function deriveFullName(firstName: string | null, lastName: string | null
 /**
  * Assemble the display-ready agreement fields from raw inputs.
  *
- * The Young Worker Schedule (page 11) is included only when the worker is
+ * The Young Worker Schedule (Schedule 2) is included only when the worker is
  * under 18 on the agreement date. A missing date of birth is treated as 18+
  * (schedule omitted, age line left blank to complete by hand).
  */
@@ -111,6 +118,7 @@ export function assembleWorkerAgreementData(input: WorkerAgreementInput): Worker
     agreementDate: formatDateDdMmmmYyyy(input.agreementDate),
     workerName: deriveFullName(input.firstName, input.lastName),
     workerAddress: address,
+    workerEmail: (input.email ?? '').trim(),
     dobLine,
     jobTitle: (input.jobTitle ?? '').trim(),
     startDate: formatDateDdMmmmYyyy(input.employmentStartDate),
@@ -120,6 +128,7 @@ export function assembleWorkerAgreementData(input: WorkerAgreementInput): Worker
     managerName: (input.managerName ?? '').trim(),
     managerEmail: (input.managerEmail ?? '').trim(),
     includeYoungWorkerSchedule: isUnder18,
+    isKeyholder: input.isKeyholder,
     logoUrl: input.logoUrl,
   }
 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getAppUrl } from '@/lib/env'
+import { getGuestAppUrl } from '@/lib/env'
 import { createGuestToken } from '@/lib/guest/tokens'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -107,7 +107,7 @@ export async function GET(
     expiresAt: linkExpiry.toISOString(),
   })
 
-  const url = `${getAppUrl()}/g/${rawToken}/table-payment`
+  const url = `${getGuestAppUrl()}/g/${rawToken}/table-payment`
 
   return NextResponse.json({ url, expiresAt: linkExpiry.toISOString() })
 }
