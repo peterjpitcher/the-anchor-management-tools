@@ -43,7 +43,7 @@ let db: FakeDb
 function seed(documents: Array<{ status: string; kind?: string }> = []): void {
   db = createFakeDb({
     employees: [
-      { id: 'a', employee_id: ADULT, first_name: 'Sam', last_name: 'Example', email_address: 'sam@example.com', date_of_birth: '1990-05-01', status: 'Active' },
+      { id: 'a', employee_id: ADULT, first_name: 'Sam', last_name: 'Example', email_address: 'sam@example.com', date_of_birth: '1990-05-01', status: 'Active', keyholder_status: true },
       { id: 'd', employee_id: LEFT, first_name: 'Former', last_name: 'Person', email_address: 'f@example.com', date_of_birth: '1980-01-01', status: 'Former' },
     ],
     signing_documents: documents.map((document, index) => ({
@@ -73,7 +73,22 @@ beforeEach(() => {
   })
 })
 
+const NOT_KEYHOLDER = '55555555-5555-4555-8555-555555555555'
+
 describe('sending the keyholder agreement', () => {
+  it('refuses someone the record does not mark as a keyholder, and sends nothing', async () => {
+    db = createFakeDb({
+      employees: [
+        { id: 'n', employee_id: NOT_KEYHOLDER, first_name: 'Not', last_name: 'Keyholder', email_address: 'n@example.com', date_of_birth: '1990-05-01', status: 'Active', keyholder_status: false },
+      ],
+      signing_documents: [],
+    })
+    mocks.client = db.client
+    const result = await sendKeyholderAgreement({ employeeId: NOT_KEYHOLDER })
+    expect(result.error).toMatch(/not marked as a keyholder/)
+    expect(mocks.createRequest).not.toHaveBeenCalled()
+  })
+
   it('sends it as the signed-in manager, to the worker, with a date of birth check', async () => {
     const result = await sendKeyholderAgreement({ employeeId: ADULT })
     expect(result.success).toBe(true)

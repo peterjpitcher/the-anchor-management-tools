@@ -377,6 +377,18 @@ export async function sendKeyholderAgreement(input: {
     if (!employee) return { error: 'Employee not found.' }
     if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
 
+    // Checked here, not only in the Signing tab: MCP, a stale tab or a direct call must never send
+    // a "you become a keyholder" agreement to someone the record says is not one.
+    const { data: keyholderRow, error: keyholderError } = await createAdminClient()
+      .from('employees')
+      .select('keyholder_status')
+      .eq('employee_id', employee.employee_id)
+      .maybeSingle()
+    if (keyholderError) throw new Error(`Could not read the keyholder status: ${keyholderError.message}`)
+    if ((keyholderRow as { keyholder_status: boolean | null } | null)?.keyholder_status !== true) {
+      return { error: 'This person is not marked as a keyholder. Tick "Employee is a keyholder" on their record first.' }
+    }
+
     const live = await findLiveKeyholderAgreement(employee.employee_id)
     if (live) {
       if (parsed.data.onlyIfNone) return { success: true, skipped: true }
