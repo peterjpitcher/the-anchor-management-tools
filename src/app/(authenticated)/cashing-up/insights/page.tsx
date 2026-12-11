@@ -1,4 +1,4 @@
-import { getInsightsDataAction } from '@/app/actions/cashing-up'
+import { getInsightsDataAction, getYearOnYearAction } from '@/app/actions/cashing-up'
 import { InsightsClient } from './_components/InsightsClient'
 import type { CashupInsightsPeriod } from '@/types/cashing-up'
 
@@ -15,7 +15,10 @@ export default async function CashupInsightsPage({ searchParams }: { searchParam
   const selectedYear = paramYear ? parseInt(paramYear) : undefined
   const selectedPeriod = selectedYear ? undefined : parseInsightsPeriod(paramPeriod) ?? '12m'
 
-  const res = await getInsightsDataAction(undefined, selectedYear, selectedPeriod)
+  const [res, yearOnYearRes] = await Promise.all([
+    getInsightsDataAction(undefined, selectedYear, selectedPeriod),
+    getYearOnYearAction(),
+  ])
 
   return (
     <InsightsClient
@@ -23,6 +26,8 @@ export default async function CashupInsightsPage({ searchParams }: { searchParam
       selectedYear={selectedYear}
       selectedPeriod={selectedPeriod}
       error={res.error}
+      yearOnYear={yearOnYearRes.success ? yearOnYearRes.data : null}
+      yearOnYearError={yearOnYearRes.success ? undefined : yearOnYearRes.error}
     />
   )
 }
