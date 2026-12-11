@@ -23,7 +23,7 @@ export const dynamic = 'force-dynamic'
 /**
  * POST /api/till/report-emails/send
  *
- * The till (OJ-EPOS, block L16) hands this app a finished cash-up or weekly sales email (subject,
+ * The till (OJ-EPOS, block L16) hands this app a finished cash-up, weekly sales or price change email (subject,
  * HTML and plain text) and this app sends it from its own mailbox, so the till holds no mail secret.
  *
  * Auth: the till's own key, which must hold `write:till_report_emails` by name. The '*' wildcard

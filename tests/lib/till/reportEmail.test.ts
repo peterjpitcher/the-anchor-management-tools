@@ -30,7 +30,21 @@ const weekly = {
   idempotency_key: 'weekly_sales:2027-01-11:1',
 }
 
+const priceChange = {
+  kind: 'price_change',
+  period: '2027-01-15',
+  to: ['manager@example.test'],
+  subject: 'Fixture Inn: prices changed today (Friday 15 January), 2 prices',
+  html: '<p>Prices</p>',
+  text: 'Prices',
+  idempotency_key: 'price-change:2027-01-15:fixture-review',
+}
+
 describe('reportEmailBodySchema', () => {
+  it('accepts a price change body from a scheduled price review', () => {
+    expect(reportEmailBodySchema.safeParse(priceChange).success).toBe(true)
+  })
+
   it('accepts a full cash-up body and a full weekly body', () => {
     expect(reportEmailBodySchema.safeParse(cashup).success).toBe(true)
     expect(reportEmailBodySchema.safeParse(weekly).success).toBe(true)
