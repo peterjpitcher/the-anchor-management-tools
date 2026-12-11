@@ -73,8 +73,10 @@ beforeEach(() => {
 })
 
 describe('the policies staff training replaced', () => {
-  it('lists exactly the four slugs the retiring migration names', () => {
-    expect([...RETIRED_TEMPLATE_SLUGS].sort()).toEqual([...RETIRED].sort())
+  it('lists the four slugs the retiring migration names, and the draft staff handbook (11 December 2026)', () => {
+    // The draft `staff-handbook` template is retired in code only: the staff handbook is now a
+    // generated document (kind staff_handbook), so only one handbook exists.
+    expect([...RETIRED_TEMPLATE_SLUGS].sort()).toEqual([...RETIRED, 'staff-handbook'].sort())
   })
 
   it('says plainly that the policy was replaced by staff training', () => {
@@ -88,7 +90,8 @@ describe('the policies staff training replaced', () => {
       expect(isRetiredTemplateSlug(slug), slug).toBe(true)
       expect(isRetiredTemplateSlug(` ${slug.toUpperCase()} `), slug).toBe(true)
     }
-    for (const slug of ['staff-handbook', 'allergens-2', 'policy-phones', '', null, undefined]) {
+    expect(isRetiredTemplateSlug(' Staff-Handbook ')).toBe(true)
+    for (const slug of ['allergens-2', 'policy-phones', '', null, undefined]) {
       expect(isRetiredTemplateSlug(slug), String(slug)).toBe(false)
     }
   })
@@ -106,16 +109,16 @@ describe('rendering a retired policy', () => {
     expect(state.adminCalls).toBe(0)
   })
 
-  it('still renders a policy that was not retired, such as the staff handbook', async () => {
-    seed('staff-handbook')
+  it('still renders a policy that was not retired', async () => {
+    seed('policy-phones')
 
     const rendered = await renderTemplateDocument({
       kind: 'policy_acknowledgement',
-      slug: 'staff-handbook',
+      slug: 'policy-phones',
       mergeValues: { worker_name: 'Sam Smith' },
     })
 
-    expect(rendered.template.slug).toBe('staff-handbook')
+    expect(rendered.template.slug).toBe('policy-phones')
     expect(rendered.html).toContain('You have read the policy')
   })
 })
@@ -131,9 +134,9 @@ describe('switching a retired policy on', () => {
   })
 
   it('leaves every other template to the usual checks', () => {
-    expect(templateActivationBlocker({ slug: 'staff-handbook', title: 'Staff handbook', body: FINISHED_BODY })).toBeNull()
+    expect(templateActivationBlocker({ slug: 'policy-phones', title: 'Phones policy', body: FINISHED_BODY })).toBeNull()
     expect(templateActivationBlocker({ title: 'Staff handbook', body: FINISHED_BODY })).toBeNull()
-    expect(templateActivationBlocker({ slug: 'staff-handbook', title: 'Staff handbook', body: `${FINISHED_BODY}\n[[TO CONFIRM: x]]` })).toContain(
+    expect(templateActivationBlocker({ slug: 'policy-phones', title: 'Phones policy', body: `${FINISHED_BODY}\n[[TO CONFIRM: x]]` })).toContain(
       'Fill in or remove this gap first'
     )
   })

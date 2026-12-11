@@ -6,7 +6,7 @@
  * line. This list cannot be edited away: these templates are never switched on, rendered or sent
  * again, whatever their wording says.
  */
-export const RETIRED_TEMPLATE_SLUGS: readonly string[] = ['health-and-safety', 'allergens', 'challenge-25', 'data-protection']
+export const RETIRED_TEMPLATE_SLUGS: readonly string[] = ['health-and-safety', 'allergens', 'challenge-25', 'data-protection', 'staff-handbook']
 
 /** What staff are told when one of the retired templates is refused. */
 export const RETIRED_TEMPLATE_MESSAGE =

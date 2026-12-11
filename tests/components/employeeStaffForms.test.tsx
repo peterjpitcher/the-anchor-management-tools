@@ -60,7 +60,7 @@ import RightToWorkTab from '@/components/features/employees/RightToWorkTab'
 import EmployeeNotesList from '@/components/features/employees/EmployeeNotesList'
 import AddEmployeeAttachmentForm from '@/components/features/employees/AddEmployeeAttachmentForm'
 import NewEmployeeOnboardingClient from '@/app/(authenticated)/employees/new/NewEmployeeOnboardingClient'
-import { HEALTH_CONDITION_FIELDS, HEALTH_QUESTIONS, type HealthQuestionField } from '@/lib/employees/health-questions'
+import { CURRENT_HEALTH_FIELDS, HEALTH_QUESTIONS, OLDER_HEALTH_FIELDS } from '@/lib/employees/health-questions'
 import type { ActionFormState } from '@/types/actions'
 import type { AttachmentCategory, Employee, EmployeeEmergencyContact, EmployeeRightToWork } from '@/types/database'
 
@@ -451,30 +451,28 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
     expect(screen.getAllByLabelText('Address')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('tab', { name: 'Health Information' }))
-    expect(screen.getByLabelText(HEALTH_QUESTIONS.illness_history)).toBeInTheDocument()
-    expect(screen.getByLabelText(HEALTH_QUESTIONS.recent_treatment)).toBeInTheDocument()
+    expect(screen.getByLabelText(HEALTH_QUESTIONS.work_safety_notes)).toBeInTheDocument()
+    // The older medical history questions are no longer asked (11 December 2026).
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.illness_history)).toBeNull()
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.recent_treatment)).toBeNull()
   })
 
   // The staff New Employee flow asked the health questions in its own wording ("Ear Problems",
   // "Registered disabled?"), a third version beside the starter's form and the staff health form,
   // so the same column was entered against one question and read against another.
-  it('asks every health question in the shared wording, including the follow-ups', () => {
+  it('asks only the current health questions, in the shared wording', () => {
     render(<NewEmployeeOnboardingClient />)
     fireEvent.click(screen.getByRole('tab', { name: 'Health Information' }))
 
-    // The follow-up questions only show once the question before them is answered yes.
+    // The follow-up shows once allergies are answered yes.
     fireEvent.click(screen.getByRole('radio', { name: 'Yes' }))
-    fireEvent.click(screen.getByLabelText(HEALTH_QUESTIONS.had_absence_over_2_weeks_last_3_years))
-    fireEvent.click(screen.getByLabelText(HEALTH_QUESTIONS.is_registered_disabled))
-
-    const fields = Object.keys(HEALTH_QUESTIONS) as HealthQuestionField[]
-    for (const field of fields.filter((f) => f !== 'has_allergies')) {
+    for (const field of CURRENT_HEALTH_FIELDS.filter((f) => f !== 'has_allergies')) {
       expect(screen.getByLabelText(HEALTH_QUESTIONS[field])).toBeInTheDocument()
     }
     // A yes/no pair under one legend, so it names the group rather than one control.
     expect(screen.getByRole('group', { name: HEALTH_QUESTIONS.has_allergies })).toBeInTheDocument()
-    for (const field of HEALTH_CONDITION_FIELDS) {
-      expect(screen.getByRole('checkbox', { name: HEALTH_QUESTIONS[field] })).toBeInTheDocument()
+    for (const field of OLDER_HEALTH_FIELDS) {
+      expect(screen.queryByLabelText(HEALTH_QUESTIONS[field])).toBeNull()
     }
     for (const oldWording of ['Ear Problems', 'Registered disabled?', 'Epilepsy / Fits / Blackouts', 'If yes, please specify']) {
       expect(screen.queryByText(oldWording)).toBeNull()

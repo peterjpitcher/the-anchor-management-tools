@@ -13162,6 +13162,21 @@
   "readOnly": true
  },
  {
+  "name": "signing-staff.sendAlcoholSalesAuthorisation",
+  "module": "signing-staff",
+  "export": "sendAlcoholSalesAuthorisation",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  employeeId: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nAlcohol sales authorisation\n---------------------------------------------------------------------------\nSend the alcohol sales authorisation. Only the Designated Premises Supervisor's own login may\nsend it, because the sender signs for the business: Peter's login and the MCP server are\nrefused. Also refused for a leaver, with no email on the record, and while one is already out\nor signed (one per worker). Workers under 18 are allowed: the text has a section for them.",
+  "readOnly": false
+ },
+ {
   "name": "signing-staff.sendEmploymentAgreement",
   "module": "signing-staff",
   "export": "sendEmploymentAgreement",
@@ -13204,6 +13219,21 @@
   ],
   "typeRefs": {},
   "doc": "Send a policy to a batch of staff to read and confirm. The page calls this repeatedly for a\nlong list. One person failing does not stop the rest; the result names who did not get it.",
+  "readOnly": false
+ },
+ {
+  "name": "signing-staff.sendStaffHandbook",
+  "module": "signing-staff",
+  "export": "sendStaffHandbook",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  employeeId: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Send the staff handbook and privacy notice to confirm. Refused for a leaver and while one is\nalready waiting to be confirmed; one confirmed in an earlier year does not stop a new one.\nWith no email on the record it is still created, and the warning says to use \"Sign in Person\".",
   "readOnly": false
  },
  {

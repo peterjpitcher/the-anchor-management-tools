@@ -25,31 +25,36 @@ import ReviewStep from '@/app/(employee-onboarding)/onboarding/[token]/steps/Rev
 import HealthRecordsForm from '@/components/features/employees/HealthRecordsForm'
 import HealthRecordsTab from '@/components/features/employees/HealthRecordsTab'
 import {
-  HEALTH_CONDITION_FIELDS,
+  CURRENT_HEALTH_FIELDS,
   HEALTH_QUESTIONS,
+  OLDER_HEALTH_FIELDS,
+  OLDER_HEALTH_HEADING,
   type HealthQuestionField,
 } from '@/lib/employees/health-questions'
 import { allSections, filledOnboardingValues } from '../fixtures/onboarding/values'
 
-const FIELDS = Object.keys(HEALTH_QUESTIONS) as HealthQuestionField[]
-
-/** Every box ticked and every text answered, so every question, including the follow-ups, shows. */
-const ANSWERED = {
-  doctor_name: 'Dr Patel',
-  doctor_address: '1 Surgery Lane',
+/** The only answers the starter and a manager are asked for now (11 December 2026). */
+const CURRENT = {
   has_allergies: true,
   allergies: 'Peanuts',
+  work_safety_notes: 'Needs a stool, bad back',
+}
+
+/** Answers to the earlier, longer form: kept, shown read-only to managers, never overwritten. */
+const OLDER = {
+  doctor_name: 'Dr Patel',
+  doctor_address: '1 Surgery Lane',
   had_absence_over_2_weeks_last_3_years: true,
-  had_outpatient_treatment_over_3_months_last_3_years: true,
+  had_outpatient_treatment_over_3_months_last_3_years: false,
   absence_or_treatment_details: 'Broken leg in 2025',
   illness_history: 'Asthma as a child',
   recent_treatment: 'Physiotherapy in August',
-  has_diabetes: true,
+  has_diabetes: false,
   has_epilepsy: true,
-  has_skin_condition: true,
-  has_depressive_illness: true,
-  has_bowel_problems: true,
-  has_ear_problems: true,
+  has_skin_condition: false,
+  has_depressive_illness: false,
+  has_bowel_problems: false,
+  has_ear_problems: false,
   is_registered_disabled: true,
   disability_reg_number: 'REG-123',
   disability_reg_expiry_date: '2027-03-31',
@@ -61,7 +66,8 @@ function staffRecord(overrides: Partial<EmployeeHealthRecord> = {}): EmployeeHea
     employee_id: 'employee-1',
     created_at: '2026-10-01T09:00:00Z',
     updated_at: '2026-10-01T09:00:00Z',
-    ...ANSWERED,
+    ...OLDER,
+    ...CURRENT,
     ...overrides,
   }
 }
@@ -71,89 +77,105 @@ beforeEach(() => {
 })
 
 describe('the shared health question list', () => {
-  it('has a question for every answer the starter saves, and nothing else', async () => {
-    saveOnboardingSection.mockResolvedValue({ success: true })
-    const onSuccess = vi.fn()
-    render(<HealthStep token="invite-token" initialData={ANSWERED} onSuccess={onSuccess} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save & Continue' }))
-
-    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
-    const saved = saveOnboardingSection.mock.calls[0][2] as Record<string, unknown>
-    expect(Object.keys(saved).sort()).toEqual([...FIELDS].sort())
+  it('splits every answer column into the current form and the older one, with nothing in both', () => {
+    const all = Object.keys(HEALTH_QUESTIONS) as HealthQuestionField[]
+    expect([...CURRENT_HEALTH_FIELDS, ...OLDER_HEALTH_FIELDS].sort()).toEqual([...all].sort())
   })
 
-  it('asks the broader questions staff use, as plain questions', () => {
-    expect(HEALTH_QUESTIONS.has_epilepsy).toBe('Do you have epilepsy, fits or blackouts?')
-    expect(HEALTH_QUESTIONS.has_skin_condition).toBe('Do you have eczema, dermatitis or other skin disease?')
-    expect(HEALTH_QUESTIONS.has_ear_problems).toBe('Do you have earache or ear infections?')
-    for (const field of HEALTH_CONDITION_FIELDS) {
-      expect(HEALTH_QUESTIONS[field]).toMatch(/^Do you have .+\?$/)
-    }
+  it('the starter saves only the current answers, and never the older ones', async () => {
+    saveOnboardingSection.mockResolvedValue({ success: true })
+    const onSuccess = vi.fn()
+    render(<HealthStep token="invite-token" initialData={CURRENT} onSuccess={onSuccess} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Continue' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    const saved = saveOnboardingSection.mock.calls[0][2] as Record<string, unknown>
+    expect(Object.keys(saved).sort()).toEqual([...CURRENT_HEALTH_FIELDS].sort())
+    expect(saved.work_safety_notes).toBe('Needs a stool, bad back')
   })
 })
 
 describe('the starter is asked what staff will read', () => {
-  it('the onboarding Health step asks every question by its shared wording', () => {
-    render(<HealthStep token="invite-token" initialData={ANSWERED} onSuccess={vi.fn()} />)
+  it('the onboarding Health step asks the current questions by their shared wording, and no older ones', () => {
+    render(<HealthStep token="invite-token" initialData={CURRENT} onSuccess={vi.fn()} />)
 
-    for (const field of FIELDS) {
+    for (const field of CURRENT_HEALTH_FIELDS) {
       expect(screen.getByLabelText(HEALTH_QUESTIONS[field])).toBeInTheDocument()
     }
-    expect(screen.queryByLabelText('Epilepsy')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Ear problems')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Any allergies?')).toBeInTheDocument()
+    expect(screen.getByLabelText('Anything we should know to keep you safe at work, or any adjustments you need?')).toHaveValue('Needs a stool, bad back')
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.has_epilepsy)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.doctor_name)).not.toBeInTheDocument()
+    expect(screen.queryByText(OLDER_HEALTH_HEADING)).not.toBeInTheDocument()
   })
 
-  it('the Review step shows every question with the answer given, and the expiry as a date', () => {
+  it('the Review step shows the current questions with the answers given', () => {
     const values = filledOnboardingValues()
-    values.health = { ...ANSWERED }
+    values.health = { ...CURRENT }
     render(<ReviewStep token="invite-token" values={values} savedSections={allSections(true)} />)
 
     const health = screen.getByRole('heading', { level: 3, name: 'Health Information' }).closest('li')!
-    for (const field of FIELDS) {
+    for (const field of CURRENT_HEALTH_FIELDS) {
       expect(within(health).getByText(HEALTH_QUESTIONS[field])).toBeInTheDocument()
     }
-    const epilepsy = within(health).getByText(HEALTH_QUESTIONS.has_epilepsy).closest('div')!
-    expect(within(epilepsy).getByText('Yes')).toBeInTheDocument()
-    expect(within(health).getByText('Asthma as a child')).toBeInTheDocument()
-    expect(within(health).getByText('Physiotherapy in August')).toBeInTheDocument()
-    expect(within(health).getByText('31 March 2027')).toBeInTheDocument()
-    expect(within(health).queryByText('2027-03-31')).not.toBeInTheDocument()
+    expect(within(health).getByText('Peanuts')).toBeInTheDocument()
+    expect(within(health).getByText('Needs a stool, bad back')).toBeInTheDocument()
+    expect(within(health).queryByText(HEALTH_QUESTIONS.doctor_name)).not.toBeInTheDocument()
   })
 
-  it('the Review step leaves out follow-up boxes the starter did not see', () => {
+  it('the Review step leaves out the allergy box the starter did not see', () => {
     const values = filledOnboardingValues()
     render(<ReviewStep token="invite-token" values={values} savedSections={allSections(true)} />)
 
     const health = screen.getByRole('heading', { level: 3, name: 'Health Information' }).closest('li')!
-    const epilepsy = within(health).getByText(HEALTH_QUESTIONS.has_epilepsy).closest('div')!
-    expect(within(epilepsy).getByText('No')).toBeInTheDocument()
+    const allergies = within(health).getByText(HEALTH_QUESTIONS.has_allergies).closest('div')!
+    expect(within(allergies).getByText('No')).toBeInTheDocument()
     expect(within(health).queryByText(HEALTH_QUESTIONS.allergies)).not.toBeInTheDocument()
-    expect(within(health).queryByText(HEALTH_QUESTIONS.absence_or_treatment_details)).not.toBeInTheDocument()
-    expect(within(health).queryByText(HEALTH_QUESTIONS.disability_reg_number)).not.toBeInTheDocument()
   })
 
-  it('the staff health form edits every column under the same question', () => {
+  it('the staff health form edits the current answers, and shows the older ones read-only', () => {
     render(<HealthRecordsForm employeeId="employee-1" healthRecord={staffRecord()} cancelHref="/employees/employee-1" />)
 
-    for (const field of FIELDS) {
-      expect(screen.getByLabelText(HEALTH_QUESTIONS[field])).toBeInTheDocument()
-    }
-    expect(screen.getByLabelText(HEALTH_QUESTIONS.has_epilepsy)).toBeChecked()
-    expect(screen.getByLabelText(HEALTH_QUESTIONS.illness_history)).toHaveValue('Asthma as a child')
+    expect(screen.getByLabelText(HEALTH_QUESTIONS.has_allergies)).toBeChecked()
+    expect(screen.getByLabelText(HEALTH_QUESTIONS.allergies)).toHaveValue('Peanuts')
+    expect(screen.getByLabelText(HEALTH_QUESTIONS.work_safety_notes)).toHaveValue('Needs a stool, bad back')
+
+    // Older answers are shown, but as text: nothing in the form can change or submit them.
+    expect(screen.getByText(OLDER_HEALTH_HEADING)).toBeInTheDocument()
+    expect(screen.getByText('Dr Patel')).toBeInTheDocument()
+    expect(screen.getByText('Asthma as a child')).toBeInTheDocument()
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.doctor_name)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(HEALTH_QUESTIONS.has_epilepsy)).not.toBeInTheDocument()
+    const submitted = new FormData(screen.getByRole('button', { name: 'Save Health Records' }).closest('form')!)
+    expect([...submitted.keys()].sort()).toEqual(['allergies', 'employee_id', 'has_allergies', 'work_safety_notes'])
   })
 
-  it('the staff health tab shows every column under the same question', () => {
-    render(<HealthRecordsTab employeeId="employee-1" healthRecord={staffRecord({ has_epilepsy: false })} canEdit />)
+  it('the staff health tab shows the current answers, then the older ones under their own heading', () => {
+    render(<HealthRecordsTab employeeId="employee-1" healthRecord={staffRecord()} canEdit />)
 
-    for (const field of FIELDS) {
-      expect(screen.getByText(HEALTH_QUESTIONS[field])).toBeInTheDocument()
-    }
+    const allergies = screen.getByText(HEALTH_QUESTIONS.has_allergies).closest('div')!
+    expect(within(allergies).getByText('Yes')).toBeInTheDocument()
+    const notes = screen.getByText(HEALTH_QUESTIONS.work_safety_notes).closest('div')!
+    expect(within(notes).getByText('Needs a stool, bad back')).toBeInTheDocument()
+
+    expect(screen.getByText(OLDER_HEALTH_HEADING)).toBeInTheDocument()
     const epilepsy = screen.getByText(HEALTH_QUESTIONS.has_epilepsy).closest('div')!
-    expect(within(epilepsy).getByText('No')).toBeInTheDocument()
-    const illness = screen.getByText(HEALTH_QUESTIONS.illness_history).closest('div')!
-    expect(within(illness).getByText('Asthma as a child')).toBeInTheDocument()
-    expect(screen.queryByText('Additional Medical Notes')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Suffer with/)).not.toBeInTheDocument()
+    expect(within(epilepsy).getByText('Yes')).toBeInTheDocument()
+    expect(screen.getByText('31/03/2027')).toBeInTheDocument()
+    // A "No" the earlier form saved by default is not worth a line.
+    expect(screen.queryByText(HEALTH_QUESTIONS.has_diabetes)).not.toBeInTheDocument()
+  })
+
+  it('shows no older-answers block when there are none, and none at all when the record is withheld', () => {
+    const { rerender } = render(
+      <HealthRecordsTab
+        employeeId="employee-1"
+        healthRecord={staffRecord(Object.fromEntries(OLDER_HEALTH_FIELDS.map((field) => [field, typeof OLDER[field as keyof typeof OLDER] === 'boolean' ? false : null])) as Partial<EmployeeHealthRecord>)}
+        canEdit
+      />
+    )
+    expect(screen.queryByText(OLDER_HEALTH_HEADING)).not.toBeInTheDocument()
+    rerender(<HealthRecordsTab employeeId="employee-1" healthRecord={staffRecord()} canEdit redacted />)
+    expect(screen.queryByText(OLDER_HEALTH_HEADING)).not.toBeInTheDocument()
   })
 })

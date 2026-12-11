@@ -34,6 +34,7 @@ import {
   EmergencyContactSchema,
   FinancialDetailsSchema,
   HealthRecordSchema,
+  CurrentHealthRecordSchema,
   RightToWorkSchema,
   ONBOARDING_CHECKLIST_FIELDS,
   ONBOARDING_FIELD_CONFIG,
@@ -90,26 +91,6 @@ function errorFields(error: unknown): Record<string, unknown> {
   return { message: String(error) };
 }
 
-/**
- * Empties the health answers whose question was answered "no". A form hides those boxes when
- * the tick is taken off, so nothing is sent for them and the old answer stayed stored: unticking
- * "registered disabled" kept the registration number, expiry and details.
- */
-function clearUnansweredHealthDetails(data: Record<string, any>): void {
-  if (!data.has_allergies) {
-    data.allergies = null;
-  }
-
-  if (!data.had_absence_over_2_weeks_last_3_years && !data.had_outpatient_treatment_over_3_months_last_3_years) {
-    data.absence_or_treatment_details = null;
-  }
-
-  if (!data.is_registered_disabled) {
-    data.disability_reg_number = null;
-    data.disability_reg_expiry_date = null;
-    data.disability_details = null;
-  }
-}
 
 // Sensitive fields stored in separate tables (employee_financial_details,
 // employee_health_records). Stripped here as defence-in-depth: they should
@@ -120,7 +101,7 @@ const SENSITIVE_EMPLOYEE_FIELDS = new Set([
   'illness_history', 'recent_treatment', 'has_diabetes', 'has_epilepsy',
   'has_skin_condition', 'has_depressive_illness', 'has_bowel_problems',
   'has_ear_problems', 'is_registered_disabled', 'disability_reg_number',
-  'disability_reg_expiry_date', 'disability_details',
+  'disability_reg_expiry_date', 'disability_details', 'work_safety_notes',
 ]);
 
 function sanitiseEmployeeForAudit(employee: Record<string, unknown>): Record<string, unknown> {
@@ -497,17 +478,19 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
     const cleanedData = cleanFormDataForEmployee(formData);
 
     const financialFields = ['ni_number', 'payee_name', 'bank_name', 'bank_sort_code', 'bank_account_number', 'branch_address'];
-    const healthFields = ['doctor_name', 'doctor_address', 'allergies', 'has_allergies', 'had_absence_over_2_weeks_last_3_years', 'had_outpatient_treatment_over_3_months_last_3_years', 'absence_or_treatment_details', 'illness_history', 'recent_treatment',
-        'has_diabetes', 'has_epilepsy', 'has_skin_condition', 'has_depressive_illness', 'has_bowel_problems',
-        'has_ear_problems', 'is_registered_disabled', 'disability_reg_number', 'disability_reg_expiry_date',
-        'disability_details'];
+    // The shorter health form. work_safety_notes is not here: create_employee_transaction has a
+    // fixed payload, so it is written after the employee exists (below).
+    const healthFields = ['allergies', 'has_allergies'];
 
     const employeeMainData: Record<string, any> = {};
     const financialData: Record<string, any> = {};
     const healthData: Record<string, any> = {};
+    const workSafetyNotes = typeof cleanedData.work_safety_notes === 'string' ? cleanedData.work_safety_notes.trim() : '';
 
     Object.entries(cleanedData).forEach(([key, value]) => {
-      if (financialFields.includes(key)) {
+      if (key === 'work_safety_notes') {
+        // Held aside above.
+      } else if (financialFields.includes(key)) {
         financialData[key] = value;
       } else if (healthFields.includes(key)) {
         healthData[key] = value;
@@ -535,8 +518,9 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
     // Decided before the clearing below, which adds keys: a form that sent no health answers
     // must not create an empty health record.
     const hasHealthData = Object.keys(healthData).length > 0;
-    if (hasHealthData) {
-        clearUnansweredHealthDetails(healthData);
+    if (hasHealthData && !healthData.has_allergies) {
+        // Unticking "any allergies" hides the box, so its old text goes with it.
+        healthData.allergies = null;
     }
     // Partial: the service fills any question not sent with "no", as it always has.
     const healthResult = HealthRecordSchema.omit({ employee_id: true }).partial().safeParse(healthData);
@@ -598,6 +582,19 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
           }
       }
 
+      // The one open health question, written after creation for the same reason. The employee is
+      // saved either way: a failure is a warning, never an error.
+      let workSafetyNotesWarning: string | null = null;
+      if (workSafetyNotes) {
+          const { error: notesError } = await createAdminClient()
+              .from('employee_health_records')
+              .upsert({ employee_id: newEmployee.employee_id, work_safety_notes: workSafetyNotes }, { onConflict: 'employee_id' });
+          if (notesError) {
+              console.error('Failed to save work safety notes for new employee:', notesError);
+              workSafetyNotesWarning = 'The answer about staying safe at work could not be saved. Add it from the Health tab.';
+          }
+      }
+
       await logAuditEvent({
           ...(userInfo.user_id && { user_id: userInfo.user_id }),
           ...(userInfo.user_email && { user_email: userInfo.user_email }),
@@ -625,6 +622,7 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
       revalidatePath('/employees');
       const followUps = [
           ...(preferredNameWarning ? [`Preferred name: ${preferredNameWarning}`] : []),
+          ...(workSafetyNotesWarning ? [`Health: ${workSafetyNotesWarning}`] : []),
           ...(keyholder.warning && keyholder.note ? [`Keyholder agreement: ${keyholder.note}`] : []),
       ];
       return {
@@ -1452,48 +1450,18 @@ export async function upsertHealthRecord(
     };
   }
 
-  const data: any = Object.fromEntries(formData.entries());
-
-  const booleanFields = [
-    'has_diabetes',
-    'has_epilepsy',
-    'has_skin_condition',
-    'has_depressive_illness',
-    'has_bowel_problems',
-    'has_ear_problems',
-    'is_registered_disabled',
-    'has_allergies',
-    'had_absence_over_2_weeks_last_3_years',
-    'had_outpatient_treatment_over_3_months_last_3_years'
-  ];
-  booleanFields.forEach(field => {
-    data[field] = data[field] === 'on';
+  // Only the current form's answers are read and saved. The older answers (GP, conditions,
+  // disability and so on) are neither read from the form nor written, so they stay as they were.
+  const hasAllergies = formData.get('has_allergies') === 'on';
+  const allergies = String(formData.get('allergies') ?? '').trim();
+  const workSafetyNotes = String(formData.get('work_safety_notes') ?? '').trim();
+  const validatedFields = CurrentHealthRecordSchema.safeParse({
+    employee_id: formData.get('employee_id'),
+    has_allergies: hasAllergies,
+    // Unticking "any allergies" hides the box, so its old text goes with it.
+    allergies: hasAllergies && allergies ? allergies : null,
+    work_safety_notes: workSafetyNotes || null,
   });
-
-  // Keep dependent text fields consistent with checkbox state
-  clearUnansweredHealthDetails(data);
-
-  const optionalTextFields = [
-    'doctor_name',
-    'doctor_address',
-    'allergies',
-    'absence_or_treatment_details',
-    'illness_history',
-    'recent_treatment',
-    'disability_reg_number',
-    'disability_details'
-  ];
-  optionalTextFields.forEach(field => {
-    if (data[field] === '') {
-      data[field] = null;
-    }
-  });
-
-  if (data.disability_reg_expiry_date === '') {
-      data.disability_reg_expiry_date = null;
-  }
-
-  const validatedFields = HealthRecordSchema.safeParse(data);
 
   if (!validatedFields.success) {
     return {

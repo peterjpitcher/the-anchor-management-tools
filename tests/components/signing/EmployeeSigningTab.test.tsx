@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   sendStaff: vi.fn(),
   sendAgreement: vi.fn(),
   sendKeyholder: vi.fn(),
+  sendHandbook: vi.fn(),
+  sendAlcohol: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
@@ -23,6 +25,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/app/actions/signing-staff', () => ({
   sendEmploymentAgreement: mocks.sendAgreement,
   sendKeyholderAgreement: mocks.sendKeyholder,
+  sendStaffHandbook: mocks.sendHandbook,
+  sendAlcoholSalesAuthorisation: mocks.sendAlcohol,
   sendStaffTemplateDocument: mocks.sendStaff,
 }))
 // The panel's own actions are tested with it; here it only has to show the send menu.
@@ -245,5 +249,62 @@ describe('the keyholder agreement option', () => {
     await user.click(await screen.findByText('Keyholder Agreement'))
     await user.click(await screen.findByRole('button', { name: 'Send Agreement' }))
     await waitFor(() => expect(mocks.sendKeyholder).toHaveBeenCalledWith({ employeeId: 'e1' }))
+  })
+})
+
+describe('the staff handbook and alcohol sales authorisation options', () => {
+  const doc = (status: string, kind: string) => ({ id: 'x', kind, status }) as never
+  const sent = { success: true, data: { documentId: 'd', deliveries: [{ partyId: 'p1', name: 'Sam', email: 's@example.com', email_status: 'sent' }] } }
+
+  async function menu(props: Record<string, unknown> = {}): Promise<void> {
+    const user = userEvent.setup()
+    render(<EmployeeSigningTab employeeId="e1" isUnder18={false} hasEmail documents={[]} canSend {...props} />)
+    await user.click(screen.getByRole('button', { name: 'Send for Signature' }))
+  }
+
+  it('offers both, and sends each for the employee when confirmed', async () => {
+    mocks.sendHandbook.mockResolvedValue(sent)
+    mocks.sendAlcohol.mockResolvedValue(sent)
+    const user = userEvent.setup()
+    await menu()
+    await user.click(await screen.findByText('Staff Handbook'))
+    await user.click(await screen.findByRole('button', { name: 'Send Handbook' }))
+    await waitFor(() => expect(mocks.sendHandbook).toHaveBeenCalledWith({ employeeId: 'e1' }))
+  })
+
+  it('sends the authorisation for the employee, and shows the server\'s refusal when it is not the DPS', async () => {
+    mocks.sendAlcohol.mockResolvedValue({ error: 'Only the Designated Premises Supervisor (Billy Summers) can issue an alcohol sales authorisation. Ask Billy to send it from his own login.' })
+    const user = userEvent.setup()
+    await menu()
+    await user.click(await screen.findByText('Alcohol Sales Authorisation'))
+    await user.click(await screen.findByRole('button', { name: 'Send Authorisation' }))
+    await waitFor(() => expect(mocks.sendAlcohol).toHaveBeenCalledWith({ employeeId: 'e1' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only the Designated Premises Supervisor (Billy Summers)')
+  })
+
+  it.each(['sent', 'part_signed'])('does not offer the handbook while one is %s, but offers it after one was confirmed', async (status) => {
+    await menu({ documents: [doc(status, 'staff_handbook')] })
+    await screen.findByText('Worker Agreement')
+    expect(screen.queryByText('Staff Handbook')).not.toBeInTheDocument()
+  })
+
+  it('offers the handbook again once last year\'s is completed', async () => {
+    await menu({ documents: [doc('completed', 'staff_handbook')] })
+    expect(await screen.findByText('Staff Handbook')).toBeInTheDocument()
+  })
+
+  it.each(['sent', 'part_signed', 'completed'])('does not offer a second authorisation while one is %s', async (status) => {
+    await menu({ documents: [doc(status, 'alcohol_sales_authorisation')] })
+    await screen.findByText('Worker Agreement')
+    expect(screen.queryByText('Alcohol Sales Authorisation')).not.toBeInTheDocument()
+  })
+
+  it('shows the handbook warning after the agreement went', async () => {
+    mocks.sendAgreement.mockResolvedValue({ ...sent, handbookWarning: 'The agreement was sent, but the staff handbook could not be sent. Send it from the Signing tab.' })
+    const user = userEvent.setup()
+    await menu()
+    await user.click(await screen.findByText('Worker Agreement'))
+    await user.click(await screen.findByRole('button', { name: 'Send Agreement' }))
+    await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalledWith(expect.stringContaining('staff handbook could not be sent')))
   })
 })

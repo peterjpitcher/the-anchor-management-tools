@@ -22,7 +22,7 @@ export type HealthQuestionField = Exclude<keyof HealthRecordRow, 'employee_id' |
 export const HEALTH_QUESTIONS = {
   doctor_name: "Doctor's Name",
   doctor_address: "Doctor's Address",
-  has_allergies: 'Do you have any allergies?',
+  has_allergies: 'Any allergies?',
   allergies: 'What are you allergic to?',
   had_absence_over_2_weeks_last_3_years:
     'In the last 3 years, have you been off work for 2 weeks or more because of illness or an accident?',
@@ -41,6 +41,7 @@ export const HEALTH_QUESTIONS = {
   disability_reg_number: 'Disability Registration Number',
   disability_reg_expiry_date: 'Registration Expiry Date',
   disability_details: 'Disability Details',
+  work_safety_notes: 'Anything we should know to keep you safe at work, or any adjustments you need?',
 } as const satisfies Record<HealthQuestionField, string>;
 
 /** The condition tick boxes, in the order every screen lists them. */
@@ -52,3 +53,35 @@ export const HEALTH_CONDITION_FIELDS = [
   'has_bowel_problems',
   'has_ear_problems',
 ] as const satisfies readonly HealthQuestionField[];
+
+/**
+ * The only health questions new starters and managers are asked now (2 December 2026 form cut,
+ * owner decision 11 December 2026): allergies, and one open question about safety at work.
+ */
+export const CURRENT_HEALTH_FIELDS = ['has_allergies', 'allergies', 'work_safety_notes'] as const satisfies readonly HealthQuestionField[];
+
+/**
+ * Answers from the previous, longer form. They are kept, never deleted or overwritten by the
+ * shorter form, and shown read-only to managers under "Older health answers (from the previous form)".
+ */
+export const OLDER_HEALTH_FIELDS = [
+  'doctor_name',
+  'doctor_address',
+  'had_absence_over_2_weeks_last_3_years',
+  'had_outpatient_treatment_over_3_months_last_3_years',
+  'absence_or_treatment_details',
+  'illness_history',
+  'recent_treatment',
+  'has_diabetes',
+  'has_epilepsy',
+  'has_skin_condition',
+  'has_depressive_illness',
+  'has_bowel_problems',
+  'has_ear_problems',
+  'is_registered_disabled',
+  'disability_reg_number',
+  'disability_reg_expiry_date',
+  'disability_details',
+] as const satisfies readonly HealthQuestionField[];
+
+export const OLDER_HEALTH_HEADING = 'Older health answers (from the previous form)';

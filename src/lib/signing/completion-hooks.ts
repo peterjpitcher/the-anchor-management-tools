@@ -364,6 +364,8 @@ const completeTraining: SigningCompletionHook = async (document) => {
 export const SIGNING_COMPLETION_HOOKS: Record<SigningKind, SigningCompletionHook> = {
   employment_agreement: tickAgreementAccepted,
   keyholder_agreement: recordOnly,
+  staff_handbook: recordOnly,
+  alcohol_sales_authorisation: recordOnly,
   terms_variation: recordOnly,
   policy_acknowledgement: recordOnly,
   deduction_consent: recordOnly,

@@ -118,7 +118,7 @@ describe('employees pages on the page contract', () => {
     expect(screen.getByLabelText(/First Name/)).toHaveValue('Sam')
     render(<FinancialDetailsForm employeeId="e1" financialDetails={null} cancelHref="/employees/e1" />)
     render(<HealthRecordsForm employeeId="e1" healthRecord={null} cancelHref="/employees/e1" />)
-    expect(screen.getByLabelText(HEALTH_QUESTIONS.is_registered_disabled)).toBeInTheDocument()
+    expect(screen.getByLabelText(HEALTH_QUESTIONS.work_safety_notes)).toBeInTheDocument()
   })
 
   it('renders the new employee flow with a FormFooter, and the edit page', async () => {

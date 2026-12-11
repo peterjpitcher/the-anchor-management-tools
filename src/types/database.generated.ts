@@ -4303,6 +4303,7 @@ export type Database = {
           is_registered_disabled: boolean
           recent_treatment: string | null
           updated_at: string
+          work_safety_notes: string | null
         }
         ComputedFields: never
         Insert: {
@@ -4328,6 +4329,7 @@ export type Database = {
           is_registered_disabled?: boolean
           recent_treatment?: string | null
           updated_at?: string
+          work_safety_notes?: string | null
         }
         Update: {
           absence_or_treatment_details?: string | null
@@ -4352,6 +4354,7 @@ export type Database = {
           is_registered_disabled?: boolean
           recent_treatment?: string | null
           updated_at?: string
+          work_safety_notes?: string | null
         }
         Relationships: [
           {

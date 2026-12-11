@@ -359,25 +359,28 @@ describe('addEmployee', () => {
     expect(service.createEmployee).not.toHaveBeenCalled()
   })
 
-  it('stores bank details normalised and drops disability details once unticked (FF-24, FF-29)', async () => {
+  it('stores bank details normalised, and sends only the current health answers (FF-24, 11 December 2026)', async () => {
     service.createEmployee.mockResolvedValue({ employee_id: EMPLOYEE_ID, first_name: 'Jacob', last_name: 'Williams' })
+    const upsert = vi.fn().mockResolvedValue({ error: null })
+    mockedCreateAdminClient.mockReturnValue({ from: vi.fn(() => ({ upsert })) })
 
     const result = await addEmployee(null, form({
       ...employeeFields,
       ni_number: 'ab 12 34 56 c',
       bank_sort_code: '123456',
       bank_account_number: '1234 5678',
-      had_absence_over_2_weeks_last_3_years: 'false',
-      had_outpatient_treatment_over_3_months_last_3_years: 'false',
-      is_registered_disabled: 'false',
-      disability_details: 'Left over from an earlier answer',
-      recent_treatment: 'Physio',
+      has_allergies: 'true',
+      allergies: 'Peanuts',
+      work_safety_notes: '  Needs a stool  ',
     }))
 
     expect(result?.type).toBe('success')
     const payload = service.createEmployee.mock.calls[0][0]
     expect(payload.financial).toMatchObject({ ni_number: 'AB123456C', bank_sort_code: '12-34-56', bank_account_number: '12345678' })
-    expect(payload.health).toMatchObject({ disability_details: null, recent_treatment: 'Physio' })
+    // Only allergies go through the fixed-shape create call; the older answers are not asked.
+    expect(payload.health).toEqual({ has_allergies: true, allergies: 'Peanuts' })
+    // The new open question is written after the employee exists.
+    expect(upsert).toHaveBeenCalledWith({ employee_id: EMPLOYEE_ID, work_safety_notes: 'Needs a stool' }, { onConflict: 'employee_id' })
   })
 
   it('creates no health record when no health answers were sent', async () => {
@@ -389,25 +392,40 @@ describe('addEmployee', () => {
   })
 })
 
-describe('upsertHealthRecord (FF-29, FF-15)', () => {
-  it('clears the disability details when "registered disabled" is unticked, and keeps recent treatment', async () => {
+describe('upsertHealthRecord (11 December 2026: the shorter form)', () => {
+  it('saves only allergies and the safety question, so the older answers are never overwritten', async () => {
     service.upsertHealthRecord.mockResolvedValue({})
 
+    // A stale browser tab might still send the older fields: they must not reach the save.
     const result = await upsertHealthRecord(null, form({
       employee_id: EMPLOYEE_ID,
-      disability_reg_number: 'D-123',
-      disability_reg_expiry_date: '2027-01-01',
+      has_allergies: 'on',
+      allergies: ' Peanuts ',
+      work_safety_notes: ' Needs a stool ',
+      has_diabetes: 'on',
       disability_details: 'Old answer',
       recent_treatment: 'Physio in October',
     }))
 
     expect(result?.type).toBe('success')
-    expect(service.upsertHealthRecord.mock.calls[0][0]).toMatchObject({
-      is_registered_disabled: false,
-      disability_reg_number: null,
-      disability_reg_expiry_date: null,
-      disability_details: null,
-      recent_treatment: 'Physio in October',
+    expect(service.upsertHealthRecord.mock.calls[0][0]).toEqual({
+      employee_id: EMPLOYEE_ID,
+      has_allergies: true,
+      allergies: 'Peanuts',
+      work_safety_notes: 'Needs a stool',
+    })
+  })
+
+  it('clears the allergy text when "any allergies" is unticked, and leaves the question blank as null', async () => {
+    service.upsertHealthRecord.mockResolvedValue({})
+
+    await upsertHealthRecord(null, form({ employee_id: EMPLOYEE_ID, allergies: 'Left over' }))
+
+    expect(service.upsertHealthRecord.mock.calls[0][0]).toEqual({
+      employee_id: EMPLOYEE_ID,
+      has_allergies: false,
+      allergies: null,
+      work_safety_notes: null,
     })
   })
 })
