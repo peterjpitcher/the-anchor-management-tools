@@ -36,7 +36,7 @@ import { useSupabase } from '@/components/providers/SupabaseProvider'
 import { MAX_FILE_SIZE } from '@/lib/constants'
 import { formatPhoneForStorage } from '@/lib/utils'
 import { RIGHT_TO_WORK_ACCEPT, RIGHT_TO_WORK_TYPE_MESSAGE, isAllowedRightToWorkType } from '@/lib/employees/document-rules'
-import { HEALTH_CONDITION_FIELDS, HEALTH_QUESTIONS } from '@/lib/employees/health-questions'
+import { HEALTH_QUESTIONS } from '@/lib/employees/health-questions'
 
 type EmployeeStatus = 'Active' | 'Former' | 'Onboarding'
 
@@ -109,25 +109,9 @@ type EmployeeSetupState = {
     branch_address: string
   }
   health: {
-    doctor_name: string
-    doctor_address: string
     has_allergies: boolean
     allergies: string
-    had_absence_over_2_weeks_last_3_years: boolean
-    had_outpatient_treatment_over_3_months_last_3_years: boolean
-    absence_or_treatment_details: string
-    illness_history: string
-    recent_treatment: string
-    has_diabetes: boolean
-    has_epilepsy: boolean
-    has_skin_condition: boolean
-    has_depressive_illness: boolean
-    has_bowel_problems: boolean
-    has_ear_problems: boolean
-    is_registered_disabled: boolean
-    disability_reg_number: string
-    disability_reg_expiry_date: string
-    disability_details: string
+    work_safety_notes: string
   }
   right_to_work: {
     enabled: boolean
@@ -182,25 +166,9 @@ const DEFAULT_STATE: EmployeeSetupState = {
     branch_address: ''
   },
   health: {
-    doctor_name: '',
-    doctor_address: '',
     has_allergies: false,
     allergies: '',
-    had_absence_over_2_weeks_last_3_years: false,
-    had_outpatient_treatment_over_3_months_last_3_years: false,
-    absence_or_treatment_details: '',
-    illness_history: '',
-    recent_treatment: '',
-    has_diabetes: false,
-    has_epilepsy: false,
-    has_skin_condition: false,
-    has_depressive_illness: false,
-    has_bowel_problems: false,
-    has_ear_problems: false,
-    is_registered_disabled: false,
-    disability_reg_number: '',
-    disability_reg_expiry_date: '',
-    disability_details: ''
+    work_safety_notes: ''
   },
   right_to_work: {
     enabled: false,
@@ -415,43 +383,10 @@ export default function NewEmployeeOnboardingClient() {
         if (state.financial.payee_name) employeeFormData.append('payee_name', state.financial.payee_name)
         if (state.financial.branch_address) employeeFormData.append('branch_address', state.financial.branch_address)
 
-        // Health (Section 3)
-        if (state.health.doctor_name) employeeFormData.append('doctor_name', state.health.doctor_name)
-        if (state.health.doctor_address) employeeFormData.append('doctor_address', state.health.doctor_address)
+        // Health (Section 3): the shorter form, allergies and one open safety question.
         employeeFormData.append('has_allergies', String(state.health.has_allergies))
         if (state.health.has_allergies && state.health.allergies) employeeFormData.append('allergies', state.health.allergies)
-        employeeFormData.append(
-          'had_absence_over_2_weeks_last_3_years',
-          String(state.health.had_absence_over_2_weeks_last_3_years)
-        )
-        employeeFormData.append(
-          'had_outpatient_treatment_over_3_months_last_3_years',
-          String(state.health.had_outpatient_treatment_over_3_months_last_3_years)
-        )
-        if (
-          (state.health.had_absence_over_2_weeks_last_3_years || state.health.had_outpatient_treatment_over_3_months_last_3_years) &&
-          state.health.absence_or_treatment_details
-        ) {
-          employeeFormData.append('absence_or_treatment_details', state.health.absence_or_treatment_details)
-        }
-        if (state.health.illness_history.trim()) employeeFormData.append('illness_history', state.health.illness_history.trim())
-        if (state.health.recent_treatment.trim()) employeeFormData.append('recent_treatment', state.health.recent_treatment.trim())
-
-        employeeFormData.append('has_diabetes', String(state.health.has_diabetes))
-        employeeFormData.append('has_epilepsy', String(state.health.has_epilepsy))
-        employeeFormData.append('has_skin_condition', String(state.health.has_skin_condition))
-        employeeFormData.append('has_depressive_illness', String(state.health.has_depressive_illness))
-        employeeFormData.append('has_bowel_problems', String(state.health.has_bowel_problems))
-        employeeFormData.append('has_ear_problems', String(state.health.has_ear_problems))
-
-        employeeFormData.append('is_registered_disabled', String(state.health.is_registered_disabled))
-        if (state.health.is_registered_disabled) {
-          if (state.health.disability_reg_number) employeeFormData.append('disability_reg_number', state.health.disability_reg_number)
-          if (state.health.disability_reg_expiry_date) {
-            employeeFormData.append('disability_reg_expiry_date', state.health.disability_reg_expiry_date)
-          }
-          if (state.health.disability_details) employeeFormData.append('disability_details', state.health.disability_details)
-        }
+        if (state.health.work_safety_notes.trim()) employeeFormData.append('work_safety_notes', state.health.work_safety_notes.trim())
 
         const createResult = await addEmployee(null, employeeFormData)
         if (!createResult || createResult.type !== 'success' || !createResult.employeeId) {
@@ -790,19 +725,7 @@ export default function NewEmployeeOnboardingClient() {
       content: (
         <div className="space-y-6">
           <Card>
-            <CardHeader title="Doctor" />
-            <CardBody className="grid gap-4 sm:grid-cols-2">
-              <Field label={HEALTH_QUESTIONS.doctor_name}>
-                <Input value={state.health.doctor_name} onChange={(e) => updateHealth('doctor_name', e.target.value)} />
-              </Field>
-              <Field label={HEALTH_QUESTIONS.doctor_address} className="sm:col-span-2">
-                <Textarea value={state.health.doctor_address} onChange={(e) => updateHealth('doctor_address', e.target.value)} rows={2} />
-              </Field>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Health Questionnaire" />
+            <CardHeader title="Health" />
             <CardBody className="space-y-4">
               <Fieldset legend={HEALTH_QUESTIONS.has_allergies}>
                 <div className="flex flex-wrap gap-6">
@@ -829,82 +752,9 @@ export default function NewEmployeeOnboardingClient() {
                 </Field>
               )}
 
-              <Checkbox
-                checked={state.health.had_absence_over_2_weeks_last_3_years}
-                onChange={(checked) => updateHealth('had_absence_over_2_weeks_last_3_years', checked)}
-                label={HEALTH_QUESTIONS.had_absence_over_2_weeks_last_3_years}
-              />
-              <Checkbox
-                checked={state.health.had_outpatient_treatment_over_3_months_last_3_years}
-                onChange={(checked) => updateHealth('had_outpatient_treatment_over_3_months_last_3_years', checked)}
-                label={HEALTH_QUESTIONS.had_outpatient_treatment_over_3_months_last_3_years}
-              />
-
-              {(state.health.had_absence_over_2_weeks_last_3_years || state.health.had_outpatient_treatment_over_3_months_last_3_years) && (
-                <Field label={HEALTH_QUESTIONS.absence_or_treatment_details}>
-                  <Textarea
-                    value={state.health.absence_or_treatment_details}
-                    onChange={(e) => updateHealth('absence_or_treatment_details', e.target.value)}
-                    rows={3}
-                  />
-                </Field>
-              )}
-            </CardBody>
-          </Card>
-
-          {/* The same two questions the employee answers in their own onboarding form. */}
-          <Card>
-            <CardHeader title="Medical History" />
-            <CardBody className="space-y-4">
-              <Field label={HEALTH_QUESTIONS.illness_history}>
-                <Textarea value={state.health.illness_history} onChange={(e) => updateHealth('illness_history', e.target.value)} rows={3} />
+              <Field label={HEALTH_QUESTIONS.work_safety_notes}>
+                <Textarea value={state.health.work_safety_notes} onChange={(e) => updateHealth('work_safety_notes', e.target.value)} rows={3} />
               </Field>
-              <Field label={HEALTH_QUESTIONS.recent_treatment}>
-                <Textarea value={state.health.recent_treatment} onChange={(e) => updateHealth('recent_treatment', e.target.value)} rows={3} />
-              </Field>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Medical Conditions" subtitle="Tick if applicable" />
-            <CardBody className="grid gap-4 sm:grid-cols-2">
-              {HEALTH_CONDITION_FIELDS.map((field) => (
-                <Checkbox
-                  key={field}
-                  checked={state.health[field]}
-                  onChange={(checked) => updateHealth(field, checked)}
-                  label={HEALTH_QUESTIONS[field]}
-                />
-              ))}
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Disability" />
-            <CardBody className="space-y-4">
-              <Checkbox
-                checked={state.health.is_registered_disabled}
-                onChange={(checked) => updateHealth('is_registered_disabled', checked)}
-                label={HEALTH_QUESTIONS.is_registered_disabled}
-              />
-
-              {state.health.is_registered_disabled && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label={HEALTH_QUESTIONS.disability_reg_number}>
-                    <Input value={state.health.disability_reg_number} onChange={(e) => updateHealth('disability_reg_number', e.target.value)} />
-                  </Field>
-                  <Field label={HEALTH_QUESTIONS.disability_reg_expiry_date}>
-                    <Input
-                      type="date"
-                      value={state.health.disability_reg_expiry_date}
-                      onChange={(e) => updateHealth('disability_reg_expiry_date', e.target.value)}
-                    />
-                  </Field>
-                  <Field label={HEALTH_QUESTIONS.disability_details} className="sm:col-span-2">
-                    <Textarea value={state.health.disability_details} onChange={(e) => updateHealth('disability_details', e.target.value)} rows={3} />
-                  </Field>
-                </div>
-              )}
             </CardBody>
           </Card>
         </div>

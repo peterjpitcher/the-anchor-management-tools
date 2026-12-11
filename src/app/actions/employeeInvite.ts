@@ -164,26 +164,12 @@ export type OnboardingSnapshot = {
     bank_sort_code: string;
     bank_account_number: string;
   };
+  // Only the current, shorter health form. Older answers are kept in the database but are
+  // never sent to the starter's browser: managers see them read-only on the employee record.
   health: {
-    doctor_name: string;
-    doctor_address: string;
     has_allergies: boolean;
     allergies: string;
-    had_absence_over_2_weeks_last_3_years: boolean;
-    had_outpatient_treatment_over_3_months_last_3_years: boolean;
-    absence_or_treatment_details: string;
-    illness_history: string;
-    recent_treatment: string;
-    has_diabetes: boolean;
-    has_epilepsy: boolean;
-    has_skin_condition: boolean;
-    has_depressive_illness: boolean;
-    has_bowel_problems: boolean;
-    has_ear_problems: boolean;
-    is_registered_disabled: boolean;
-    disability_reg_number: string;
-    disability_reg_expiry_date: string;
-    disability_details: string;
+    work_safety_notes: string;
   };
   time_off: {
     answer: TimeOffAnswer | null;
@@ -1137,26 +1123,13 @@ const FinancialSectionSchema = z.object({
   }),
 });
 
+// The shorter health form (owner decision, 11 December 2026). Only these answers are written:
+// the older ones (GP, conditions, disability and so on) stay as they are, so a starter saving
+// this form can never blank an answer a manager still holds.
 const HealthSectionSchema = z.object({
-  doctor_name: z.string().optional().nullable(),
-  doctor_address: z.string().optional().nullable(),
   allergies: z.string().optional().nullable(),
   has_allergies: z.boolean().default(false),
-  had_absence_over_2_weeks_last_3_years: z.boolean().default(false),
-  had_outpatient_treatment_over_3_months_last_3_years: z.boolean().default(false),
-  absence_or_treatment_details: z.string().optional().nullable(),
-  illness_history: z.string().optional().nullable(),
-  recent_treatment: z.string().optional().nullable(),
-  has_diabetes: z.boolean().default(false),
-  has_epilepsy: z.boolean().default(false),
-  has_skin_condition: z.boolean().default(false),
-  has_depressive_illness: z.boolean().default(false),
-  has_bowel_problems: z.boolean().default(false),
-  has_ear_problems: z.boolean().default(false),
-  is_registered_disabled: z.boolean().default(false),
-  disability_reg_number: z.string().optional().nullable(),
-  disability_reg_expiry_date: z.string().optional().nullable(),
-  disability_details: z.string().optional().nullable(),
+  work_safety_notes: z.string().optional().nullable(),
 });
 
 /**
@@ -1641,7 +1614,7 @@ export async function getOnboardingSnapshot(token: string): Promise<
       .maybeSingle(),
     adminClient
       .from('employee_health_records')
-      .select('doctor_name, doctor_address, has_allergies, allergies, had_absence_over_2_weeks_last_3_years, had_outpatient_treatment_over_3_months_last_3_years, absence_or_treatment_details, illness_history, recent_treatment, has_diabetes, has_epilepsy, has_skin_condition, has_depressive_illness, has_bowel_problems, has_ear_problems, is_registered_disabled, disability_reg_number, disability_reg_expiry_date, disability_details')
+      .select('has_allergies, allergies, work_safety_notes')
       .eq('employee_id', employeeId)
       .maybeSingle(),
     adminClient
@@ -1733,25 +1706,9 @@ export async function getOnboardingSnapshot(token: string): Promise<
         bank_account_number: maskTail(financial?.bank_account_number, ACCOUNT_NUMBER_VISIBLE_TAIL),
       },
       health: {
-        doctor_name: health?.doctor_name ?? '',
-        doctor_address: health?.doctor_address ?? '',
         has_allergies: health?.has_allergies ?? false,
         allergies: health?.allergies ?? '',
-        had_absence_over_2_weeks_last_3_years: health?.had_absence_over_2_weeks_last_3_years ?? false,
-        had_outpatient_treatment_over_3_months_last_3_years: health?.had_outpatient_treatment_over_3_months_last_3_years ?? false,
-        absence_or_treatment_details: health?.absence_or_treatment_details ?? '',
-        illness_history: health?.illness_history ?? '',
-        recent_treatment: health?.recent_treatment ?? '',
-        has_diabetes: health?.has_diabetes ?? false,
-        has_epilepsy: health?.has_epilepsy ?? false,
-        has_skin_condition: health?.has_skin_condition ?? false,
-        has_depressive_illness: health?.has_depressive_illness ?? false,
-        has_bowel_problems: health?.has_bowel_problems ?? false,
-        has_ear_problems: health?.has_ear_problems ?? false,
-        is_registered_disabled: health?.is_registered_disabled ?? false,
-        disability_reg_number: health?.disability_reg_number ?? '',
-        disability_reg_expiry_date: health?.disability_reg_expiry_date ?? '',
-        disability_details: health?.disability_details ?? '',
+        work_safety_notes: health?.work_safety_notes ?? '',
       },
       time_off: {
         // Read from the stored answer, never inferred from whether leave rows exist.

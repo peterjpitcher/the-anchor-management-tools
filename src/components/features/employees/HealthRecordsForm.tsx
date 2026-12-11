@@ -6,7 +6,8 @@ import type { ActionFormState } from '@/types/actions';
 import type { EmployeeHealthRecord } from '@/types/database';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, Card, CardBody, CardHeader, Checkbox, Field, FormFooter, Input, LinkButton, Textarea, toast } from '@/ds';
-import { HEALTH_CONDITION_FIELDS, HEALTH_QUESTIONS } from '@/lib/employees/health-questions';
+import { HEALTH_QUESTIONS } from '@/lib/employees/health-questions';
+import OlderHealthAnswers from './OlderHealthAnswers';
 
 interface HealthRecordsFormProps {
   employeeId: string;
@@ -18,9 +19,6 @@ interface HealthRecordsFormProps {
 export default function HealthRecordsForm({ employeeId, healthRecord, cancelHref }: HealthRecordsFormProps) {
   const [state, formAction, pending] = useActionState(upsertHealthRecord, null);
   const [hasAllergies, setHasAllergies] = useState(Boolean(healthRecord?.has_allergies ?? healthRecord?.allergies));
-  const [hadAbsence, setHadAbsence] = useState(Boolean(healthRecord?.had_absence_over_2_weeks_last_3_years));
-  const [hadOutpatient, setHadOutpatient] = useState(Boolean(healthRecord?.had_outpatient_treatment_over_3_months_last_3_years));
-  const [isRegisteredDisabled, setIsRegisteredDisabled] = useState(healthRecord?.is_registered_disabled || false);
   const router = useRouter();
   const handledState = useRef<ActionFormState | null>(null);
 
@@ -94,109 +92,35 @@ export default function HealthRecordsForm({ employeeId, healthRecord, cancelHref
     );
   };
 
-  const generalFields: FieldConfig[] = [
-      // Every label here is the question the starter is asked in onboarding (health-questions.ts),
-      // so a manager edits the answer to the question that was actually asked.
-      { name: 'doctor_name', label: HEALTH_QUESTIONS.doctor_name, defaultValue: healthRecord?.doctor_name },
-      { name: 'doctor_address', label: HEALTH_QUESTIONS.doctor_address, defaultValue: healthRecord?.doctor_address },
-      { name: 'illness_history', label: HEALTH_QUESTIONS.illness_history, type: 'textarea' as const, defaultValue: healthRecord?.illness_history },
-      { name: 'recent_treatment', label: HEALTH_QUESTIONS.recent_treatment, type: 'textarea' as const, defaultValue: healthRecord?.recent_treatment },
-  ];
-
-  const questionnaireFields: FieldConfig[] = [
-      { 
-        name: 'has_allergies', 
-        label: HEALTH_QUESTIONS.has_allergies, 
-        type: 'checkbox' as const, 
-        defaultChecked: hasAllergies, 
-        onChange: (checked: boolean) => setHasAllergies(checked)
-      },
-      { 
-        name: 'had_absence_over_2_weeks_last_3_years', 
-        label: HEALTH_QUESTIONS.had_absence_over_2_weeks_last_3_years, 
-        type: 'checkbox' as const, 
-        defaultChecked: hadAbsence, 
-        onChange: (checked: boolean) => setHadAbsence(checked)
-      },
-      { 
-        name: 'had_outpatient_treatment_over_3_months_last_3_years', 
-        label: HEALTH_QUESTIONS.had_outpatient_treatment_over_3_months_last_3_years, 
-        type: 'checkbox' as const, 
-        defaultChecked: hadOutpatient, 
-        onChange: (checked: boolean) => setHadOutpatient(checked)
-      },
-  ]
-  
-  const conditionFields: FieldConfig[] = HEALTH_CONDITION_FIELDS.map((field) => ({
-      name: field,
-      label: HEALTH_QUESTIONS[field],
-      type: 'checkbox' as const,
-      defaultChecked: healthRecord?.[field],
-  }));
-  
-  const disabilityFields: FieldConfig[] = [
-      { name: 'disability_reg_number', label: HEALTH_QUESTIONS.disability_reg_number, defaultValue: healthRecord?.disability_reg_number },
-      { name: 'disability_reg_expiry_date', label: HEALTH_QUESTIONS.disability_reg_expiry_date, type: 'date' as const, defaultValue: healthRecord?.disability_reg_expiry_date?.split('T')[0] },
-      { name: 'disability_details', label: HEALTH_QUESTIONS.disability_details, type: 'textarea' as const, defaultValue: healthRecord?.disability_details },
-  ];
+  const hasAllergiesField: FieldConfig = {
+    name: 'has_allergies',
+    label: HEALTH_QUESTIONS.has_allergies,
+    type: 'checkbox',
+    defaultChecked: hasAllergies,
+    onChange: (checked: boolean) => setHasAllergies(checked),
+  };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <input type="hidden" name="employee_id" value={employeeId} />
 
+      {/* The two questions every starter is asked now (health-questions.ts). Only these are
+          sent on save, so the older answers shown below are never overwritten. */}
       <Card>
-        <CardHeader title="Doctor and Medical Notes" subtitle="Confidential health and medical information" />
-        <CardBody className="grid gap-4 sm:grid-cols-2">
-          {generalFields.map(renderField)}
-        </CardBody>
-      </Card>
-
-      <Card>
-        <CardHeader title="Health Questionnaire" />
+        <CardHeader title="Health" subtitle="Confidential health and medical information" />
         <CardBody className="space-y-4">
-          {questionnaireFields.map(renderField)}
-
-          {hasAllergies && (
-            renderField({ name: 'allergies', label: HEALTH_QUESTIONS.allergies, type: 'textarea', defaultValue: healthRecord?.allergies })
-          )}
-
-          {(hadAbsence || hadOutpatient) && (
-            renderField({
-              name: 'absence_or_treatment_details',
-              label: HEALTH_QUESTIONS.absence_or_treatment_details,
-              type: 'textarea',
-              defaultValue: healthRecord?.absence_or_treatment_details
-            })
-          )}
-        </CardBody>
-      </Card>
-
-      <Card>
-        <CardHeader title="Conditions" />
-        <CardBody className="grid gap-4 sm:grid-cols-2">
-          {conditionFields.map(renderField)}
-        </CardBody>
-      </Card>
-
-      <Card>
-        <CardHeader title="Disability" />
-        <CardBody className="space-y-4">
+          {renderField(hasAllergiesField)}
+          {hasAllergies && renderField({ name: 'allergies', label: HEALTH_QUESTIONS.allergies, type: 'textarea', defaultValue: healthRecord?.allergies })}
           {renderField({
-            name: 'is_registered_disabled',
-            label: HEALTH_QUESTIONS.is_registered_disabled,
-            type: 'checkbox',
-            defaultChecked: isRegisteredDisabled,
-            onChange: (checked: boolean) => setIsRegisteredDisabled(checked)
+            name: 'work_safety_notes',
+            label: HEALTH_QUESTIONS.work_safety_notes,
+            type: 'textarea',
+            defaultValue: healthRecord?.work_safety_notes,
           })}
-
-          {/* Unticking hides these, and the save clears them, so old details are not kept. */}
-          {isRegisteredDisabled && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {disabilityFields.map(renderField)}
-            </div>
-          )}
         </CardBody>
       </Card>
+
+      <OlderHealthAnswers healthRecord={healthRecord} />
 
       {state?.type === 'error' && !state.errors && (
         <Alert tone="danger">{state.message}</Alert>

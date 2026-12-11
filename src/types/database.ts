@@ -656,6 +656,8 @@ export interface EmployeeHealthRecord {
   disability_reg_number?: string | null;
   disability_reg_expiry_date?: string | null; // Date
   disability_details?: string | null;
+  /** The one open question on the current health form (11 December 2026). */
+  work_safety_notes?: string | null;
   created_at: string; // Timestamp
   updated_at: string; // Timestamp
 }

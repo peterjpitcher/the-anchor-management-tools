@@ -477,6 +477,18 @@ export const HealthRecordSchema = z.object({
   disability_details: z.union([z.string().min(1), z.null()]).optional(),
 });
 
+/**
+ * What saving the health form writes now (owner decision, 11 December 2026): allergies and the
+ * one open safety question. Nothing else is in the payload, so saving the shorter form can never
+ * blank an answer to the earlier, longer form (HealthRecordSchema above still describes those).
+ */
+export const CurrentHealthRecordSchema = z.object({
+  employee_id: z.string().uuid(),
+  has_allergies: z.boolean(),
+  allergies: z.union([z.string().min(1), z.null()]),
+  work_safety_notes: z.union([z.string().min(1), z.null()]),
+});
+
 const RIGHT_TO_WORK_DOCUMENT_TYPES = [
   'Passport', 'Biometric Residence Permit', 'Share Code', 'Other', 'List A', 'List B'
 ] as const;
@@ -1540,7 +1552,7 @@ export class EmployeeService {
     return financialData;
   }
 
-  static async upsertHealthRecord(healthData: z.infer<typeof HealthRecordSchema>) {
+  static async upsertHealthRecord(healthData: z.infer<typeof CurrentHealthRecordSchema>) {
     const adminClient = createAdminClient();
     
     const { error } = await adminClient
