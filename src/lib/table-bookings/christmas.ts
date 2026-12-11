@@ -15,9 +15,11 @@
  *     group calls us. Staff can book up to 60 (christmas_staff_max_party), and a party of 27 or
  *     more sits across tables that are not joined. Ordinary table bookings stay at 20.
  *   - A deposit of GBP 10 per person is ALWAYS taken, at any party size.
- *   - At least 24 hours notice, unless staff override the cut-off.
+ *   - At least the period's min_notice_hours of notice online (192 hours, 8 days, owner decision
+ *     of 6 November 2026), unless staff override the cut-off. The database falls back to 24 hours
+ *     only when no Christmas period applies.
  *
- * The party-size minimum, both ceilings and the 24-hour notice rule are enforced in the
+ * The party-size minimum, both ceilings and the notice rule are enforced in the
  * database. The service window is NOT enforced
  * anywhere yet: nothing currently stops a Christmas booking being taken for a
  * date outside 10 November to 20 December 2026. Whoever adds the customer-
@@ -71,9 +73,6 @@ export const DEFAULT_CHRISTMAS_ONLINE_PARTY_LIMIT = 26
  * `christmas_staff_max_party` cannot be read; create_table_booking_staff_v06 uses the same default.
  */
 export const DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT = 60
-
-/** Minimum notice in hours for a Christmas booking (staff can override). */
-export const CHRISTMAS_MIN_NOTICE_HOURS = 24
 
 /**
  * True when a stored booking row (or an RPC result) is a Christmas booking.
