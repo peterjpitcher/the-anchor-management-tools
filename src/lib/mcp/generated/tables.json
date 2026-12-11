@@ -4250,6 +4250,10 @@
    {
     "name": "updated_at",
     "type": "string"
+   },
+   {
+    "name": "work_safety_notes",
+    "type": "string | null"
    }
   ]
  },
