@@ -293,6 +293,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
           employeeId={employee.employee_id}
           isUnder18={typeof age === 'number' ? age < 18 : null}
           hasEmail={Boolean(employee.email_address)}
+          isKeyholder={employee.keyholder_status === true}
           documents={signingResult.data ?? []}
           canSend={permissions.canEdit && !isFormer}
           loadError={signingResult.error ?? null}

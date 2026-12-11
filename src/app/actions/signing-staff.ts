@@ -5,6 +5,9 @@ import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
 import { formatDateInLondon, getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
 import { loadWorkerAgreement } from '@/lib/signing/documents/worker-agreement'
+import { loadKeyholderAgreement } from '@/lib/signing/documents/keyholder-agreement-source'
+import { KEYHOLDER_AGREEMENT_TITLE, KEYHOLDER_SLOTS } from '@/lib/signing/documents/keyholder-agreement'
+import { findLiveKeyholderAgreement, KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder'
 import { applyWorkerAgreementSigningSlots } from '@/lib/signing/documents/worker-agreement-slots'
 import { prepareSigningDocument } from '@/lib/signing/prepare'
 import { POLICY_BATCH_SIZE } from '@/lib/signing/policy'
@@ -323,6 +326,113 @@ export async function sendEmploymentAgreement(input: {
     if (checklistError) console.error('Could not tick the onboarding checklist after sending the agreement:', checklistError)
 
     return { success: true, data: await recordSend(auth.user, 'employment_agreement', employee.employee_id, result) }
+  } catch (error) {
+    return sendFailure(error, attempt)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Keyholder agreement
+// ---------------------------------------------------------------------------
+
+const KeyholderSchema = z.object({
+  employeeId: UuidSchema,
+  /**
+   * Set by the employee save when a manager ticks keyholder: an agreement already out or signed
+   * is then not an error, there is simply nothing to send.
+   */
+  onlyIfNone: z.boolean().optional(),
+})
+
+/** What a delivery that did not definitely go means for staff, for the save's warning. */
+function keyholderDeliveryWarning(deliveries: PartyDelivery[]): string | null {
+  for (const delivery of deliveries) {
+    if (delivery.email_status === 'none') {
+      return 'There is no email address on their record, so use "Sign in Person" on the Signing tab.'
+    }
+    if (delivery.email_status === 'failed') return linkEmailProblem(delivery)
+  }
+  return null
+}
+
+/**
+ * Send the keyholder agreement: the same checks and the same signer as the worker agreement
+ * (the person sending signs for the business, the keyholder confirms their date of birth), and
+ * refused for a leaver, for anyone under 18, while it would print a blank, and while one is
+ * already out or signed. `skipped` comes back, with no error, when `onlyIfNone` is set and one
+ * is already live.
+ */
+export async function sendKeyholderAgreement(input: {
+  employeeId: string
+  onlyIfNone?: boolean
+}): Promise<StaffSendResult & { skipped?: boolean; deliveryWarning?: string }> {
+  let attempt: SendAttempt | null = null
+  try {
+    const parsed = KeyholderSchema.safeParse(input)
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
+    const auth = await authorise('keyholder_agreement')
+    if ('error' in auth) return auth
+
+    const employee = await loadEmployee(parsed.data.employeeId)
+    if (!employee) return { error: 'Employee not found.' }
+    if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
+
+    // Checked here, not only in the Signing tab: MCP, a stale tab or a direct call must never send
+    // a "you become a keyholder" agreement to someone the record says is not one.
+    const { data: keyholderRow, error: keyholderError } = await createAdminClient()
+      .from('employees')
+      .select('keyholder_status')
+      .eq('employee_id', employee.employee_id)
+      .maybeSingle()
+    if (keyholderError) throw new Error(`Could not read the keyholder status: ${keyholderError.message}`)
+    if ((keyholderRow as { keyholder_status: boolean | null } | null)?.keyholder_status !== true) {
+      return { error: 'This person is not marked as a keyholder. Tick "Employee is a keyholder" on their record first.' }
+    }
+
+    const live = await findLiveKeyholderAgreement(employee.employee_id)
+    if (live) {
+      if (parsed.data.onlyIfNone) return { success: true, skipped: true }
+      return {
+        error:
+          live === 'signed'
+            ? 'A keyholder agreement has already been signed for this person.'
+            : 'A keyholder agreement has already been sent and is waiting to be signed.',
+      }
+    }
+
+    const built = await loadKeyholderAgreement(employee.employee_id, { issuer: { name: auth.user.name } })
+    if (!built) return { error: 'Employee not found.' }
+    if (built.missing.length > 0) {
+      return { error: `Add these to the employee record first, so the agreement has no blanks: ${built.missing.join('; ')}.` }
+    }
+    if (built.age !== null && built.age < 18) return { error: KEYHOLDER_UNDER_18_MESSAGE }
+
+    const parties: SigningPartyInput[] = [workerParty(employee)]
+    const prepared = await prepareSigningDocument({
+      source: { html: built.html, profile: 'a4_css_page', slots: KEYHOLDER_SLOTS, hasInitials: false },
+      mode: 'sign',
+      parties: parties.map((party) => ({ role: party.role, name: party.name })),
+      sender: { name: auth.user.name, position: auth.user.position },
+    })
+
+    attempt = startAttempt(employee.employee_id, 'keyholder_agreement')
+    const result = await createSigningRequest({
+      kind: 'keyholder_agreement',
+      subjectId: employee.employee_id,
+      title: KEYHOLDER_AGREEMENT_TITLE,
+      summary: `Your keyholder agreement with The Anchor, dated ${formatDateInLondon(built.agreementDate, { day: 'numeric', month: 'long', year: 'numeric' })}. It sets out how you look after the keys and access items you are given.`,
+      pdf: prepared.pdf,
+      render: prepared.render,
+      parties,
+      createdBy: auth.user.id,
+      createdByName: auth.user.name,
+      createdByPosition: auth.user.position,
+      context: { agreement_date: built.agreementDate },
+    })
+
+    const sent = await recordSend(auth.user, 'keyholder_agreement', employee.employee_id, result)
+    const deliveryWarning = keyholderDeliveryWarning(sent.deliveries)
+    return { success: true, data: sent, ...(deliveryWarning ? { deliveryWarning } : {}) }
   } catch (error) {
     return sendFailure(error, attempt)
   }

@@ -11,6 +11,7 @@ import type { PartyDelivery } from '@/lib/signing/service'
 const mocks = vi.hoisted(() => ({
   sendStaff: vi.fn(),
   sendAgreement: vi.fn(),
+  sendKeyholder: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
@@ -21,6 +22,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/app/actions/signing-staff', () => ({
   sendEmploymentAgreement: mocks.sendAgreement,
+  sendKeyholderAgreement: mocks.sendKeyholder,
   sendStaffTemplateDocument: mocks.sendStaff,
 }))
 // The panel's own actions are tested with it; here it only has to show the send menu.
@@ -199,5 +201,49 @@ describe('a send that stopped after the request may have been created', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('A worker under 18 cannot opt out of the working time limits.')
     expect(screen.getByRole('button', { name: 'Send Opt-Out' })).toBeInTheDocument()
     expect(mocks.toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+describe('the keyholder agreement option', () => {
+  const doc = (status: string, kind = 'keyholder_agreement') => ({ id: 'x', kind, status }) as never
+
+  async function menu(props: Record<string, unknown>): Promise<void> {
+    const user = userEvent.setup()
+    render(<EmployeeSigningTab employeeId="e1" isUnder18={false} hasEmail documents={[]} canSend {...props} />)
+    await user.click(screen.getByRole('button', { name: 'Send for Signature' }))
+  }
+
+  it('is offered to a keyholder with none out', async () => {
+    await menu({ isKeyholder: true })
+    expect(await screen.findByText('Keyholder Agreement')).toBeInTheDocument()
+  })
+
+  it('is not offered to someone who is not a keyholder', async () => {
+    await menu({})
+    await screen.findByText('Worker Agreement')
+    expect(screen.queryByText('Keyholder Agreement')).not.toBeInTheDocument()
+  })
+
+  it.each(['sent', 'part_signed', 'completed'])('is not offered while one is %s', async (status) => {
+    await menu({ isKeyholder: true, documents: [doc(status)] })
+    await screen.findByText('Worker Agreement')
+    expect(screen.queryByText('Keyholder Agreement')).not.toBeInTheDocument()
+  })
+
+  it('is offered again after a declined one', async () => {
+    await menu({ isKeyholder: true, documents: [doc('declined')] })
+    expect(await screen.findByText('Keyholder Agreement')).toBeInTheDocument()
+  })
+
+  it('sends for the employee when confirmed', async () => {
+    mocks.sendKeyholder.mockResolvedValue({
+      success: true,
+      data: { documentId: 'd', deliveries: [{ partyId: 'p1', name: 'Sam', email: 's@example.com', email_status: 'sent' }] },
+    })
+    const user = userEvent.setup()
+    await menu({ isKeyholder: true })
+    await user.click(await screen.findByText('Keyholder Agreement'))
+    await user.click(await screen.findByRole('button', { name: 'Send Agreement' }))
+    await waitFor(() => expect(mocks.sendKeyholder).toHaveBeenCalledWith({ employeeId: 'e1' }))
   })
 })

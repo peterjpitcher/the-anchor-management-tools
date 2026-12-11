@@ -13177,6 +13177,21 @@
   "readOnly": false
  },
  {
+  "name": "signing-staff.sendKeyholderAgreement",
+  "module": "signing-staff",
+  "export": "sendKeyholderAgreement",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  employeeId: string\n  onlyIfNone?: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Send the keyholder agreement: the same checks and the same signer as the worker agreement\n(the person sending signs for the business, the keyholder confirms their date of birth), and\nrefused for a leaver, for anyone under 18, while it would print a blank, and while one is\nalready out or signed. `skipped` comes back, with no error, when `onlyIfNone` is set and one\nis already live.",
+  "readOnly": false
+ },
+ {
   "name": "signing-staff.sendPolicyAcknowledgements",
   "module": "signing-staff",
   "export": "sendPolicyAcknowledgements",
