@@ -16,8 +16,9 @@ import {
 } from '@/ds'
 import { Alert, Empty, PageLoading, Select, Stat } from '@/ds'
 import { getInsightsDataAction } from '@/app/actions/cashing-up'
-import type { CashupInsightsData, CashupInsightsPeriod } from '@/types/cashing-up'
+import type { CashupInsightsData, CashupInsightsPeriod, YearOnYearData } from '@/types/cashing-up'
 import { cashingUpLayout } from '../../_shared/nav'
+import { YearOnYearCard } from './YearOnYearCard'
 
 type InsightsData = CashupInsightsData
 type PeriodSelectValue = `period:${CashupInsightsPeriod}` | `year:${number}`
@@ -120,6 +121,8 @@ interface Props {
   selectedYear?: number
   selectedPeriod?: CashupInsightsPeriod
   error?: string
+  yearOnYear?: YearOnYearData | null
+  yearOnYearError?: string
 }
 
 function parsePeriodSelectValue(value: string): { year?: number; period?: CashupInsightsPeriod } {
@@ -134,7 +137,7 @@ function periodSubtitle(value: PeriodSelectValue) {
   return parsed.year ? `Year ${parsed.year}` : PERIOD_LABELS[parsed.period ?? '12m']
 }
 
-export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12m', error }: Props) {
+export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12m', error, yearOnYear = null, yearOnYearError }: Props) {
   const currentYear = new Date().getFullYear()
   const START_YEAR = 2019
   const yearOptions = Array.from({ length: currentYear - START_YEAR + 1 }, (_, i) => ({
@@ -169,7 +172,10 @@ export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12
     }
   }, [])
 
-  const layoutProps = cashingUpLayout('Insights: trends in takings, sales mix and payment methods')
+  const layoutProps = cashingUpLayout('Insights: year on year, trends in takings, sales mix and payment methods')
+
+  // Year on year sits above the period picker and does not change with it.
+  const yearOnYearCard = <YearOnYearCard data={yearOnYear} error={yearOnYearError} />
 
   // The period picker stays above every state, so a failed period can be swapped for another.
   const periodPicker = (
@@ -188,6 +194,7 @@ export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12
   if (loading || loadError || !data) {
     return (
       <PageLayout {...layoutProps}>
+        {yearOnYearCard}
         {periodPicker}
         {loading ? (
           <PageLoading inline label="Loading insights" />
@@ -218,6 +225,7 @@ export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12
 
   return (
     <PageLayout {...layoutProps}>
+      {yearOnYearCard}
       {periodPicker}
 
       {/* Monthly trend chart */}

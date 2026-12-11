@@ -4,8 +4,11 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUser } from '@/lib/supabase/current-user';
 import { PermissionService } from '@/services/permission';
+import { checkUserPermission } from '@/app/actions/rbac';
+import { getMgdYearlyTotals } from '@/app/actions/mgd';
+import { getTodayIsoDate } from '@/lib/dateUtils';
 import { CashingUpService } from '@/services/cashing-up.service';
-import { type CashupInsightsPeriod, UpsertCashupSessionDTO } from '@/types/cashing-up';
+import { type CashupInsightsPeriod, type YearOnYearData, UpsertCashupSessionDTO } from '@/types/cashing-up';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { AuditService } from '@/services/audit';
@@ -463,6 +466,64 @@ export async function getInsightsDataAction(siteId?: string, year?: number, peri
   } catch (error) {
     console.error('Error fetching insights data:', error);
     return { success: false, error: 'Failed to load insights data' };
+  }
+}
+
+/**
+ * Read-only. Year-on-year takings for the cash-up Insights page: for every calendar year from the
+ * first cash-up to now, takings, the drinks / food / other split (inc. VAT), takings on days with no
+ * split recorded ("unsplit"), cash-up day count and average daily takings, each for two windows:
+ * `fullYear` and `sameDates` (1 January to the month and day of the latest cash-up, in every year).
+ * Needs `cashing_up` view. Machine (MGD) net take and duty per year are added under `mgd` on each
+ * year only when the caller also has `mgd` view; otherwise `mgdVisible` is false and no machine
+ * figure is present at all. Not affected by the Insights period picker. Dates are London dates.
+ */
+export async function getYearOnYearAction(): Promise<{ success: true; data: YearOnYearData } | { success: false; error: string }> {
+  try {
+    const supabase = await createClient();
+    const { user } = await getCurrentUser();
+
+    if (!user) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'view', user.id);
+    if (!hasPermission) return { success: false, error: 'Forbidden' };
+
+    const { data: site } = await supabase.from('sites').select('id').limit(1).single();
+    if (!site?.id) {
+      return { success: false, error: 'No site found' };
+    }
+
+    const comparison = await CashingUpService.getYearlyComparison(supabase, site.id, getTodayIsoDate());
+
+    // Machine figures are a separate permission. Check it here and never build them otherwise.
+    const canViewMgd = comparison.lastSessionDate ? await checkUserPermission('mgd', 'view', user.id) : false;
+    if (!canViewMgd) {
+      return { success: true, data: { ...comparison, mgdVisible: false } };
+    }
+
+    const mgd = await getMgdYearlyTotals(comparison.lastSessionDate!.slice(5));
+    if ('error' in mgd) {
+      return { success: false, error: 'Failed to load year on year data' };
+    }
+    if (!mgd.visible) {
+      return { success: true, data: { ...comparison, mgdVisible: false } };
+    }
+
+    const mgdByYear = new Map(mgd.data.map((entry) => [entry.year, entry]));
+    const zero = { netTake: 0, duty: 0 };
+    const years = comparison.years.map((year) => {
+      const machine = mgdByYear.get(year.year);
+      return {
+        ...year,
+        mgd: { fullYear: machine?.fullYear ?? zero, sameDates: machine?.sameDates ?? zero },
+      };
+    });
+    return { success: true, data: { ...comparison, years, mgdVisible: true } };
+  } catch (error) {
+    console.error('Error fetching year on year data:', error);
+    return { success: false, error: 'Failed to load year on year data' };
   }
 }
 

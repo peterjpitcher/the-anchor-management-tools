@@ -226,3 +226,62 @@ export interface CashupInsightsData {
     previousYearTakings?: number;
   }[];
 }
+
+/** One calendar year's figures for one comparison window (the whole year, or 1 January to a cut-off date). All amounts are inc. VAT. */
+export interface YearlyComparisonWindow {
+  /** Sum of `total_counted_amount` over non-voided cash-ups in the window. */
+  takings: number;
+  /** Sums of the sales split rows in the window. Rows can be negative (refunds). */
+  drinks: number;
+  food: number;
+  other: number;
+  /** Takings on days that have no sales split rows at all (before September 2020, or a day nobody split). */
+  unsplit: number;
+  /** Number of non-voided cash-up days in the window with takings (closed days are left out). */
+  sessionDays: number;
+  /** `takings / sessionDays`, 0 when there are no days. */
+  avgDaily: number;
+  /** First and last calendar dates the window covers (yyyy-mm-dd), whether or not a cash-up exists on them. */
+  periodStart: string;
+  periodEnd: string;
+}
+
+export interface YearlyComparisonYear {
+  year: number;
+  fullYear: YearlyComparisonWindow;
+  /** 1 January to the same month and day in every year, taken from the latest cash-up date. */
+  sameDates: YearlyComparisonWindow;
+}
+
+export interface YearlyComparison {
+  years: YearlyComparisonYear[];
+  /** The latest non-voided cash-up date (yyyy-mm-dd), or null when there are none. */
+  lastSessionDate: string | null;
+  /** The London calendar year of "today". */
+  currentYear: number;
+}
+
+/** Machine (MGD) figures for one window: what the machines took after prizes, and the duty on it. */
+export interface MgdYearlyWindow {
+  netTake: number;
+  duty: number;
+}
+
+export interface MgdYearlyTotals {
+  year: number;
+  fullYear: MgdYearlyWindow;
+  sameDates: MgdYearlyWindow;
+}
+
+/** A year of the year-on-year view. `mgd` is present only when the viewer may see machine figures. */
+export interface YearOnYearYear extends YearlyComparisonYear {
+  mgd?: { fullYear: MgdYearlyWindow; sameDates: MgdYearlyWindow };
+}
+
+export interface YearOnYearData {
+  years: YearOnYearYear[];
+  lastSessionDate: string | null;
+  currentYear: number;
+  /** True only when the viewer has `mgd` view; when false no machine figure is present anywhere in `years`. */
+  mgdVisible: boolean;
+}

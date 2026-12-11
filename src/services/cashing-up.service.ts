@@ -4,6 +4,9 @@ import {
   CashupSession,
   CashupDashboardData,
   CashupInsightsData,
+  YearlyComparison,
+  YearlyComparisonWindow,
+  YearlyComparisonYear,
   type CashupInsightsPeriod,
   type CashupSalesCategory,
 } from '@/types/cashing-up';
@@ -113,6 +116,10 @@ type WeeklyPaymentBreakdownRow = JoinedSessionDateRow & {
 type InsightsPaymentBreakdownRow = {
   payment_type_label?: string | null;
   counted_amount?: number | null;
+};
+type YearlySessionRow = {
+  session_date: string;
+  total_counted_amount?: number | string | null;
 };
 type InsightsSalesBreakdownRow = JoinedSessionDateRow & {
   sales_category?: string | null;
@@ -260,11 +267,11 @@ export class CashingUpService {
     // A 12-month window already matches more than the 1,000 rows Supabase returns per
     // request, and it never gets shorter, so both breakdown reads page through the set
     // rather than silently showing a mix built from an arbitrary slice of it. They keep
-    // throwing on failure, which is the contract the caller already relies on. The
-    // pnl_sales_imports read stays as it is: one row per date, at most 366.
+    // throwing on failure, which is the contract the caller already relies on. The Sales Mix
+    // uses the gross (inc. VAT) split only, so it agrees with takings and the year-on-year card.
     // Voided cash-ups are left out of both mixes, as they are from the takings read above,
     // so the cards on this page describe the same sessions.
-    const [breakdowns, salesBreakdowns, importedSalesRes] = await Promise.all([
+    const [breakdowns, salesBreakdowns] = await Promise.all([
       fetchAllRows<InsightsPaymentBreakdownRow>(
         (from, to) =>
           supabase
@@ -291,21 +298,7 @@ export class CashingUpService {
             .range(from, to),
         { label: 'cash-up insights sales breakdowns' }
       ),
-      supabase
-        .from('pnl_sales_imports')
-        .select('sale_date, drinks_sales, food_sales, other_sales')
-        .eq('site_id', siteId)
-        .eq('source', 'till_csv')
-        .eq('source_section', 'Net sales')
-        .gte('sale_date', startDateStr)
-        .lte('sale_date', endDateStr),
     ]);
-
-    if (importedSalesRes.error && !importedSalesRes.error.message.includes('pnl_sales_imports')) {
-      throw importedSalesRes.error;
-    }
-
-    const importedSalesRows = importedSalesRes.error ? [] : (importedSalesRes.data ?? []);
 
     // --- 1. Day of Week Analysis ---
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -375,24 +368,12 @@ export class CashingUpService {
       monthTotals[category] = roundCurrency(monthTotals[category] + value);
     };
 
-    const importedSalesDates = new Set<string>();
-    importedSalesRows.forEach((row) => {
-      importedSalesDates.add(row.sale_date);
-      const drinksSales = Number(row.drinks_sales || 0);
-      const foodSales = Number(row.food_sales || 0);
-      const otherSales = Number(row.other_sales || 0);
-
-      addSalesMixAmount('drinks_sales', drinksSales, row.sale_date);
-      addSalesMixAmount('food_sales', foodSales, row.sale_date);
-      addSalesMixAmount('other_sales', otherSales, row.sale_date);
-    });
-
     salesBreakdowns.forEach((breakdown) => {
       const category = breakdown.sales_category as CashupSalesCategory;
       if (!SALES_CATEGORIES.includes(category)) return;
 
       const sessionDate = getJoinedSessionDate(breakdown);
-      if (!sessionDate || importedSalesDates.has(sessionDate)) return;
+      if (!sessionDate) return;
 
       addSalesMixAmount(category, Number(breakdown.amount || 0), sessionDate);
     });
@@ -496,6 +477,139 @@ export class CashingUpService {
       salesMixMonthly: salesMixMonthlyData,
       monthlyGrowth: monthlyGrowthData
     };
+  }
+
+  /**
+   * Takings, food and drink split and day counts per calendar year, for the "Year on year" card.
+   *
+   * Takings come from `cashup_sessions.total_counted_amount` (non-voided, inc. VAT) and the split
+   * from `cashup_sales_breakdowns` (also gross, so drinks + food + other + unsplit = takings, give
+   * or take small recording differences). Nothing here uses the till's net-of-VAT imports.
+   * `unsplit` is takings on days with no split rows at all (before September 2020, or an unsplit day).
+   *
+   * Each year from the earliest cash-up year to the year of `todayIso` has two windows:
+   * `fullYear` (1 January to 31 December, the current year being part-way) and `sameDates`
+   * (1 January to the month and day of the latest cash-up, in every year). Dates are handled as
+   * yyyy-mm-dd strings and compared as "MM-DD", so there is no time zone and 29 February needs no
+   * special case (a leap day simply falls inside or outside the cut-off).
+   *
+   * @param todayIso Today's London date (yyyy-mm-dd), from `getTodayIsoDate`; only sets the last year.
+   */
+  static async getYearlyComparison(supabase: SupabaseClient, siteId: string, todayIso: string): Promise<YearlyComparison> {
+    const currentYear = Number(todayIso.slice(0, 4));
+
+    const [sessions, splitRows] = await Promise.all([
+      fetchAllRows<YearlySessionRow>(
+        (from, to) =>
+          supabase
+            .from('cashup_sessions')
+            .select('session_date, total_counted_amount')
+            .eq('site_id', siteId)
+            .is('voided_at', null)
+            .order('session_date')
+            .order('id')
+            .range(from, to),
+        { label: 'cash-up yearly sessions' }
+      ),
+      fetchAllRows<InsightsSalesBreakdownRow>(
+        (from, to) =>
+          supabase
+            .from('cashup_sales_breakdowns')
+            .select('sales_category, amount, cashup_sessions!inner(site_id, session_date, voided_at)')
+            .eq('cashup_sessions.site_id', siteId)
+            .is('cashup_sessions.voided_at', null)
+            .order('id')
+            .range(from, to),
+        { label: 'cash-up yearly sales breakdowns' }
+      ),
+    ]);
+
+    if (sessions.length === 0) {
+      return { years: [], lastSessionDate: null, currentYear };
+    }
+
+    let firstDate = sessions[0].session_date;
+    let lastSessionDate = sessions[0].session_date;
+    for (const session of sessions) {
+      if (session.session_date < firstDate) firstDate = session.session_date;
+      if (session.session_date > lastSessionDate) lastSessionDate = session.session_date;
+    }
+    const cutoffMmDd = lastSessionDate.slice(5);
+    const firstYear = Number(firstDate.slice(0, 4));
+    const lastYear = Math.max(currentYear, Number(lastSessionDate.slice(0, 4)));
+
+    type Totals = { takings: number; drinks: number; food: number; other: number; unsplit: number; sessionDays: number };
+    const emptyTotals = (): Totals => ({ takings: 0, drinks: 0, food: 0, other: 0, unsplit: 0, sessionDays: 0 });
+    const full = new Map<number, Totals>();
+    const same = new Map<number, Totals>();
+    for (let year = firstYear; year <= lastYear; year++) {
+      full.set(year, emptyTotals());
+      same.set(year, emptyTotals());
+    }
+
+    // Dates with at least one non-zero split figure. A cash-up saved without a split still stores
+    // three zero rows, so a day whose rows are all zero counts as unsplit, keeping the stacked
+    // split equal to takings. Negative rows (refunds) still mark the day as split.
+    const splitDates = new Set<string>();
+    for (const row of splitRows) {
+      const date = getJoinedSessionDate(row);
+      if (date && Number(row.amount || 0) !== 0) splitDates.add(date);
+    }
+
+    const windowsFor = (date: string): Totals[] => {
+      const year = Number(date.slice(0, 4));
+      const windows: Totals[] = [];
+      const fullTotals = full.get(year);
+      if (fullTotals) windows.push(fullTotals);
+      const sameTotals = same.get(year);
+      if (sameTotals && date.slice(5) <= cutoffMmDd) windows.push(sameTotals);
+      return windows;
+    };
+
+    for (const session of sessions) {
+      const takings = Number(session.total_counted_amount || 0);
+      const hasSplit = splitDates.has(session.session_date);
+      for (const totals of windowsFor(session.session_date)) {
+        totals.takings += takings;
+        // Average daily takings is per trading day: a cash-up with nothing taken (closed) is left out.
+        if (takings !== 0) totals.sessionDays += 1;
+        if (!hasSplit) totals.unsplit += takings;
+      }
+    }
+
+    for (const row of splitRows) {
+      const date = getJoinedSessionDate(row);
+      if (!date) continue;
+      const amount = Number(row.amount || 0);
+      for (const totals of windowsFor(date)) {
+        if (row.sales_category === 'drinks_sales') totals.drinks += amount;
+        else if (row.sales_category === 'food_sales') totals.food += amount;
+        else if (row.sales_category === 'other_sales') totals.other += amount;
+      }
+    }
+
+    const toWindow = (totals: Totals, periodStart: string, periodEnd: string): YearlyComparisonWindow => ({
+      takings: roundCurrency(totals.takings),
+      drinks: roundCurrency(totals.drinks),
+      food: roundCurrency(totals.food),
+      other: roundCurrency(totals.other),
+      unsplit: roundCurrency(totals.unsplit),
+      sessionDays: totals.sessionDays,
+      avgDaily: totals.sessionDays ? roundCurrency(totals.takings / totals.sessionDays) : 0,
+      periodStart,
+      periodEnd,
+    });
+
+    const years: YearlyComparisonYear[] = [];
+    for (let year = firstYear; year <= lastYear; year++) {
+      years.push({
+        year,
+        fullYear: toWindow(full.get(year) ?? emptyTotals(), `${year}-01-01`, `${year}-12-31`),
+        sameDates: toWindow(same.get(year) ?? emptyTotals(), `${year}-01-01`, `${year}-${cutoffMmDd}`),
+      });
+    }
+
+    return { years, lastSessionDate, currentYear };
   }
 
   static async getSession(supabase: SupabaseClient, id: string) {

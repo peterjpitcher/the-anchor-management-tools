@@ -9,6 +9,7 @@ import { logAuditEvent } from '@/app/actions/audit'
 import { getMgdQuarter, getCurrentMgdQuarter } from '@/lib/mgd/quarterMapping'
 import { countCollectionsInPeriod } from '@/lib/mgd/collectionCounts'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
+import type { MgdYearlyTotals } from '@/types/cashing-up'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -757,4 +758,80 @@ export async function getMgdInsights(
   )
 
   return { success: true, data: { bars, totals } }
+}
+
+/**
+ * Machine (MGD) net take and duty per calendar year, for the cash-up Insights "Year on year"
+ * section. Read-only. Needs `mgd` view; without it the result is `{ visible: false }` (not an
+ * error), so the caller hides machine figures instead of showing a failure.
+ *
+ * Each year has two windows: `fullYear` (1 January to 31 December) and `sameDates` (1 January to
+ * `cutoffMmDd`, the same month and day in every year). `cutoffMmDd` is "MM-DD"; it is compared as
+ * a string against the collection date, so 29 February needs no special case. Collections are
+ * dated by the day the machine was emptied, not by when it was played. Duty is `mgd_amount`.
+ * Years with no collections are omitted; the caller treats a missing year as zero.
+ */
+export async function getMgdYearlyTotals(
+  cutoffMmDd: string
+): Promise<
+  | { success: true; visible: false }
+  | { success: true; visible: true; data: MgdYearlyTotals[] }
+  | { error: string }
+> {
+  const auth = await requireMgdViewPermission()
+  if ('error' in auth) {
+    // Signed out is a real failure; a signed-in user without `mgd` view simply has no machine figures.
+    return auth.error === 'Insufficient permissions' ? { success: true, visible: false } : { error: auth.error }
+  }
+
+  if (!/^\d{2}-\d{2}$/.test(cutoffMmDd)) return { error: 'Invalid cut-off date' }
+
+  const db = createAdminClient()
+  let rows: Array<{ collection_date: string; net_take: number | string | null; mgd_amount: number | string | null }>
+  try {
+    rows = await fetchAllRows(
+      (from, to) =>
+        db
+          .from('mgd_collections')
+          .select('collection_date, net_take, mgd_amount')
+          .order('collection_date', { ascending: true })
+          .order('id')
+          .range(from, to),
+      { label: 'mgd yearly collections' }
+    )
+  } catch {
+    return { error: 'Failed to fetch MGD collections' }
+  }
+
+  const byYear = new Map<number, MgdYearlyTotals>()
+  for (const row of rows) {
+    const date = String(row.collection_date).slice(0, 10)
+    const year = Number(date.slice(0, 4))
+    if (!Number.isFinite(year)) continue
+    const entry = byYear.get(year) ?? {
+      year,
+      fullYear: { netTake: 0, duty: 0 },
+      sameDates: { netTake: 0, duty: 0 },
+    }
+    const netTake = Number(row.net_take ?? 0)
+    const duty = Number(row.mgd_amount ?? 0)
+    entry.fullYear.netTake += netTake
+    entry.fullYear.duty += duty
+    if (date.slice(5) <= cutoffMmDd) {
+      entry.sameDates.netTake += netTake
+      entry.sameDates.duty += duty
+    }
+    byYear.set(year, entry)
+  }
+
+  const round = (value: number): number => Number(value.toFixed(2))
+  const data = Array.from(byYear.values())
+    .sort((a, b) => a.year - b.year)
+    .map((entry) => ({
+      year: entry.year,
+      fullYear: { netTake: round(entry.fullYear.netTake), duty: round(entry.fullYear.duty) },
+      sameDates: { netTake: round(entry.sameDates.netTake), duty: round(entry.sameDates.duty) },
+    }))
+
+  return { success: true, visible: true, data }
 }

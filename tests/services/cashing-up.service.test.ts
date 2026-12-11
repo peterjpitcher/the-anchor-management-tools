@@ -547,56 +547,7 @@ describe('CashingUpService.getInsightsData', () => {
     }));
   });
 
-  it('prefers imported till sales mix over empty or missing cash-up split history', async () => {
-    const queries = {
-      cashup_sessions: createInsightsQuery({
-        data: [
-          { session_date: '2026-01-02', total_counted_amount: 300, total_variance_amount: 0 },
-        ],
-        error: null,
-      }, 'lte'),
-      cashup_targets: createInsightsQuery({ data: [], error: null }, 'order'),
-      cashup_payment_breakdowns: createInsightsQuery({
-        data: [{ payment_type_label: 'Card', counted_amount: 300 }],
-        error: null,
-      }, 'range'),
-      cashup_sales_breakdowns: createInsightsQuery({
-        data: [
-          { sales_category: 'drinks_sales', amount: 999 },
-          { sales_category: 'food_sales', amount: 999 },
-          { sales_category: 'other_sales', amount: 999 },
-        ],
-        error: null,
-      }, 'range'),
-      pnl_sales_imports: createInsightsQuery({
-        data: [
-          { sale_date: '2026-01-02', drinks_sales: 80, food_sales: 20, other_sales: 10 },
-        ],
-        error: null,
-      }, 'lte'),
-    };
-    const supabase = {
-      from: vi.fn((table: keyof typeof queries) => queries[table]),
-    } as unknown as SupabaseClient;
-
-    const data = await CashingUpService.getInsightsData(supabase, 'site-1', 2026);
-
-    expect(data.salesMix.map(({ label, value }) => ({ label, value }))).toEqual([
-      { label: 'Drinks', value: 80 },
-      { label: 'Food', value: 20 },
-      { label: 'Other', value: 10 },
-    ]);
-    expect(data.salesMixMonthly[0]).toEqual(expect.objectContaining({
-      monthLabel: 'Jan',
-      drinksSales: 80,
-      foodSales: 20,
-      otherSales: 10,
-    }));
-    expect(data.salesMixMonthly[0].drinksPercentage).toBeCloseTo(72.727);
-    expect(data.salesMix[0].percentage).toBeCloseTo(72.727);
-  });
-
-  it('falls back to cash-up sales splits on dates missing from the till import', async () => {
+  it('builds the sales mix from the gross cash-up split only and never reads the net till import', async () => {
     const queries = {
       cashup_sessions: createInsightsQuery({
         data: [
@@ -609,19 +560,13 @@ describe('CashingUpService.getInsightsData', () => {
       cashup_payment_breakdowns: createInsightsQuery({ data: [], error: null }, 'range'),
       cashup_sales_breakdowns: createInsightsQuery({
         data: [
-          { sales_category: 'drinks_sales', amount: 999, cashup_sessions: { session_date: '2026-05-25' } },
-          { sales_category: 'food_sales', amount: 999, cashup_sessions: { session_date: '2026-05-25' } },
+          { sales_category: 'drinks_sales', amount: 90, cashup_sessions: { session_date: '2026-05-25' } },
+          { sales_category: 'food_sales', amount: 20, cashup_sessions: { session_date: '2026-05-25' } },
           { sales_category: 'drinks_sales', amount: 200, cashup_sessions: { session_date: '2026-06-01' } },
           { sales_category: 'food_sales', amount: 40, cashup_sessions: { session_date: '2026-06-01' } },
         ],
         error: null,
       }, 'range'),
-      pnl_sales_imports: createInsightsQuery({
-        data: [
-          { sale_date: '2026-05-25', drinks_sales: 80, food_sales: 20, other_sales: 10 },
-        ],
-        error: null,
-      }, 'lte'),
     };
     const supabase = {
       from: vi.fn((table: keyof typeof queries) => queries[table]),
@@ -629,16 +574,17 @@ describe('CashingUpService.getInsightsData', () => {
 
     const data = await CashingUpService.getInsightsData(supabase, 'site-1', 2026);
 
+    expect((supabase.from as unknown as ReturnType<typeof vi.fn>)).not.toHaveBeenCalledWith('pnl_sales_imports');
     expect(data.salesMix.map(({ label, value }) => ({ label, value }))).toEqual([
-      { label: 'Drinks', value: 280 },
+      { label: 'Drinks', value: 290 },
       { label: 'Food', value: 60 },
-      { label: 'Other', value: 10 },
+      { label: 'Other', value: 0 },
     ]);
     expect(data.salesMixMonthly[4]).toEqual(expect.objectContaining({
       monthLabel: 'May',
-      drinksSales: 80,
+      drinksSales: 90,
       foodSales: 20,
-      otherSales: 10,
+      otherSales: 0,
     }));
     expect(data.salesMixMonthly[5]).toEqual(expect.objectContaining({
       monthLabel: 'Jun',
@@ -646,6 +592,147 @@ describe('CashingUpService.getInsightsData', () => {
       foodSales: 40,
       otherSales: 0,
     }));
+  });
+});
+
+describe('CashingUpService.getYearlyComparison', () => {
+  type Row = Record<string, unknown>;
+
+  // Both reads end at .order().range() and serve the requested slice.
+  function pagedQuery(rows: Row[]) {
+    const chain: Record<string, ReturnType<typeof vi.fn>> = {};
+    chain.select = vi.fn(() => chain);
+    chain.eq = vi.fn(() => chain);
+    chain.is = vi.fn(() => chain);
+    chain.order = vi.fn(() => chain);
+    chain.range = vi.fn((from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }));
+    return chain;
+  }
+
+  function build(sessions: Row[], splits: Row[]) {
+    const queries = {
+      cashup_sessions: pagedQuery(sessions),
+      cashup_sales_breakdowns: pagedQuery(splits),
+    };
+    const from = vi.fn((table: keyof typeof queries) => queries[table]);
+    return { supabase: { from } as unknown as SupabaseClient, queries, from };
+  }
+
+  const split = (date: string, category: string, amount: number): Row => ({
+    sales_category: category,
+    amount,
+    cashup_sessions: { session_date: date },
+  });
+
+  it('totals each year in full and in the same-dates window, cut off at the latest cash-up', async () => {
+    const { supabase } = build(
+      [
+        { session_date: '2025-03-01', total_counted_amount: 100 },
+        { session_date: '2025-03-02', total_counted_amount: 50 },
+        // After the 2026 cut-off (2 March), so only in the 2025 full year.
+        { session_date: '2025-09-10', total_counted_amount: 200 },
+        { session_date: '2026-01-05', total_counted_amount: 80 },
+        { session_date: '2026-03-02', total_counted_amount: 120 },
+      ],
+      [
+        split('2025-03-01', 'drinks_sales', 70),
+        split('2025-03-01', 'food_sales', 30),
+        split('2025-09-10', 'drinks_sales', 150),
+        split('2025-09-10', 'food_sales', 50),
+        split('2026-01-05', 'drinks_sales', 60),
+        split('2026-01-05', 'other_sales', 20),
+        split('2026-03-02', 'food_sales', 120),
+      ],
+    );
+
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-03-03');
+
+    expect(result.lastSessionDate).toBe('2026-03-02');
+    expect(result.currentYear).toBe(2026);
+    expect(result.years.map((y) => y.year)).toEqual([2025, 2026]);
+
+    const y2025 = result.years[0];
+    expect(y2025.fullYear).toEqual(expect.objectContaining({
+      takings: 350, drinks: 220, food: 80, other: 0, sessionDays: 3, periodStart: '2025-01-01', periodEnd: '2025-12-31',
+    }));
+    expect(y2025.fullYear.avgDaily).toBeCloseTo(116.67, 2);
+    // 2025-03-02 has no split rows, so its 50 is unsplit; the other days are split.
+    expect(y2025.fullYear.unsplit).toBe(50);
+    expect(y2025.sameDates).toEqual(expect.objectContaining({
+      takings: 150, drinks: 70, food: 30, unsplit: 50, sessionDays: 2, periodStart: '2025-01-01', periodEnd: '2025-03-02',
+    }));
+
+    const y2026 = result.years[1];
+    expect(y2026.fullYear).toEqual(expect.objectContaining({ takings: 200, drinks: 60, food: 120, other: 20, unsplit: 0, sessionDays: 2 }));
+    expect(y2026.sameDates).toEqual(expect.objectContaining({ takings: 200, periodEnd: '2026-03-02' }));
+  });
+
+  it('treats a 29 February cut-off by month and day, so a leap day falls outside other years windows', async () => {
+    const { supabase } = build(
+      [
+        { session_date: '2023-03-01', total_counted_amount: 10 },
+        { session_date: '2024-02-29', total_counted_amount: 20 },
+        { session_date: '2024-03-01', total_counted_amount: 40 },
+        { session_date: '2028-02-29', total_counted_amount: 30 },
+      ],
+      [],
+    );
+
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2028-03-05');
+
+    expect(result.lastSessionDate).toBe('2028-02-29');
+    const byYear = Object.fromEntries(result.years.map((y) => [y.year, y]));
+    // 02-29 cut-off: 2024-02-29 is inside, 03-01 is outside; 2023 has no 29 February and nothing before March.
+    expect(byYear[2024].sameDates.takings).toBe(20);
+    expect(byYear[2023].sameDates.takings).toBe(0);
+    expect(byYear[2028].sameDates.takings).toBe(30);
+    expect(byYear[2024].fullYear.takings).toBe(60);
+    // Years with no cash-ups at all still appear, as zero.
+    expect(byYear[2026].fullYear).toEqual(expect.objectContaining({ takings: 0, sessionDays: 0, avgDaily: 0 }));
+    // With no split rows anywhere, all takings are unsplit.
+    expect(byYear[2024].fullYear.unsplit).toBe(60);
+  });
+
+  it('keeps negative split rows and reads only non-voided sessions for this site, without the net till import', async () => {
+    const { supabase, queries, from } = build(
+      [{ session_date: '2026-02-01', total_counted_amount: 100 }],
+      [split('2026-02-01', 'drinks_sales', 130), split('2026-02-01', 'food_sales', -30)],
+    );
+
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-02-02');
+
+    expect(result.years[0].fullYear).toEqual(expect.objectContaining({ drinks: 130, food: -30, unsplit: 0 }));
+    expect(queries.cashup_sessions.is).toHaveBeenCalledWith('voided_at', null);
+    expect(queries.cashup_sessions.eq).toHaveBeenCalledWith('site_id', 'site-1');
+    expect(queries.cashup_sales_breakdowns.is).toHaveBeenCalledWith('cashup_sessions.voided_at', null);
+    expect(queries.cashup_sales_breakdowns.eq).toHaveBeenCalledWith('cashup_sessions.site_id', 'site-1');
+    expect(from).not.toHaveBeenCalledWith('pnl_sales_imports');
+  });
+
+  it('treats a day whose split rows are all zero as unsplit', async () => {
+    const { supabase } = build(
+      [
+        { session_date: '2026-03-01', total_counted_amount: 100 },
+        { session_date: '2026-03-02', total_counted_amount: 80 },
+      ],
+      [
+        split('2026-03-01', 'drinks_sales', 0),
+        split('2026-03-01', 'food_sales', 0),
+        split('2026-03-01', 'other_sales', 0),
+        split('2026-03-02', 'drinks_sales', 80),
+        split('2026-03-02', 'food_sales', 0),
+      ],
+    );
+
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-03-03');
+
+    expect(result.years[0].fullYear).toEqual(expect.objectContaining({ takings: 180, drinks: 80, food: 0, unsplit: 100 }));
+  });
+
+  it('returns no years when there are no cash-ups', async () => {
+    const { supabase } = build([], []);
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-02-02');
+    expect(result).toEqual({ years: [], lastSessionDate: null, currentYear: 2026 });
   });
 });
 

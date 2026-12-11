@@ -847,6 +847,15 @@
   "readOnly": true
  },
  {
+  "name": "cashing-up.getYearOnYearAction",
+  "module": "cashing-up",
+  "export": "getYearOnYearAction",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Read-only. Year-on-year takings for the cash-up Insights page: for every calendar year from the\nfirst cash-up to now, takings, the drinks / food / other split (inc. VAT), takings on days with no\nsplit recorded (\"unsplit\"), cash-up day count and average daily takings, each for two windows:\n`fullYear` and `sameDates` (1 January to the month and day of the latest cash-up, in every year).\nNeeds `cashing_up` view. Machine (MGD) net take and duty per year are added under `mgd` on each\nyear only when the caller also has `mgd` view; otherwise `mgdVisible` is false and no machine\nfigure is present at all. Not affected by the Insights period picker. Dates are London dates.",
+  "readOnly": true
+ },
+ {
   "name": "cashing-up.lockSessionAction",
   "module": "cashing-up",
   "export": "lockSessionAction",
@@ -6737,6 +6746,21 @@
    "MgdGranularity": "type MgdGranularity = 'quarterly' | 'annually' | 'all'"
   },
   "doc": "Fetch MGD collection data aggregated by period for insights charts.",
+  "readOnly": true
+ },
+ {
+  "name": "mgd.getMgdYearlyTotals",
+  "module": "mgd",
+  "export": "getMgdYearlyTotals",
+  "params": [
+   {
+    "name": "cutoffMmDd",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Machine (MGD) net take and duty per calendar year, for the cash-up Insights \"Year on year\"\nsection. Read-only. Needs `mgd` view; without it the result is `{ visible: false }` (not an\nerror), so the caller hides machine figures instead of showing a failure.\n\nEach year has two windows: `fullYear` (1 January to 31 December) and `sameDates` (1 January to\n`cutoffMmDd`, the same month and day in every year). `cutoffMmDd` is \"MM-DD\"; it is compared as\na string against the collection date, so 29 February needs no special case. Collections are\ndated by the day the machine was emptied, not by when it was played. Duty is `mgd_amount`.\nYears with no collections are omitted; the caller treats a missing year as zero.",
   "readOnly": true
  },
  {
