@@ -46,6 +46,11 @@ describe('middleware on the guest host', () => {
     '/static/logo.svg',
     '/anchor-logo.png',
     '/privacy',
+    // The review-request funnel: review texts link to l.the-anchor.pub/feedback.
+    '/feedback',
+    '/feedback/tell-us',
+    '/feedback/thanks',
+    '/api/feedback',
   ])('lets %s through without a login redirect', async (path) => {
     const response = await middleware(onHost('l.the-anchor.pub', path))
 
@@ -82,6 +87,8 @@ describe('middleware on the guest host', () => {
     '/gx/tok',
     '/portal/shifts',
     '/api/redirect-other',
+    '/api/feedback-inbox',
+    '/feedback-inbox/123',
   ])('answers 404 for %s, not a redirect to login', async (path) => {
     const response = await middleware(onHost('l.the-anchor.pub', path))
 

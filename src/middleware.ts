@@ -65,7 +65,10 @@ function isAnchorGuestHost(hostname: string) {
 // Known gap, unchanged by this guard: a bare single-segment path that looks like a short code
 // (/rota, /mileage, /portal and the like) is let through as a short code, as it always was, and
 // the page's own layout then sends a signed-out visitor to login. Nested staff paths do 404.
-const ANCHOR_GUEST_HOST_PREFIXES = ['/g', '/api/redirect', '/_next', '/static', '/privacy']
+// /feedback (and its /api/feedback submit) is the review-request funnel: review texts send guests
+// to https://l.the-anchor.pub/feedback (src/lib/events/review-link.ts), whose private-feedback
+// form lives at /feedback/tell-us and posts to /api/feedback before landing on /feedback/thanks.
+const ANCHOR_GUEST_HOST_PREFIXES = ['/g', '/api/redirect', '/api/feedback', '/feedback', '/_next', '/static', '/privacy']
 
 function isAllowedOnAnchorGuestHost(pathname: string) {
   if (ANCHOR_GUEST_HOST_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
