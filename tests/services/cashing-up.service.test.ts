@@ -709,6 +709,26 @@ describe('CashingUpService.getYearlyComparison', () => {
     expect(from).not.toHaveBeenCalledWith('pnl_sales_imports');
   });
 
+  it('treats a day whose split rows are all zero as unsplit', async () => {
+    const { supabase } = build(
+      [
+        { session_date: '2026-03-01', total_counted_amount: 100 },
+        { session_date: '2026-03-02', total_counted_amount: 80 },
+      ],
+      [
+        split('2026-03-01', 'drinks_sales', 0),
+        split('2026-03-01', 'food_sales', 0),
+        split('2026-03-01', 'other_sales', 0),
+        split('2026-03-02', 'drinks_sales', 80),
+        split('2026-03-02', 'food_sales', 0),
+      ],
+    );
+
+    const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-03-03');
+
+    expect(result.years[0].fullYear).toEqual(expect.objectContaining({ takings: 180, drinks: 80, food: 0, unsplit: 100 }));
+  });
+
   it('returns no years when there are no cash-ups', async () => {
     const { supabase } = build([], []);
     const result = await CashingUpService.getYearlyComparison(supabase, 'site-1', '2026-02-02');

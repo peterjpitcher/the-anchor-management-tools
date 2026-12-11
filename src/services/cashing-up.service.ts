@@ -547,11 +547,13 @@ export class CashingUpService {
       same.set(year, emptyTotals());
     }
 
-    // Dates that have at least one split row, so only days with none count as unsplit.
+    // Dates with at least one non-zero split figure. A cash-up saved without a split still stores
+    // three zero rows, so a day whose rows are all zero counts as unsplit, keeping the stacked
+    // split equal to takings. Negative rows (refunds) still mark the day as split.
     const splitDates = new Set<string>();
     for (const row of splitRows) {
       const date = getJoinedSessionDate(row);
-      if (date) splitDates.add(date);
+      if (date && Number(row.amount || 0) !== 0) splitDates.add(date);
     }
 
     const windowsFor = (date: string): Totals[] => {
