@@ -13,8 +13,9 @@ reads the latest booking that is not cancelled, get_email_capture_audience diffe
 production's body by that one expression only, and both functions keep their security settings
 and grants exactly. Part 2 refuses to run before part 1 and refuses an implausible number of rows;
 after part 1 it copies exactly the rows that carry a value, drops both columns, and bookings still
-save. Rolled-back runs of either part change nothing, part 2's rollback puts every value back, and
-part 1's rollback restores production's bodies and grants exactly.
+save. Rolled-back runs of either part change nothing, and part 1's rollback restores production's
+bodies and grants exactly. Part 2's rollback (rollback-drop.sql) was retired on 11 December 2026 when
+the retired_*_20261027 backup tables were dropped, so it is no longer run or asserted here.
 """
 import os
 from pathlib import Path
@@ -26,7 +27,6 @@ PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 PART1 = ROOT / 'supabase/migrations/20261027232415_customer_booking_counters_live.sql'
 PART2 = ROOT / 'supabase/migrations/20261027232433_drop_customer_booking_counters.sql'
 ROLLBACK1 = ROOT / 'tasks/customer-booking-counters/rollback-live.sql'
-ROLLBACK2 = ROOT / 'tasks/customer-booking-counters/rollback-drop.sql'
 PRODUCTION_MD5 = {
     'update_customer_booking_stats': 'e91880fe00e9f4424a38037a3046bd20',
     'get_email_capture_audience': '42cf7716b86ab6c4979ef7c5636cc1a7',
@@ -180,12 +180,10 @@ def main():
                   " AND (SELECT relrowsecurity FROM pg_class WHERE relname = 'retired_customer_booking_counters_20261027')",
                   'the copy is service_role only with row level security on')
 
-            sql(ROLLBACK2.read_text())
-            if sql(COUNTERS) != counters_before:
-                raise RuntimeError('FAIL the part 2 rollback did not restore every value')
-            print('PASS the part 2 rollback puts every value back and drops the copy')
-            check("to_regclass('public.retired_customer_booking_counters_20261027') IS NULL", 'the copy is gone')
-
+            # Part 2's rollback used to put the two columns back before this step. It is retired, so
+            # restore them inline: the old function bodies read them and will not load without them.
+            sql("ALTER TABLE customers ADD COLUMN table_booking_count integer DEFAULT 0,"
+                " ADD COLUMN last_table_booking_date date;")
             sql(ROLLBACK1.read_text())
             if sql(FUNCTIONS) != baseline_functions:
                 raise RuntimeError('FAIL the part 1 rollback did not restore the functions')
