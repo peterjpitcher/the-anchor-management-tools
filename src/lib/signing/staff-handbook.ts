@@ -94,18 +94,24 @@ export type IssueHandbookOutcome =
  * Build and send the handbook to one person. `onlyIfNone` skips (no error) when one is already
  * waiting or was created this London year; without it only a waiting one stops the send, so
  * next year's copy can go after this year's was confirmed. `sentThisYear` lets a batch pass its
- * single read instead of one per person.
+ * single read instead of one per person. `replaceEarlierOpen` is for the January job: a handbook
+ * still waiting from an earlier year does not stop this year's (the service voids the old one
+ * when the new one is created), because someone sent one with their agreement in December and
+ * never confirmed it must still get the new year's copy. It only has effect with `onlyIfNone`,
+ * whose year check then decides.
  */
 export async function issueStaffHandbook(input: {
   employee: HandbookEmployee
   sender: HandbookSender | null
   onlyIfNone?: boolean
   sentThisYear?: ReadonlySet<string>
+  replaceEarlierOpen?: boolean
   now?: Date
 }): Promise<IssueHandbookOutcome> {
   const { employee } = input
   const now = input.now ?? new Date()
-  if (await hasOpenStaffHandbook(employee.employee_id)) return { status: 'skipped', reason: 'open' }
+  const checkOpen = !(input.replaceEarlierOpen && input.onlyIfNone)
+  if (checkOpen && (await hasOpenStaffHandbook(employee.employee_id))) return { status: 'skipped', reason: 'open' }
   if (input.onlyIfNone) {
     const thisYear = input.sentThisYear ?? (await employeesWithHandbookInYear(londonYearOf(now)))
     if (thisYear.has(employee.employee_id)) return { status: 'skipped', reason: 'already_this_year' }

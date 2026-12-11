@@ -20,6 +20,7 @@ import {
  *   with ?force=1, for a re-run after a partial one).
  * - Skips anyone who already has a handbook created this London year (any status but voided), so
  *   a second run, or a person who was sent one as a new starter in January, is not sent another.
+ *   A handbook still waiting from an earlier year does not count: the new one replaces it.
  * - Sends in batches of HANDBOOK_BATCH_SIZE, one after another (each send renders a PDF), within a
  *   time budget. Whatever is left when the budget runs out is counted as `notAttempted` and raised
  *   in the alert; a forced re-run carries on from there.
@@ -110,7 +111,7 @@ export async function runStaffHandbookAnnual(options: {
       }
       done += 1
       try {
-        const outcome = await issueStaffHandbook({ employee: person, sender: null, onlyIfNone: true, sentThisYear: already, now })
+        const outcome = await issueStaffHandbook({ employee: person, sender: null, onlyIfNone: true, replaceEarlierOpen: true, sentThisYear: already, now })
         if (outcome.status === 'skipped') {
           run.alreadyHave += 1
           continue
@@ -135,7 +136,7 @@ export async function runStaffHandbookAnnual(options: {
       await reportCronFailure(
         JOB_NAME,
         new Error(
-          `${run.failed} staff handbook(s) failed and ${run.notAttempted} were not attempted. Nothing is retried automatically: fix the cause, then run the job again with ?force=1 (people who already have this year's handbook are skipped).`
+          `${run.failed} staff handbook(s) failed and ${run.notAttempted} were not attempted. Nothing is retried automatically. For the ones not attempted, and any send that threw before a document was made, run the job again with ?force=1 (anyone who already has this year's handbook is skipped). For a handbook that was created but whose link email did not go, that person is skipped by a re-run: open their Signing tab and use Send New Link.`
         ),
         { sent: run.sent, failed: run.failed, notAttempted: run.notAttempted, suspended: run.suspended, errors: run.errors.slice(0, 20) }
       )

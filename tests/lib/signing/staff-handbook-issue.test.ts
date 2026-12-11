@@ -62,6 +62,22 @@ describe('issueStaffHandbook', () => {
     expect((await issueStaffHandbook({ employee: EMPLOYEE, sender: null, onlyIfNone: true, now: NOW })).status).toBe('sent')
   })
 
+  it('for the January job, an open one from an earlier year does not stop this year\'s, but one from this year does', async () => {
+    seed([{ status: 'sent', created_at: '2026-12-05T10:00:00Z' }])
+    const replaced = await issueStaffHandbook({ employee: EMPLOYEE, sender: null, onlyIfNone: true, replaceEarlierOpen: true, now: NOW })
+    expect(replaced.status).toBe('sent')
+    seed([{ status: 'sent', created_at: '2027-01-01T08:00:00Z' }])
+    expect(await issueStaffHandbook({ employee: EMPLOYEE, sender: null, onlyIfNone: true, replaceEarlierOpen: true, now: NOW })).toEqual({
+      status: 'skipped',
+      reason: 'already_this_year',
+    })
+  })
+
+  it('the new starter hook (onlyIfNone alone) still stops for any open one, whatever its year', async () => {
+    seed([{ status: 'sent', created_at: '2026-12-05T10:00:00Z' }])
+    expect(await issueStaffHandbook({ employee: EMPLOYEE, sender: null, onlyIfNone: true, now: NOW })).toEqual({ status: 'skipped', reason: 'open' })
+  })
+
   it('fails closed when it cannot tell whether one is out', async () => {
     mocks.client = { from: () => { throw new Error('db down') } }
     await expect(issueStaffHandbook({ employee: EMPLOYEE, sender: null, now: NOW })).rejects.toThrow()

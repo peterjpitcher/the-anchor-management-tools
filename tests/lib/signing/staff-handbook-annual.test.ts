@@ -94,7 +94,7 @@ describe('who is sent one', () => {
     expect(run).toMatchObject({ considered: 3, sent: 2, noEmail: 1, failed: 0, notAttempted: 0 })
     const sentTo = mocks.issue.mock.calls.map((call) => call[0].employee.employee_id).sort()
     expect(sentTo).toEqual([id(1), id(5)])
-    expect(mocks.issue.mock.calls[0][0]).toMatchObject({ sender: null, onlyIfNone: true })
+    expect(mocks.issue.mock.calls[0][0]).toMatchObject({ sender: null, onlyIfNone: true, replaceEarlierOpen: true })
     expect(mocks.alert).not.toHaveBeenCalled()
   })
 
@@ -170,6 +170,7 @@ describe('batching, failures and the alert', () => {
     const [name, error, context] = mocks.alert.mock.calls[0]
     expect(name).toBe('staff-handbook-annual')
     expect((error as Error).message).toContain('?force=1')
+    expect((error as Error).message).toContain('Send New Link')
     expect(context).toMatchObject({ sent: 2, failed: 2 })
     expect(JSON.stringify(context)).not.toMatch(/example\.com|First\d/)
   })

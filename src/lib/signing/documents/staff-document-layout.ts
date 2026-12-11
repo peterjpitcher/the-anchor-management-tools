@@ -120,8 +120,10 @@ export interface LayoutBlock {
 
 /**
  * Room for blocks on one sheet, in mm. A sheet's body is about 255mm tall; this leaves a margin
- * for the real text being longer than the estimate. Calibrated against a real render (see
- * tests/lib/signing/staff-handbook.test.ts, which measures every sheet in a browser).
+ * for the real text being longer than the estimate. Calibrated against a real render:
+ * with the browser's own measure, every sheet of the seeded text keeps at least 29mm spare. The
+ * real send also refuses a sheet that overflows (renderSigningPdf, refuseClippedSheets), so a
+ * future text that does not fit stops the send with a message instead of clipping.
  */
 export const SHEET_BODY_BUDGET_MM = 240
 const CHARS_PER_LINE = 138
