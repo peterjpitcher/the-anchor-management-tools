@@ -157,6 +157,11 @@ describe('adult rules', () => {
 });
 
 describe('which shifts count', () => {
+  it('reads times as the database returns them, with seconds', () => {
+    expect(codes([shift('2026-12-13', '11:30:00', '18:00:00')], YOUNG_DOB)).toEqual(['break']);
+    expect(codes([shift('2026-12-07', '20:00:00', '00:30:00')], YOUNG_DOB)).toContain('young_midnight');
+  });
+
   it('ignores open, sick, cancelled and zero-length rows', () => {
     expect(
       codes(

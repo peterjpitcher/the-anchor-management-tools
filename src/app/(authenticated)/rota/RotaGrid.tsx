@@ -1154,7 +1154,7 @@ export default function RotaGrid({
                 <Alert
                   tone="warning"
                   role="status"
-                  title={`${workingTimeWarnings.length} working hours warning${workingTimeWarnings.length === 1 ? '' : 's'} to check before publishing.`}
+                  title={`${workingTimeWarnings.length} working hours warning${workingTimeWarnings.length === 1 ? '' : 's'} to check.`}
                 >
                   <WorkingTimeWarningList warnings={workingTimeWarnings} employeeNameById={employeeNameById} />
                 </Alert>
