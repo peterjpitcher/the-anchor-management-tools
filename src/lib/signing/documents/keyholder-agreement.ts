@@ -182,8 +182,9 @@ const CLAUSE_1 = clause(
 const CLAUSE_2 = clause(
   'What you may do',
   subs([
-    'Use your keys and codes to open up, lock up and secure The Anchor for shifts we have given you or asked you to cover, following our opening and closing procedure in the staff handbook.',
+    'Use your keys and codes to open up, lock up and secure The Anchor for shifts we have given you or asked you to cover, following the opening and closing procedure we give you.',
     'Do not use them for any other purpose or at any other time unless a manager has asked you to.',
+    'When you open up for other people, stay on the premises until a manager or another keyholder takes over, and only let people in for the activity we have agreed.',
   ])
 )
 
