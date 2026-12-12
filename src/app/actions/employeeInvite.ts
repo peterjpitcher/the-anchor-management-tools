@@ -57,6 +57,7 @@ import {
   SORT_CODE_PATTERN,
   ageOnDate,
   dateOfBirthError,
+  guardianFieldErrors,
   isUnder18,
   normaliseAccountNumber,
   normaliseNiNumber,
@@ -136,6 +137,8 @@ export type OnboardingSnapshot = {
     last_name: string;
     preferred_name: string;
     date_of_birth: string;
+    guardian_name: string;
+    guardian_email: string;
     address: string;
     post_code: string;
     phone_number: string;
@@ -1074,6 +1077,14 @@ const PersonalSectionSchema = z.object({
   post_code: z.string().optional().nullable(),
   phone_number: onboardingPhoneSchema,
   mobile_number: onboardingPhoneSchema,
+  // A parent or guardian, required below when the date of birth makes them under 18 on the London
+  // date. Saved as null for anyone 18 or over, so an old entry never lingers on an adult's record.
+  guardian_name: z.string().trim().max(120).optional().nullable(),
+  guardian_email: z.string().trim().max(254).optional().nullable(),
+}).superRefine((value, ctx) => {
+  for (const [field, message] of Object.entries(guardianFieldErrors(value))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
+  }
 });
 
 const PRIMARY_CONTACT_PHONE_MESSAGE = 'Add a phone or mobile number for your main contact.';
@@ -1243,6 +1254,9 @@ export async function saveOnboardingSection(
           last_name: normalizePersonName(parsed.last_name) || parsed.last_name,
           preferred_name: preferredName,
           date_of_birth: parsed.date_of_birth ?? null,
+          // Only kept for someone under 18 (the schema has already required them in that case).
+          guardian_name: isUnder18(parsed.date_of_birth) ? parsed.guardian_name?.trim() || null : null,
+          guardian_email: isUnder18(parsed.date_of_birth) ? parsed.guardian_email?.trim().toLowerCase() || null : null,
           address: parsed.address ?? null,
           post_code: parsed.post_code ?? null,
           phone_number: parsed.phone_number ?? null,
@@ -1601,7 +1615,7 @@ export async function getOnboardingSnapshot(token: string): Promise<
   const [employeeResult, contactsResult, financialResult, healthResult, timeOffResult, timeOffBlocksResult] = await Promise.all([
     adminClient
       .from('employees')
-      .select('first_name, last_name, preferred_name, date_of_birth, address, post_code, phone_number, mobile_number')
+      .select('first_name, last_name, preferred_name, date_of_birth, guardian_name, guardian_email, address, post_code, phone_number, mobile_number')
       .eq('employee_id', employeeId)
       .maybeSingle(),
     adminClient
@@ -1686,6 +1700,8 @@ export async function getOnboardingSnapshot(token: string): Promise<
         last_name: employee?.last_name ?? '',
         preferred_name: employee?.preferred_name ?? '',
         date_of_birth: employee?.date_of_birth ?? '',
+        guardian_name: employee?.guardian_name ?? '',
+        guardian_email: employee?.guardian_email ?? '',
         address: employee?.address ?? '',
         post_code: employee?.post_code ?? '',
         phone_number: employee?.phone_number ?? '',
@@ -1740,7 +1756,7 @@ export async function getOnboardingSnapshot(token: string): Promise<
 
 /**
  * Checks the three sections whose rules are stricter than complete_employee_onboarding's (date of
- * birth, a number for the main emergency contact, a sort code and account number), so a profile
+ * birth, and a parent or guardian for an under 18, a number for the main emergency contact, a sort code and account number), so a profile
  * cannot go Active without them. The database function still checks every section that exists.
  */
 async function findIncompleteOnboardingSection(
@@ -1750,7 +1766,7 @@ async function findIncompleteOnboardingSection(
   const [employeeResult, contactsResult, financialResult] = await Promise.all([
     adminClient
       .from('employees')
-      .select('first_name, last_name, date_of_birth')
+      .select('first_name, last_name, date_of_birth, guardian_name, guardian_email')
       .eq('employee_id', employeeId)
       .maybeSingle(),
     adminClient

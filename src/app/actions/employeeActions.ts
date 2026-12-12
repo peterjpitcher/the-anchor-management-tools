@@ -313,6 +313,8 @@ function cleanFormDataForEmployee(formData: FormData, includeFiles = false) {
     // Convert empty strings to null for optional fields
     if (value === '' && [
       'date_of_birth',
+      'guardian_name',
+      'guardian_email',
       'address',
       'post_code',
       'phone_number',

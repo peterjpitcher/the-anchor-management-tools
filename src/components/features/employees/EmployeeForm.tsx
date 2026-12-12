@@ -151,6 +151,8 @@ export default function EmployeeForm({
       title: 'Personal Details',
       fields: [
         { name: 'date_of_birth', label: 'Date of Birth', type: 'date', defaultValue: employee?.date_of_birth?.split('T')[0] },
+        { name: 'guardian_name', label: 'Parent or guardian full name', type: 'text', defaultValue: employee?.guardian_name, hint: 'Needed for a worker under 18: they sign the worker agreement too.' },
+        { name: 'guardian_email', label: 'Parent or guardian email', type: 'email', defaultValue: employee?.guardian_email },
         { name: 'post_code', label: 'Post Code', type: 'text', defaultValue: employee?.post_code },
         { name: 'address', label: 'Address', type: 'textarea', defaultValue: employee?.address, wide: true },
       ]

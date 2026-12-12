@@ -51,6 +51,12 @@ function personalItems(personal: OnboardingValues['personal']): DescriptionListI
     { key: 'name', label: 'Name', value: text([personal.first_name, personal.last_name].filter(Boolean).join(' ')) },
     { key: 'preferred', label: 'Preferred Name', value: text(personal.preferred_name) },
     { key: 'dob', label: 'Date of Birth', value: date(personal.date_of_birth) },
+    ...(personal.guardian_name || personal.guardian_email
+      ? [
+          { key: 'guardian_name', label: 'Parent or guardian', value: text(personal.guardian_name) },
+          { key: 'guardian_email', label: 'Parent or guardian email', value: text(personal.guardian_email) },
+        ]
+      : []),
     { key: 'address', label: 'Address', value: text([personal.address, personal.post_code].filter(Boolean).join(', ')) },
     { key: 'phone', label: 'Phone Number', value: text(personal.phone_number) },
     { key: 'mobile', label: 'Mobile Number', value: text(personal.mobile_number) },

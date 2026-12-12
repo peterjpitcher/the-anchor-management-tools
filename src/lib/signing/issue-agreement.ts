@@ -58,15 +58,19 @@ export async function issueEmploymentAgreement(input: {
   const parties: SigningPartyInput[] = [workerParty(employee)]
   const under18 = built.age !== null && built.age < 18
   if (under18) {
-    if (!input.guardian?.name || !input.guardian?.email) {
+    // What the sender typed wins; otherwise the parent or guardian on the employee record
+    // (collected at onboarding, editable on the employee page).
+    const guardianName = input.guardian?.name?.trim() || employee.guardian_name?.trim() || null
+    const guardianEmail = input.guardian?.email?.trim() || employee.guardian_email?.trim() || null
+    if (!guardianName || !guardianEmail) {
       return {
         status: 'refused',
-        error: 'This worker is under 18. Add a parent or guardian name and email so they can sign too.',
+        error: 'This worker is under 18. Add a parent or guardian name and email (on their employee record or here) so they can sign too.',
         missing: [],
         needsGuardian: true,
       }
     }
-    parties.push({ role: 'guardian', name: input.guardian.name, email: input.guardian.email })
+    parties.push({ role: 'guardian', name: guardianName, email: guardianEmail })
   }
   // The parent or guardian block is on Schedule 2, which the agreement includes for under 18s.
   if (under18 && !built.includesYoungWorkerSchedule) {

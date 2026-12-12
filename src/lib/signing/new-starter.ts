@@ -51,7 +51,24 @@ import type { SigningKind } from './types'
  */
 export const NEW_STARTER_AUTOMATION_FROM = '2026-12-12'
 
-export type NewStarterDocumentOutcome = 'sent' | 'already' | 'blocked' | 'failed' | 'suspended' | 'not_applicable'
+/**
+ * `template_pending`: the 48-hour opt-out template is switched off or unfinished. Not a fault in
+ * the person's record, so it is not a "problem" for the per-person email: it is retried on every
+ * daily run and listed in one daily email to the manager mailbox (owner, 12 December 2026).
+ */
+export type NewStarterDocumentOutcome = 'sent' | 'already' | 'blocked' | 'failed' | 'suspended' | 'not_applicable' | 'template_pending'
+
+/** A person who has not been offered the opt-out because its template is not available. */
+export interface OptOutPendingPerson {
+  employeeId: string
+  name: string
+}
+
+const TEMPLATE_UNAVAILABLE_CODES = ['template_inactive', 'template_incomplete', 'template_missing', 'template_retired']
+
+export function isTemplateUnavailable(error: unknown): boolean {
+  return error instanceof SigningError && TEMPLATE_UNAVAILABLE_CODES.includes(error.code)
+}
 
 export interface NewStarterDocumentResult {
   kind: SigningKind
@@ -64,6 +81,8 @@ export interface NewStarterIssueRun {
   considered: boolean
   results: NewStarterDocumentResult[]
   problems: NewStarterProblem[]
+  /** Set when the opt-out could not go because its template is not available. */
+  optOutPending?: OptOutPendingPerson
 }
 
 /** A kind a person already has, in any state but voided: waiting, signed, declined or expired. */
@@ -147,8 +166,9 @@ const HANDBOOK_LABEL = 'Staff handbook and privacy notice'
 export async function issueAdultDocuments(
   employee: StaffEmployee,
   options: { trigger: string; today?: string; held?: Set<string> } = { trigger: 'unknown' }
-): Promise<{ results: NewStarterDocumentResult[]; problems: NewStarterProblem[] }> {
+): Promise<{ results: NewStarterDocumentResult[]; problems: NewStarterProblem[]; optOutPending?: OptOutPendingPerson }> {
   const results: NewStarterDocumentResult[] = []
+  let optOutPending: OptOutPendingPerson | undefined
   const problems: NewStarterProblem[] = []
   const today = options.today ?? getTodayIsoDate()
   if (!isEighteenOrOver(employee.date_of_birth, today)) {
@@ -194,8 +214,14 @@ export async function issueAdultDocuments(
         results.push({ kind: 'working_time_opt_out', outcome: delivery.suspended ? 'suspended' : 'sent' })
       }
     } catch (error) {
-      problems.push(failureProblem(OPT_OUT_LABEL, error))
-      results.push({ kind: 'working_time_opt_out', outcome: 'failed' })
+      if (isTemplateUnavailable(error)) {
+        // Nothing was created, so the next daily run tries again by itself.
+        optOutPending = { employeeId: employee.employee_id, name: employeeName(employee) || employee.employee_id }
+        results.push({ kind: 'working_time_opt_out', outcome: 'template_pending' })
+      } else {
+        problems.push(failureProblem(OPT_OUT_LABEL, error))
+        results.push({ kind: 'working_time_opt_out', outcome: 'failed' })
+      }
     }
   }
 
@@ -225,7 +251,7 @@ export async function issueAdultDocuments(
       results.push({ kind: 'alcohol_sales_authorisation', outcome: 'failed' })
     }
   }
-  return { results, problems }
+  return { results, problems, ...(optOutPending ? { optOutPending } : {}) }
 }
 
 /**
@@ -259,8 +285,7 @@ export async function issueNewStarterDocuments(employeeId: string, options: { no
           if (issued.needsGuardian) {
             run.problems.push({
               document: AGREEMENT_LABEL,
-              fix: 'they are under 18, so a parent or guardian signs too. Send it from their Signing tab with the parent or guardian\'s name and email.',
-              retry: false,
+              fix: 'they are under 18, so a parent or guardian signs too, and their record has no parent or guardian name and email. Add them on their employee page (Personal Details) and the app sends the agreement the next morning.',
             })
           } else if (issued.missing.length > 0) {
             run.problems.push({ document: AGREEMENT_LABEL, fix: `add these to their record: ${issued.missing.join('; ')}.` })
@@ -300,6 +325,7 @@ export async function issueNewStarterDocuments(employeeId: string, options: { no
   const adult = await issueAdultDocuments(employee, { trigger: 'new_starter', today, held })
   run.results.push(...adult.results)
   run.problems.push(...adult.problems)
+  if (adult.optOutPending) run.optOutPending = adult.optOutPending
   return run
 }
 
@@ -367,6 +393,8 @@ export interface NewStarterSweepRun {
   managerEmails: number
   /** Left to tomorrow because the time budget ran out. */
   notAttempted: number
+  /** People not yet offered the opt-out because its template is not available. */
+  optOutPending: OptOutPendingPerson[]
   errors: string[]
 }
 
@@ -379,7 +407,7 @@ export interface NewStarterSweepRun {
  */
 export async function runNewStarterSweep(options: { now?: Date; timeBudgetMs?: number } = {}): Promise<NewStarterSweepRun> {
   const now = options.now ?? new Date()
-  const run: NewStarterSweepRun = { considered: 0, documentsSent: 0, stillBlocked: 0, managerEmails: 0, notAttempted: 0, errors: [] }
+  const run: NewStarterSweepRun = { considered: 0, documentsSent: 0, stillBlocked: 0, managerEmails: 0, notAttempted: 0, optOutPending: [], errors: [] }
   const started = Date.now()
   const budget = options.timeBudgetMs ?? NEW_STARTER_TIME_BUDGET_MS
   const admin = createAdminClient()
@@ -418,6 +446,7 @@ export async function runNewStarterSweep(options: { now?: Date; timeBudgetMs?: n
         run.documentsSent += outcome.results.filter((item) => item.outcome === 'sent' || item.outcome === 'suspended').length
         if (outcome.problems.length > 0) run.stillBlocked += 1
         if (outcome.managerEmailed) run.managerEmails += 1
+        if (outcome.optOutPending) run.optOutPending.push(outcome.optOutPending)
         if (outcome.managerEmailFailure) run.errors.push(`${person.employee_id}: manager email not sent: ${outcome.managerEmailFailure}`)
       } catch (error) {
         // The id only: no names or addresses in an alert.

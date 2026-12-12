@@ -179,8 +179,40 @@ describe('issueNewStarterDocuments: under 18', () => {
     expect(mocks.template).not.toHaveBeenCalled()
     expect(mocks.alcohol).not.toHaveBeenCalled()
     expect(run.problems).toEqual([
-      expect.objectContaining({ document: 'Worker agreement', retry: false, fix: expect.stringContaining('parent or guardian') }),
+      expect.objectContaining({ document: 'Worker agreement', fix: expect.stringContaining('parent or guardian') }),
     ])
+  })
+})
+
+describe('issueNewStarterDocuments: under 18 with a parent or guardian on the record', () => {
+  it('sends the agreement by itself and the daily retry picks one up once a manager adds them', async () => {
+    seed([employee({ date_of_birth: '2010-03-01' })])
+    mocks.agreement.mockResolvedValueOnce({ status: 'refused', error: 'x', missing: [], needsGuardian: true })
+    const first = await runNewStarterSweep()
+    expect(first.stillBlocked).toBe(1)
+    expect(first.managerEmails).toBe(1)
+    // The manager fills in the parent or guardian overnight; the next run sends it.
+    mocks.agreement.mockImplementation(async ({ employee: person }: { employee: { employee_id: string } }) => {
+      await insertDoc(person.employee_id, 'employment_agreement')
+      return { status: 'sent', result: SENT('agreement') }
+    })
+    const second = await runNewStarterSweep({ now: day(1) })
+    expect(second.stillBlocked).toBe(0)
+    expect(mocks.agreement).toHaveBeenCalledTimes(2)
+    expect(db.rows('signing_documents').filter((row) => row.kind === 'employment_agreement')).toHaveLength(1)
+    // The opt-out and the alcohol authorisation are still never sent to an under 18.
+    expect(mocks.template).not.toHaveBeenCalled()
+    expect(mocks.alcohol).not.toHaveBeenCalled()
+  })
+
+  it('tells the manager where to add the parent or guardian, and that it then goes by itself', async () => {
+    seed([employee({ date_of_birth: '2010-03-01' })])
+    mocks.agreement.mockResolvedValue({ status: 'refused', error: 'x', missing: [], needsGuardian: true })
+    await runNewStarterDocuments(EMP)
+    const text = mocks.notice.mock.calls[0][0].email.text
+    expect(text).toContain('parent or guardian')
+    expect(text).toContain('the next morning')
+    expect(text).not.toContain('Send it from their Signing tab')
   })
 })
 
@@ -199,12 +231,41 @@ describe('issueNewStarterDocuments: what cannot go', () => {
     ])
   })
 
-  it('reports a switched-off opt-out template in words, and still sends the alcohol authorisation', async () => {
+  it('treats a switched-off opt-out template as pending, not a problem, and still sends the alcohol authorisation', async () => {
     const { SigningError } = await import('@/lib/signing/service')
     mocks.template.mockRejectedValue(new SigningError('template_inactive', 'The "Working time opt-out" template is switched off. Check its wording and switch it on in Settings, Signing templates.'))
     const run = await issueNewStarterDocuments(EMP)
-    expect(outcomes(run)).toMatchObject({ working_time_opt_out: 'failed', alcohol_sales_authorisation: 'sent' })
-    expect(run.problems).toEqual([expect.objectContaining({ document: '48-hour week opt-out', fix: expect.stringContaining('switched off') })])
+    expect(outcomes(run)).toMatchObject({ working_time_opt_out: 'template_pending', alcohol_sales_authorisation: 'sent' })
+    expect(run.problems).toEqual([])
+    expect(run.optOutPending).toEqual({ employeeId: EMP, name: 'Sam Example' })
+  })
+
+  it('also treats an unfinished template (two gaps left) as pending', async () => {
+    const { SigningError } = await import('@/lib/signing/service')
+    mocks.template.mockRejectedValue(new SigningError('template_incomplete', 'The template is not finished.'))
+    const run = await issueNewStarterDocuments(EMP)
+    expect(outcomes(run)).toMatchObject({ working_time_opt_out: 'template_pending' })
+    expect(run.optOutPending).toBeDefined()
+  })
+
+  it('retries the opt-out on every daily run until the template is on, then sends it once and stops listing them', async () => {
+    const { SigningError } = await import('@/lib/signing/service')
+    mocks.template.mockRejectedValueOnce(new SigningError('template_inactive', 'off'))
+    const first = await runNewStarterSweep()
+    expect(first.optOutPending).toEqual([{ employeeId: EMP, name: 'Sam Example' }])
+    expect(first.stillBlocked).toBe(0)
+    expect(first.errors).toEqual([])
+    // Switched on overnight: the next run sends it, and nobody is pending any more.
+    mocks.template.mockImplementation(async ({ subjectId }: { subjectId: string }) => {
+      await insertDoc(subjectId, 'working_time_opt_out')
+      return SENT('optout')
+    })
+    const second = await runNewStarterSweep({ now: day(1) })
+    expect(second.optOutPending).toEqual([])
+    expect(mocks.template).toHaveBeenCalledTimes(2)
+    // And a third run finds it held, so it is never sent twice.
+    await runNewStarterSweep({ now: day(2) })
+    expect(mocks.template).toHaveBeenCalledTimes(2)
   })
 
   it('does not send the agreement or opt-out when Peter cannot be found, and says so', async () => {

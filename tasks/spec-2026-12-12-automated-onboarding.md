@@ -37,6 +37,8 @@ Facts for release:
 - Set `NEW_STARTER_AUTOMATION_FROM` (`new-starter.ts`), `PAY_NOTICES_FROM` (`pay-change.ts`) and the `monitoredFrom` for the cron (`monitored-jobs.ts`) to the release date.
 - "Pending" is derived: finished onboarding on or after the cut-off and no non-voided document of that kind. A declined or expired document is not re-sent.
 - Peter and Billy are found at run time by sign-in email in `profiles`. If either is not found exactly once, that document is skipped and manager@ is told.
-- Under 18: the agreement cannot be sent automatically (no guardian details on the record). manager@ is told to send it from the Signing tab. The opt-out and alcohol authorisation are never sent under 18.
+- Under 18: onboarding now asks for a parent or guardian's full name and email (required when under 18 on the London date, in the wizard and the final submit), stored in `employees.guardian_name` and `guardian_email` (migration `20261212170000_employee_guardian_details.sql`). The managers' employee page shows and edits them. The agreement is then sent automatically with the guardian as a signer; the daily retry picks up an existing under 18 once a manager fills them in. The opt-out and alcohol authorisation are never sent under 18.
+- Peter and Billy are found by their sign-in email in the auth service, not `profiles.email` (Billy's profile email is empty).
+- The 48-hour opt-out template being off or unfinished is "pending": retried every daily run, listed in one daily manager@ email, never a per-person problem. People who turned 18 since the automation date are retried daily too.
 - The pay clause in the worker agreement says "We will confirm changes in writing"; the notice does that and changes nothing else.
 - Not built: decisions 8 to 10 (rota, clock-in, right to work), wage deduction consent (stays manual).

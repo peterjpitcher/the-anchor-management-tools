@@ -16,10 +16,13 @@ export interface StaffEmployee {
   date_of_birth: string | null
   status: string
   employment_end_date: string | null
+  /** A parent or guardian, for a worker under 18 (the agreement is signed by them too). */
+  guardian_name?: string | null
+  guardian_email?: string | null
 }
 
 export const STAFF_EMPLOYEE_COLUMNS =
-  'employee_id, first_name, last_name, preferred_name, email_address, date_of_birth, status, employment_end_date'
+  'employee_id, first_name, last_name, preferred_name, email_address, date_of_birth, status, employment_end_date, guardian_name, guardian_email'
 
 /** The legal name: what the documents print and what the signer signs as. */
 export function employeeName(employee: Pick<StaffEmployee, 'first_name' | 'last_name'>): string {

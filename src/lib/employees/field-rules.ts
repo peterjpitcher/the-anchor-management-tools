@@ -67,3 +67,43 @@ export function isUnder18(dateOfBirthIso: string | null | undefined, onIso: stri
   if (!dateOfBirthIso || !isValidIsoDate(dateOfBirthIso)) return false;
   return ageOnDate(dateOfBirthIso, onIso) < 18;
 }
+
+// ---------------------------------------------------------------------------
+// Parent or guardian (workers under 18)
+// ---------------------------------------------------------------------------
+
+const GUARDIAN_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const GUARDIAN_NAME_MESSAGE = 'Enter the full name of a parent or guardian';
+export const GUARDIAN_EMAIL_MESSAGE = 'Enter a valid email address for a parent or guardian';
+
+/** Whether a parent or guardian email looks like an address. Blank is "not given", not valid. */
+export function guardianEmailError(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed || trimmed.length > 254 || !GUARDIAN_EMAIL_PATTERN.test(trimmed)) return GUARDIAN_EMAIL_MESSAGE;
+  return null;
+}
+
+/** A guardian name that is a real full name: at least two characters, at most 120. */
+export function guardianNameError(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  if (trimmed.length < 2 || trimmed.length > 120) return GUARDIAN_NAME_MESSAGE;
+  return null;
+}
+
+/**
+ * The parent or guardian fields a person under 18 on `onIso` must give. Nothing is required of
+ * someone 18 or over (or with no usable date of birth: that has its own message).
+ */
+export function guardianFieldErrors(
+  input: { date_of_birth?: string | null; guardian_name?: string | null; guardian_email?: string | null },
+  onIso: string = getTodayIsoDate(),
+): { guardian_name?: string; guardian_email?: string } {
+  if (!isUnder18(input.date_of_birth, onIso)) return {};
+  const errors: { guardian_name?: string; guardian_email?: string } = {};
+  const name = guardianNameError(input.guardian_name);
+  const email = guardianEmailError(input.guardian_email);
+  if (name) errors.guardian_name = name;
+  if (email) errors.guardian_email = email;
+  return errors;
+}

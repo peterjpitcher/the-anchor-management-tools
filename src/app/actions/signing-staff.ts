@@ -52,6 +52,9 @@ export type StaffSendResult = ActionResult<SendResult> & { mayHaveGone?: boolean
 
 const UuidSchema = z.string().uuid()
 const EmailSchema = z.string().trim().email('Enter a valid email address.').max(254)
+function blankToUndefined(value: unknown): unknown {
+  return typeof value === 'string' && value.trim() === '' ? undefined : value
+}
 const NameSchema = z.string().trim().min(2, 'Enter their full name.').max(120)
 
 /**
@@ -194,8 +197,9 @@ async function recordSend(
 
 const AgreementSchema = z.object({
   employeeId: UuidSchema,
-  guardianName: NameSchema.optional(),
-  guardianEmail: EmailSchema.optional(),
+  // A blank box means "use the parent or guardian on the record", so it is not an error.
+  guardianName: z.preprocess(blankToUndefined, NameSchema.optional()),
+  guardianEmail: z.preprocess(blankToUndefined, EmailSchema.optional()),
 })
 
 /**

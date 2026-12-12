@@ -4760,6 +4760,14 @@
     "type": "string | null"
    },
    {
+    "name": "guardian_email",
+    "type": "string | null"
+   },
+   {
+    "name": "guardian_name",
+    "type": "string | null"
+   },
+   {
     "name": "job_title",
     "type": "string | null"
    },

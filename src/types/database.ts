@@ -589,6 +589,8 @@ export interface Employee {
   // among Active employees, enforced by employees_preferred_name_active_unique.
   preferred_name?: string | null;
   date_of_birth?: string | null; // Date
+  guardian_name?: string | null;
+  guardian_email?: string | null;
   address?: string | null;
   post_code?: string | null;
   phone_number?: string | null;
