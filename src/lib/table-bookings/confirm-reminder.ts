@@ -13,6 +13,11 @@
 
 import { getSmartFirstName, isPlaceholderName } from '@/lib/sms/name-utils'
 
+/** The template key of the 10:00 email and of its text fallback. */
+export const CONFIRM_REMINDER_TEMPLATE_KEY = 'table_booking_confirm_reminder'
+/** The template key of the 14:00 text. Its own key, so its idempotency never touches the reminder's. */
+export const CONFIRM_NUDGE_TEMPLATE_KEY = 'table_booking_confirm_nudge'
+
 /**
  * Only a CONFIRMED booking is chased, as an allow-list rather than a list of dead
  * statuses. The failure modes point opposite ways: miss a status from a deny-list and a

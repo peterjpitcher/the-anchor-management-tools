@@ -30,6 +30,8 @@ import {
 import { createBookingConfirmToken } from '@/lib/table-bookings/manage-booking'
 import { bookingStartInstant } from '@/lib/table-bookings/confirm-token'
 import {
+  CONFIRM_NUDGE_TEMPLATE_KEY,
+  CONFIRM_REMINDER_TEMPLATE_KEY,
   CONFIRMABLE_BOOKING_STATUSES,
   decideConfirmNudge,
   decideConfirmReminder,
@@ -48,10 +50,7 @@ import { reportCronFailure } from '@/lib/cron/alerting'
 
 type AdminClient = SupabaseClient<any, 'public', any>
 
-/** The template key of the 10:00 email and of its text fallback. */
-export const CONFIRM_REMINDER_TEMPLATE_KEY = 'table_booking_confirm_reminder'
-/** The template key of the 14:00 text. Its own key, so its idempotency never touches the reminder's. */
-export const CONFIRM_NUDGE_TEMPLATE_KEY = 'table_booking_confirm_nudge'
+export { CONFIRM_REMINDER_TEMPLATE_KEY, CONFIRM_NUDGE_TEMPLATE_KEY }
 
 export const CONFIRM_REMINDER_LONDON_HOUR = 10
 export const CONFIRM_NUDGE_LONDON_HOUR = 14

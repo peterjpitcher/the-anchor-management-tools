@@ -35,6 +35,9 @@ export function redactPii(input: string): string {
   let result = input
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, setAside)
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, setAside)
+    // A table booking reference (TB- and exactly eight hex characters) is not personal data, and one
+    // made only of digits would otherwise read as a phone number. A longer digit run does not match.
+    .replace(/\bTB-[0-9A-F]{8}\b/gi, setAside)
 
   // Redact phone numbers: international (+44...), UK (07...), or general digit sequences
   // that look like phone numbers (7+ consecutive digits, optionally separated by spaces/dashes)
