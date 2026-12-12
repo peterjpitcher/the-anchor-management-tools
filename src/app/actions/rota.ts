@@ -45,6 +45,8 @@ import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { displayName } from '@/lib/employees/display-name';
 import { isCurrentStaff, isPastLastWorkingDay } from '@/lib/employees/current-staff';
 import { shiftAfterLastWorkingDayRefusal } from '@/lib/rota/last-working-day-guard';
+import { shiftWithoutRightToWorkRefusal } from '@/lib/rota/right-to-work-guard';
+import { loadRightToWorkVerdicts, loadRightToWorkVerdictsByIds } from '@/lib/employees/right-to-work-loader';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -510,6 +512,16 @@ async function writeShiftsWithLeaveGuard(
   })));
   if (lastDayRefusal) return { success: false, error: lastDayRefusal };
 
+  // Nobody without a recorded right to work check is put on the rota. Only entries that name a
+  // person are checked: open shifts, and any write that takes a person off a shift, always pass.
+  // The template paths open a blocked person's row before they get here
+  // (openTemplateRowsWithoutRightToWork), so this is the backstop for every other path.
+  const rightToWorkRefusal = await shiftWithoutRightToWorkRefusal(
+    admin,
+    entries.map(entry => entry.values.employee_id as string | null | undefined),
+  );
+  if (rightToWorkRefusal) return { success: false, error: rightToWorkRefusal };
+
   const { data, error } = await admin.rpc('write_rota_shifts_with_leave_guard', {
     p_shifts: entries.map(entry => ({
       ref: entry.ref,
@@ -620,6 +632,47 @@ async function openTemplateRowsClashingWithLeave(
   });
 
   return { payload: adjusted, opened: clashing.size };
+}
+
+/**
+ * No valid right to work check also bars a PERSON from a shift, not the shift itself, on the
+ * template paths: the row is written as an open shift, so the cover still shows and a manager
+ * can fix the record or offer it to somebody else. A manager naming a person by hand is refused
+ * (writeShiftsWithLeaveGuard).
+ */
+async function openTemplateRowsWithoutRightToWork(
+  admin: ReturnType<typeof createAdminClient>,
+  payload: Record<string, unknown>[],
+): Promise<{ payload: Record<string, unknown>[]; opened: number } | { error: string }> {
+  const ids = payload
+    .filter(values => Boolean(values.employee_id) && values.is_open_shift !== true)
+    .map(values => values.employee_id as string);
+  if (ids.length === 0) return { payload, opened: 0 };
+
+  const loaded = await loadRightToWorkVerdictsByIds(admin, ids);
+  if (!loaded.ok) return { error: loaded.error };
+
+  const blocked = new Set([...loaded.verdicts].filter(([, verdict]) => verdict.blocked).map(([id]) => id));
+  if (blocked.size === 0) return { payload, opened: 0 };
+
+  let opened = 0;
+  const adjusted = payload.map(values => {
+    if (values.is_open_shift === true || !blocked.has(values.employee_id as string)) return values;
+    opened += 1;
+    return {
+      ...values,
+      employee_id: null,
+      is_open_shift: true,
+      ...initialAcceptanceForShift({
+        employee_id: null,
+        is_open_shift: true,
+        status: (values.status as string | undefined) ?? 'scheduled',
+        shift_date: values.shift_date as string,
+        start_time: values.start_time as string,
+      }),
+    };
+  });
+  return { payload: adjusted, opened };
 }
 
 /**
@@ -3074,12 +3127,16 @@ export async function autoPopulateWeekFromTemplates(
   const leaveAdjusted = await openTemplateRowsClashingWithLeave(admin, insertPayload);
   if ('error' in leaveAdjusted) return { success: false, error: leaveAdjusted.error };
 
+  // Likewise for someone with no valid right to work check: the name goes, the shift stays.
+  const rightToWorkAdjusted = await openTemplateRowsWithoutRightToWork(admin, leaveAdjusted.payload);
+  if ('error' in rightToWorkAdjusted) return { success: false, error: rightToWorkAdjusted.error };
+
   // One guarded batch: anything the dry run above could not resolve comes back
   // together and the whole population is refused, so a manager fixes the week in
   // one pass rather than discovering the next clash on the next attempt.
   const written = await writeShiftsWithLeaveGuard(
     admin,
-    leaveAdjusted.payload.map((values, index) => ({ ref: String(index), values })),
+    rightToWorkAdjusted.payload.map((values, index) => ({ ref: String(index), values })),
   );
 
   if (!written.success) {
@@ -3109,11 +3166,11 @@ export async function autoPopulateWeekFromTemplates(
     additional_info: {
       action: 'auto_populate_from_templates',
       shifts_created: newShifts.length,
-      shifts_opened: leaveAdjusted.opened,
+      shifts_opened: leaveAdjusted.opened + rightToWorkAdjusted.opened,
     },
   });
 
-  return { success: true, created: newShifts.length, opened: leaveAdjusted.opened, shifts: newShifts };
+  return { success: true, created: newShifts.length, opened: leaveAdjusted.opened + rightToWorkAdjusted.opened, shifts: newShifts };
 }
 
 // ---------------------------------------------------------------------------
@@ -3214,11 +3271,15 @@ export async function addShiftsFromTemplates(
   const leaveAdjusted = await openTemplateRowsClashingWithLeave(admin, insertPayload);
   if ('error' in leaveAdjusted) return { success: false, error: leaveAdjusted.error };
 
+  // Likewise for someone with no valid right to work check: the name goes, the shift stays.
+  const rightToWorkAdjusted = await openTemplateRowsWithoutRightToWork(admin, leaveAdjusted.payload);
+  if ('error' in rightToWorkAdjusted) return { success: false, error: rightToWorkAdjusted.error };
+
   // One guarded batch, all or nothing, so anything the dry run above could not
   // resolve is reported together and none of it is half-written.
   const written = await writeShiftsWithLeaveGuard(
     admin,
-    leaveAdjusted.payload.map((values, index) => ({ ref: String(index), values })),
+    rightToWorkAdjusted.payload.map((values, index) => ({ ref: String(index), values })),
   );
 
   if (!written.success) {
@@ -3257,11 +3318,11 @@ export async function addShiftsFromTemplates(
       action: 'add_shifts_from_selection',
       shifts_created: newShifts.length,
       shifts_skipped: skipped,
-      shifts_opened: leaveAdjusted.opened,
+      shifts_opened: leaveAdjusted.opened + rightToWorkAdjusted.opened,
     },
   });
 
-  return { success: true, created: newShifts.length, skipped, opened: leaveAdjusted.opened, shifts: newShifts };
+  return { success: true, created: newShifts.length, skipped, opened: leaveAdjusted.opened + rightToWorkAdjusted.opened, shifts: newShifts };
 }
 
 // ---------------------------------------------------------------------------
@@ -3276,6 +3337,13 @@ export type RotaEmployee = {
   job_title: string | null;
   max_weekly_hours: number | null;
   is_active: boolean;
+  /**
+   * Right to work, for current staff only (absent for former staff and when it could not be read).
+   * `right_to_work_blocked`: no valid check and the rule bars them from new shifts and clock-in.
+   * `right_to_work_warning`: no valid check but not barred (existing staff): the rota shows a badge.
+   */
+  right_to_work_blocked?: boolean;
+  right_to_work_warning?: boolean;
 };
 
 export async function getActiveEmployeesForRota(weekStart?: string): Promise<
@@ -3292,7 +3360,7 @@ export async function getActiveEmployeesForRota(weekStart?: string): Promise<
   const [{ data: employees, error: empError }, weekShiftsResult] = await Promise.all([
     supabase
       .from('employees')
-      .select('employee_id, first_name, last_name, preferred_name, job_title, separation_shift_policy, status, employment_end_date')
+      .select('employee_id, first_name, last_name, preferred_name, job_title, separation_shift_policy, status, employment_end_date, onboarding_completed_at, created_at')
       .in('status', ['Active', 'Started Separation'])
       .order('first_name')
       .order('last_name'),
@@ -3314,6 +3382,8 @@ export async function getActiveEmployeesForRota(weekStart?: string): Promise<
     separation_shift_policy?: string | null;
     status?: string | null;
     employment_end_date?: string | null;
+    onboarding_completed_at?: string | null;
+    created_at?: string | null;
   };
   // Someone on notice past their last working day has left: like a former employee, they show
   // below only on a week where they still have shifts, and cannot be given new ones.
@@ -3354,8 +3424,19 @@ export async function getActiveEmployeesForRota(weekStart?: string): Promise<
     });
   }
 
+  // Right to work, one batched read for current staff. If it cannot be read the flags are left
+  // off (no false alarm on the grid); the write paths refuse on their own read failing.
+  const rightToWork = await loadRightToWorkVerdicts(createAdminClient(), activeList);
+
   const mapEmployee = (e: EmpRow, isActive: boolean): RotaEmployee => ({
     employee_id: e.employee_id,
+    ...(isActive && rightToWork.ok
+      ? (() => {
+          const verdict = rightToWork.verdicts.get(e.employee_id);
+          if (!verdict || verdict.status.state === 'valid') return {};
+          return { right_to_work_blocked: verdict.blocked, right_to_work_warning: !verdict.blocked };
+        })()
+      : {}),
     first_name: e.first_name,
     last_name: e.last_name,
     preferred_name: e.preferred_name,
@@ -3464,6 +3545,15 @@ export async function publishRotaWeek(weekId: string): Promise<
     .neq('status', 'cancelled');
 
   if (currentShiftsError) return { success: false, error: currentShiftsError.message };
+
+  // Nobody without a recorded right to work check goes out on a published rota. Every blocked
+  // person in the week is named in one refusal. Open shifts have nobody to check, and the way
+  // out is to give the shift to someone else or record the check.
+  const publishRefusal = await shiftWithoutRightToWorkRefusal(
+    createAdminClient(),
+    (currentShifts ?? []).filter(shift => !shift.is_open_shift && shift.status !== 'sick').map(shift => shift.employee_id as string | null),
+  );
+  if (publishRefusal) return { success: false, error: publishRefusal };
 
   // rota_published_shifts has no write RLS policies for regular users
   // (intentional: only the system writes it), so the snapshot work runs on the

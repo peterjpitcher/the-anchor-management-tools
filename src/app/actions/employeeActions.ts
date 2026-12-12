@@ -1536,6 +1536,16 @@ export async function upsertRightToWork(
 	    };
 	  }
 
+  // A record with no check method does not count as a recorded check (src/lib/employees/right-to-work.ts),
+  // so saving one would leave the person blocked and the manager none the wiser.
+  if (!validatedFields.data.check_method) {
+    return {
+      type: 'error',
+      message: 'Validation failed.',
+      errors: { check_method: ['Choose how the check was done.'] },
+    };
+  }
+
 	  try {
 	    const userInfo = await getCurrentUser();
 	    const currentUserId = userInfo.user_id ?? null;

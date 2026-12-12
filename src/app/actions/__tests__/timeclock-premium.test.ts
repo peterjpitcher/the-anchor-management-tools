@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// Right to work (owner decision, 12 December 2026) has its own tests; here nobody is blocked.
+vi.mock('@/lib/employees/right-to-work-loader', () => ({
+  loadRightToWorkVerdicts: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map() })),
+  loadRightToWorkVerdictsByIds: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map(), people: new Map() })),
+}))
+
 // Mock external dependencies before importing the action under test.
 // The premium pay helper (@/lib/rota/pay-calculator) is intentionally NOT mocked
 // — it is pure and its window/clamp maths is what we want to exercise.

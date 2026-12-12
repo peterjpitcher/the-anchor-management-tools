@@ -1378,6 +1378,16 @@ export default function RotaGrid({
                                   <span className={`shrink-0 rounded-default px-1.5 py-px text-2xs font-medium ${empStyle.chip}`}>
                                     {empRole}
                                   </span>
+                                  {(emp.right_to_work_blocked || emp.right_to_work_warning) && (
+                                    <Badge
+                                      tone={emp.right_to_work_blocked ? 'danger' : 'warning'}
+                                      title={emp.right_to_work_blocked
+                                        ? 'No valid right to work check recorded. They cannot be given shifts or clock in until it is.'
+                                        : 'No valid right to work check recorded. Record it on their employee page.'}
+                                    >
+                                      No RTW check
+                                    </Badge>
+                                  )}
                                 </div>
                                 <p className={`text-2xs truncate ${ROTA_HOURS_LIMIT_TEXT_CLASSES[overWeekHours || overPeriodHours ? 'over' : 'within']}`}>
                                   {emp.is_active ? (

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Right to work (owner decision, 12 December 2026) has its own tests; here nobody is blocked.
+vi.mock('@/lib/employees/right-to-work-loader', () => ({
+  loadRightToWorkVerdicts: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map() })),
+  loadRightToWorkVerdictsByIds: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map(), people: new Map() })),
+}))
+
 // A clock event or a manager session edit changes pay, so it clears the frozen payroll approval
 // covering its work date. When that clear (or the pay period lookup that names it) fails, or a
 // kiosk clock-in cannot be linked to its shift, the change still stands:

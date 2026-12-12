@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Right to work (owner decision, 12 December 2026) has its own tests; here nobody is blocked.
+vi.mock('@/lib/employees/right-to-work-loader', () => ({
+  loadRightToWorkVerdicts: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map() })),
+  loadRightToWorkVerdictsByIds: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map(), people: new Map() })),
+}))
 import type { Mock } from 'vitest'
 
 // ---------------------------------------------------------------------------

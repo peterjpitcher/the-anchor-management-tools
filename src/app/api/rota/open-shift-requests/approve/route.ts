@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { verifyOpenShiftApprovalToken, type OpenShiftApprovalTokenPayload } from '@/lib/rota/open-shift-request-token';
 import { shiftAfterLastWorkingDayRefusal } from '@/lib/rota/last-working-day-guard';
+import { shiftWithoutRightToWorkRefusal } from '@/lib/rota/right-to-work-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -65,6 +66,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   ]);
   if (lastDayRefusal) {
     console.warn('[openShiftRequestApprove] refused: shift after the last working day', {
+      requestId: payload.requestId,
+      shiftId: payload.shiftId,
+    });
+    return redirectToRota(request, payload, 'stale');
+  }
+
+  // No right to work check recorded: the request stays in the reassignment queue, where
+  // approving it by hand gives the reason.
+  const rightToWorkRefusal = await shiftWithoutRightToWorkRefusal(admin, [payload.employeeId]);
+  if (rightToWorkRefusal) {
+    console.warn('[openShiftRequestApprove] refused: no right to work check recorded', {
       requestId: payload.requestId,
       shiftId: payload.shiftId,
     });

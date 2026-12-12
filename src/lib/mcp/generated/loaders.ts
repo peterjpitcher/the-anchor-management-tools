@@ -122,6 +122,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'recruitment': () => import('@/app/actions/recruitment'),
   'recurring-invoices': () => import('@/app/actions/recurring-invoices'),
   'refundActions': () => import('@/app/actions/refundActions'),
+  'right-to-work-settings': () => import('@/app/actions/right-to-work-settings'),
   'rota': () => import('@/app/actions/rota'),
   'rota-day-info': () => import('@/app/actions/rota-day-info'),
   'rota-reassign': () => import('@/app/actions/rota-reassign'),

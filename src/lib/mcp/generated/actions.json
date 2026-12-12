@@ -12303,6 +12303,30 @@
   "readOnly": false
  },
  {
+  "name": "right-to-work-settings.getRightToWorkEnforceSwitch",
+  "module": "right-to-work-settings",
+  "export": "getRightToWorkEnforceSwitch",
+  "params": [],
+  "typeRefs": {},
+  "doc": "employees:manage. The switch as stored. A failed read comes back as an error, never as \"off\".",
+  "readOnly": true
+ },
+ {
+  "name": "right-to-work-settings.setRightToWorkEnforceSwitch",
+  "module": "right-to-work-settings",
+  "export": "setRightToWorkEnforceSwitch",
+  "params": [
+   {
+    "name": "input",
+    "type": "{ enabled: boolean }",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "employees:manage. Switches enforcement for everyone on or off, and records who did it.",
+  "readOnly": false
+ },
+ {
   "name": "rota-day-info.getRotaWeekDayInfo",
   "module": "rota-day-info",
   "export": "getRotaWeekDayInfo",
@@ -12650,7 +12674,7 @@
    }
   ],
   "typeRefs": {
-   "RotaEmployee": "type RotaEmployee = {\n  employee_id: string;\n  first_name: string | null;\n  last_name: string | null;\n  preferred_name: string | null;\n  job_title: string | null;\n  max_weekly_hours: number | null;\n  is_active: boolean;\n};"
+   "RotaEmployee": "type RotaEmployee = {\n  employee_id: string;\n  first_name: string | null;\n  last_name: string | null;\n  preferred_name: string | null;\n  job_title: string | null;\n  max_weekly_hours: number | null;\n  is_active: boolean;\n  /**\n   * Right to work, for current staff only (absent for former staff and when it could not be read).\n   * `right_to_work_blocked`: no valid check and the rule bars them from new shifts and clock-in.\n   * `right_to_work_warning`: no valid check but not barred (existing staff): the rota shows a badge.\n   */\n  right_to_work_blocked?: boolean;\n  right_to_work_warning?: boolean;\n};"
   },
   "doc": "",
   "readOnly": true

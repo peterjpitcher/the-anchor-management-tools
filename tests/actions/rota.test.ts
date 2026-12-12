@@ -1,4 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Right to work (owner decision, 12 December 2026): the rule has its own tests
+// (tests/lib/employees/right-to-work.test.ts, tests/lib/rotaRightToWorkGuard.test.ts). Here the
+// guard is a stub, so the tests below can show what the actions do with its answer.
+vi.mock('@/lib/employees/right-to-work-loader', () => ({
+  loadRightToWorkVerdicts: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map() })),
+  loadRightToWorkVerdictsByIds: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map(), people: new Map() })),
+}))
+vi.mock('@/lib/rota/right-to-work-guard', () => ({
+  shiftWithoutRightToWorkRefusal: vi.fn().mockResolvedValue(null),
+}))
 import type { Mock } from 'vitest'
 
 // ---------------------------------------------------------------------------
@@ -47,6 +58,7 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent } from '@/app/actions/audit'
+import { shiftWithoutRightToWorkRefusal } from '@/lib/rota/right-to-work-guard'
 import {
   getOrCreateRotaWeek,
   getWeekShifts,
@@ -175,7 +187,7 @@ describe('Rota actions', () => {
       if (!result.success) return
       expect(result.data.map(employee => employee.employee_id)).toEqual(['active', 'legacy', 'working'])
       expect(employeeQuery.select).toHaveBeenCalledWith(
-        'employee_id, first_name, last_name, preferred_name, job_title, separation_shift_policy, status, employment_end_date',
+        'employee_id, first_name, last_name, preferred_name, job_title, separation_shift_policy, status, employment_end_date, onboarding_completed_at, created_at',
       )
     })
   })
@@ -782,6 +794,35 @@ describe('Rota actions', () => {
           resource_type: 'rota_shift',
         }),
       )
+    })
+
+    it('refuses a shift for someone with no right to work check recorded, and writes nothing', async () => {
+      mockedPermission.mockResolvedValue(true)
+      vi.mocked(shiftWithoutRightToWorkRefusal).mockResolvedValueOnce(
+        'No right to work check recorded for Sam. Record it on their employee page first.',
+      )
+      const client = mockSupabaseClient()
+      client.from = vi.fn().mockImplementation((table: string) => {
+        if (table === 'rota_weeks') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({ data: { week_start: '2026-04-06' }, error: null }),
+              }),
+            }),
+          }
+        }
+        throw new Error(`Unexpected table: ${table}`)
+      })
+
+      const result = await createShift(validInput)
+
+      expect(result).toEqual({
+        success: false,
+        error: 'No right to work check recorded for Sam. Record it on their employee page first.',
+      })
+      expect(shiftWithoutRightToWorkRefusal).toHaveBeenCalledWith(expect.anything(), [validInput.employeeId])
+      expect(client.rpc).not.toHaveBeenCalled()
     })
 
     it('should refuse when the guard reports approved leave', async () => {
