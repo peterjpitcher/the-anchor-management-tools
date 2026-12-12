@@ -6,7 +6,7 @@
  *  subject type and the field_saved and signature_added events, and
  * 20261211094010_signing_keyholder_agreement_kind.sql and
  * 20261211160029_staff_handbook_and_alcohol_authorisation.sql and
- * 20261212120000_signing_pay_change_notice_kind.sql); the guard test
+ * 20261212163524_signing_pay_change_notice_kind.sql); the guard test
  * tests/guards/signing.test.ts fails if the two drift apart.
  */
 

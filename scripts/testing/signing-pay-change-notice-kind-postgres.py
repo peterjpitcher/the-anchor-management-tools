@@ -3,7 +3,7 @@
 
 Applies the document signing foundation and every later migration that changes
 signing_documents_kind_check, in order, to an empty cluster that has only the Supabase roles and a
-stand-in storage.buckets table. Then applies 20261212120000_signing_pay_change_notice_kind.sql and
+stand-in storage.buckets table. Then applies 20261212163524_signing_pay_change_notice_kind.sql and
 checks that the new kind is refused before it and accepted after it, that every one of the nineteen
 earlier kinds is still accepted, that an unknown kind is still refused, that the constraint is
 validated, and that running it twice changes nothing.
@@ -27,7 +27,7 @@ BEFORE = [
     '20261211094010_signing_keyholder_agreement_kind.sql',
     '20261211160029_staff_handbook_and_alcohol_authorisation.sql',
 ]
-THIS = '20261212120000_signing_pay_change_notice_kind.sql'
+THIS = '20261212163524_signing_pay_change_notice_kind.sql'
 EARLIER_KINDS = [
     'employment_agreement', 'terms_variation', 'policy_acknowledgement', 'deduction_consent', 'working_time_opt_out',
     'guardian_consent', 'job_offer', 'private_booking_contract', 'private_booking_waiver', 'quote_acceptance',

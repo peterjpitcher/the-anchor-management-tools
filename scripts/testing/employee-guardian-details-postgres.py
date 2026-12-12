@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the parent or guardian columns migration in a disposable local Postgres.
 
-Applies supabase/migrations/20261212170000_employee_guardian_details.sql to a stand-in employees
+Applies supabase/migrations/20261212163526_employee_guardian_details.sql to a stand-in employees
 table that already holds a row, and checks: the two columns exist and are nullable text, the
 existing row is untouched (both null), running it twice changes nothing, values can be stored and
 cleared, and the rollback in the migration's header removes them again.
@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/opt/postgresql@17/bin'))
-MIGRATION = ROOT / 'supabase/migrations/20261212170000_employee_guardian_details.sql'
+MIGRATION = ROOT / 'supabase/migrations/20261212163526_employee_guardian_details.sql'
 
 
 def main():

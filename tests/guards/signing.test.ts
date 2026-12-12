@@ -64,7 +64,7 @@ const KIND_ADDITIONS: KindAddition[] = [
   kindAddition('20261204113020_document_signing_uploaded_document_kind.sql', false),
   kindAddition('20261211094010_signing_keyholder_agreement_kind.sql', false),
   kindAddition('20261211160029_staff_handbook_and_alcohol_authorisation.sql', false),
-  kindAddition('20261212120000_signing_pay_change_notice_kind.sql', false),
+  kindAddition('20261212163524_signing_pay_change_notice_kind.sql', false),
 ]
 /** The migration that adds the tables, columns and function for uploaded documents. */
 const UPLOADS = readFileSync(join(ROOT, 'supabase/migrations/20261204112959_document_signing_uploaded_documents.sql'), 'utf8')
