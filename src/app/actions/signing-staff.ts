@@ -4,16 +4,13 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
 import { formatDateInLondon, getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
-import { loadWorkerAgreement } from '@/lib/signing/documents/worker-agreement'
 import { loadKeyholderAgreement } from '@/lib/signing/documents/keyholder-agreement-source'
 import { KEYHOLDER_AGREEMENT_TITLE, KEYHOLDER_SLOTS } from '@/lib/signing/documents/keyholder-agreement'
 import { findLiveKeyholderAgreement, KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder'
 import { issueStaffHandbook } from '@/lib/signing/staff-handbook'
-import { ALCOHOL_SLOTS } from '@/lib/signing/documents/alcohol-sales-authorisation'
-import { findLiveAlcoholAuthorisation, loadAlcoholAuthorisation } from '@/lib/signing/alcohol-authorisation'
+import { issueAlcoholAuthorisation } from '@/lib/signing/issue-alcohol'
+import { issueEmploymentAgreement } from '@/lib/signing/issue-agreement'
 import { DPS_ONLY_MESSAGE, isDesignatedPremisesSupervisor } from '@/lib/signing/dps'
-import { ALCOHOL_SALES_AUTHORISATION_TITLE } from '@/lib/signing/staff-handbook-wording'
-import { applyWorkerAgreementSigningSlots } from '@/lib/signing/documents/worker-agreement-slots'
 import { prepareSigningDocument } from '@/lib/signing/prepare'
 import { POLICY_BATCH_SIZE } from '@/lib/signing/policy'
 import { sendTemplateSigningRequest } from '@/lib/signing/send-template'
@@ -33,7 +30,8 @@ import { SIGNING_OPEN_STATUSES, type SigningDocumentStatus, type SigningKind } f
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { computeAgeAt } from '@/lib/worker-agreement'
-import { displayNameWithLegal, SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name'
+import { SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name'
+import { employeeName, loadStaffEmployee, STAFF_EMPLOYEE_COLUMNS, staffScreenName, workerParty, type StaffEmployee } from '@/lib/signing/staff-employee'
 import { hasLeft } from '@/lib/employees/current-staff'
 
 /**
@@ -152,33 +150,6 @@ async function sendFailure(error: unknown, attempt: SendAttempt | null): Promise
   return failure(error)
 }
 
-interface StaffEmployee {
-  employee_id: string
-  first_name: string | null
-  last_name: string | null
-  preferred_name: string | null
-  email_address: string | null
-  date_of_birth: string | null
-  status: string
-  employment_end_date: string | null
-}
-
-const STAFF_EMPLOYEE_COLUMNS = 'employee_id, first_name, last_name, preferred_name, email_address, date_of_birth, status, employment_end_date'
-
-/** The legal name: what the documents print and what the signer signs as. */
-function employeeName(employee: Pick<StaffEmployee, 'first_name' | 'last_name'>): string {
-  return [employee.first_name, employee.last_name].map((part) => part?.trim()).filter(Boolean).join(' ')
-}
-
-/**
- * The name staff see on screen: the name the team uses, with the legal name alongside where they
- * differ ("Mandy (Amanda Smith)"), as on the employee list. The policies page used to show the
- * legal name only, so people were listed under names nobody calls them.
- */
-function staffScreenName(employee: Pick<StaffEmployee, 'first_name' | 'last_name' | 'preferred_name'>): string {
-  return displayNameWithLegal(employee, 'Unnamed')
-}
-
 /**
  * Someone who has left cannot be sent anything new to sign: the documents govern working here,
  * and the link would go to a former employee's inbox. Someone on notice has left once their last
@@ -188,27 +159,7 @@ function staffScreenName(employee: Pick<StaffEmployee, 'first_name' | 'last_name
  */
 const FORMER_EMPLOYEE_REFUSAL = 'This person has left, so documents can no longer be sent to them to sign.'
 
-async function loadEmployee(employeeId: string): Promise<StaffEmployee | null> {
-  const admin = createAdminClient()
-  const { data, error } = await admin
-    .from('employees')
-    .select(STAFF_EMPLOYEE_COLUMNS)
-    .eq('employee_id', employeeId)
-    .maybeSingle()
-  if (error) throw new Error(`Could not read the employee: ${error.message}`)
-  return (data as StaffEmployee | null) ?? null
-}
-
-/** The worker as a signer. They confirm their date of birth by link where we hold one. */
-function workerParty(employee: StaffEmployee): SigningPartyInput {
-  return {
-    role: 'worker',
-    name: employeeName(employee),
-    email: employee.email_address,
-    employeeId: employee.employee_id,
-    identityCheck: employee.date_of_birth ? 'date_of_birth' : 'none',
-  }
-}
+const loadEmployee = loadStaffEmployee
 
 async function authorise(kind: SigningKind): Promise<{ error: string } | { user: SigningStaffUser }> {
   const user = await getSigningStaffUser()
@@ -268,69 +219,18 @@ export async function sendEmploymentAgreement(input: {
     if (!employee) return { error: 'Employee not found.' }
     if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
 
-    // Whoever sends it signs for the business, so the agreement names them as issuing it.
-    const built = await loadWorkerAgreement(employee.employee_id, {
-      issuer: { name: auth.user.name, email: auth.user.email },
-    })
-    if (!built) return { error: 'Employee not found.' }
-    if (built.missing.length > 0) {
-      return { error: `Add these to the employee record first, so the agreement has no blanks: ${built.missing.join('; ')}.` }
-    }
-
-    const parties: SigningPartyInput[] = [workerParty(employee)]
-    const under18 = built.age !== null && built.age < 18
-    if (under18) {
-      if (!parsed.data.guardianName || !parsed.data.guardianEmail) {
-        return { error: 'This worker is under 18. Add a parent or guardian name and email so they can sign too.' }
-      }
-      parties.push({ role: 'guardian', name: parsed.data.guardianName, email: parsed.data.guardianEmail })
-    }
-    // The parent or guardian block is on Schedule 2, which the agreement includes for under 18s.
-    if (under18 && !built.includesYoungWorkerSchedule) {
-      return { error: 'The agreement did not include the Young Worker Schedule. Check the date of birth on the record.' }
-    }
-
-    // Signature slots go where the agreement's blank signature lines are, so the signed copy
-    // shows each signature in its place.
-    const slotted = applyWorkerAgreementSigningSlots(built.html, {
-      includesYoungWorkerSchedule: built.includesYoungWorkerSchedule,
-    })
-    const prepared = await prepareSigningDocument({
-      source: { html: slotted.html, profile: 'a4_css_page', slots: slotted.slots, hasInitials: true },
-      mode: 'sign',
-      parties: parties.map((party) => ({ role: party.role, name: party.name })),
-      sender: { name: auth.user.name, position: auth.user.position },
-    })
-
-    // No series key is passed, so createSigningRequest files it under the kind.
-    attempt = startAttempt(employee.employee_id, 'employment_agreement')
-    const result = await createSigningRequest({
-      kind: 'employment_agreement',
-      subjectId: employee.employee_id,
-      title: 'Zero-hours casual worker agreement',
-      summary: `Your agreement with The Anchor, dated ${formatDateInLondon(built.agreementDate, { day: 'numeric', month: 'long', year: 'numeric' })}. It sets out your role, pay and the terms you work under.`,
-      pdf: prepared.pdf,
-      render: prepared.render,
-      parties,
-      createdBy: auth.user.id,
-      createdByName: auth.user.name,
-      createdByPosition: auth.user.position,
-      context: { agreement_date: built.agreementDate, under_18: under18 },
-    })
-
-    // The checklist's "agreement drafted" tick follows the send; "accepted" follows the signature.
-    const admin = createAdminClient()
-    const { error: checklistError } = await admin.from('employee_onboarding_checklist').upsert(
-      {
-        employee_id: employee.employee_id,
-        employment_agreement_drafted: true,
-        employment_agreement_date: getTodayIsoDate(),
+    const issued = await issueEmploymentAgreement({
+      employee,
+      sender: auth.user,
+      guardian: { name: parsed.data.guardianName, email: parsed.data.guardianEmail },
+      // Set as the request is sent, so a failure after that is checked for one before it is reported.
+      onRequestStarting: () => {
+        attempt = startAttempt(employee.employee_id, 'employment_agreement')
       },
-      { onConflict: 'employee_id' }
-    )
-    if (checklistError) console.error('Could not tick the onboarding checklist after sending the agreement:', checklistError)
+    })
+    if (issued.status === 'refused') return { error: issued.error }
 
-    const sent = await recordSend(auth.user, 'employment_agreement', employee.employee_id, result)
+    const sent = await recordSend(auth.user, 'employment_agreement', employee.employee_id, issued.result)
     // A new starter gets the staff handbook with their agreement. It is a separate send: a
     // failure here never undoes the agreement that has just gone, it comes back as a warning.
     const handbookWarning = await sendHandbookAlongsideAgreement(auth.user, employee)
@@ -541,49 +441,16 @@ export async function sendAlcoholSalesAuthorisation(input: {
     const employee = await loadEmployee(parsed.data.employeeId)
     if (!employee) return { error: 'Employee not found.' }
     if (hasLeft(employee)) return { error: FORMER_EMPLOYEE_REFUSAL }
-    if (!employee.email_address?.trim()) {
-      return { error: 'There is no email address on their record. Add one first, so they can sign it.' }
-    }
 
-    const live = await findLiveAlcoholAuthorisation(employee.employee_id)
-    if (live) {
-      return {
-        error:
-          live === 'signed'
-            ? 'An alcohol sales authorisation has already been signed for this person.'
-            : 'An alcohol sales authorisation has already been sent and is waiting to be signed.',
-      }
-    }
-
-    const built = await loadAlcoholAuthorisation(employee.employee_id)
-    if (!built) return { error: 'Employee not found.' }
-    if (built.missing.length > 0) {
-      return { error: `Add these to the employee record first, so the authorisation has no blanks: ${built.missing.join('; ')}.` }
-    }
-
-    const parties: SigningPartyInput[] = [workerParty(employee)]
-    const prepared = await prepareSigningDocument({
-      source: { html: built.html, profile: 'a4_css_page', slots: ALCOHOL_SLOTS, hasInitials: false },
-      mode: 'sign',
-      parties: parties.map((party) => ({ role: party.role, name: party.name })),
-      sender: { name: auth.user.name, position: auth.user.position },
+    const issued = await issueAlcoholAuthorisation({
+      employee,
+      sender: auth.user,
+      onRequestStarting: () => {
+        attempt = startAttempt(employee.employee_id, 'alcohol_sales_authorisation')
+      },
     })
-
-    attempt = startAttempt(employee.employee_id, 'alcohol_sales_authorisation')
-    const result = await createSigningRequest({
-      kind: 'alcohol_sales_authorisation',
-      subjectId: employee.employee_id,
-      title: ALCOHOL_SALES_AUTHORISATION_TITLE,
-      summary: `Your authorisation to sell and supply alcohol at The Anchor, dated ${formatDateInLondon(built.agreementDate, { day: 'numeric', month: 'long', year: 'numeric' })}. It sets out the conditions you must follow.`,
-      pdf: prepared.pdf,
-      render: prepared.render,
-      parties,
-      createdBy: auth.user.id,
-      createdByName: auth.user.name,
-      createdByPosition: auth.user.position,
-      context: { authorisation_date: built.agreementDate },
-    })
-    return { success: true, data: await recordSend(auth.user, 'alcohol_sales_authorisation', employee.employee_id, result) }
+    if (issued.status === 'refused') return { error: issued.error }
+    return { success: true, data: await recordSend(auth.user, 'alcohol_sales_authorisation', employee.employee_id, issued.result) }
   } catch (error) {
     return sendFailure(error, attempt)
   }
