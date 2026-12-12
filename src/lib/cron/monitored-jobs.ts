@@ -142,8 +142,8 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     maxDurationSeconds: 300,
     recording: 'every_run',
     label: 'Staff documents: new starters, 18th birthdays, pay notices and outstanding list',
-    // New on 12 December 2026; leaves a week for the release to go out, as signing-reminders did.
-    monitoredFrom: '2026-12-20T00:00:00.000Z',
+    // New on 12 December 2026; monitored from the day after the release (13 December 2026).
+    monitoredFrom: '2026-12-13T00:00:00.000Z',
   },
   {
     jobName: 'training-daily',

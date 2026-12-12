@@ -9,9 +9,25 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }
 
 import { getCompanySignatory, getDpsSignatory } from '@/lib/signing/company-signatory'
 
-function seed(profiles: Array<Record<string, unknown>>, employees: Array<Record<string, unknown>> = []): ReturnType<typeof createFakeDb> {
-  const db = createFakeDb({ profiles, employees })
-  mocks.client = db.client
+// `profiles` here are the auth users (id and sign-in email), as the auth admin API returns them.
+// Profile rows are deliberately not seeded: the lookup must not depend on them.
+const authState = { failure: null as string | null, users: [] as Array<Record<string, unknown>> }
+
+function seed(users: Array<Record<string, unknown>>, employees: Array<Record<string, unknown>> = []): ReturnType<typeof createFakeDb> {
+  const db = createFakeDb({ employees })
+  authState.users = users
+  authState.failure = null
+  mocks.client = {
+    from: db.client.from.bind(db.client),
+    auth: {
+      admin: {
+        listUsers: async ({ page, perPage }: { page: number; perPage: number }) =>
+          authState.failure
+            ? { data: null, error: { message: authState.failure } }
+            : { data: { users: authState.users.slice((page - 1) * perPage, page * perPage) }, error: null },
+      },
+    },
+  }
   return db
 }
 
@@ -51,8 +67,24 @@ describe('company signatories', () => {
   })
 
   it('throws when the lookup itself fails, so a failed read is never read as "nobody"', async () => {
-    const db = seed([{ id: 'user-peter', email: 'peter@orangejelly.co.uk' }])
-    db.failNext({ table: 'profiles', operation: 'select', message: 'permission denied' })
+    seed([{ id: 'user-peter', email: 'peter@orangejelly.co.uk' }])
+    authState.failure = 'permission denied'
     await expect(getCompanySignatory()).rejects.toThrow('Could not look up the signatory')
+  })
+
+  it('finds Billy by his login email even when his profile row has no email at all', async () => {
+    const db = seed(
+      [{ id: 'user-billy', email: 'billy@orangejelly.co.uk' }],
+      [{ employee_id: 'e2', auth_user_id: 'user-billy', first_name: 'Billy', last_name: 'Summers', job_title: 'General Manager' }]
+    )
+    // The live shape: a profile with a null email. It must make no difference.
+    await db.client.from('profiles').insert({ id: 'user-billy', email: null })
+    expect(await getDpsSignatory()).toMatchObject({ id: 'user-billy', email: 'billy@orangejelly.co.uk', name: 'Billy Summers' })
+  })
+
+  it('finds a login on a later page of users', async () => {
+    const many = Array.from({ length: 230 }, (_, index) => ({ id: `u${index}`, email: `person${index}@example.com` }))
+    seed([...many, { id: 'user-peter', email: 'peter@orangejelly.co.uk' }])
+    expect(await getCompanySignatory()).toMatchObject({ id: 'user-peter' })
   })
 })

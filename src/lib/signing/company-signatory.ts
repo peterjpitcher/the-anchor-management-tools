@@ -6,7 +6,7 @@ import type { SigningStaffUser } from './staff'
 /**
  * Who signs for the business when the app sends a staff document by itself (a new starter's
  * agreement, an 18th birthday authorisation). A document that the business signs needs a real
- * login to sign as, so each person is found at run time by their sign-in email, never by a
+ * login to sign as, so each person is found at run time by their sign-in email in the auth service (not the profiles table, whose email can be empty), never by a
  * stored id (an id would go stale the day a login is recreated). Not a server action: nothing
  * here is callable from a browser or MCP.
  *
@@ -20,20 +20,35 @@ import type { SigningStaffUser } from './staff'
  * tells the manager mailbox; it never falls back to sending with no signatory.
  */
 
+const AUTH_PAGE_SIZE = 200
+const AUTH_MAX_PAGES = 50
+
+/**
+ * The ids of every login whose sign-in email is this address, from the auth service itself. The
+ * profiles table is not used: a profile's email can be empty (Billy's is) while the login is fine.
+ */
+async function findAuthUserIds(email: string): Promise<string[]> {
+  const admin = createAdminClient()
+  const wanted = email.trim().toLowerCase()
+  const ids: string[] = []
+  for (let page = 1; page <= AUTH_MAX_PAGES; page += 1) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: AUTH_PAGE_SIZE })
+    if (error) throw new Error(`Could not look up the signatory ${email}: ${error.message}`)
+    const users = (data?.users ?? []) as Array<{ id: string; email?: string | null }>
+    for (const user of users) {
+      if (user.email?.trim().toLowerCase() === wanted) ids.push(user.id)
+    }
+    if (users.length < AUTH_PAGE_SIZE) break
+  }
+  return ids
+}
+
 async function findSignatory(email: string, fallbackName: string): Promise<SigningStaffUser | null> {
   const admin = createAdminClient()
-  const { data: profile, error: profileError } = await admin
-    .from('profiles')
-    .select('id, email')
-    .ilike('email', email.trim())
-    .limit(2)
-  if (profileError) throw new Error(`Could not look up the signatory ${email}: ${profileError.message}`)
-  const matches = ((profile ?? []) as Array<{ id: string; email: string | null }>).filter(
-    (row) => row.email?.trim().toLowerCase() === email.trim().toLowerCase()
-  )
+  const matches = await findAuthUserIds(email)
   // Two logins with one address is not a person to sign as: stop rather than pick one.
   if (matches.length !== 1) return null
-  const userId = matches[0].id
+  const userId = matches[0]
 
   const { data: employee, error: employeeError } = await admin
     .from('employees')
