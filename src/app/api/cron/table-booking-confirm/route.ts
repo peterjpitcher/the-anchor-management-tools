@@ -11,6 +11,13 @@
  * should not be taken until there is a real tap rate to look at, because twelve no-shows
  * a quarter does not justify wrongly cancelling even one genuine booking.
  *
+ * 10:00 LONDON ALL YEAR. vercel.json runs it at 09:00 and 10:00 UTC and only the run that falls at
+ * 10:00 London acts, so winter and summer both land on the same hour. The other run answers
+ * not_due and reads nothing.
+ *
+ * A FAILED SEND IS SEEN, NEVER RE-SENT. The run answer names the booking references that failed and
+ * the cron alert inbox is emailed with them. The 14:00 nudge text is the second attempt.
+ *
  * WHO GETS ONE IS NOT DECIDED HERE. `decideConfirmReminder` owns that, so the rule can be
  * tested without a database, a clock or Twilio. This route loads, asks, claims and sends.
  *
@@ -26,118 +33,24 @@ import { authorizeCronRequest } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { withCronRun } from '@/lib/cron/run-recorder'
-import { createBookingConfirmToken } from '@/lib/table-bookings/manage-booking'
-import { getLocalIsoDateDaysAhead, getTodayIsoDate } from '@/lib/dateUtils'
-import { bookingStartInstant } from '@/lib/table-bookings/confirm-token'
+import { formatTimeInLondon } from '@/lib/dateUtils'
 import {
-  CONFIRMABLE_BOOKING_STATUSES,
-  decideConfirmReminder,
-  type ConfirmCandidate,
-} from '@/lib/table-bookings/confirm-reminder'
-import { isEmailUsable } from '@/lib/notifications/channel'
-import { buildGuestShortLink } from '@/lib/guest/guest-short-link'
-import { notifyTableBookingGuestEmailFirst } from '@/lib/table-bookings/guest-notify'
-import { buildTableBookingConfirmReminderEmail } from '@/lib/table-bookings/guest-emails'
-import { buildConfirmReminderText } from '@/lib/table-bookings/guest-texts'
-import { confirmReminderFacts } from '@/lib/table-bookings/fallback-details'
-import { getSmartFirstName } from '@/lib/sms/name-utils'
+  alertConfirmFailures,
+  CONFIRM_REMINDER_LONDON_HOUR,
+  isLondonHour,
+  sendConfirmReminderSweep,
+} from '@/lib/table-bookings/confirm-reminder-run'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
-/** A runaway guard, not a page size. A busy Sunday is a few dozen bookings. */
-const MAX_BOOKINGS_PER_RUN = 300
-
-type BookingRow = {
-  id: string
-  booking_reference: string
-  booking_date: string
-  booking_time: string | null
-  start_datetime: string | null
-  party_size: number | null
-  status: string
-  guest_confirmed_at: string | null
-  customer_id: string | null
-  customers: {
-    id: string
-    first_name: string | null
-    mobile_e164: string | null
-    mobile_number: string | null
-    sms_status: string | null
-    sms_opt_in?: boolean | null
-    email?: string | null
-    email_status?: string | null
-    email_deactivated_at?: string | null
-  } | null
-}
-
-/**
- * The reminder by email first. The email and a fallback text share one short link to the existing
- * confirm page, which only asks the question:
- * the answer is a POST from that page, so a mail scanner that opens the link answers nothing.
- */
-async function sendConfirmReminderEmailFirst(
-  supabase: ReturnType<typeof createAdminClient>,
-  row: BookingRow,
-  customer: NonNullable<BookingRow['customers']>,
-  confirmUrl: string,
-) {
-  const confirmLink = await buildGuestShortLink({
-    longUrl: confirmUrl,
-    linkKind: 'booking_confirm',
-    customerId: customer.id,
-    tableBookingId: row.id,
-  })
-
-  const templateKey = 'table_booking_confirm_reminder'
-  return notifyTableBookingGuestEmailFirst({
-    supabase,
-    templateKey,
-    tableBookingId: row.id,
-    customer: {
-      id: customer.id,
-      first_name: customer.first_name,
-      mobile_e164: customer.mobile_e164,
-      mobile_number: customer.mobile_number,
-      email: customer.email ?? null,
-      sms_status: customer.sms_status,
-      sms_opt_in: customer.sms_opt_in ?? null,
-      email_status: customer.email_status ?? null,
-      email_deactivated_at: customer.email_deactivated_at ?? null,
-    },
-    email: buildTableBookingConfirmReminderEmail({
-      firstName: getSmartFirstName(customer.first_name),
-      bookingReference: row.booking_reference,
-      bookingDate: row.booking_date,
-      bookingTime: row.booking_time,
-      partySize: row.party_size,
-      confirmUrl: confirmLink.url,
-    }),
-    sms: {
-      to: customer.mobile_e164 || customer.mobile_number || null,
-      body: buildConfirmReminderText({
-        firstName: customer.first_name,
-        bookingDate: row.booking_date,
-        bookingTime: row.booking_time,
-        partySize: row.party_size,
-        confirmUrl: confirmLink.url,
-      }),
-    },
-    idempotencyKey: `${templateKey}:${row.id}`,
-    auditContext: { booking_reference: row.booking_reference, short_link_fallback: !confirmLink.shortened },
-    fallback: {
-      message: 'confirm_reminder',
-      facts: confirmReminderFacts(row),
-      link: confirmLink.shortened ? 'short_link' : 'full_url',
-    },
-  })
-}
+const JOB_NAME = 'table-booking-confirm'
 
 /**
  * A sweep that cannot run throws: withCronRun records it as failed, answers 500 and emails
- * CRON_ALERT_EMAIL. Reminders it could not send are counted in `failed`, which the daily
- * scheduled jobs check adds up.
+ * CRON_ALERT_EMAIL. A reminder it could not send is counted in `failed`, named in
+ * `failedReferences`, and raises the same alert with those references.
  */
 async function sendTableBookingConfirmReminders(request: NextRequest): Promise<Response> {
   const auth = authorizeCronRequest(request)
@@ -145,130 +58,16 @@ async function sendTableBookingConfirmReminders(request: NextRequest): Promise<R
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const supabase = createAdminClient()
-  // Europe/London throughout, via the project's own date helpers. A booking stored as
-  // 2026-08-10 means that date in the pub, and deriving "tomorrow" from the server's UTC
-  // clock would skip or double a day either side of midnight.
-  const todayIsoDate = getTodayIsoDate()
-  const tomorrowIsoDate = getLocalIsoDateDaysAhead(1)
-  const counts = { considered: 0, sent: 0, skipped: 0, failed: 0 }
-  const skipReasons: Record<string, number> = {}
+  const now = new Date()
+  if (!isLondonHour(now, CONFIRM_REMINDER_LONDON_HOUR)) {
+    return NextResponse.json({ success: true, state: 'not_due', londonTime: formatTimeInLondon(now) })
+  }
 
   try {
-    // Owner decision, 11 September 2026: the reminder goes by email first, with a text as the
-    // fallback, and guests with only an email address are asked too. The text-only sweep behind
-    // the messaging flag table_confirm_reminder_email_first is gone (BK-129): a failed read of the
-    // flag used to bring it back and text guests who are not regulars.
-    const { data: bookings, error: bookingsError } = await supabase
-      .from('table_bookings')
-      .select(
-        'id, booking_reference, booking_date, booking_time, start_datetime, party_size, status, guest_confirmed_at, customer_id, customers(id, first_name, mobile_e164, mobile_number, sms_status, sms_opt_in, email, email_status, email_deactivated_at)',
-      )
-      .in('status', CONFIRMABLE_BOOKING_STATUSES as unknown as string[])
-      .is('guest_confirmed_at', null)
-      .eq('booking_date', tomorrowIsoDate)
-      .limit(MAX_BOOKINGS_PER_RUN)
-
-    if (bookingsError) throw bookingsError
-
-    const rows = (bookings ?? []) as unknown as BookingRow[]
-    counts.considered = rows.length
-
-    if (rows.length === 0) {
-      return NextResponse.json({ success: true, ...counts })
-    }
-
-    const { data: ledgerRows, error: ledgerError } = await supabase
-      .from('table_booking_confirm_reminders')
-      .select('table_booking_id')
-      .in(
-        'table_booking_id',
-        rows.map((row) => row.id),
-      )
-
-    if (ledgerError) throw ledgerError
-    const alreadySent = new Set((ledgerRows ?? []).map((row) => row.table_booking_id as string))
-
-    for (const row of rows) {
-      const candidate: ConfirmCandidate = {
-        id: row.id,
-        bookingReference: row.booking_reference,
-        status: row.status,
-        bookingDate: row.booking_date,
-        guestConfirmedAt: row.guest_confirmed_at,
-        reminderAlreadySent: alreadySent.has(row.id),
-        customer: row.customers
-          ? {
-              id: row.customers.id,
-              firstName: row.customers.first_name,
-              phone: row.customers.mobile_e164 || row.customers.mobile_number || null,
-              smsActive: row.customers.sms_status === 'active',
-              emailUsable: isEmailUsable(row.customers),
-            }
-          : null,
-      }
-
-      const decision = decideConfirmReminder(candidate, todayIsoDate, { emailFirst: true })
-      if (!decision.send) {
-        counts.skipped += 1
-        skipReasons[decision.reason] = (skipReasons[decision.reason] ?? 0) + 1
-        continue
-      }
-
-      // CLAIM FIRST. A duplicate key here means another run already has this booking, and
-      // losing that race must be silent rather than an error.
-      const { error: claimError } = await supabase
-        .from('table_booking_confirm_reminders')
-        .insert({ table_booking_id: row.id })
-
-      if (claimError) {
-        counts.skipped += 1
-        skipReasons.claimed_by_another_run = (skipReasons.claimed_by_another_run ?? 0) + 1
-        continue
-      }
-
-      try {
-        const token = await createBookingConfirmToken(supabase, {
-          customerId: candidate.customer!.id,
-          tableBookingId: row.id,
-          // BK-207: the stored start, or the London clock time on the booking date. The old
-          // `${date}T${time}:00` string never parsed, so every link lasted 14 days.
-          bookingStartIso:
-            bookingStartInstant({
-              startDateTime: row.start_datetime,
-              bookingDate: row.booking_date,
-              bookingTime: row.booking_time,
-            })?.toISOString() ?? null,
-          appBaseUrl: process.env.NEXT_PUBLIC_APP_URL,
-        })
-
-        const outcome = await sendConfirmReminderEmailFirst(supabase, row, row.customers!, token.url)
-        if (outcome.status === 'sent') {
-          counts.sent += 1
-        } else {
-          // The ledger row stays, as for every failure here; the audit row names the booking
-          // and the pub rings anyone this sweep could not reach.
-          counts.failed += 1
-          logger.error('Table booking confirm reminder reached nobody', {
-            metadata: { tableBookingId: row.id, bookingReference: row.booking_reference, outcome: outcome.status, error: outcome.error },
-          })
-        }
-      } catch (sendError) {
-        // The ledger row STAYS. See the header: retrying an ambiguous failure is how a
-        // guest gets texted twice, and the pub rings anyone this sweep could not reach.
-        counts.failed += 1
-        logger.error('Failed to send a table booking confirm reminder', {
-          metadata: {
-            tableBookingId: row.id,
-            bookingReference: row.booking_reference,
-            error: sendError instanceof Error ? sendError.message : String(sendError),
-          },
-        })
-      }
-    }
-
-    logger.info('Table booking confirm reminders swept', { metadata: { ...counts, skipReasons } })
-    return NextResponse.json({ success: true, ...counts, skipReasons })
+    const { claimedBookingIds: _claimed, ...result } = await sendConfirmReminderSweep(createAdminClient())
+    await alertConfirmFailures(JOB_NAME, result.failedReferences)
+    logger.info('Table booking confirm reminders swept', { metadata: { ...result } })
+    return NextResponse.json({ success: true, ...result })
   } catch (error) {
     logger.error('Table booking confirm reminder cron failed', {
       metadata: { error: error instanceof Error ? error.message : String(error) },
@@ -277,7 +76,7 @@ async function sendTableBookingConfirmReminders(request: NextRequest): Promise<R
   }
 }
 
-export const GET = withCronRun('table-booking-confirm', sendTableBookingConfirmReminders, {
+export const GET = withCronRun(JOB_NAME, sendTableBookingConfirmReminders, {
   recording: 'every_run',
   itemFailures: (body) => Number(body.failed ?? 0),
 })
