@@ -135,7 +135,8 @@ const WRITE_METHODS = new Set(['insert', 'update', 'upsert', 'delete', 'remove',
  * name such as `refundedByBooking`, `ensureSorted` or `createClient` says little on its own.
  */
 const PACKAGE_WRITE_CALL = /^(send|notify|queue|enqueue|capture|refund|revalidate|log(Audit|Receipt)|create|sync|ensure|reconcile)|OrCreate/
-const HARMLESS_PACKAGE_CALL = /^create(\w*Client|Hash|Hmac|Element|Context|SignedUrls?)$/
+// Sentry's captureException and captureMessage report an error to Sentry; they change no app data.
+const HARMLESS_PACKAGE_CALL = /^(create(\w*Client|Hash|Hmac|Element|Context|SignedUrls?)|capture(Exception|Message))$/
 /** Methods that are writes on a Supabase query, but also exist on hashes, Maps and Sets. */
 const AMBIGUOUS_WRITE_METHODS = new Set(['update', 'delete'])
 const COLLECTION_OR_HASH = /^(new (Map|Set|WeakMap|WeakSet|URLSearchParams|Headers|FormData)\b|(crypto\.)?create(Hash|Hmac)\()/

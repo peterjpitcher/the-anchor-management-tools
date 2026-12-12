@@ -179,6 +179,13 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         ? `${formatDate(employee.date_of_birth)}${age === null ? '' : ` (${age} years old)`}`
         : 'N/A',
     },
+    // Only for a worker under 18, or while a parent or guardian is on the record.
+    ...(typeof age === 'number' && age < 18 || employee.guardian_name || employee.guardian_email
+      ? [
+          { key: 'guardian_name', label: 'Parent or guardian', value: employee.guardian_name || 'Missing: add it (Edit) so their agreement can be sent' },
+          { key: 'guardian_email', label: 'Parent or guardian email', value: employee.guardian_email || 'Missing' },
+        ]
+      : []),
     { key: 'phone_number', label: 'Telephone', value: phoneValue(employee.phone_number) },
     { key: 'mobile_number', label: 'Mobile', value: phoneValue(employee.mobile_number) },
     { key: 'post_code', label: 'Post Code', value: employee.post_code || 'N/A' },
@@ -293,6 +300,8 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
           employeeId={employee.employee_id}
           isUnder18={typeof age === 'number' ? age < 18 : null}
           hasEmail={Boolean(employee.email_address)}
+          guardianName={employee.guardian_name}
+          guardianEmail={employee.guardian_email}
           isKeyholder={employee.keyholder_status === true}
           documents={signingResult.data ?? []}
           canSend={permissions.canEdit && !isFormer}

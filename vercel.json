@@ -334,6 +334,10 @@
       "schedule": "0 9 1 1 *"
     },
     {
+      "path": "/api/cron/staff-documents-daily",
+      "schedule": "45 9 * * *"
+    },
+    {
       "path": "/api/cron/scheduled-jobs-check",
       "schedule": "40 7 * * *"
     },
@@ -344,6 +348,10 @@
     {
       "path": "/api/cron/training-daily",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/right-to-work-daily",
+      "schedule": "15 9 * * *"
     },
     {
       "path": "/api/cron/christmas-follow-ups",

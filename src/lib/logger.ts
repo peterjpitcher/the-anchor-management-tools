@@ -1,3 +1,7 @@
+import * as Sentry from '@sentry/nextjs';
+import { sentryEnabled } from '@/lib/sentry/options';
+import { scrubRecord, scrubText } from '@/lib/sentry/scrub';
+
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 interface LogContext {
@@ -94,8 +98,36 @@ class Logger {
       }
     }
     
-    // In production, you could send logs to a logging service here
-    // For now, we'll just use console logging
+    // Errors, and only errors, are also sent to Sentry (a no-op unless Sentry is enabled).
+    if (level === 'error') {
+      this.reportToSentry(message, context);
+    }
+  }
+
+  /**
+   * Forwards a logged error to Sentry. Metadata goes through the scrubber first, and nothing here
+   * may ever throw: a monitoring fault must not break the code path that was logging a fault.
+   */
+  private reportToSentry(message: string, context?: LogContext) {
+    if (!sentryEnabled) return;
+    try {
+      const captureContext = {
+        tags: context?.action ? { action: context.action } : undefined,
+        user: context?.userId ? { id: context.userId } : undefined,
+        extra: scrubRecord({
+          logMessage: message,
+          ...(context?.metadata ?? {}),
+          ...(context?.error && !(context.error instanceof Error) ? { error: context.error } : {}),
+        }),
+      };
+      if (context?.error instanceof Error) {
+        Sentry.captureException(context.error, captureContext);
+      } else {
+        Sentry.captureMessage(scrubText(message), { ...captureContext, level: 'error' });
+      }
+    } catch {
+      // Swallowed on purpose.
+    }
   }
 
   debug(message: string, context?: LogContext) {

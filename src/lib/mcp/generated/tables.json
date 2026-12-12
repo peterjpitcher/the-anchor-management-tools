@@ -4760,6 +4760,14 @@
     "type": "string | null"
    },
    {
+    "name": "guardian_email",
+    "type": "string | null"
+   },
+   {
+    "name": "guardian_name",
+    "type": "string | null"
+   },
+   {
     "name": "job_title",
     "type": "string | null"
    },
@@ -16382,6 +16390,48 @@
    {
     "name": "status",
     "type": "string | null"
+   }
+  ]
+ },
+ {
+  "name": "right_to_work_notices",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "claim_key",
+    "type": "string"
+   },
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "detail",
+    "type": "NonNullable<Json>"
+   },
+   {
+    "name": "employee_id",
+    "type": "string | null"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "kind",
+    "type": "string"
+   },
+   {
+    "name": "london_date",
+    "type": "string"
+   },
+   {
+    "name": "status",
+    "type": "string"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
    }
   ]
  },

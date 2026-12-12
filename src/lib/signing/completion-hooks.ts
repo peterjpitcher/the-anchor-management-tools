@@ -366,6 +366,7 @@ export const SIGNING_COMPLETION_HOOKS: Record<SigningKind, SigningCompletionHook
   keyholder_agreement: recordOnly,
   staff_handbook: recordOnly,
   alcohol_sales_authorisation: recordOnly,
+  pay_change_notice: recordOnly,
   terms_variation: recordOnly,
   policy_acknowledgement: recordOnly,
   deduction_consent: recordOnly,

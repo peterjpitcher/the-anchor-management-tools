@@ -245,11 +245,12 @@ export default function RightToWorkTab({
         <Card>
           <CardHeader title="Right to Work Check" />
           <CardBody className="grid gap-4 sm:grid-cols-2">
-            <Field label="Check Method" className="sm:col-span-2">
+            <Field label="Check Method" required className="sm:col-span-2">
               <Select
                 id="check_method"
                 name="check_method"
                 defaultValue={rightToWorkData?.check_method ?? ''}
+                required
                 disabled={!canEdit}
               >
                 <option value="">Select check method</option>

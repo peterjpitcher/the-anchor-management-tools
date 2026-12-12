@@ -136,6 +136,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     monitoredFrom: '2026-11-09T00:00:00.000Z',
   },
   {
+    jobName: 'staff-documents-daily',
+    path: '/api/cron/staff-documents-daily',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 300,
+    recording: 'every_run',
+    label: 'Staff documents: new starters, 18th birthdays, pay notices and outstanding list',
+    // New on 12 December 2026; monitored from the day after the release (13 December 2026).
+    monitoredFrom: '2026-12-13T00:00:00.000Z',
+  },
+  {
     jobName: 'training-daily',
     path: '/api/cron/training-daily',
     intervalMinutes: 1440,
@@ -144,6 +154,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     label: 'Staff training sweep, certificates and reminders',
     // New in the staff training release; see signing-reminders above.
     monitoredFrom: '2026-11-09T00:00:00.000Z',
+  },
+  {
+    jobName: 'right-to-work-daily',
+    path: '/api/cron/right-to-work-daily',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 60,
+    recording: 'every_run',
+    label: 'Right to work: missing checks list and expiry warnings',
+    // New in the right to work release (12 December 2026); see signing-reminders above.
+    monitoredFrom: '2026-12-14T00:00:00.000Z',
   },
   {
     jobName: 'christmas-follow-ups',

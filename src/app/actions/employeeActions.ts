@@ -41,7 +41,6 @@ import {
   OnboardingChecklistField
 	} from '@/services/employees';
 import { getErrorMessage } from '@/lib/errors';
-import { sendKeyholderAgreement } from '@/app/actions/signing-staff';
 import { KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder';
 import { computeAgeAt } from '@/lib/worker-agreement';
 import { getTodayIsoDate } from '@/lib/dateUtils';
@@ -314,6 +313,8 @@ function cleanFormDataForEmployee(formData: FormData, includeFiles = false) {
     // Convert empty strings to null for optional fields
     if (value === '' && [
       'date_of_birth',
+      'guardian_name',
+      'guardian_email',
       'address',
       'post_code',
       'phone_number',
@@ -437,35 +438,6 @@ function isPreferredNameClash(error: unknown): boolean {
 function isKnownUnder18(dateOfBirth: string | null | undefined): boolean {
   const age = computeAgeAt(dateOfBirth ?? null, getTodayIsoDate());
   return age !== null && age < 18;
-}
-
-/**
- * Sends the keyholder agreement after a save that made someone a keyholder, as the signed-in
- * manager. The save has already happened, so this never throws and never undoes it: it returns
- * the sentence to show the manager, and whether it is a warning. An agreement already out or
- * signed is not an error, there is just nothing to send.
- */
-async function issueKeyholderAgreementAfterSave(employeeId: string): Promise<{ warning: boolean; note: string | null }> {
-  try {
-    const sent = await sendKeyholderAgreement({ employeeId, onlyIfNone: true });
-    if (sent.skipped) return { warning: false, note: null };
-    if (sent.error) {
-      return {
-        warning: true,
-        note: `The keyholder agreement was not sent: ${sent.error.replace(/\.$/, '')}. Send it from the Signing tab once that is sorted.`,
-      };
-    }
-    if (sent.deliveryWarning) {
-      return { warning: true, note: `The keyholder agreement was created, but ${sent.deliveryWarning.charAt(0).toLowerCase()}${sent.deliveryWarning.slice(1)}` };
-    }
-    return { warning: false, note: 'The keyholder agreement has been sent for signing.' };
-  } catch (error) {
-    console.error('Keyholder agreement send failed after an employee save:', errorFields(error));
-    return {
-      warning: true,
-      note: 'The keyholder agreement was not sent because something went wrong. Send it from the Signing tab.',
-    };
-  }
 }
 
 // Employee Actions
@@ -613,24 +585,14 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
           }
       });
 
-      // A new keyholder is sent their agreement as the manager who added them. The employee is
-      // already saved, so a failure here is a warning, never an error.
-      const keyholder = makesKeyholder
-          ? await issueKeyholderAgreementAfterSave(newEmployee.employee_id)
-          : { warning: false, note: null };
-
       revalidatePath('/employees');
       const followUps = [
           ...(preferredNameWarning ? [`Preferred name: ${preferredNameWarning}`] : []),
           ...(workSafetyNotesWarning ? [`Health: ${workSafetyNotesWarning}`] : []),
-          ...(keyholder.warning && keyholder.note ? [`Keyholder agreement: ${keyholder.note}`] : []),
       ];
       return {
           type: 'success',
-          message: [
-              preferredNameWarning ? `Employee created successfully. ${preferredNameWarning}` : 'Employee created successfully.',
-              keyholder.note,
-          ].filter(Boolean).join(' '),
+          message: preferredNameWarning ? `Employee created successfully. ${preferredNameWarning}` : 'Employee created successfully.',
           employeeId: newEmployee.employee_id,
           ...(followUps.length > 0 ? { warning: true, followUpError: followUps.join(' ') } : {}),
       };
@@ -700,10 +662,10 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
         }
     }
 
-    // Ticking keyholder on someone who was not one issues their agreement after the save. Read
-    // before anything is written, so under 18 is refused with nothing saved. A field the form did
-    // not send is no change, not "false".
-    let becomesKeyholder = false;
+    // Ticking keyholder on someone who was not one is refused for under 18 before anything is
+    // written. The keyholder agreement is never sent from here: a manager sends it from the
+    // Signing tab (owner decision, 12 December 2026). A field the form did not send is no
+    // change, not "false".
     if (formData.has('keyholder_status') && result.data.keyholder_status === true) {
         const { data: before, error: beforeError } = await createAdminClient()
             .from('employees')
@@ -724,7 +686,6 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
                     errors: { keyholder_status: [KEYHOLDER_UNDER_18_MESSAGE] }
                 };
             }
-            becomesKeyholder = true;
         }
     }
 
@@ -807,13 +768,6 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
           });
       }
 
-      // The save has happened. A failed send is a warning on top of it, never an error that
-      // would make the manager save again.
-      const keyholder = becomesKeyholder
-          ? await issueKeyholderAgreementAfterSave(employeeId)
-          : { warning: false, note: null };
-      const keyholderSuffix = keyholder.note ? ` ${keyholder.note}` : '';
-
       revalidatePath(`/employees`);
       revalidatePath(`/employees/${employeeId}`);
       if (onboardingLinks && 'failed' in onboardingLinks) {
@@ -821,7 +775,7 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
           return {
               type: 'success',
               warning: true,
-              message: `Employee updated and now Active, but their old onboarding link could not be closed. It no longer opens the form, but please tell an administrator.${keyholderSuffix}`,
+              message: `Employee updated and now Active, but their old onboarding link could not be closed. It no longer opens the form, but please tell an administrator.`,
               employeeId,
           };
       }
@@ -834,9 +788,8 @@ export async function updateEmployee(prevState: ActionFormState, formData: FormD
                   : 'Employee updated successfully.';
       return {
           type: 'success',
-          message: `${message}${keyholderSuffix}`,
+          message,
           employeeId,
-          ...(keyholder.warning ? { warning: true } : {}),
       };
     } catch (error: unknown) {
         // A preferred-name clash only reaches here if someone claimed the name between
@@ -1535,6 +1488,16 @@ export async function upsertRightToWork(
       errors: validatedFields.error.flatten().fieldErrors,
 	    };
 	  }
+
+  // A record with no check method does not count as a recorded check (src/lib/employees/right-to-work.ts),
+  // so saving one would leave the person blocked and the manager none the wiser.
+  if (!validatedFields.data.check_method) {
+    return {
+      type: 'error',
+      message: 'Validation failed.',
+      errors: { check_method: ['Choose how the check was done.'] },
+    };
+  }
 
 	  try {
 	    const userInfo = await getCurrentUser();

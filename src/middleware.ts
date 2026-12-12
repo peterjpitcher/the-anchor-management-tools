@@ -68,7 +68,8 @@ function isAnchorGuestHost(hostname: string) {
 // /feedback (and its /api/feedback submit) is the review-request funnel: review texts send guests
 // to https://l.the-anchor.pub/feedback (src/lib/events/review-link.ts), whose private-feedback
 // form lives at /feedback/tell-us and posts to /api/feedback before landing on /feedback/thanks.
-const ANCHOR_GUEST_HOST_PREFIXES = ['/g', '/api/redirect', '/api/feedback', '/feedback', '/_next', '/static', '/privacy']
+// /api/monitoring is the Sentry tunnel (next.config.mjs), so errors on guest pages reach Sentry.
+const ANCHOR_GUEST_HOST_PREFIXES = ['/g', '/api/redirect', '/api/feedback', '/api/monitoring', '/feedback', '/_next', '/static', '/privacy']
 
 function isAllowedOnAnchorGuestHost(pathname: string) {
   if (ANCHOR_GUEST_HOST_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))) {

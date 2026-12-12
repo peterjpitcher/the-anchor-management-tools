@@ -4804,6 +4804,8 @@ export type Database = {
           first_name: string | null
           first_shift_date: string | null
           invited_at: string | null
+          guardian_email: string | null
+          guardian_name: string | null
           job_title: string | null
           keyholder_status: boolean | null
           last_name: string | null
@@ -4833,6 +4835,8 @@ export type Database = {
           first_name?: string | null
           first_shift_date?: string | null
           invited_at?: string | null
+          guardian_email?: string | null
+          guardian_name?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null
@@ -4861,6 +4865,8 @@ export type Database = {
           first_name?: string | null
           first_shift_date?: string | null
           invited_at?: string | null
+          guardian_email?: string | null
+          guardian_name?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null
@@ -17179,6 +17185,51 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "loyalty_rewards"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      right_to_work_notices: {
+        Row: {
+          claim_key: string
+          created_at: string
+          detail: NonNullable<Json>
+          employee_id: string | null
+          id: string
+          kind: string
+          london_date: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          claim_key: string
+          created_at?: string
+          detail?: NonNullable<Json>
+          employee_id?: string | null
+          id?: string
+          kind: string
+          london_date: string
+          status: string
+          updated_at?: string
+        }
+        Update: {
+          claim_key?: string
+          created_at?: string
+          detail?: NonNullable<Json>
+          employee_id?: string | null
+          id?: string
+          kind?: string
+          london_date?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "right_to_work_notices_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["employee_id"]
           },
         ]
       }

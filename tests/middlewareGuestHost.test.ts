@@ -51,6 +51,8 @@ describe('middleware on the guest host', () => {
     '/feedback/tell-us',
     '/feedback/thanks',
     '/api/feedback',
+    // The Sentry tunnel, so errors on guest pages are reported.
+    '/api/monitoring',
   ])('lets %s through without a login redirect', async (path) => {
     const response = await middleware(onHost('l.the-anchor.pub', path))
 

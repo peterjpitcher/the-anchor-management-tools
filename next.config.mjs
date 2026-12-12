@@ -1,3 +1,5 @@
+import { withSentryConfig } from '@sentry/nextjs/config'
+
 const appOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://management.orangejelly.co.uk'
 const isDevelopment = process.env.NODE_ENV !== 'production'
 
@@ -202,4 +204,31 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+// Sentry error tracking. Browser reports go through our own /api/monitoring route (a tunnel), so the
+// CSP connect-src stays 'self' and ad blockers do not drop them. The route is under /api, which
+// src/middleware.ts treats as public. Source maps upload only when SENTRY_AUTH_TOKEN is set and
+// SENTRY_UPLOAD_SOURCEMAPS is 'true' (see below) and client source maps are removed from the build
+// output afterwards, so they are never served publicly.
+/** @type {import('next').NextConfig} */
+const sentryWrappedConfig = withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: !process.env.CI,
+  telemetry: false,
+  tunnelRoute: '/api/monitoring',
+  widenClientFileUpload: true,
+  // Source maps are generated and uploaded only when SENTRY_UPLOAD_SOURCEMAPS is 'true' as well as the
+  // token being set. With the token alone the SDK makes full server and browser maps, and the build
+  // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy.
+  sourcemaps: { upload: process.env.SENTRY_UPLOAD_SOURCEMAPS === 'true', delete: true },
+  // Drops the SDK's own debug logging from the bundle (the old `disableLogger`).
+  bundleSizeOptimizations: { excludeDebugStatements: true },
+  webpack: { automaticVercelMonitors: false },
+  // A failed upload must never fail a production build.
+  errorHandler: (error) => {
+    console.warn(`Sentry build step failed, continuing: ${error.message}`)
+  },
+});
+
+export default sentryWrappedConfig;

@@ -585,7 +585,7 @@ describe('a database that cannot be reached is not "invalid data" (login#4)', ()
 })
 
 describe('right to work actions (FF-32, FF-36)', () => {
-  const rtwFields = { employee_id: EMPLOYEE_ID, document_type: 'Passport', verification_date: '2026-11-01' }
+  const rtwFields = { employee_id: EMPLOYEE_ID, document_type: 'Passport', check_method: 'manual', verification_date: '2026-11-01' }
 
   it('refuses a stored path that is not a right to work upload', async () => {
     const result = await upsertRightToWork(null, form({ ...rtwFields, photo_storage_path: `${EMPLOYEE_ID}/contract.pdf` }))
@@ -608,6 +608,13 @@ describe('right to work actions (FF-32, FF-36)', () => {
     service.upsertRightToWork.mockResolvedValue({})
     const result = await upsertRightToWork(null, form(rtwFields))
     expect(result?.type).toBe('success')
+  })
+
+  it('refuses to save a check with no check method, which would not count as recorded', async () => {
+    const { check_method: _omitted, ...withoutMethod } = rtwFields
+    const result = await upsertRightToWork(null, form(withoutMethod))
+    expect(result).toMatchObject({ type: 'error', errors: { check_method: ['Choose how the check was done.'] } })
+    expect(service.upsertRightToWork).not.toHaveBeenCalled()
   })
 
   it('needs the delete permission to remove a scan', async () => {

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { differenceInYears, parseISO } from 'date-fns';
 
@@ -32,12 +33,18 @@ function rateReadFailed(what: string, error: { code?: string; message?: string }
  *
  * Returns data null if the employee is salaried, or if no rate can be determined.
  * Callers should surface null rates as data completeness warnings, and errors as errors.
+ *
+ * `client` is for system callers with no signed-in manager (a cron, or the automatic new starter
+ * documents): they pass the service role client, because the rate tables are closed to anyone
+ * else (20261103070932_employee_rate_overrides_rls.sql) and a session client would read "no rate".
+ * Left out, it is the signed-in user's client, as before.
  */
 export async function getHourlyRate(
   employeeId: string,
   shiftDate: string, // ISO date string e.g. "2026-03-01"
+  client?: SupabaseClient,
 ): Promise<HourlyRateLookup> {
-  const supabase = await createClient();
+  const supabase = client ?? (await createClient());
 
   // maybeSingle throughout: most employees have no pay settings row and no override, and
   // .single() logged a 406 for every one of them.

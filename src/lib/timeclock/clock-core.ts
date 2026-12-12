@@ -6,6 +6,8 @@ import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { revalidatePath } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { isCurrentStaff } from '@/lib/employees/current-staff';
+import { RIGHT_TO_WORK_KIOSK_MESSAGE } from '@/lib/employees/right-to-work';
+import { loadRightToWorkVerdictsByIds } from '@/lib/employees/right-to-work-loader';
 import type { OpenSessionSummary } from '@/app/actions/timeclock';
 
 /**
@@ -98,6 +100,20 @@ export async function performClockIn(employeeId: string, identity: ClockIdentity
 
   const identityResult = await checkIdentity(identity, employee as ClockEmployee);
   if (!identityResult.ok) return { kind: 'refused', message: identityResult.error };
+
+  // Nobody without a recorded right to work check clocks in (owner decision, 12 December 2026).
+  // Checked after the identity, so the kiosk says nothing about anyone who has not proved who they
+  // are, and before anything is written, so a refusal leaves no session behind. The words are
+  // plain on purpose: the public kiosk never says why. Clock-out is never gated (performClockOut),
+  // so someone already clocked in can always finish. A read that fails refuses too: a clock-in
+  // that cannot be checked is not recorded.
+  const rightToWork = await loadRightToWorkVerdictsByIds(supabase, [employeeId]);
+  if (!rightToWork.ok) {
+    return { kind: 'failed', message: 'Clocking in is not available right now. Please see a manager.' };
+  }
+  if (rightToWork.verdicts.get(employeeId)?.blocked) {
+    return { kind: 'refused', message: RIGHT_TO_WORK_KIOSK_MESSAGE };
+  }
 
   // Prevent double clock-in. The explicit null check narrows the race window; the unique index on
   // open sessions closes it (the 23505 below).

@@ -232,6 +232,33 @@ describe('the daily signing run', () => {
     expect(mocks.resend).not.toHaveBeenCalled()
   })
 
+  it('also emails the manager mailbox when a staff document expires unsigned, and not for a record that is not about an employee', async () => {
+    seed(
+      [
+        { id: 'late', kind: 'staff_handbook', status: 'sent', title: 'Staff handbook and privacy notice', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: null, subject_type: 'employee', subject_id: 'emp-1', final_pdf_path: null, completion_applied_at: null },
+        { id: 'booking', kind: 'private_booking_contract', status: 'sent', title: 'Booking contract', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: 'user-1', subject_type: 'private_booking', subject_id: 'pb-1', final_pdf_path: null, completion_applied_at: null },
+        { id: 'training', kind: 'training_completion', status: 'sent', title: 'Training confirmation', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: null, subject_type: 'employee', subject_id: 'emp-2', final_pdf_path: null, completion_applied_at: null },
+      ]
+    )
+    const run = await runSigningReminders(NOW)
+    expect(run.expired).toBe(3)
+    expect(run.errors).toEqual([])
+    const manager = mocks.sendEmail.mock.calls.map((call) => call[0]).filter((message) => message.to === 'manager@the-anchor.pub')
+    // The handbook and the training confirmation (both about an employee), not the booking contract.
+    expect(manager).toHaveLength(2)
+    expect(manager.map((message) => message.subject).join('|')).not.toContain('Booking contract')
+    expect(manager[0].subject).toContain('Not signed in time: Staff handbook and privacy notice')
+    expect(manager[0].html).toContain('https://management.example.test/employees/emp-1')
+  })
+
+  it('counts a failed manager email as an error, and still tells the sender', async () => {
+    seed([{ id: 'late', kind: 'employment_agreement', status: 'sent', title: 'Worker agreement', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: 'user-1', subject_type: 'employee', subject_id: 'emp-1', final_pdf_path: null, completion_applied_at: null }])
+    mocks.sendEmail.mockImplementation(async (message: { to: string }) => (message.to === 'manager@the-anchor.pub' ? { success: false, error: 'provider down' } : { success: true }))
+    const run = await runSigningReminders(NOW)
+    expect(mocks.sendEmail.mock.calls.some((call) => call[0].to === 'sender@example.test')).toBe(true)
+    expect(run.errors.some((line) => line.includes('manager mailbox'))).toBe(true)
+  })
+
   it('withdraws a request whose record has moved on, and chases nobody about it', async () => {
     seed(
       [
