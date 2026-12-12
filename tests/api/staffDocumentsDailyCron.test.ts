@@ -11,13 +11,14 @@ const mocks = vi.hoisted(() => ({
   rates: vi.fn(),
   outstanding: vi.fn(),
   alert: vi.fn(),
+  optOut: vi.fn(),
 }))
 
 vi.mock('@/lib/signing/new-starter', () => ({ runNewStarterSweep: mocks.starters }))
 vi.mock('@/lib/signing/staff-birthdays', () => ({ runEighteenthBirthdays: mocks.birthdays }))
 vi.mock('@/lib/signing/pay-change', () => ({ runPayChangeNotices: mocks.pay }))
 vi.mock('@/lib/signing/pay-rates-reminder', () => ({ runPayRatesReminder: mocks.rates }))
-vi.mock('@/lib/signing/staff-document-alerts', () => ({ runOutstandingStaffDocuments: mocks.outstanding }))
+vi.mock('@/lib/signing/staff-document-alerts', () => ({ runOutstandingStaffDocuments: mocks.outstanding, runOptOutTemplateReminder: mocks.optOut }))
 vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: mocks.alert }))
 vi.mock('@/lib/cron/run-recorder', () => ({ withCronRun: (_name: string, handler: unknown) => handler }))
 
@@ -32,11 +33,12 @@ function request(path = '/api/cron/staff-documents-daily', secret: string | null
 beforeEach(() => {
   vi.clearAllMocks()
   process.env.CRON_SECRET = 'test-secret'
-  mocks.starters.mockResolvedValue({ considered: 1, documentsSent: 0, stillBlocked: 0, managerEmails: 0, notAttempted: 0, errors: [] })
-  mocks.birthdays.mockResolvedValue({ turning: 0, blocked: 0, errors: [] })
+  mocks.starters.mockResolvedValue({ considered: 1, documentsSent: 0, stillBlocked: 0, managerEmails: 0, notAttempted: 0, optOutPending: [], errors: [] })
+  mocks.birthdays.mockResolvedValue({ turning: 0, blocked: 0, optOutPending: [], errors: [] })
   mocks.pay.mockResolvedValue({ sent: 0, failed: 0, notAttempted: 0, errors: [] })
   mocks.rates.mockResolvedValue({ inWindow: false })
   mocks.outstanding.mockResolvedValue({ outstanding: 0, sent: false })
+  mocks.optOut.mockResolvedValue({ pending: 0, sent: false })
   mocks.alert.mockResolvedValue(undefined)
 })
 
@@ -64,7 +66,15 @@ describe('GET /api/cron/staff-documents-daily', () => {
     expect(mocks.pay).toHaveBeenCalledTimes(1)
     expect(mocks.rates).toHaveBeenCalledTimes(1)
     expect(mocks.outstanding).toHaveBeenCalledTimes(1)
+    expect(mocks.optOut).toHaveBeenCalledTimes(1)
     expect(mocks.alert).not.toHaveBeenCalled()
+  })
+
+  it('passes everyone waiting on the opt-out template, from both jobs, to the template email', async () => {
+    mocks.starters.mockResolvedValue({ considered: 1, documentsSent: 0, stillBlocked: 0, managerEmails: 0, notAttempted: 0, optOutPending: [{ employeeId: 'a', name: 'Sam' }], errors: [] })
+    mocks.birthdays.mockResolvedValue({ turning: 1, blocked: 0, optOutPending: [{ employeeId: 'b', name: 'Alex' }], errors: [] })
+    await GET(request())
+    expect(mocks.optOut.mock.calls[0][0].people).toEqual([{ employeeId: 'a', name: 'Sam' }, { employeeId: 'b', name: 'Alex' }])
   })
 
   it('does not let one failing step stop the rest, answers 207 and alerts', async () => {

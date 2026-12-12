@@ -13,7 +13,7 @@ vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
 }))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 
-import { isStaffDocumentKind, notifyManagerOfStaffExpiry, runOutstandingStaffDocuments } from '@/lib/signing/staff-document-alerts'
+import { isStaffDocumentKind, notifyManagerOfStaffExpiry, runOptOutTemplateReminder, runOutstandingStaffDocuments } from '@/lib/signing/staff-document-alerts'
 import type { SigningDocumentRow } from '@/lib/signing/types'
 
 const NOW = new Date('2026-12-14T09:45:00Z')
@@ -141,5 +141,40 @@ describe('notifyManagerOfStaffExpiry', () => {
     expect(await notifyManagerOfStaffExpiry(doc({}))).toBe(false)
     mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: true })
     expect(await notifyManagerOfStaffExpiry(doc({}))).toBe(true)
+  })
+})
+
+describe('runOptOutTemplateReminder', () => {
+  const PEOPLE = [
+    { employeeId: 'emp-2', name: 'Zoe Young' },
+    { employeeId: 'emp-1', name: 'Alex Example' },
+    { employeeId: 'emp-1', name: 'Alex Example' },
+  ]
+
+  it('sends nothing when nobody is waiting', async () => {
+    seed([])
+    expect(await runOptOutTemplateReminder({ now: NOW, people: [] })).toEqual({ pending: 0, sent: false })
+    expect(mocks.notice).not.toHaveBeenCalled()
+  })
+
+  it('sends one email naming each person once, once a day, linking the templates', async () => {
+    seed([])
+    const run = await runOptOutTemplateReminder({ now: NOW, people: PEOPLE })
+    expect(run).toEqual({ pending: 2, sent: true })
+    const call = mocks.notice.mock.calls[0][0]
+    expect(call.onceKey).toBe('optout-template-off:2026-12-14')
+    expect(call.email.text).toContain('The 48-hour opt-out template is switched off, so these people have not been offered it:')
+    expect(call.email.text.indexOf('Alex Example')).toBeLessThan(call.email.text.indexOf('Zoe Young'))
+    expect(call.email.text.match(/Alex Example/g)).toHaveLength(1)
+    expect(call.email.text).toContain('https://management.example.test/settings/signing-templates')
+    expect(call.email.text).toContain('https://management.example.test/employees/emp-1')
+  })
+
+  it('fails the step when it should have gone and did not, but not for a kill switch', async () => {
+    seed([])
+    mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: false, error: 'Graph is down' })
+    await expect(runOptOutTemplateReminder({ now: NOW, people: PEOPLE })).rejects.toThrow('was not sent: Graph is down')
+    mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: false, suspended: true, error: 'suspended' })
+    await expect(runOptOutTemplateReminder({ now: NOW, people: PEOPLE })).resolves.toMatchObject({ sent: false })
   })
 })

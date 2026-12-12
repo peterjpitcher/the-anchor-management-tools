@@ -10,10 +10,17 @@ const mocks = vi.hoisted(() => ({
   adult: vi.fn(),
   pay: vi.fn(),
   notice: vi.fn(),
+  automationFrom: '2099-01-01',
 }))
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }))
-vi.mock('@/lib/signing/new-starter', () => ({ issueAdultDocuments: mocks.adult }))
+vi.mock('@/lib/signing/new-starter', () => ({
+  issueAdultDocuments: mocks.adult,
+  // After the test dates by default, so only the day itself is looked at; the catch-up tests move it back.
+  get NEW_STARTER_AUTOMATION_FROM() {
+    return mocks.automationFrom
+  },
+}))
 vi.mock('@/lib/signing/pay-change', () => ({ runPayChangeNotices: mocks.pay }))
 vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/signing/staff-notices')>()),
@@ -41,6 +48,7 @@ const SENT_BOTH = { results: [{ kind: 'working_time_opt_out', outcome: 'sent' },
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.automationFrom = '2099-01-01'
   mocks.adult.mockResolvedValue(SENT_BOTH)
   mocks.pay.mockResolvedValue({ sent: 0, errors: [] })
   mocks.notice.mockResolvedValue({ sent: true, duplicate: false })
@@ -147,3 +155,44 @@ describe('runEighteenthBirthdays', () => {
     expect(mocks.adult).not.toHaveBeenCalled()
   })
 })
+
+describe('runEighteenthBirthdays: the opt-out waiting for its template', () => {
+  const PENDING = { results: [{ kind: 'working_time_opt_out', outcome: 'template_pending' }, { kind: 'alcohol_sales_authorisation', outcome: 'sent' }], problems: [], optOutPending: { employeeId: A, name: 'Sam Example' } }
+
+  it('lists a person whose opt-out is held back by the template, without a per-person problem email', async () => {
+    seed([{ employee_id: A, date_of_birth: '2008-12-13' }])
+    mocks.adult.mockResolvedValue(PENDING)
+    const run = await runEighteenthBirthdays({ now: NOW })
+    expect(run.optOutPending).toEqual([{ employeeId: A, name: 'Sam Example' }])
+    expect(run.blocked).toBe(0)
+    expect(mocks.notice).not.toHaveBeenCalled()
+    expect(run.errors).toEqual([])
+  })
+
+  it('tries again on later days for someone who turned 18 since the automation date', async () => {
+    mocks.automationFrom = '2026-12-10'
+    seed([
+      { employee_id: A, date_of_birth: '2008-12-11' }, // 18 two days ago, after the automation date
+      { employee_id: B, date_of_birth: '2008-12-09' }, // 18 before the automation date: never touched
+      { employee_id: C, date_of_birth: '2008-12-13' }, // 18 today
+    ])
+    mocks.adult.mockResolvedValue(PENDING)
+    const run = await runEighteenthBirthdays({ now: NOW })
+    const asked = mocks.adult.mock.calls.map((call) => call[0].employee_id).sort()
+    expect(asked).toEqual([A, C].sort())
+    expect(run.turning).toBe(1)
+    expect(run.optOutPending).toHaveLength(2)
+  })
+
+  it('does not touch anyone under 18, a leaver, or an adult who is not recent', async () => {
+    mocks.automationFrom = '2026-12-10'
+    seed([
+      { employee_id: A, date_of_birth: '2009-12-11' }, // turns 18 next year
+      { employee_id: B, date_of_birth: '2008-12-11', status: 'Former' },
+      { employee_id: C, date_of_birth: '1990-12-11' },
+    ])
+    await runEighteenthBirthdays({ now: NOW })
+    expect(mocks.adult).not.toHaveBeenCalled()
+  })
+})
+

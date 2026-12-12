@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { signingKindOptions } from './kinds'
 import { staffScreenName } from './staff-employee'
-import { buildOutstandingStaffDocumentsEmail, buildStaffDocumentExpiredEmail, type OutstandingStaffDocument } from './staff-notice-emails'
+import { buildOptOutTemplateOffEmail, buildOutstandingStaffDocumentsEmail, buildStaffDocumentExpiredEmail, type OutstandingStaffDocument } from './staff-notice-emails'
 import { noticeFailure, sendManagerNotice } from './staff-notices'
 import { SIGNING_OPEN_STATUSES, type SigningDocumentRow } from './types'
 
@@ -57,6 +57,37 @@ export async function notifyManagerOfStaffExpiry(document: SigningDocumentRow): 
     metadata: { signing_document_id: document.id },
   })
   return outcome.sent || outcome.duplicate || outcome.suspended === true
+}
+
+export interface OptOutTemplateReminderRun {
+  pending: number
+  sent: boolean
+}
+
+/**
+ * The once-a-day email while the 48-hour opt-out template is switched off or unfinished, naming
+ * everyone who has not been offered it. Sent only when someone is waiting. A failed send that is
+ * not a kill switch or a repeat fails the step, so the cron alerts.
+ */
+export async function runOptOutTemplateReminder(options: { now?: Date; people: Array<{ employeeId: string; name: string }> }): Promise<OptOutTemplateReminderRun> {
+  const today = toLocalIsoDate(options.now ?? new Date())
+  const unique = new Map<string, { employeeId: string; name: string }>()
+  for (const person of options.people) unique.set(person.employeeId, person)
+  const people = [...unique.values()].sort((x, y) => x.name.localeCompare(y.name))
+  if (people.length === 0) return { pending: 0, sent: false }
+  const base = getAppUrl()
+  const outcome = await sendManagerNotice({
+    email: buildOptOutTemplateOffEmail({
+      people: people.map((person) => ({ name: person.name, url: `${base}/employees/${person.employeeId}` })),
+      templatesUrl: `${base}/settings/signing-templates`,
+    }),
+    onceKey: `optout-template-off:${today}`,
+    ttlHours: 20,
+    metadata: { pending: people.length },
+  })
+  const failure = noticeFailure(outcome)
+  if (failure) throw new Error(`The opt-out template email was not sent: ${failure}`)
+  return { pending: people.length, sent: outcome.sent }
 }
 
 export interface OutstandingStaffDocumentsRun {

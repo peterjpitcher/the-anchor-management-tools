@@ -5,7 +5,7 @@ import { runNewStarterSweep, type NewStarterSweepRun } from './new-starter'
 import { runPayChangeNotices, type PayNoticeRun } from './pay-change'
 import { runPayRatesReminder, type PayRatesReminderRun } from './pay-rates-reminder'
 import { runEighteenthBirthdays, type EighteenthBirthdayRun } from './staff-birthdays'
-import { runOutstandingStaffDocuments, type OutstandingStaffDocumentsRun } from './staff-document-alerts'
+import { runOptOutTemplateReminder, runOutstandingStaffDocuments, type OptOutTemplateReminderRun, type OutstandingStaffDocumentsRun } from './staff-document-alerts'
 
 /**
  * The daily staff documents job (owner decisions 1, 2, 5, 6 and 7, 12 December 2026), one cron so
@@ -15,7 +15,8 @@ import { runOutstandingStaffDocuments, type OutstandingStaffDocumentsRun } from 
  *   2. 18th birthdays: opt-out and alcohol authorisation, on the day (C1);
  *   3. pay change notices: any rate that changed, including on a birthday (C2);
  *   4. the April pay rates reminder, 1 March to 1 April (C3);
- *   5. the outstanding staff documents email, only when something is waiting (A3).
+ *   5. the opt-out template email, only while the template is off and someone is waiting;
+ *   6. the outstanding staff documents email, only when something is waiting (A3).
  *
  * Runs after the daily signing job (09:30), which expires old requests, so the list is current.
  * Each step is independent: one failing is reported and the rest still run. Every email goes
@@ -30,6 +31,7 @@ export interface StaffDocumentsDailyRun {
   birthdays: EighteenthBirthdayRun | null
   payNotices: PayNoticeRun | null
   payRatesReminder: PayRatesReminderRun | null
+  optOutTemplate: OptOutTemplateReminderRun | null
   outstanding: OutstandingStaffDocumentsRun | null
   /** One line per step that failed or left items behind. No names or addresses. */
   errors: string[]
@@ -43,6 +45,7 @@ export async function runStaffDocumentsDaily(options: { now?: Date; lookbackDays
     birthdays: null,
     payNotices: null,
     payRatesReminder: null,
+    optOutTemplate: null,
     outstanding: null,
     errors: [],
   }
@@ -68,6 +71,9 @@ export async function runStaffDocumentsDaily(options: { now?: Date; lookbackDays
     if (run.payNotices.notAttempted > 0) run.errors.push(`pay change notices: ${run.payNotices.notAttempted} not attempted (out of time)`)
   }
   run.payRatesReminder = await step('pay rates reminder', () => runPayRatesReminder({ now }))
+  run.optOutTemplate = await step('opt-out template', () =>
+    runOptOutTemplateReminder({ now, people: [...(run.newStarters?.optOutPending ?? []), ...(run.birthdays?.optOutPending ?? [])] })
+  )
   run.outstanding = await step('outstanding documents', () => runOutstandingStaffDocuments({ now }))
 
   if (run.errors.length > 0) {

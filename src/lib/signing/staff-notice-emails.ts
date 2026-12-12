@@ -88,6 +88,21 @@ export function buildOutstandingStaffDocumentsEmail(input: { documents: Outstand
   return email(`Staff documents outstanding: ${count}`, lines)
 }
 
+/** The 48-hour opt-out template is switched off or unfinished, so these people have not been offered it. */
+export function buildOptOutTemplateOffEmail(input: { people: Array<{ name: string; url: string }>; templatesUrl: string }): SigningEmail {
+  return email(
+    `48-hour opt-out not offered: ${input.people.length}`,
+    [
+      'The 48-hour opt-out template is switched off, so these people have not been offered it:',
+      '',
+      ...input.people.map((person) => `- ${person.name}: ${person.url}`),
+      '',
+      'Finish the wording and switch the template on. The app then sends it to each of them on its next morning run, with nothing else to do. Until then this email goes out every morning.',
+    ],
+    { label: 'Open the signing templates', url: input.templatesUrl }
+  )
+}
+
 /** A staff document expired unsigned, to the manager mailbox (the sender hears too). */
 export function buildStaffDocumentExpiredEmail(input: { person: string; document: string; sentAt: string; employeeUrl: string }): SigningEmail {
   return email(
