@@ -608,6 +608,24 @@ function BookingActions(props: {
               {bookingActionInFlight === 'no_show' ? 'Saving...' : 'No-show'}
             </Button>
           )}
+          {status === 'confirmed' && !selectedBooking.guest_confirmed_at && !selectedBooking.is_communal_event_block && !selectedBooking.id.startsWith('communal-') && !selectedBooking.id.startsWith('standing-') && (
+            // The guest said yes on the phone: the same answer their confirm link records.
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                tap('/api/foh/awaiting-confirmation', 'Marked as confirmed by phone', 'confirmed_by_phone', undefined, {
+                  booking_id: selectedBooking.id,
+                  outcome: 'confirmed_by_phone',
+                })
+              }
+              className={ACTION_BUTTON_CLASS}
+            >
+              {bookingActionInFlight === 'confirmed_by_phone' ? 'Saving...' : 'Confirmed by phone'}
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"

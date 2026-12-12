@@ -1,8 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Badge, Button } from '@/ds'
+import { Alert, Badge, Button, toast } from '@/ds'
 import { formatDateInLondon, formatTimeInLondon } from '@/lib/dateUtils'
+import { postTableBookingAction } from '@/lib/table-bookings/client-actions'
 import type { AwaitingConfirmationItem } from '@/lib/table-bookings/awaiting-confirmation'
 
 const REFRESH_MS = 5 * 60 * 1000
@@ -66,6 +67,24 @@ export function AwaitingConfirmationPanel({ canEdit }: { canEdit: boolean }): Re
     }
   }
 
+  /** "Confirmed by phone": the guest said yes on the call, so they leave the list. */
+  async function markConfirmedByPhone(item: AwaitingConfirmationItem) {
+    setBusyId(item.bookingId)
+    setProblem(null)
+    try {
+      await postTableBookingAction('/api/foh/awaiting-confirmation', {
+        booking_id: item.bookingId,
+        outcome: 'confirmed_by_phone',
+      })
+      setItems((current) => current.filter((entry) => entry.bookingId !== item.bookingId))
+      toast.success('Marked as confirmed by phone')
+    } catch (error) {
+      setProblem(error instanceof Error && error.message !== 'Action failed' ? error.message : 'That was not saved. Try again.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   if (items.length === 0) {
     return loadFailed ? (
       <Alert tone="warning" size="sm" role="status">
@@ -106,6 +125,16 @@ export function AwaitingConfirmationPanel({ canEdit }: { canEdit: boolean }): Re
                 onClick={() => void markCalled(item)}
               >
                 I&apos;ve rung them
+              </Button>
+            ) : null}
+            {canEdit ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={Boolean(busyId)}
+                onClick={() => void markConfirmedByPhone(item)}
+              >
+                Confirmed by phone
               </Button>
             ) : null}
           </li>
