@@ -14,6 +14,7 @@ import {
 import {
   buildStaffStatusTransitionPlan,
   leftBeforeArrivalProblem,
+  seatedPartyProblem,
   shortenAssignmentsOnLeave,
   type StaffStatusAction
 } from '@/lib/table-bookings/staff-status-actions'
@@ -80,6 +81,13 @@ export async function POST(
   // with no seat; both are done from the event (BK-074). Seating and leaving stay here.
   if ((action === 'cancelled' || action === 'no_show') && isEventLinkedTableBooking(booking)) {
     return eventLinkedTableBookingResponse()
+  }
+
+  // A party at its table is marked left first (owner decision, 12 December 2026). Before anything
+  // changes, so nothing is refunded, texted or freed.
+  const seatedProblem = seatedPartyProblem(action, booking)
+  if (seatedProblem) {
+    return NextResponse.json({ error: seatedProblem }, { status: 409 })
   }
 
   // Who is cancelling decides the refund (BK-046). Read before anything changes, so a refund amount

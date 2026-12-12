@@ -14,6 +14,7 @@ import {
 } from '@/lib/events/staff-seat-updates'
 import {
   applyPartySizeDepositTransition,
+  checkPartySizeDepositCanProceed,
   PARTY_SIZE_DEPOSIT_COLUMNS,
   type PartySizeDepositTransitionResult
 } from '@/lib/table-bookings/staff-deposit-transitions'
@@ -159,6 +160,31 @@ export async function changeTableBookingPartySize(
       { error: isChristmasBooking ? staffChristmasPartyLimitMessage(partyLimit) : staffPartyLimitMessage(partyLimit) },
       { status: 400 }
     )
+  }
+
+  // The deposit step must be able to succeed before anything is saved: a party that grows across
+  // the line must not end up with its new size and no deposit (review of 12 December 2026).
+  let depositCheck: Awaited<ReturnType<typeof checkPartySizeDepositCanProceed>>
+  try {
+    depositCheck = await checkPartySizeDepositCanProceed(auth.supabase, {
+      booking: currentBooking,
+      previousPartySize,
+      newPartySize,
+      sendSms,
+      seatedNow,
+    })
+  } catch (checkError) {
+    logger.error(`${label} party-size deposit check failed before saving`, {
+      error: checkError instanceof Error ? checkError : new Error(String(checkError)),
+      metadata: { tableBookingId: id, previousPartySize, newPartySize },
+    })
+    return NextResponse.json(
+      { error: 'The deposit could not be checked, so the party size was not changed. Try again.' },
+      { status: 500 }
+    )
+  }
+  if (!depositCheck.ok) {
+    return NextResponse.json({ error: depositCheck.error }, { status: 409 })
   }
 
   try {
