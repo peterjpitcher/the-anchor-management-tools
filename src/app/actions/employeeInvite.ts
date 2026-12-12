@@ -69,6 +69,7 @@ import { AuthService } from '@/services/auth';
 import { formatPhoneForStorage } from '@/lib/utils';
 import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
 import { getAppUrl } from '@/lib/env';
+import { startNewStarterDocuments } from '@/lib/signing/new-starter';
 
 // DEF-015 verified: the employee_invite_tokens table column is defined as
 // `expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '7 days'`
@@ -1956,6 +1957,15 @@ export async function submitOnboardingProfile(
     const failure = describeInviteEmailFailure(emailError);
     console.error('[submitOnboardingProfile] Failed to send completion email:', inviteEmailFailureLog(failure));
     await recordCompletionEmailFailure(adminClient, completion.employee_id, validation.email, failure);
+  }
+
+  // Send the new starter their documents (agreement, handbook and, for 18 and over, the opt-out
+  // and alcohol authorisation) with no one pressing a button. It runs after the response and can
+  // never fail or undo the starter's submission; a failure emails manager@ instead.
+  try {
+    await startNewStarterDocuments(completion.employee_id);
+  } catch (documentsError) {
+    console.error('[submitOnboardingProfile] Could not start the new starter documents:', documentsError);
   }
 
   // Audit log
