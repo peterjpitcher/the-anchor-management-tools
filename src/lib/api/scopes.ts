@@ -86,6 +86,12 @@ const SCOPE_DEFINITIONS = [
   // sales email to send from the pub's mailbox, so the till holds no mail secret. Held by name on the
   // till's key only; the '*' wildcard does not open it. TILL_REPORT_EMAIL_MODE decides where it goes.
   { value: 'write:till_report_emails', label: 'Till: Send Report Emails', usedByRoutes: true },
+  // /api/till/bill-payments/*: a customer pays part of a bill on their own phone (OJ-EPOS bill page).
+  // This app creates and captures the PayPal card order, refunds it and keeps its own record in
+  // till_bill_payments, never in `payments`, so the till records the money once. Held by name on the
+  // till's key only; the '*' wildcard does not open it, so the website's key can never take or
+  // refund a till bill payment.
+  { value: 'write:till_bill_payments', label: 'Till: Take and Refund Bill Payments (PayPal card)', usedByRoutes: true },
   { value: 'write:events', label: 'Write Events', usedByRoutes: false },
   { value: 'write:performers', label: 'Write Performers', usedByRoutes: false },
   { value: 'write:menu', label: 'Write Menu', usedByRoutes: false },

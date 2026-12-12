@@ -477,6 +477,102 @@ export async function createInlinePayPalOrder(options: InlinePayPalOrderOptions)
   return { orderId: data.id as string };
 }
 
+/**
+ * The public PayPal client id, which the browser needs to load PayPal's JS SDK. It is not a secret.
+ * Throws the same "not configured" error as every other PayPal call when the credentials are unset.
+ */
+export function getPayPalPublicClientId(): string {
+  return getPayPalConfig().clientId;
+}
+
+export type TillBillCardOrderOptions = {
+  /** The till's own id for the hold; the order's custom_id and reference_id are built from it. */
+  customId: string;
+  /** "Order 123": never a customer's name. */
+  description: string;
+  /** Whole pence. */
+  amountPence: number;
+};
+
+/**
+ * The JSON body of a till bill order that PayPal's JS SDK `card-fields` component confirms.
+ *
+ * No payment_source URLs and no payer details: the card fields collect the card in PayPal's own
+ * iframes and confirm the order from the browser, then the till asks this app to capture it. The
+ * only payment_source is the card block that asks PayPal to run 3-D Secure when the issuer needs it
+ * (SCA_WHEN_REQUIRED), the setting PayPal documents on order creation for UK cards. Amounts go in
+ * by integer maths, never a float.
+ */
+export function buildTillBillCardOrderPayload(options: TillBillCardOrderOptions) {
+  if (!Number.isSafeInteger(options.amountPence) || options.amountPence <= 0) {
+    throw new Error('A till bill order needs a whole, positive number of pence');
+  }
+  const pounds = Math.trunc(options.amountPence / 100);
+  const rest = String(options.amountPence % 100).padStart(2, '0');
+  return {
+    intent: 'CAPTURE',
+    purchase_units: [
+      {
+        reference_id: options.customId,
+        custom_id: options.customId,
+        description: options.description,
+        amount: {
+          currency_code: PAYPAL_DEFAULT_CURRENCY,
+          value: `${pounds}.${rest}`,
+        },
+      },
+    ],
+    payment_source: {
+      card: {
+        attributes: { verification: { method: 'SCA_WHEN_REQUIRED' } },
+      },
+    },
+  };
+}
+
+/**
+ * Creates the PayPal order a till bill payment's card fields confirm. The PayPal-Request-Id is fixed
+ * per hold, so asking twice for the same hold gives back the same order and never makes a second.
+ * Failures throw PayPalApiError (status and PayPal's own body travel with it).
+ */
+export async function createTillBillCardOrder(options: TillBillCardOrderOptions & { requestId: string }) {
+  const accessToken = await getAccessToken();
+  const { baseUrl } = getPayPalConfig();
+
+  const response = await retry(
+    async () => fetch(`${baseUrl}/v2/checkout/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        'PayPal-Request-Id': options.requestId,
+      },
+      body: JSON.stringify(buildTillBillCardOrderPayload(options)),
+    }),
+    RetryConfigs.api
+  );
+
+  if (!response.ok) {
+    const error = await readPayPalErrorBody(response);
+    console.error('PayPal till bill order creation error:', error);
+    throw new PayPalApiError('create PayPal till bill order', response, error);
+  }
+
+  const data = await response.json();
+  return { orderId: data.id as string };
+}
+
+/**
+ * True when PayPal positively refused the card on a capture (the issuer declined it), as opposed to
+ * an outage, a timeout or an order the payer has not confirmed yet. Only a positive refusal may be
+ * reported to the till as "declined", because the till frees the customer's hold on it.
+ */
+export function isPayPalCardDeclinedError(error: unknown): error is PayPalApiError {
+  if (!(error instanceof PayPalApiError)) return false;
+  const issues = getPayPalErrorIssues(error.details);
+  return issues.includes('INSTRUMENT_DECLINED') || issues.includes('TRANSACTION_REFUSED');
+}
+
 // Capture PayPal payment
 export async function capturePayPalPayment(orderId: string, expectedCurrency?: string) {
   const accessToken = await getAccessToken();

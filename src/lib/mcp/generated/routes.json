@@ -1242,6 +1242,38 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/bill-payments",
+  "module": "api/till/bill-payments/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/bill-payments/[online_payment_id]",
+  "module": "api/till/bill-payments/[online_payment_id]/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/bill-payments/[online_payment_id]/capture",
+  "module": "api/till/bill-payments/[online_payment_id]/capture/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/bill-payments/[online_payment_id]/refund",
+  "module": "api/till/bill-payments/[online_payment_id]/refund/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/cashups/[session_date]",
   "module": "api/till/cashups/[session_date]/route",
   "methods": [

@@ -184,6 +184,7 @@ export function DailyClient({
   const [cashExpected, setCashExpected] = useState(() => amountInputValue(getBreakdownValue(existingSession, 'CASH', 'expectedAmount')))
   const [cardTotal, setCardTotal] = useState(() => amountInputValue(getBreakdownValue(existingSession, 'CARD', 'countedAmount')))
   const [stripeTotal, setStripeTotal] = useState(() => amountInputValue(getBreakdownValue(existingSession, 'STRIPE', 'countedAmount')))
+  const [onlineTotal, setOnlineTotal] = useState(() => amountInputValue(getBreakdownValue(existingSession, 'ONLINE', 'countedAmount')))
   const [drinksSales, setDrinksSales] = useState(() => amountInputValue(getSalesBreakdownValue(existingSession, 'drinks_sales')))
   const [foodSales, setFoodSales] = useState(() => amountInputValue(getSalesBreakdownValue(existingSession, 'food_sales')))
   const [otherSales, setOtherSales] = useState(() => amountInputValue(getSalesBreakdownValue(existingSession, 'other_sales')))
@@ -245,6 +246,7 @@ export function DailyClient({
     setCashExpected('')
     setCardTotal('')
     setStripeTotal('')
+    setOnlineTotal('')
     setDrinksSales('')
     setFoodSales('')
     setOtherSales('')
@@ -266,6 +268,7 @@ export function DailyClient({
     setCashExpected(amountInputValue(getBreakdownValue(existingSession, 'CASH', 'expectedAmount')))
     setCardTotal(amountInputValue(getBreakdownValue(existingSession, 'CARD', 'countedAmount')))
     setStripeTotal(amountInputValue(getBreakdownValue(existingSession, 'STRIPE', 'countedAmount')))
+    setOnlineTotal(amountInputValue(getBreakdownValue(existingSession, 'ONLINE', 'countedAmount')))
     setDrinksSales(amountInputValue(getSalesBreakdownValue(existingSession, 'drinks_sales')))
     setFoodSales(amountInputValue(getSalesBreakdownValue(existingSession, 'food_sales')))
     setOtherSales(amountInputValue(getSalesBreakdownValue(existingSession, 'other_sales')))
@@ -301,6 +304,7 @@ export function DailyClient({
 
   const cardNum = parseFloat(cardTotal) || 0
   const stripeNum = parseFloat(stripeTotal) || 0
+  const onlineNum = parseFloat(onlineTotal) || 0
   const drinksSalesNum = parseFloat(drinksSales) || 0
   const foodSalesNum = parseFloat(foodSales) || 0
   const otherSalesNum = parseFloat(otherSales) || 0
@@ -309,7 +313,7 @@ export function DailyClient({
   // Flag ANY non-zero variance (rounded to pence) so it surfaces inline for review.
   const varianceFlagged = Number(cashVariance.toFixed(2)) !== 0
   const varianceClass = cashVarianceTextClass(cashVariance)
-  const totalRevenue = cashCountedTotal + cardNum + stripeNum
+  const totalRevenue = cashCountedTotal + cardNum + stripeNum + onlineNum
   const salesSplitTotal = drinksSalesNum + foodSalesNum + otherSalesNum
   const salesSplitVariance = Number((salesSplitTotal - totalRevenue).toFixed(2))
   // Till sales against takings (BK-119): a gap over £5 needs a note before submitting (D33).
@@ -319,6 +323,12 @@ export function DailyClient({
   // Stripe is historic (the last Stripe takings were 1 January 2026), so its field shows only
   // on a cash-up that already holds a Stripe amount, which saving must keep.
   const showStripe = getBreakdownValue(existingSession, 'STRIPE', 'countedAmount') !== 0
+  // Online is what customers paid by card on their own phone (till bill payments, A18). The till sends
+  // it as its own line, apart from the card reader's total, so it shows only on a cash-up that holds
+  // one, and saving must keep it (a taken-over day would otherwise lose the row).
+  const showOnline = getBreakdownValue(existingSession, 'ONLINE', 'countedAmount') !== 0
+  const paymentNames = ['Cash', 'Card', ...(showStripe ? ['Stripe'] : []), ...(showOnline ? ['Online'] : [])]
+  const cashCardTitle = `${paymentNames.slice(0, -1).join(', ')} & ${paymentNames[paymentNames.length - 1]}`
   const target = parseFloat(targetAmount) || 0
 
   const buildSessionDTO = useCallback((status: UpsertCashupSessionDTO['status'] = 'draft'): UpsertCashupSessionDTO => {
@@ -338,6 +348,9 @@ export function DailyClient({
         { paymentTypeCode: 'CASH', paymentTypeLabel: 'Cash', expectedAmount: cashExpectedNum, countedAmount: cashCountedTotal },
         { paymentTypeCode: 'CARD', paymentTypeLabel: 'Card', expectedAmount: cardNum, countedAmount: cardNum },
         { paymentTypeCode: 'STRIPE', paymentTypeLabel: 'Stripe', expectedAmount: stripeNum, countedAmount: stripeNum },
+        ...(showOnline
+          ? [{ paymentTypeCode: 'ONLINE', paymentTypeLabel: 'Online (paid on a phone)', expectedAmount: onlineNum, countedAmount: onlineNum }]
+          : []),
       ],
       salesBreakdowns: [
         { salesCategory: 'drinks_sales', amount: drinksSalesNum },
@@ -348,7 +361,7 @@ export function DailyClient({
       // A day taken over: the server works the cash figure out from this choice, not from countedAmount.
       ...(takenOver ? { cashCountIncludesFloat: countIncludesFloat } : {}),
     }
-  }, [autoNotes, cardNum, cashCountedTotal, cashExpectedNum, cashValues, countIncludesFloat, drinksSalesNum, foodSalesNum, notes, otherSalesNum, sessionDate, siteId, stripeNum, takenOver])
+  }, [autoNotes, cardNum, cashCountedTotal, cashExpectedNum, cashValues, countIncludesFloat, drinksSalesNum, foodSalesNum, notes, onlineNum, otherSalesNum, sessionDate, showOnline, siteId, stripeNum, takenOver])
 
   const handleSave = useCallback(async () => {
     setSaving(true)
@@ -791,7 +804,7 @@ export function DailyClient({
         {/* Column 1: Cash and payment totals */}
         <Card>
           <CardHeader
-            title={showStripe ? 'Cash, Card & Stripe' : 'Cash & Card'}
+            title={cashCardTitle}
             subtitle={lastSaved ? `Saved at ${lastSaved}` : 'Cash drawer and payment totals'}
           />
           <CardBody className="space-y-4">
@@ -890,7 +903,7 @@ export function DailyClient({
                   step="0.01"
                   value={cardTotal}
                   onChange={(e) => setCardTotal(e.target.value)}
-                  onKeyDown={(e) => handleKeyDown(e, showStripe ? 'input-stripe-total' : 'input-drinks-sales')}
+                  onKeyDown={(e) => handleKeyDown(e, showStripe ? 'input-stripe-total' : showOnline ? 'input-online-total' : 'input-drinks-sales')}
                   placeholder="0.00"
                   icon={<Icon name="pound" size={16} />}
                   className={compactAmountInputClass}
@@ -907,6 +920,24 @@ export function DailyClient({
                     step="0.01"
                     value={stripeTotal}
                     onChange={(e) => setStripeTotal(e.target.value)}
+                    onKeyDown={(e) => handleKeyDown(e, showOnline ? 'input-online-total' : 'input-drinks-sales')}
+                    placeholder="0.00"
+                    icon={<Icon name="pound" size={16} />}
+                    className={compactAmountInputClass}
+                    disabled={fieldsDisabled}
+                  />
+                </Field>
+              )}
+
+              {showOnline && (
+                <Field label="Online total (paid on a phone, not in the card total)">
+                  <Input
+                    id="input-online-total"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    value={onlineTotal}
+                    onChange={(e) => setOnlineTotal(e.target.value)}
                     onKeyDown={(e) => handleKeyDown(e, 'input-drinks-sales')}
                     placeholder="0.00"
                     icon={<Icon name="pound" size={16} />}
@@ -1094,10 +1125,11 @@ export function DailyClient({
       </div>
 
       {/* Revenue stats */}
-      <StatGrid columns={showStripe ? 5 : 4}>
+      <StatGrid columns={(4 + (showStripe ? 1 : 0) + (showOnline ? 1 : 0)) as 4 | 5 | 6}>
         <Stat label="Cash counted" value={`£${fmt(cashCountedTotal)}`} />
         <Stat label="Card" value={`£${fmt(cardNum)}`} />
         {showStripe && <Stat label="Stripe" value={`£${fmt(stripeNum)}`} />}
+        {showOnline && <Stat label="Online (phone)" value={`£${fmt(onlineNum)}`} />}
         <Stat
           label="Total revenue"
           value={`£${fmt(totalRevenue)}`}

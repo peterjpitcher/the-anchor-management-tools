@@ -34,6 +34,7 @@ import {
   handleEventBookingRefund,
   type EventBookingOutcome,
 } from '@/lib/paypal-domains/event-bookings'
+import { handleTillBillCapture, handleTillBillDenied, handleTillBillRefund } from '@/lib/paypal-domains/till-bill-payments'
 
 /**
  * One pipeline for every PayPal webhook delivery, whichever URL it arrives on.
@@ -192,8 +193,27 @@ async function runDomainHandler(
       money = eventOutcome.money ?? null
       break
     }
-  }
 
+    case 'till_bill_payments': {
+      // A customer paying part of a till bill on their phone (A18). The router keys a capture by the
+      // till's hold id and a refund by the payment row's id.
+      if (isRefund || isReversal) {
+        money = fromRefundOutcome(await handleTillBillRefund(supabase, event, decision.key, moneyKind))
+      } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
+        await handleTillBillDenied(supabase, event, decision.key)
+      } else {
+        const outcome = await handleTillBillCapture(supabase, event, decision.key)
+        if (outcome.manualReview) {
+          return {
+            result: { state: 'manual_review', reason: outcome.reason ?? null, event_id: eventId, event_type: eventType, domain: decision.domain },
+            httpStatus: 202,
+            responseBody: { received: true },
+          }
+        }
+      }
+      break
+    }
+  }
   // Every reversal is a person's business, recorded or not; a refund only when it could not be
   // recorded. Staff are told once per PayPal refund id, never the customer. Raised only once the
   // handler has succeeded: a failed write has already thrown, and PayPal's retry alerts instead.

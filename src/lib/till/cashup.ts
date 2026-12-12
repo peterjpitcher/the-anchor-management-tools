@@ -11,7 +11,9 @@ import { SYSTEM_USER_ID } from '@/lib/system-user'
 /** The twelve denominations, in pence (part 1 section 6.15). */
 export const DENOMINATIONS_PENCE = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1] as const
 export const SALES_CATEGORIES = ['drinks_sales', 'food_sales', 'other_sales'] as const
-export const PAYMENT_TYPE_CODES = ['CASH', 'CARD'] as const
+// ONLINE is money customers paid by card on their own phone (till bill payments, A18). The till sends
+// it as its own row, never inside CARD, which is only what the card reader took.
+export const PAYMENT_TYPE_CODES = ['CASH', 'CARD', 'ONLINE'] as const
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -44,8 +46,12 @@ export const tillCashupBodySchema = z
         }),
       )
       .refine(
-        (rows) => rows.length === 2 && new Set(rows.map((row) => row.payment_type_code)).size === 2,
-        'needs exactly one CASH and one CARD',
+        (rows) => {
+          // Exactly one CASH and one CARD; at most one ONLINE, and nothing else.
+          const count = (code: string) => rows.filter((row) => row.payment_type_code === code).length
+          return count('CASH') === 1 && count('CARD') === 1 && count('ONLINE') <= 1 && rows.length === 2 + count('ONLINE')
+        },
+        'needs exactly one CASH and one CARD, and at most one ONLINE',
       ),
     cash_counts: z
       .array(
