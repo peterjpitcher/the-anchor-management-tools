@@ -47,6 +47,12 @@ const authSignInMock = vi.fn()
 vi.mock('@/services/auth', () => ({
   AuthService: { signIn: (...args: unknown[]) => authSignInMock(...args) },
 }))
+// The new starter documents have their own tests (tests/lib/signing/new-starter.test.ts); here only
+// that the submit hands the starter over, and is never failed or undone by it.
+const startDocumentsMock = vi.fn()
+vi.mock('@/lib/signing/new-starter', () => ({
+  startNewStarterDocuments: (...args: unknown[]) => startDocumentsMock(...args),
+}))
 vi.mock('@/lib/email/employee-invite-emails', () => ({
   sendWelcomeEmail: vi.fn(),
   sendChaseEmail: vi.fn(),
@@ -582,6 +588,33 @@ describe('employee onboarding journey', () => {
     await fillTheMiddleOfTheFlow(token)
     await acknowledgeRightToWorkNotice(token)
     expect(await submitOnboardingProfile(token)).toEqual({ success: true })
+  })
+
+  it('hands a finished starter to the documents send, and a failure there never fails or undoes the submit', async () => {
+    startDocumentsMock.mockRejectedValueOnce(new Error('documents send blew up'))
+    const token = await invite('documents@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token)
+    await saveOnboardingTimeOff(token, 'none', [], 1)
+    await fillTheMiddleOfTheFlow(token)
+    await acknowledgeRightToWorkNotice(token)
+
+    expect(await submitOnboardingProfile(token)).toEqual({ success: true })
+    expect(startDocumentsMock).toHaveBeenCalledTimes(1)
+    const completed = db.employees.find((row) => row.email_address === 'documents@example.com')
+    expect(startDocumentsMock).toHaveBeenCalledWith(completed?.employee_id)
+    expect(completed?.status).toBe('Active')
+  })
+
+  it('does not start the documents send when the submit is refused', async () => {
+    const token = await invite('refused@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token, { first_name: 'Alan', last_name: 'Turing' })
+    await fillTheMiddleOfTheFlow(token)
+
+    const result = await submitOnboardingProfile(token)
+    expect(result.success).toBe(false)
+    expect(startDocumentsMock).not.toHaveBeenCalled()
   })
 
   it('will not complete without an answer about booked time off', async () => {

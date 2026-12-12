@@ -184,6 +184,7 @@ describe('checkScheduledJobs', () => {
         'preorder-reminders',
         'preorder-reports',
         'signing-reminders',
+        'staff-documents-daily',
         'table-booking-confirm',
         'table-booking-deposit-timeout',
         'table-booking-no-shows',

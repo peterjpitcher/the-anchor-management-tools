@@ -330,6 +330,10 @@
       "schedule": "0 9 1 1 *"
     },
     {
+      "path": "/api/cron/staff-documents-daily",
+      "schedule": "45 9 * * *"
+    },
+    {
       "path": "/api/cron/scheduled-jobs-check",
       "schedule": "40 7 * * *"
     },
