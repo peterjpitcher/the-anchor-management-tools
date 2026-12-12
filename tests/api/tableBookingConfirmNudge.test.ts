@@ -75,6 +75,8 @@ type Scenario = {
   catchUp?: Array<Record<string, unknown>>
   claimFails?: boolean
   messagesError?: boolean
+  /** What the re-read just before the send returns; undefined means unchanged. */
+  reread?: { data: Record<string, unknown> | null; error: { message: string } | null }
 }
 
 function bookingRow(date: string, customer: Record<string, unknown> | null, extra: Record<string, unknown> = {}) {
@@ -101,6 +103,9 @@ function setup(scenario: Scenario = {}) {
   const db = createRecordingSupabase({
     tables: {
       table_bookings: (query) =>
+        called(query, 'maybeSingle')
+          ? (scenario.reread ?? { data: { status: booking.status, guest_confirmed_at: booking.guest_confirmed_at }, error: null })
+          :
         // The catch-up filters on booking_date; the nudge reads the ledger's ids.
         called(query, 'eq')
           ? { data: scenario.catchUp ?? [], error: null }
@@ -266,6 +271,31 @@ describe('14:00 nudge: who is texted', () => {
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect(sendSMS).not.toHaveBeenCalled()
     expect(payload).toEqual(expect.objectContaining({ catchUpSent: 1, sent: 0, skipReasons: { reminded_this_run: 1 } }))
+  })
+})
+
+describe('14:00 nudge: the booking changes during the run', () => {
+  it('does not text a guest who answered after the list was read', async () => {
+    setup({ reread: { data: { status: 'confirmed', guest_confirmed_at: '2026-12-11T14:00:01Z' }, error: null } })
+    const payload = await run()
+    expect(sendSMS).not.toHaveBeenCalled()
+    expect(createBookingConfirmToken).not.toHaveBeenCalled()
+    expect(payload).toEqual(expect.objectContaining({ sent: 0, failed: 0, skipReasons: { answered_meanwhile: 1 } }))
+  })
+
+  it('does not text a booking cancelled after the list was read', async () => {
+    setup({ reread: { data: { status: 'cancelled', guest_confirmed_at: null }, error: null } })
+    const payload = await run()
+    expect(sendSMS).not.toHaveBeenCalled()
+    expect(payload).toEqual(expect.objectContaining({ sent: 0, failed: 0, skipReasons: { no_longer_confirmed: 1 } }))
+  })
+
+  it('counts a failed re-read as failed for that booking, names it and sends nothing', async () => {
+    setup({ reread: { data: null, error: { message: 'boom' } } })
+    const payload = await run()
+    expect(sendSMS).not.toHaveBeenCalled()
+    expect(payload).toEqual(expect.objectContaining({ sent: 0, failed: 1, failedReferences: ['TB-0001'] }))
+    expect(reportCronFailure).toHaveBeenCalledTimes(1)
   })
 })
 

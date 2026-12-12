@@ -414,6 +414,23 @@ export async function runConfirmNudge(
     }
 
     try {
+      // Read the booking again just before the send: the guest may have answered or cancelled
+      // since the list was read at the start of the run. A failed read sends nothing.
+      const { data: fresh, error: freshError } = await supabase
+        .from('table_bookings')
+        .select('status, guest_confirmed_at')
+        .eq('id', row.id)
+        .maybeSingle()
+      if (freshError || !fresh) throw new Error(`Could not re-read the booking before texting: ${freshError?.message ?? 'not found'}`)
+      if (fresh.guest_confirmed_at) {
+        skip('answered_meanwhile')
+        continue
+      }
+      if (!CONFIRMABLE_BOOKING_STATUSES.includes(fresh.status as 'confirmed')) {
+        skip('no_longer_confirmed')
+        continue
+      }
+
       const confirmLink = await mintConfirmLink(supabase, row, customer!.id)
       const sms: SendSmsAnswer = await sendSMS(
         customer!.mobile_e164 || customer!.mobile_number!,
