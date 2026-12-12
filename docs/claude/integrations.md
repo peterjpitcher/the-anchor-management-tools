@@ -12,6 +12,15 @@
 | OpenAI | Receipt parsing, recruitment sweep, event SEO and content, menu parsing | `src/lib/openai*`; per-feature `OPENAI_*_MODEL` vars |
 | Cloudflare Turnstile | Bot check on this app's own public pages (`/recruitment/book`) and on keyless job applications; website traffic is authenticated by API key and the website checks its own token | `src/lib/turnstile.ts`, `src/lib/recruitment/public-security.ts` |
 | Upstash Redis | Distributed rate limiting for public endpoints; without it limits are per-instance memory | `src/lib/distributed-rate-limit.ts` |
+| Sentry | Error tracking (EU region), errors only | `src/lib/sentry/`, `src/instrumentation*.ts`, `sentry.*.config.ts`. See "Sentry" below. |
 | GitHub | In-app bug reporter raises issues | `src/lib/bug-reporter` |
 
 - OpenAI and PayPal are called over plain `fetch` (`src/lib/openai.ts`, `src/lib/paypal.ts`); there is no OpenAI SDK in `package.json`.
+
+## Sentry
+
+- **Captures:** unhandled server, edge and browser errors, errors caught by the root and staff error screens (`src/app/global-error.tsx`, `src/app/(authenticated)/error.tsx`, the guest boundary), and every `logger.error` call (`src/lib/logger.ts`: an `Error` in `context.error` goes as an exception, otherwise as a message; `action` is a tag, `userId` the user id, `metadata` is sent as extra data). `logger.warn`, `info` and `debug` are never sent. No tracing, Session Replay, feedback widget or profiling.
+- **Personal data:** `sendDefaultPii` is off and every event passes `scrubEvent` in `src/lib/sentry/scrub.ts` first: cookies, authorisation headers and request bodies removed; emails and UK or E.164 phone numbers redacted in messages, exception values, extra data and contexts; signed-token path segments and token-like query values redacted; console breadcrumbs dropped; the user reduced to an id. Keys such as email, phone, token, secret and password are dropped whole from metadata. Free text cannot be proven clean, so keep customer names and contact details out of log messages.
+- **Switch:** it sends only from a production build with `NEXT_PUBLIC_SENTRY_DSN` set (`src/lib/sentry/options.ts`), so local runs, tests and CI never send. To turn it off, unset the DSN and redeploy (it is inlined at build time).
+- **Tunnel:** browser reports go to `/api/monitoring` on our own domain, which forwards to Sentry. `/api` is public in `src/middleware.ts`, and the CSP `connect-src` needs no change because the browser only talks to `'self'`.
+- **Source maps:** uploaded at build when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and `SENTRY_PROJECT` are set, then client source maps are deleted from the build output. Without the token the upload is skipped and the build still passes.

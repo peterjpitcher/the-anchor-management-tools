@@ -1,3 +1,5 @@
+import { withSentryConfig } from '@sentry/nextjs/config'
+
 const appOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://management.orangejelly.co.uk'
 const isDevelopment = process.env.NODE_ENV !== 'production'
 
@@ -202,4 +204,28 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+// Sentry error tracking. Browser reports go through our own /api/monitoring route (a tunnel), so the
+// CSP connect-src stays 'self' and ad blockers do not drop them. The route is under /api, which
+// src/middleware.ts treats as public. Source maps upload only when SENTRY_AUTH_TOKEN is set (the
+// plugin skips the upload quietly without it) and client source maps are removed from the build
+// output afterwards, so they are never served publicly.
+/** @type {import('next').NextConfig} */
+const sentryWrappedConfig = withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: !process.env.CI,
+  telemetry: false,
+  tunnelRoute: '/api/monitoring',
+  widenClientFileUpload: true,
+  sourcemaps: { delete: true },
+  // Drops the SDK's own debug logging from the bundle (the old `disableLogger`).
+  bundleSizeOptimizations: { excludeDebugStatements: true },
+  webpack: { automaticVercelMonitors: false },
+  // A failed upload must never fail a production build.
+  errorHandler: (error) => {
+    console.warn(`Sentry build step failed, continuing: ${error.message}`)
+  },
+});
+
+export default sentryWrappedConfig;

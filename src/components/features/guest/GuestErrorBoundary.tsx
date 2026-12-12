@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import * as Sentry from '@sentry/nextjs'
 import {
   isChunkLoadFailure,
   recoverFromChunkFailure,
@@ -34,6 +35,11 @@ type GuestErrorBoundaryProps = {
 export function GuestErrorBoundary({ error, reset }: GuestErrorBoundaryProps): React.JSX.Element {
   const chunkErrorMessage = `${error.name || ''}: ${error.message || ''}`
   const isChunkError = isChunkLoadFailure(chunkErrorMessage)
+
+  useEffect(() => {
+    // A stale-deploy chunk failure is recovered by a reload below, so it is not an error to report.
+    if (!isChunkError) Sentry.captureException(error)
+  }, [error, isChunkError])
 
   useEffect(() => {
     if (isChunkError) {
