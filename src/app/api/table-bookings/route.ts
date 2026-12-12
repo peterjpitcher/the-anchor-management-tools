@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getAppUrl } from '@/lib/env'
+import { isValidIsoDate } from '@/lib/dateUtils'
 import { z } from 'zod'
 import {
   withApiAuth,
@@ -106,7 +107,9 @@ const CreateTableBookingSchema = z.object({
   first_name: z.string().trim().min(1).max(100).optional(),
   last_name: z.string().trim().max(100).optional(),
   email: z.string().trim().email().max(320).optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  // A real calendar date: the shape alone let 2026-02-30 through to the booking function, which
+  // threw and answered 500 (the load and periods routes already refuse it).
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidIsoDate, { message: 'Date must be a real calendar date' }),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/),
   // A typo guard only. The limit is the setting create_table_booking_public_v06 reads (D30, BK-146):
   // a bigger party comes back blocked as too_large_party, not a number kept here as well.
@@ -954,6 +957,27 @@ export async function POST(request: NextRequest) {
               tableBookingId: bookingResult.table_booking_id,
             },
           })
+          // Tell the manager too, by booking reference only: the kitchen will not see this guest's
+          // allergy unless a person adds it. Nothing the guest typed goes in the alert, and it
+          // never changes the answer the guest gets.
+          const reference = bookingResult.booking_reference || bookingResult.table_booking_id
+          try {
+            await alertMoneyNeedsAPerson(supabase, {
+              domain: 'table_bookings',
+              bookingId: bookingResult.table_booking_id,
+              kind: 'allergies_not_saved',
+              subjectTag: 'BOOKING ACTION NEEDED',
+              title: 'A booking was saved but its allergy or dietary details did not',
+              summary:
+                'A guest booked online and told us about an allergy or dietary need, but it did not save to the booking. The booking itself went through. Ring the guest, ask again and record it on the booking before the kitchen is briefed. No message has been sent to the guest about this.',
+              context: { 'Booking reference': reference },
+            })
+          } catch (alertError) {
+            logger.error('Could not raise the allergy save alert', {
+              error: alertError instanceof Error ? alertError : new Error(String(alertError)),
+              metadata: { tableBookingId: bookingResult.table_booking_id },
+            })
+          }
         }
       }
 
