@@ -185,7 +185,7 @@ describe('signing: code and database agree', () => {
     expect(sorted(kindCheckValues(table))).toEqual(sorted(values))
   })
 
-  it('holds nineteen kinds, nine of them with wording in a template', () => {
+  it('holds twenty kinds, nine of them with wording in a template', () => {
     expect(SIGNING_KINDS).toHaveLength(20)
     expect(SIGNING_TEMPLATE_KINDS).toHaveLength(9)
     expect(kindCheckValues('signing_documents')).toHaveLength(20)
