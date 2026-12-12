@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   claimIdempotencyKey,
   computeIdempotencyRequestHash,
@@ -8,10 +9,11 @@ import { funnelKeyIds } from '@/lib/booking-funnel/daily-summary'
 import { STAFF } from '@/lib/brand/palette'
 import { escapeHtml } from '@/lib/cron/alerting'
 import { describeMinutes } from '@/lib/cron/scheduled-jobs-check'
-import { formatDateInLondon, formatTimeInLondon, toLocalIsoDate } from '@/lib/dateUtils'
+import { formatDateInLondon, formatTimeInLondon, shiftIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
 import { sendEmail } from '@/lib/email/emailService'
 import { logger } from '@/lib/logger'
 import { MANAGER_ALERT_RECIPIENT } from '@/lib/money-alerts'
+import { getCanonicalDeposit } from '@/lib/table-bookings/deposit'
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 /**
@@ -28,6 +30,12 @@ import type { createAdminClient } from '@/lib/supabase/admin'
  *      calls), so six hours of silence is not a quiet evening.
  *   3. The booking routes the website calls answered with a server error three or more times in
  *      three hours. There was one such answer in the 60 days before this was written.
+ *
+ * A fourth check looks inside rather than at the website: a CONFIRMED booking that owes a deposit
+ * nobody has paid, starting within seven days. The normal route for a deposit is `pending_payment`,
+ * so a confirmed booking with a pending deposit is a booking that skipped the payment step (a
+ * staff change, a hold that lapsed and was reinstated). It names booking references, dates and
+ * amounts only.
  *
  * Nothing is sent while all is well. Each alert is remembered in `idempotency_keys` under a key
  * built from the thing that would end it (the last website booking, the last call), so one quiet
@@ -63,10 +71,16 @@ const SPELL_CLAIM_TTL_HOURS = 24 * 90
 /** The server error alert goes at most once a London day. */
 const ERROR_CLAIM_TTL_HOURS = 36
 const ERROR_ROW_LIMIT = 200
+/** Confirmed bookings that start within this many days and still owe a deposit are reported. */
+export const DEPOSIT_OWED_WINDOW_DAYS = 7
+/** The deposit digest goes at most once a London day for the same set of bookings. */
+const DEPOSIT_CLAIM_TTL_HOURS = 36
+const DEPOSIT_ROW_LIMIT = 200
+const DEPOSIT_LINES_SHOWN = 25
 
 const HOUR_MS = 3_600_000
 
-export type WatchKind = 'quiet_bookings' | 'website_silent' | 'booking_api_errors'
+export type WatchKind = 'quiet_bookings' | 'website_silent' | 'booking_api_errors' | 'deposit_owed'
 
 export type WatchAlert = {
   kind: WatchKind
@@ -180,10 +194,89 @@ export function bookingApiErrorsAlert(errors: BookingApiError[], now: Date): Wat
   }
 }
 
+export type DepositOwedBooking = {
+  id: string
+  bookingReference: string | null
+  bookingDate: string
+  partySize: number
+  /** The canonical deposit, in pounds. Always above zero here. */
+  depositGbp: number
+}
+
+/**
+ * Confirmed bookings that owe a deposit nobody has paid, starting within seven days. One email
+ * lists them all, at most once a London day for the same set, so a new booking joining the set
+ * is reported the same day and an unchanged set is repeated each day until someone deals with it.
+ */
+export function depositOwedAlert(bookings: DepositOwedBooking[], now: Date): WatchAlert | null {
+  if (bookings.length === 0) return null
+
+  const sorted = [...bookings].sort((a, b) => a.bookingDate.localeCompare(b.bookingDate) || a.id.localeCompare(b.id))
+  const setHash = createHash('sha256').update(sorted.map((booking) => booking.id).join(',')).digest('hex').slice(0, 16)
+  const shown = sorted.slice(0, DEPOSIT_LINES_SHOWN).map((booking) => {
+    const day = formatDateInLondon(new Date(`${booking.bookingDate}T12:00:00Z`), { weekday: 'long', day: 'numeric', month: 'long' })
+    return `${booking.bookingReference ?? booking.id}: ${day}, party of ${booking.partySize}, deposit £${booking.depositGbp.toFixed(2)}`
+  })
+  if (sorted.length > shown.length) shown.push(`and ${sorted.length - shown.length} more.`)
+
+  const count = sorted.length
+  return {
+    kind: 'deposit_owed',
+    onceKey: `table-booking-watch:deposit-owed:${toLocalIsoDate(now)}:${setHash}`,
+    claimTtlHours: DEPOSIT_CLAIM_TTL_HOURS,
+    subject: `[TABLE BOOKINGS] ${count} confirmed booking${count === 1 ? '' : 's'} with an unpaid deposit`,
+    intro: `${count} table booking${count === 1 ? ' is' : 's are'} confirmed and owe${count === 1 ? 's' : ''} a deposit that has not been paid, and start${count === 1 ? 's' : ''} within the next ${DEPOSIT_OWED_WINDOW_DAYS} days. A confirmed booking normally has its deposit paid first, so these have skipped the payment step.`,
+    lines: shown,
+    action:
+      'What to check: open each booking by its reference. Either ask the guest for the deposit (send the payment link), waive it if it was agreed, or cancel the booking if the guest has gone. This email repeats once a day while the list is unchanged.',
+  }
+}
+
+/** The soonest-first window of confirmed, unpaid, deposit-owing bookings. Throws when it cannot be read. */
+export async function loadDepositsOwed(supabase: AdminClient, now: Date): Promise<DepositOwedBooking[]> {
+  const today = toLocalIsoDate(now)
+  const last = shiftIsoDate(today, DEPOSIT_OWED_WINDOW_DAYS)
+  if (!last) throw new Error(`Could not work out the deposit window from ${today}`)
+
+  const { data, error } = await supabase
+    .from('table_bookings')
+    .select('id, booking_reference, booking_date, party_size, status, payment_status, deposit_amount, deposit_amount_locked, deposit_waived, booking_type, christmas_diner_count')
+    .eq('status', 'confirmed')
+    .eq('payment_status', 'pending')
+    .gte('booking_date', today)
+    .lte('booking_date', last)
+    .order('booking_date', { ascending: true })
+    .limit(DEPOSIT_ROW_LIMIT)
+  if (error) throw new Error(`Could not read the confirmed bookings that owe a deposit: ${error.message}`)
+
+  const owed: DepositOwedBooking[] = []
+  for (const row of (data ?? []) as Array<{
+    id: string
+    booking_reference: string | null
+    booking_date: string | null
+    party_size: number | null
+    status: string | null
+    payment_status: string | null
+    deposit_amount: number | string | null
+    deposit_amount_locked: number | string | null
+    deposit_waived: boolean | null
+    booking_type: string | null
+    christmas_diner_count: number | null
+  }>) {
+    // Waived is checked here as well as inside the helper: a stored amount is returned by the
+    // helper before the waiver is looked at.
+    if (row.deposit_waived === true || !row.booking_date || typeof row.party_size !== 'number') continue
+    const deposit = getCanonicalDeposit(row as Parameters<typeof getCanonicalDeposit>[0], row.party_size)
+    if (!Number.isFinite(deposit) || deposit <= 0) continue
+    owed.push({ id: row.id, bookingReference: row.booking_reference, bookingDate: row.booking_date, partySize: row.party_size, depositGbp: deposit })
+  }
+  return owed
+}
+
 export type WatchEmail = { subject: string; html: string; text: string }
 
 export function buildWatchEmail(alert: WatchAlert): WatchEmail {
-  const footer = `${alert.kind === 'booking_api_errors' ? '' : `${ONCE_NOTE} `}Sent by the hourly table booking watch. No guest details are read or sent.`
+  const footer = `${alert.kind === 'booking_api_errors' || alert.kind === 'deposit_owed' ? '' : `${ONCE_NOTE} `}Sent by the hourly table booking watch. No guest details are read or sent.`
   const text = [alert.intro, '', ...alert.lines.map((line) => `- ${line}`), ...(alert.lines.length > 0 ? [''] : []), alert.action, '', footer].join('\n')
   const list =
     alert.lines.length > 0
@@ -285,7 +378,7 @@ async function sendOnce(supabase: AdminClient, alert: WatchAlert): Promise<Watch
 }
 
 /**
- * Runs the three checks, each on its own so one that cannot be made does not stop the others.
+ * Runs the four checks, each on its own so one that cannot be made does not stop the others.
  * Never throws: a check that failed comes back as `failed`, and the cron answers with an error so
  * the run is recorded as failed and the failure is emailed like any other scheduled job's.
  */
@@ -304,6 +397,7 @@ export async function runTableBookingWatch(supabase: AdminClient, now: Date = ne
     { kind: 'quiet_bookings', decide: async () => quietBookingsAlert(await loadLatestWebsiteBooking(supabase), now) },
     { kind: 'website_silent', decide: async () => websiteSilentAlert(await loadLatestWebsiteCall(supabase, await bookingKeys(), now), now) },
     { kind: 'booking_api_errors', decide: async () => bookingApiErrorsAlert(await loadBookingApiErrors(supabase, await bookingKeys(), now), now) },
+    { kind: 'deposit_owed', decide: async () => depositOwedAlert(await loadDepositsOwed(supabase, now), now) },
   ]
 
   const outcomes: WatchOutcome[] = []

@@ -86,6 +86,7 @@ function buildSupabase(options: {
   rpcResult: Record<string, unknown>
   failResponseStore?: boolean
   failCancel?: boolean
+  failArraysWrite?: boolean
 }) {
   const idem = new Map<string, IdemRow>()
   const rpc = vi.fn(async () => ({ data: options.rpcResult, error: null }))
@@ -182,7 +183,10 @@ function buildSupabase(options: {
         options.failCancel || patch.status !== 'cancelled'
           ? { data: null, error: options.failCancel ? { message: 'deadlock detected' } : null }
           : { data: { id: BOOKING_ID }, error: null },
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ error: null }).then(resolve),
+      then: (resolve: (value: unknown) => unknown) =>
+        Promise.resolve({
+          error: options.failArraysWrite && 'allergies' in patch ? { message: 'allergies write failed: peanut' } : null,
+        }).then(resolve),
     })
     return builder
   }
@@ -366,5 +370,85 @@ describe('POST /api/table-bookings when a dependency fails', () => {
     expect(late.status).toBe(201)
     expect((await body(late)).data).toMatchObject({ state: 'confirmed', table_booking_id: BOOKING_ID })
     expect(supabase.rpc).toHaveBeenCalledOnce()
+  })
+
+  it('tells the manager, by booking reference only, when the allergy and dietary write fails after the booking commits', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED, failArraysWrite: true })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    const response = await POST(buildRequest({ allergies: ['peanut'], dietary_requirements: ['vegan'] }) as never)
+
+    // The guest's answer is unchanged: the booking is made.
+    expect(response.status).toBe(201)
+    expect((await body(response)).data).toMatchObject({ state: 'confirmed', table_booking_id: BOOKING_ID })
+    expect(error).toHaveBeenCalledWith('Failed to persist dietary/allergy arrays on table booking', expect.anything())
+    const alerts = alertMoneyNeedsAPerson.mock.calls.filter(([, input]) => input.kind === 'allergies_not_saved')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0][1]).toMatchObject({ domain: 'table_bookings', bookingId: BOOKING_ID, subjectTag: 'BOOKING ACTION NEEDED' })
+    // Reference only: no allergy, no dietary note, no database message, no guest detail.
+    const text = JSON.stringify(alerts[0][1])
+    expect(text).toContain('TB-1')
+    expect(text).not.toMatch(/peanut|vegan|Pat|447700900123/)
+  })
+
+  it('still answers 201 when the allergy alert itself cannot be raised', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED, failArraysWrite: true })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+    alertMoneyNeedsAPerson.mockRejectedValue(new Error('alert store down'))
+
+    const response = await POST(buildRequest({ allergies: ['peanut'] }) as never)
+
+    expect(response.status).toBe(201)
+  })
+
+  it('refuses an impossible date such as 30 February with 400 VALIDATION_ERROR before the booking function runs', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    const response = await POST(buildRequest({ date: '2026-02-30' }) as never)
+
+    expect(response.status).toBe(400)
+    expect((await body(response)).error?.code).toBe('VALIDATION_ERROR')
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(supabase.idem.size).toBe(0)
+  })
+
+  it('tells the manager, by reference only, when the confirmation task rejects, and still answers 201 without retrying', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+    sendTableBookingCreatedSmsIfAllowed.mockRejectedValue(new Error('twilio exploded for +447700900123'))
+
+    const response = await POST(buildRequest() as never)
+
+    expect(response.status).toBe(201)
+    expect((await body(response)).data).toMatchObject({ state: 'confirmed', notification_sent: false })
+    expect(sendTableBookingCreatedSmsIfAllowed).toHaveBeenCalledOnce()
+    const alerts = alertMoneyNeedsAPerson.mock.calls.filter(([, input]) => input.kind === 'confirmation_not_delivered')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0][1]).toMatchObject({ bookingId: BOOKING_ID })
+    expect(JSON.stringify(alerts[0][1])).not.toMatch(/447700900123|Pat/)
+  })
+
+  it('asks the booking function to alert on a failed confirmation', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    await POST(buildRequest() as never)
+
+    expect(sendTableBookingCreatedSmsIfAllowed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ alertManagerIfNotDelivered: true }))
+  })
+
+  it('does not hold the booking answer for a manager alert that hangs, and logs the timeout', async () => {
+    vi.useFakeTimers()
+    const supabase = buildSupabase({ rpcResult: CONFIRMED, failArraysWrite: true })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+    alertMoneyNeedsAPerson.mockReturnValue(new Promise(() => undefined))
+
+    const pending = POST(buildRequest({ allergies: ['peanut'] }) as never)
+    await vi.advanceTimersByTimeAsync(4500)
+    const response = await pending
+
+    expect(response.status).toBe(201)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('took too long'), expect.anything())
   })
 })
