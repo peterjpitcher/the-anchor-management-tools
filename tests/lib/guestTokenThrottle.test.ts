@@ -9,6 +9,9 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(),
 }))
 
+const loggerMock = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }))
+vi.mock('@/lib/logger', () => ({ logger: loggerMock }))
+
 import { hashGuestToken } from '@/lib/guest/tokens'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkGuestTokenThrottle } from '@/lib/guest/token-throttle'
@@ -104,5 +107,51 @@ describe('checkGuestTokenThrottle persistence guards', () => {
     expect(result.allowed).toBe(false)
     expect(result.remaining).toBe(0)
     expect(result.retryAfterSeconds).toBe(60)
+  })
+})
+
+describe('checkGuestTokenThrottle database errors', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedHashGuestToken.mockReturnValue('token-hash')
+    vi.stubEnv('NODE_ENV', 'production')
+    mockedCreateAdminClient.mockReturnValue({
+      from: vi.fn(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } }),
+          }),
+        }),
+      })),
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const input = (scope: string) => ({
+    headers: { get: vi.fn().mockReturnValue(null) },
+    rawToken: 'raw-token',
+    scope,
+    maxAttempts: 8,
+    windowMs: 60_000,
+  })
+
+  it('logs the error and still fails closed for a caller that did not opt in', async () => {
+    const result = await checkGuestTokenThrottle(input('db-error-default'))
+
+    expect(result.allowed).toBe(false)
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      expect.stringContaining('throttle'),
+      expect.objectContaining({ metadata: expect.objectContaining({ scope: 'db-error-default' }) }),
+    )
+  })
+
+  it('lets the guest through, and still logs, when the caller opts in to failing open', async () => {
+    const result = await checkGuestTokenThrottle({ ...input('db-error-open'), failOpenOnDbError: true })
+
+    expect(result.allowed).toBe(true)
+    expect(loggerMock.error).toHaveBeenCalledOnce()
   })
 })
