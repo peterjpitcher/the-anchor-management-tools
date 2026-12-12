@@ -279,6 +279,10 @@ export const employeeSchema = z.object({
   employment_start_date: z.string().min(1, 'Start date is required'),
   status: z.enum(['Onboarding', 'Active', 'Former', 'Started Separation']),
   date_of_birth: z.union([z.string().min(1), z.null()]).optional(),
+  // A parent or guardian, for a worker under 18. Optional here (a manager may add the date of birth
+  // first); onboarding requires them, and the daily job tells the manager while they are missing.
+  guardian_name: z.union([z.string().trim().min(2, 'Enter their full name').max(120), z.null()]).optional(),
+  guardian_email: z.union([z.string().trim().toLowerCase().email('Enter a valid email address').max(254), z.null()]).optional(),
   address: z.union([z.string().min(1), z.null()]).optional(),
   post_code: z.union([z.string().min(1), z.null()]).optional(),
   phone_number: phoneNumberSchema.optional(),
@@ -582,6 +586,8 @@ export type CreateEmployeeInput = {
   employment_start_date: string;
   status: 'Onboarding' | 'Active' | 'Former' | 'Started Separation';
   date_of_birth?: string | null;
+  guardian_name?: string | null;
+  guardian_email?: string | null;
   address?: string | null;
   post_code?: string | null;
   phone_number?: string | null;
@@ -638,6 +644,8 @@ export class EmployeeService {
       employment_start_date: input.employment_start_date,
       status: input.status,
       date_of_birth: input.date_of_birth ?? null,
+      guardian_name: input.guardian_name ?? null,
+      guardian_email: input.guardian_email ?? null,
       address: input.address ?? null,
       post_code: input.post_code ?? null,
       phone_number: input.phone_number ?? null,

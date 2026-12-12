@@ -77,6 +77,9 @@ export interface EmployeeSigningTabProps {
   /** True, false, or null when we hold no date of birth. */
   isUnder18: boolean | null
   hasEmail: boolean
+  /** The parent or guardian on the record, to start the boxes with (editable in Personal Details). */
+  guardianName?: string | null
+  guardianEmail?: string | null
   /** True when they are marked as a keyholder. The keyholder agreement is only offered then. */
   isKeyholder?: boolean
   documents: SigningDocumentSummary[]
@@ -95,7 +98,7 @@ export interface EmployeeSigningTabProps {
  * options for the five staff document kinds. Policies are sent to everyone at once from the
  * policies page, and listed here once sent.
  */
-export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholder = false, documents, canSend, loadError, closedReason }: EmployeeSigningTabProps): React.JSX.Element {
+export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianName: savedGuardianName, guardianEmail: savedGuardianEmail, isKeyholder = false, documents, canSend, loadError, closedReason }: EmployeeSigningTabProps): React.JSX.Element {
   const router = useRouter()
   const [kind, setKind] = useState<StaffKind | null>(null)
   const [pending, startTransition] = useTransition()
@@ -103,8 +106,8 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, isKeyholde
   const [changeSummary, setChangeSummary] = useState('')
   const [effectiveDate, setEffectiveDate] = useState('')
   const [deductionDetails, setDeductionDetails] = useState('')
-  const [guardianName, setGuardianName] = useState('')
-  const [guardianEmail, setGuardianEmail] = useState('')
+  const [guardianName, setGuardianName] = useState(savedGuardianName ?? '')
+  const [guardianEmail, setGuardianEmail] = useState(savedGuardianEmail ?? '')
 
   const close = (): void => {
     if (pending) return

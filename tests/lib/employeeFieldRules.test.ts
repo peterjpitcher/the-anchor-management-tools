@@ -5,6 +5,9 @@ import {
   SORT_CODE_PATTERN,
   ageOnDate,
   dateOfBirthError,
+  guardianEmailError,
+  guardianFieldErrors,
+  guardianNameError,
   isUnder18,
   normaliseAccountNumber,
   normaliseNiNumber,
@@ -50,5 +53,30 @@ describe('employee field rules', () => {
     expect(isUnder18('2009-11-03', '2026-11-02')).toBe(true);
     expect(isUnder18('2008-11-02', '2026-11-02')).toBe(false);
     expect(isUnder18(null, '2026-11-02')).toBe(false);
+  });
+});
+
+describe('parent or guardian rules', () => {
+  const TODAY = '2026-12-13';
+
+  it('asks for both fields only when the person is under 18 on the date', () => {
+    expect(guardianFieldErrors({ date_of_birth: '2008-12-14' }, TODAY)).toEqual({
+      guardian_name: expect.any(String),
+      guardian_email: expect.any(String),
+    });
+    // 18 today: nothing is asked.
+    expect(guardianFieldErrors({ date_of_birth: '2008-12-13' }, TODAY)).toEqual({});
+    expect(guardianFieldErrors({ date_of_birth: '1990-01-01' }, TODAY)).toEqual({});
+    expect(guardianFieldErrors({ date_of_birth: null }, TODAY)).toEqual({});
+  });
+
+  it('accepts a full name and a real address, and says what is wrong otherwise', () => {
+    expect(guardianFieldErrors({ date_of_birth: '2010-01-01', guardian_name: 'Pat Reed', guardian_email: 'pat@example.com' }, TODAY)).toEqual({});
+    expect(guardianNameError('P')).not.toBeNull();
+    expect(guardianNameError('   ')).not.toBeNull();
+    expect(guardianEmailError('pat@')).not.toBeNull();
+    expect(guardianEmailError('pat reed@example.com')).not.toBeNull();
+    expect(guardianEmailError('')).not.toBeNull();
+    expect(guardianEmailError(' pat@example.com ')).toBeNull();
   });
 });

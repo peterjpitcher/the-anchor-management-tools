@@ -4,13 +4,15 @@ import { useState } from 'react';
 import { Alert, Button, Field, Input, Textarea } from '@/ds';
 import { StepFooter, thrownStepError } from './StepParts';
 import { checkPreferredNameAvailability, saveOnboardingSection } from '@/app/actions/employeeInvite';
-import { dateOfBirthError } from '@/lib/employees/field-rules';
+import { dateOfBirthError, guardianFieldErrors, isUnder18 } from '@/lib/employees/field-rules';
 
 interface PersonalData {
   first_name: string;
   last_name: string;
   preferred_name: string;
   date_of_birth: string;
+  guardian_name: string;
+  guardian_email: string;
   address: string;
   post_code: string;
   phone_number: string;
@@ -40,6 +42,8 @@ function validatePersonal(data: PersonalData): PersonalErrors {
   // The same check the server applies (field-rules.ts): required, real, and 16 to 100.
   const dobProblem = dateOfBirthError(data.date_of_birth);
   if (dobProblem) errors.date_of_birth = dobProblem;
+  // A parent or guardian, only for someone under 18 on today's London date.
+  Object.assign(errors, guardianFieldErrors(data));
   return errors;
 }
 
@@ -49,6 +53,9 @@ function trimmed(data: PersonalData): PersonalData {
     first_name: data.first_name.trim(),
     last_name: data.last_name.trim(),
     preferred_name: data.preferred_name.trim(),
+    // Only kept for someone under 18; blank otherwise, so an old entry is cleared on an adult.
+    guardian_name: isUnder18(data.date_of_birth) ? data.guardian_name.trim() : '',
+    guardian_email: isUnder18(data.date_of_birth) ? data.guardian_email.trim() : '',
   };
 }
 
@@ -58,6 +65,8 @@ export default function PersonalStep({ token, initialData, saved = false, onSucc
     last_name: initialData?.last_name ?? '',
     preferred_name: initialData?.preferred_name ?? '',
     date_of_birth: initialData?.date_of_birth ?? '',
+    guardian_name: initialData?.guardian_name ?? '',
+    guardian_email: initialData?.guardian_email ?? '',
     address: initialData?.address ?? '',
     post_code: initialData?.post_code ?? '',
     phone_number: initialData?.phone_number ?? '',
@@ -112,6 +121,8 @@ export default function PersonalStep({ token, initialData, saved = false, onSucc
         last_name: values.last_name,
         preferred_name: values.preferred_name || null,
         date_of_birth: values.date_of_birth || null,
+        guardian_name: values.guardian_name || null,
+        guardian_email: values.guardian_email || null,
         address: values.address || null,
         post_code: values.post_code || null,
         phone_number: values.phone_number || null,
@@ -177,6 +188,16 @@ export default function PersonalStep({ token, initialData, saved = false, onSucc
         />
       </Field>
       {field('date_of_birth', 'Date of Birth', { type: 'date', required: true, autoComplete: 'bday' })}
+      {/* Only for someone under 18 today: their agreement is signed by a parent or guardian too. */}
+      {isUnder18(data.date_of_birth) && !dateOfBirthError(data.date_of_birth) ? (
+        <div className="space-y-4 rounded-lg border border-border p-4">
+          <p className="text-sm text-text-muted">
+            You are under 18, so a parent or guardian signs your agreement as well. We email them a link to sign.
+          </p>
+          {field('guardian_name', 'Parent or guardian full name', { required: true })}
+          {field('guardian_email', 'Parent or guardian email', { type: 'email', required: true, autoComplete: 'off' })}
+        </div>
+      ) : null}
       <Field label="Address" error={fieldErrors.address}>
         <Textarea
           id="address"

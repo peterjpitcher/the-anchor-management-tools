@@ -4,6 +4,11 @@ import { AuthCard } from '@/app/auth/_components/AuthCard'
 import OnboardingClient from './_components/OnboardingClient'
 import { OnboardingSignInCard, RetryLoadButton, SignOutAndRetryButton } from './_components/OnboardingAccess'
 
+// The starter's final submit sends their documents after the response (new-starter.ts), and each
+// one renders a PDF. This route's own time limit covers that work; the daily job picks up anything
+// that did not finish.
+export const maxDuration = 120
+
 interface OnboardingPageProps {
   params: Promise<{ token: string }>
 }

@@ -10,7 +10,7 @@
  *
  * Pure functions only: no Supabase, no Zod, safe to import from client components.
  */
-import { dateOfBirthError } from './field-rules';
+import { dateOfBirthError, guardianFieldErrors } from './field-rules';
 
 export type OnboardingSectionKey =
   | 'personal'
@@ -52,16 +52,23 @@ function hasText(value: string | null | undefined): boolean {
   return Boolean(value && value.trim());
 }
 
-/** First name, last name and a date of birth we accept. */
+/**
+ * First name, last name and a date of birth we accept, and for someone under 18 on the London
+ * date, a parent or guardian's full name and email (owner decision, 12 December 2026: their
+ * agreement is signed by a parent or guardian too).
+ */
 export function isPersonalComplete(personal: {
   first_name?: string | null;
   last_name?: string | null;
   date_of_birth?: string | null;
+  guardian_name?: string | null;
+  guardian_email?: string | null;
 } | null | undefined): boolean {
   if (!personal) return false;
   return hasText(personal.first_name)
     && hasText(personal.last_name)
-    && dateOfBirthError(personal.date_of_birth) === null;
+    && dateOfBirthError(personal.date_of_birth) === null
+    && Object.keys(guardianFieldErrors(personal)).length === 0;
 }
 
 /** A main contact with a name and at least one number to ring. */
@@ -89,7 +96,7 @@ export function isFinancialComplete(financial: {
 
 /** What to tell the starter when a section stops them submitting. */
 export const ONBOARDING_INCOMPLETE_MESSAGES: Record<OnboardingSectionKey, string> = {
-  personal: 'Add your first name, last name and date of birth in Personal Details.',
+  personal: 'Add your first name, last name and date of birth in Personal Details. If you are under 18, add a parent or guardian\'s name and email too.',
   emergency_contacts: 'Add a name and a phone number for your main emergency contact.',
   financial: 'Add your bank sort code and account number in Financial Details, so we can pay you.',
   health: 'Save the Health Information step. You can leave every question unanswered.',

@@ -47,6 +47,12 @@ const authSignInMock = vi.fn()
 vi.mock('@/services/auth', () => ({
   AuthService: { signIn: (...args: unknown[]) => authSignInMock(...args) },
 }))
+// The new starter documents have their own tests (tests/lib/signing/new-starter.test.ts); here only
+// that the submit hands the starter over, and is never failed or undone by it.
+const startDocumentsMock = vi.fn()
+vi.mock('@/lib/signing/new-starter', () => ({
+  startNewStarterDocuments: (...args: unknown[]) => startDocumentsMock(...args),
+}))
 vi.mock('@/lib/email/employee-invite-emails', () => ({
   sendWelcomeEmail: vi.fn(),
   sendChaseEmail: vi.fn(),
@@ -584,6 +590,33 @@ describe('employee onboarding journey', () => {
     expect(await submitOnboardingProfile(token)).toEqual({ success: true })
   })
 
+  it('hands a finished starter to the documents send, and a failure there never fails or undoes the submit', async () => {
+    startDocumentsMock.mockRejectedValueOnce(new Error('documents send blew up'))
+    const token = await invite('documents@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token)
+    await saveOnboardingTimeOff(token, 'none', [], 1)
+    await fillTheMiddleOfTheFlow(token)
+    await acknowledgeRightToWorkNotice(token)
+
+    expect(await submitOnboardingProfile(token)).toEqual({ success: true })
+    expect(startDocumentsMock).toHaveBeenCalledTimes(1)
+    const completed = db.employees.find((row) => row.email_address === 'documents@example.com')
+    expect(startDocumentsMock).toHaveBeenCalledWith(completed?.employee_id)
+    expect(completed?.status).toBe('Active')
+  })
+
+  it('does not start the documents send when the submit is refused', async () => {
+    const token = await invite('refused@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token, { first_name: 'Alan', last_name: 'Turing' })
+    await fillTheMiddleOfTheFlow(token)
+
+    const result = await submitOnboardingProfile(token)
+    expect(result.success).toBe(false)
+    expect(startDocumentsMock).not.toHaveBeenCalled()
+  })
+
   it('will not complete without an answer about booked time off', async () => {
     const token = await invite('notimeoff@example.com')
     await createEmployeeAccount(token, PASSWORD)
@@ -733,7 +766,7 @@ describe('employee onboarding journey', () => {
     await createEmployeeAccount(token, PASSWORD)
     // 1 January seventeen years back is exactly 17 on every day of this London year.
     const seventeen = `${Number(getTodayIsoDate().slice(0, 4)) - 17}-01-01`
-    await savePersonal(token, { date_of_birth: seventeen })
+    await savePersonal(token, { date_of_birth: seventeen, guardian_name: 'Pat Byron', guardian_email: 'Pat@Example.com' })
     await saveOnboardingTimeOff(token, 'has_dates', [
       { startDate: LEAVE_START, endDate: LEAVE_END_5, leaveType: 'holiday', note: 'Wedding' },
     ], 1)
@@ -752,6 +785,52 @@ describe('employee onboarding journey', () => {
       ageIfUnder18: 17,
       ageUnknown: false,
     })
+  })
+
+  it('will not save an under-18 starter without a parent or guardian name and email, and says which', async () => {
+    const token = await invite('noguardian@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    const seventeen = `${Number(getTodayIsoDate().slice(0, 4)) - 17}-01-01`
+
+    const none = await savePersonal(token, { date_of_birth: seventeen })
+    expect(none.success).toBe(false)
+    expect(none.success === false && Object.keys(none.fieldErrors ?? {}).sort()).toEqual(['guardian_email', 'guardian_name'])
+
+    const badEmail = await savePersonal(token, { date_of_birth: seventeen, guardian_name: 'Pat Byron', guardian_email: 'pat@' })
+    expect(badEmail.success === false && Object.keys(badEmail.fieldErrors ?? {})).toEqual(['guardian_email'])
+    expect(db.employees[0].guardian_name ?? null).toBeNull()
+  })
+
+  it('stores the parent or guardian for an under 18, lower-cases the email, and clears them for an adult', async () => {
+    const token = await invite('guardian@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    const seventeen = `${Number(getTodayIsoDate().slice(0, 4)) - 17}-01-01`
+
+    expect((await savePersonal(token, { date_of_birth: seventeen, guardian_name: ' Pat Byron ', guardian_email: 'Pat@Example.com' })).success).toBe(true)
+    expect(db.employees[0]).toMatchObject({ guardian_name: 'Pat Byron', guardian_email: 'pat@example.com' })
+    const snapshot = await getOnboardingSnapshot(token)
+    expect(snapshot.success && snapshot.data.personal).toMatchObject({ guardian_name: 'Pat Byron', guardian_email: 'pat@example.com' })
+
+    // Changed to an adult date of birth: nothing is asked, and the old entry is not kept.
+    expect((await savePersonal(token, { date_of_birth: DOB, guardian_name: 'Pat Byron', guardian_email: 'pat@example.com' })).success).toBe(true)
+    expect(db.employees[0].guardian_name ?? null).toBeNull()
+    expect(db.employees[0].guardian_email ?? null).toBeNull()
+  })
+
+  it('refuses the final submit for an under 18 who has no parent or guardian on the record', async () => {
+    const token = await invite('lateguardian@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token)
+    await saveOnboardingTimeOff(token, 'none', [], 1)
+    await fillTheMiddleOfTheFlow(token)
+    await acknowledgeRightToWorkNotice(token)
+    // Made 17 behind the wizard's back (a manager edit, say), with no parent or guardian.
+    db.employees[0].date_of_birth = `${Number(getTodayIsoDate().slice(0, 4)) - 17}-01-01`
+
+    const result = await submitOnboardingProfile(token)
+    expect(result.success).toBe(false)
+    expect(result.success === false && result.error).toMatch(/parent or guardian/i)
+    expect(startDocumentsMock).not.toHaveBeenCalled()
   })
 
   it('leaves a note on the record and a failed audit row when the manager email does not go', async () => {

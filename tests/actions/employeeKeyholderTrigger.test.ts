@@ -1,6 +1,6 @@
 // @vitest-environment node
-// Ticking keyholder on an employee sends the agreement, and only on a change from not-a-keyholder
-// to keyholder. The save stands when the send fails, with a visible warning.
+// Ticking keyholder on an employee never sends the keyholder agreement: it is manual, from the
+// Signing tab (owner decision, 12 December 2026). Under 18 is still refused before anything is saved.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -70,21 +70,14 @@ beforeEach(() => {
 })
 
 describe('ticking keyholder on an existing employee', () => {
-  it('sends the agreement when keyholder goes from false to true', async () => {
+  it('saves and sends nothing when keyholder goes from false to true', async () => {
     const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(mocks.sendKeyholder).toHaveBeenCalledWith({ employeeId: ID, onlyIfNone: true })
-    expect(result).toMatchObject({ type: 'success' })
-    expect(result?.message).toContain('The keyholder agreement has been sent for signing.')
-    expect(result?.warning).toBeUndefined()
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.sendKeyholder).not.toHaveBeenCalled()
+    expect(result).toEqual({ type: 'success', message: 'Employee updated successfully.', employeeId: ID })
   })
 
-  it('sends it when keyholder was null', async () => {
-    mocks.before = { keyholder_status: null, date_of_birth: '1990-05-01' }
-    await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(mocks.sendKeyholder).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not send when they were already a keyholder, or the box is not ticked, or the field is absent', async () => {
+  it('sends nothing when they were already a keyholder, or the box is not ticked, or the field is absent', async () => {
     mocks.before = { keyholder_status: true, date_of_birth: '1990-05-01' }
     await updateEmployee(null, form({ keyholder_status: 'true' }))
     mocks.before = { keyholder_status: false, date_of_birth: '1990-05-01' }
@@ -109,37 +102,6 @@ describe('ticking keyholder on an existing employee', () => {
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('keeps the save and warns when the send is refused', async () => {
-    mocks.sendKeyholder.mockResolvedValue({ error: 'Add these to the employee record first, so the agreement has no blanks: home address and post code.' })
-    const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(mocks.update).toHaveBeenCalledTimes(1)
-    expect(result).toMatchObject({ type: 'success', warning: true })
-    expect(result?.message).toContain('The keyholder agreement was not sent')
-    expect(result?.message).toContain('home address and post code')
-  })
-
-  it('keeps the save and warns when the send throws', async () => {
-    mocks.sendKeyholder.mockRejectedValue(new Error('createSigningRequest failed'))
-    const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(mocks.update).toHaveBeenCalledTimes(1)
-    expect(result).toMatchObject({ type: 'success', warning: true })
-    expect(result?.message).toContain('The keyholder agreement was not sent')
-    expect(result?.message).not.toContain('createSigningRequest failed')
-  })
-
-  it('warns when the request was created but the link email did not go', async () => {
-    mocks.sendKeyholder.mockResolvedValue({ success: true, data: { documentId: 'd', deliveries: [] }, deliveryWarning: 'There is no email address on their record, so use "Sign in Person" on the Signing tab.' })
-    const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(result).toMatchObject({ type: 'success', warning: true })
-    expect(result?.message).toContain('Sign in Person')
-  })
-
-  it('says nothing about it when one is already out or signed', async () => {
-    mocks.sendKeyholder.mockResolvedValue({ success: true, skipped: true })
-    const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
-    expect(result).toEqual({ type: 'success', message: 'Employee updated successfully.', employeeId: ID })
-  })
-
   it('does not save when the earlier state cannot be read', async () => {
     mocks.readError = { message: 'db down' }
     const result = await updateEmployee(null, form({ keyholder_status: 'true' }))
@@ -149,24 +111,16 @@ describe('ticking keyholder on an existing employee', () => {
 })
 
 describe('adding a keyholder', () => {
-  it('sends the agreement for a new keyholder and keeps the employee when it fails', async () => {
-    mocks.sendKeyholder.mockResolvedValue({ error: 'Add these to the employee record first, so the agreement has no blanks: date of birth.' })
+  it('creates the employee and sends no agreement', async () => {
     const result = await addEmployee(null, form({ keyholder_status: 'true' }))
     expect(mocks.create).toHaveBeenCalledTimes(1)
-    expect(mocks.sendKeyholder).toHaveBeenCalledWith({ employeeId: ID, onlyIfNone: true })
-    expect(result).toMatchObject({ type: 'success', warning: true, employeeId: ID })
-    expect(result?.followUpError).toContain('The keyholder agreement was not sent')
+    expect(mocks.sendKeyholder).not.toHaveBeenCalled()
+    expect(result).toEqual({ type: 'success', message: 'Employee created successfully.', employeeId: ID })
   })
 
   it('refuses a new keyholder under 18 before creating anyone', async () => {
     const result = await addEmployee(null, form({ keyholder_status: 'true', date_of_birth: '2011-03-01' }))
     expect(result).toMatchObject({ type: 'error', message: 'Keyholders must be 18 or over.' })
     expect(mocks.create).not.toHaveBeenCalled()
-  })
-
-  it('sends nothing for someone who is not a keyholder', async () => {
-    const result = await addEmployee(null, form({ keyholder_status: 'false' }))
-    expect(mocks.sendKeyholder).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ type: 'success' })
   })
 })

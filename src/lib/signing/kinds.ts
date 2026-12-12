@@ -9,6 +9,7 @@ import {
   type SigningWordingInput,
 } from './training-wording'
 import { alcoholAuthorisationCompanyWording, staffHandbookWording } from './staff-handbook-wording'
+import { payChangeNoticeWording } from './pay-change-notice-wording'
 import { uploadedOwnerAgreementText } from './uploads/wording'
 import {
   SIGNING_EXPIRY_DAYS,
@@ -165,6 +166,21 @@ export const SIGNING_KIND_DEFINITIONS: Record<SigningKind, SigningKindDefinition
     sendPermission: { module: 'employees', action: 'edit' },
     viewPermission: { module: 'employees', action: 'view_documents' },
     companyAgreementWording: alcoholAuthorisationCompanyWording,
+  },
+  pay_change_notice: {
+    kind: 'pay_change_notice',
+    label: 'Pay change notice',
+    // A notice of a new hourly rate. The worker confirms they have read it; nobody signs for the
+    // business, because it changes nothing in the agreement but the rate that already applies.
+    mode: 'acknowledge',
+    brand: 'staff',
+    subjectType: 'employee',
+    signerRoles: ['worker'],
+    companySigns: false,
+    source: 'generator',
+    sendPermission: { module: 'employees', action: 'edit' },
+    viewPermission: { module: 'employees', action: 'view_documents' },
+    agreementWording: payChangeNoticeWording,
   },
   terms_variation: {
     kind: 'terms_variation',

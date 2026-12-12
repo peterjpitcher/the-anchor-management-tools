@@ -6,6 +6,7 @@ import {
   isPersonalComplete,
   maskTail,
 } from '@/lib/employees/onboarding-rules'
+import { getTodayIsoDate } from '@/lib/dateUtils'
 import { passwordError, PASSWORD_MIN_LENGTH } from '@/lib/employees/password-rule'
 import { inviteTokenProblem } from '@/lib/employees/invite-token-rules'
 
@@ -16,6 +17,18 @@ describe('onboarding section completeness', () => {
     expect(isPersonalComplete({ first_name: 'Sam', last_name: 'Reed', date_of_birth: '1990-02-30' })).toBe(false)
     expect(isPersonalComplete({ first_name: '  ', last_name: 'Reed', date_of_birth: '1990-05-01' })).toBe(false)
     expect(isPersonalComplete(null)).toBe(false)
+  })
+
+  it('needs a parent or guardian name and email for someone under 18, and nothing extra from an adult', () => {
+    // 1 January seventeen years back is exactly 17 on every day of this London year.
+    const seventeen = `${Number(getTodayIsoDate().slice(0, 4)) - 17}-01-01`
+    const base = { first_name: 'Sam', last_name: 'Reed', date_of_birth: seventeen }
+    expect(isPersonalComplete(base)).toBe(false)
+    expect(isPersonalComplete({ ...base, guardian_name: 'Pat Reed' })).toBe(false)
+    expect(isPersonalComplete({ ...base, guardian_name: 'Pat Reed', guardian_email: 'not an email' })).toBe(false)
+    expect(isPersonalComplete({ ...base, guardian_name: 'P', guardian_email: 'pat@example.com' })).toBe(false)
+    expect(isPersonalComplete({ ...base, guardian_name: 'Pat Reed', guardian_email: 'pat@example.com' })).toBe(true)
+    expect(isPersonalComplete({ first_name: 'Sam', last_name: 'Reed', date_of_birth: '1990-05-01' })).toBe(true)
   })
 
   it('needs a name and a number for the main emergency contact', () => {

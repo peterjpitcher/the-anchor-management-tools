@@ -8,6 +8,7 @@ import { shouldHoldSigningReminder } from '@/lib/private-bookings/reminder-day-g
 import { buildSigningStaffNoticeEmail } from './emails'
 import { signingKindOptions } from './kinds'
 import { finaliseSigningDocument, resendSigningLink } from './service'
+import { notifyManagerOfStaffExpiry } from './staff-document-alerts'
 import { findReasonToStopReminders, findSubjectClosure } from './subject-state'
 import { describeSigningSubject } from './subjects'
 import {
@@ -127,7 +128,21 @@ export async function runSigningReminders(now: Date = new Date()): Promise<Signi
           .insert({ document_id: document.id, event: 'expired', occurred_at: now.toISOString() })
         if (eventError) throw new Error(eventError.message)
         run.expired += 1
-        await notifySenderOfExpiry(admin, document)
+        // A staff document that expires unsigned is also reported to the manager mailbox
+        // (owner decision 7, 12 December 2026). Each notice is its own step, so one that fails
+        // does not stop the other, and either failure is counted and alerted.
+        let senderError: unknown = null
+        try {
+          await notifySenderOfExpiry(admin, document)
+        } catch (error) {
+          senderError = error
+        }
+        try {
+          if (!(await notifyManagerOfStaffExpiry(document))) throw new Error('the email was not sent')
+        } catch (error) {
+          note(`telling the manager mailbox that ${document.id} expired`, error)
+        }
+        if (senderError) throw senderError
       } catch (error) {
         note(`expiring ${document.id}`, error)
       }
