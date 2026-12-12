@@ -1166,7 +1166,10 @@ export async function POST(request: NextRequest) {
             normalizedPhone,
             bookingResult,
             nextStepUrl,
-            skipCustomerSms: payload.skip_customer_sms === true && bookingResult.state === 'pending_payment'
+            skipCustomerSms: payload.skip_customer_sms === true && bookingResult.state === 'pending_payment',
+            // A confirmed booking whose confirmation did not go is told to the manager, who rings
+            // the guest. Never retried: a second send could reach a guest twice.
+            alertManagerIfNotDelivered: true,
           }),
         ])
 
@@ -1185,6 +1188,31 @@ export async function POST(request: NextRequest) {
             }
           })
           smsMeta = { success: false, code: 'unexpected_exception', logFailure: false }
+          // The send task itself blew up before it could say whether anything went. For a
+          // confirmed booking the guest may have heard nothing, so the manager is told (once per
+          // booking, reference only).
+          if (bookingResult.state === 'confirmed' && bookingResult.table_booking_id) {
+            try {
+              await alertMoneyNeedsAPerson(supabase, {
+                domain: 'table_bookings',
+                bookingId: bookingResult.table_booking_id,
+                kind: 'confirmation_not_delivered',
+                subjectTag: 'BOOKING ACTION NEEDED',
+                title: 'A confirmed booking could not be told to the guest',
+                summary:
+                  'A guest booked online and the booking is confirmed, but the confirmation could not be sent to them. The system has not tried again. Open the booking and ring the guest to give them their booking details.',
+                context: {
+                  'Booking reference': bookingResult.booking_reference ?? 'unknown',
+                  Reason: 'send_task_rejected',
+                },
+              })
+            } catch (alertError) {
+              logger.error('Could not raise the confirmation not delivered alert', {
+                error: alertError instanceof Error ? alertError : new Error(String(alertError)),
+                metadata: { tableBookingId: bookingResult.table_booking_id },
+              })
+            }
+          }
         }
 
         if (

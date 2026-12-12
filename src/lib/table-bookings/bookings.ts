@@ -493,6 +493,42 @@ async function loadBookingPreorderDeadline(
   }
 }
 
+/**
+ * Tells the manager that a CONFIRMED booking's confirmation did not reach the guest, so a person
+ * can ring them. The guest has a booking and no message: they may not know the time, and the
+ * website only shows the screen. Once per booking (alertMoneyNeedsAPerson keys it), naming the
+ * booking reference and a reason code only: never the guest's name, number, email or the
+ * provider's message, which often repeats the number. The send is never retried here. Never
+ * throws: the booking stands whether or not the alert goes.
+ */
+async function alertConfirmationNotDelivered(
+  supabase: SupabaseClient<any, 'public', any>,
+  bookingResult: TableBookingRpcResult,
+  reason: string,
+): Promise<void> {
+  if (bookingResult.state !== 'confirmed' || !bookingResult.table_booking_id) return
+  try {
+    await alertMoneyNeedsAPerson(supabase, {
+      domain: 'table_bookings',
+      bookingId: bookingResult.table_booking_id,
+      kind: 'confirmation_not_delivered',
+      subjectTag: 'BOOKING ACTION NEEDED',
+      title: 'A confirmed booking could not be told to the guest',
+      summary:
+        'A guest booked online and the booking is confirmed, but neither the confirmation email nor the text reached them. The system has not tried again. Open the booking and ring the guest to give them their booking details.',
+      context: {
+        'Booking reference': bookingResult.booking_reference ?? 'unknown',
+        Reason: reason,
+      },
+    })
+  } catch (error) {
+    logger.error('Could not raise the confirmation not delivered alert', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { tableBookingId: bookingResult.table_booking_id },
+    })
+  }
+}
+
 export async function sendTableBookingCreatedSmsIfAllowed(
   supabase: SupabaseClient<any, 'public', any>,
   input: {
@@ -510,6 +546,12 @@ export async function sendTableBookingCreatedSmsIfAllowed(
      * confirmation of any kind, no deposit terms and no pay-by time. They get the email now.
      */
     skipCustomerSms?: boolean
+    /**
+     * Raise a manager alert when a CONFIRMED booking's confirmation did not reach the guest.
+     * Set by the public booking route only: staff-made bookings are taken with the guest in front
+     * of them, and some deliberately have no way to be contacted.
+     */
+    alertManagerIfNotDelivered?: boolean
   }
 ): Promise<{
   notificationChannel?: TableBookingNotificationChannel
@@ -531,6 +573,9 @@ export async function sendTableBookingCreatedSmsIfAllowed(
     .maybeSingle()
 
   if (error || !customerRow) {
+    if (input.alertManagerIfNotDelivered) {
+      await alertConfirmationNotDelivered(supabase, input.bookingResult, error ? 'customer_lookup_failed' : 'customer_not_found')
+    }
     return { sms: null }
   }
 
@@ -750,6 +795,9 @@ export async function sendTableBookingCreatedSmsIfAllowed(
         code: thrownSafety.code,
       },
     })
+    if (input.alertManagerIfNotDelivered) {
+      await alertConfirmationNotDelivered(supabase, input.bookingResult, `send_threw (${thrownSafety.code ?? 'no code'})`)
+    }
     return {
       sms: {
         success: false,
@@ -806,6 +854,10 @@ export async function sendTableBookingCreatedSmsIfAllowed(
       short_link_fallback: shortLinkFallback,
     },
   })
+
+  if (!notificationDeliveredOrUnknown && input.alertManagerIfNotDelivered) {
+    await alertConfirmationNotDelivered(supabase, input.bookingResult, `not_delivered (${smsCode ?? 'no code'})`)
+  }
 
   return {
     // The channel that reached the guest, which the website names on its confirmation screen.

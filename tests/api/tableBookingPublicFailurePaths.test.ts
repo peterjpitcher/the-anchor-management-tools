@@ -412,4 +412,29 @@ describe('POST /api/table-bookings when a dependency fails', () => {
     expect(supabase.rpc).not.toHaveBeenCalled()
     expect(supabase.idem.size).toBe(0)
   })
+
+  it('tells the manager, by reference only, when the confirmation task rejects, and still answers 201 without retrying', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+    sendTableBookingCreatedSmsIfAllowed.mockRejectedValue(new Error('twilio exploded for +447700900123'))
+
+    const response = await POST(buildRequest() as never)
+
+    expect(response.status).toBe(201)
+    expect((await body(response)).data).toMatchObject({ state: 'confirmed', notification_sent: false })
+    expect(sendTableBookingCreatedSmsIfAllowed).toHaveBeenCalledOnce()
+    const alerts = alertMoneyNeedsAPerson.mock.calls.filter(([, input]) => input.kind === 'confirmation_not_delivered')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0][1]).toMatchObject({ bookingId: BOOKING_ID })
+    expect(JSON.stringify(alerts[0][1])).not.toMatch(/447700900123|Pat/)
+  })
+
+  it('asks the booking function to alert on a failed confirmation', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    await POST(buildRequest() as never)
+
+    expect(sendTableBookingCreatedSmsIfAllowed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ alertManagerIfNotDelivered: true }))
+  })
 })
