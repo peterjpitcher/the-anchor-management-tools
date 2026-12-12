@@ -9,7 +9,7 @@ const emptyContact = () => ({ name: '', relationship: '', phone_number: '', mobi
 export function emptyOnboardingValues(): OnboardingValues {
   return {
     personal: {
-      first_name: '', last_name: '', preferred_name: '', date_of_birth: '',
+      first_name: '', last_name: '', preferred_name: '', date_of_birth: '', guardian_name: '', guardian_email: '',
       address: '', post_code: '', phone_number: '', mobile_number: '',
     },
     emergency_contacts: { primary: emptyContact(), secondary: emptyContact() },
