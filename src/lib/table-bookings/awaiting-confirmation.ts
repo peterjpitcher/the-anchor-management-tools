@@ -124,7 +124,7 @@ export type ConfirmByPhoneResult = { ok: true } | { ok: false; reason: ConfirmBy
 export const CONFIRM_BY_PHONE_REFUSAL_MESSAGES: Record<ConfirmByPhoneRefusal, string> = {
   not_found: 'That booking was not found.',
   not_confirmed: 'This booking is cancelled or not confirmed, so it cannot be confirmed by phone.',
-  already_confirmed: 'This booking is already confirmed by the guest.',
+  already_confirmed: 'This booking is already confirmed.',
   started: 'This booking has already started, so it cannot be confirmed now.',
 }
 

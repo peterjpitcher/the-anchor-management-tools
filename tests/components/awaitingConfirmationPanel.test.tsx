@@ -34,7 +34,7 @@ describe('AwaitingConfirmationPanel: Confirmed by phone', () => {
   it('keeps the guest on the list and shows the refusal message when it is refused', async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
       if (!init?.method) return new Response(JSON.stringify({ data: [item('a', 'Ada')] }), { status: 200 })
-      return new Response(JSON.stringify({ error: 'This booking is already confirmed by the guest.' }), { status: 409 })
+      return new Response(JSON.stringify({ error: 'This booking is already confirmed.' }), { status: 409 })
     })
     render(<AwaitingConfirmationPanel canEdit />)
     await screen.findByText('Ada')
