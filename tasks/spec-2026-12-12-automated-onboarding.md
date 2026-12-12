@@ -21,9 +21,22 @@ Peter's decisions, 12 December 2026. Goal: nothing staff must sign or be told de
 
 ## Build
 
-- [ ] A: onboarding completion sends (agreement as Peter, handbook, opt-out 18+, alcohol 18+ as Billy); missing-details email and daily retry; keyholder auto-send removed.
-- [ ] A: unsigned expiry email and daily outstanding list to manager@the-anchor.pub.
-- [ ] C: 18th birthday job; pay change notice; April rates reminder.
+- [x] A: onboarding completion sends (agreement as Peter, handbook, opt-out 18+, alcohol 18+ as Billy); missing-details email and daily retry; keyholder auto-send removed.
+- [x] A: unsigned expiry email and daily outstanding list to manager@the-anchor.pub.
+- [x] C: 18th birthday job; pay change notice; April rates reminder.
 - [ ] B: right to work gate (rota and clock-in, new starters, switch for everyone), daily to-fix email, expiry warnings.
 - [ ] D: three courses written, uploaded, assigned to Peter and Billy only.
 - [ ] Gates, migrations applied, released, verified.
+
+## Results (builder, 12 December 2026, local only, nothing pushed or applied)
+
+Built on `feat/automated-onboarding`: new starter documents on onboarding completion (`new-starter.ts`), one daily cron `/api/cron/staff-documents-daily` (09:45 UTC) for the retry, 18th birthdays, pay change notices, the April rates reminder and the outstanding list, the expiry email to manager@, the `pay_change_notice` kind, and the keyholder auto-send removed.
+
+Facts for release:
+- Migration `20261212120000_signing_pay_change_notice_kind.sql` (kind check only, no new table). Apply before the code.
+- Set `NEW_STARTER_AUTOMATION_FROM` (`new-starter.ts`), `PAY_NOTICES_FROM` (`pay-change.ts`) and the `monitoredFrom` for the cron (`monitored-jobs.ts`) to the release date.
+- "Pending" is derived: finished onboarding on or after the cut-off and no non-voided document of that kind. A declined or expired document is not re-sent.
+- Peter and Billy are found at run time by sign-in email in `profiles`. If either is not found exactly once, that document is skipped and manager@ is told.
+- Under 18: the agreement cannot be sent automatically (no guardian details on the record). manager@ is told to send it from the Signing tab. The opt-out and alcohol authorisation are never sent under 18.
+- The pay clause in the worker agreement says "We will confirm changes in writing"; the notice does that and changes nothing else.
+- Not built: decisions 8 to 10 (rota, clock-in, right to work), wage deduction consent (stays manual).
