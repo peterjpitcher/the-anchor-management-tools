@@ -3,11 +3,8 @@
 import { useMemo, useState } from 'react'
 
 import {
-  BarChart,
   Badge,
   Button,
-  CHART_COLOURS,
-  ComboChart,
   ConfirmDialog,
   DataTable,
   DescriptionList,
@@ -18,15 +15,12 @@ import {
   Field,
   Icon,
   IconButton,
-  LineChart,
   Modal,
   Popover,
-  RevenueChart,
   RowActions,
   Section,
   Segmented,
   Select,
-  Sparkline,
   Table,
   TableBody,
   TableCell,
@@ -37,13 +31,13 @@ import {
   Tabs,
   Textarea,
   Tooltip,
-  formatChartValue,
   toast,
   usePopoverClose,
   type Column,
   type DataTableSortDirection,
   type TableSortDirection,
 } from '@/ds'
+import { BarChart, CHART_COLOURS, ComboChart, LineChart, RevenueChart, Sparkline, formatChartValue } from '@/ds/composites/Chart'
 
 import { Example, ReferenceCard, TableCard } from './reference-ui'
 

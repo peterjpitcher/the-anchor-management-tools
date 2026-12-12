@@ -7,7 +7,7 @@ const { listMock, deleteMock } = vi.hoisted(() => ({
   deleteMock: vi.fn(),
 }))
 
-vi.mock('googleapis', () => ({
+vi.mock('@/lib/google-calendar-api', () => ({
   google: {
     calendar: () => ({
       events: {

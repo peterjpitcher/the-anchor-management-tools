@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ facts: null as Record<string, unknown> | null, inserted: [] as Array<Record<string, any>> }))
 
-vi.mock('googleapis', () => {
+vi.mock('@/lib/google-calendar-api', () => {
   const calendar = {
     events: {
       insert: vi.fn(async (input: { requestBody: Record<string, unknown> }) => {

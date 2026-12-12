@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import { getAppUrl } from '@/lib/env'
 import type { OAuth2Client } from 'google-auth-library'
 import { fromZonedTime } from 'date-fns-tz'

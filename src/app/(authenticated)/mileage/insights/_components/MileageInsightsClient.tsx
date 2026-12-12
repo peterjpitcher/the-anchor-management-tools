@@ -4,7 +4,6 @@ import { useState, useTransition, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
-  BarChart,
   Card,
   CardBody,
   CardHeader,
@@ -17,6 +16,7 @@ import {
   StatGrid,
   type Column,
 } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import {
   getMileageInsights,
   type MileageInsightsData,

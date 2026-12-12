@@ -12,7 +12,7 @@ import 'server-only'
  * does not send calendar change notifications every run.
  */
 import { createHash } from 'crypto'
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import type { OAuth2Client } from 'google-auth-library'
 import { getOAuth2Client } from '@/lib/google-calendar'
 import { PUB_OPS_EVENT_BOOKINGS_CALENDAR_ID } from '@/lib/google-calendar-targets'

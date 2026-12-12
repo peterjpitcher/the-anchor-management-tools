@@ -10,7 +10,7 @@
 
 import path from 'path'
 import { config } from 'dotenv'
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getOAuth2Client, isCalendarConfigured, syncCalendarEvent } from '@/lib/google-calendar'
 import { getErrorCode, getErrorMessage } from '@/lib/errors'

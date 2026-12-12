@@ -6,8 +6,6 @@ import {
   Card,
   CardBody,
   CardHeader,
-  ChartTooltipRow,
-  ComboChart,
   Empty,
   Segmented,
   Stat,
@@ -18,9 +16,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  type ChartSeries,
-  type ChartTooltipItem,
 } from '@/ds'
+import { ChartTooltipRow, ComboChart, type ChartSeries, type ChartTooltipItem } from '@/ds/composites/Chart'
 import type { YearOnYearData, YearOnYearYear, YearlyComparisonWindow } from '@/types/cashing-up'
 
 type Mode = 'full' | 'same'

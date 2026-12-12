@@ -1,4 +1,4 @@
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import { addHours } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import type { PrivateBooking } from '@/types/private-bookings'

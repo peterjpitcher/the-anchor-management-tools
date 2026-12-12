@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { BarChart, Card, CardBody, CardHeader, Empty, PageLayout, Segmented, Stat, StatGrid } from '@/ds'
+import { Card, CardBody, CardHeader, Empty, PageLayout, Segmented, Stat, StatGrid } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import type { MgdInsightsData, MgdGranularity } from '@/app/actions/mgd'
 import { MGD_INSIGHTS_LAYOUT } from '../../_shared/nav'
 

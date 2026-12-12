@@ -6,7 +6,7 @@ const { insertMock, updateMock, deleteMock } = vi.hoisted(() => ({
   deleteMock: vi.fn(),
 }))
 
-vi.mock('googleapis', () => ({
+vi.mock('@/lib/google-calendar-api', () => ({
   google: { calendar: () => ({ events: { insert: insertMock, update: updateMock, delete: deleteMock } }) },
 }))
 vi.mock('@/lib/google-calendar', () => ({ getOAuth2Client: vi.fn(async () => ({})) }))

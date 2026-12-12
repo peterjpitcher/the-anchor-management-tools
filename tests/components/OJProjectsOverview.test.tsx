@@ -36,10 +36,18 @@ vi.mock('@/ds', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/ds')>()
   return {
     ...actual,
+    toast,
+  }
+})
+
+// Charts are imported from their own module, not the '@/ds' barrel.
+vi.mock('@/ds/composites/Chart', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/ds/composites/Chart')>()
+  return {
+    ...actual,
     RevenueChart: ({ data }: { data: Array<{ day: string; amount: number }> }) => (
       <div data-testid="work-history-chart" data-chart={JSON.stringify(data)} />
     ),
-    toast,
   }
 })
 

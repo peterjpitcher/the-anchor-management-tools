@@ -36,7 +36,7 @@ function parseServiceAccount(raw: string): Record<string, unknown> {
 }
 
 async function validateGoogleAuth(serviceAccount: Record<string, unknown>) {
-  const { google } = await import('googleapis')
+  const { google } = await import('@/lib/google-calendar-api')
   const auth = new google.auth.GoogleAuth({
     credentials: serviceAccount,
     scopes: ['https://www.googleapis.com/auth/calendar'],
