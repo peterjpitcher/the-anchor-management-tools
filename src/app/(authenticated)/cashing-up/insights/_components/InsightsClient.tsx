@@ -2,18 +2,13 @@
 
 import { useState, useCallback } from 'react'
 import {
-  BarChart,
   Card,
   CardHeader,
   CardBody,
-  ChartTooltipRow,
-  ComboChart,
   PageLayout,
-  RevenueChart,
   StatGrid,
-  type ChartSeries,
-  type ChartTooltipItem,
 } from '@/ds'
+import { BarChart, ChartTooltipRow, ComboChart, RevenueChart, type ChartSeries, type ChartTooltipItem } from '@/ds/composites/Chart'
 import { Alert, Empty, PageLoading, Select, Stat } from '@/ds'
 import { getInsightsDataAction } from '@/app/actions/cashing-up'
 import type { CashupInsightsData, CashupInsightsPeriod, YearOnYearData } from '@/types/cashing-up'

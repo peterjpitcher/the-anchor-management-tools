@@ -21,7 +21,7 @@ interface EmployeeBirthday {
 
 // Helper to get calendar client dynamically
 async function getCalendarClient() {
-  const { google } = await import('googleapis');
+  const { google } = await import('@/lib/google-calendar-api');
   return google.calendar('v3');
 }
 

@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 vi.mock('@/lib/google-calendar', () => ({ getOAuth2Client: vi.fn(async () => ({})) }))
 vi.mock('@/lib/events/series-data', () => seriesData)
 // No test reaches Google: every calendar call fails at once.
-vi.mock('googleapis', () => ({
+vi.mock('@/lib/google-calendar-api', () => ({
   google: {
     calendar: () => ({
       events: new Proxy({}, { get: () => async () => { throw new Error('no network in tests') } }),

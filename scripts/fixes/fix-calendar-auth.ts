@@ -50,7 +50,7 @@ if (process.version.startsWith('v22')) {
 // Test if the issue persists
 async function testAuth() {
   try {
-    const { google } = require('googleapis')
+    const { google } = require('@/lib/google-calendar-api')
     const serviceAccountStr = process.env.GOOGLE_SERVICE_ACCOUNT_KEY
     
     if (serviceAccountStr) {

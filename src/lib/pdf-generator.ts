@@ -12,12 +12,6 @@ import { getDocumentLogoDataUri } from '@/lib/pdf/document-logo'
 import { FIND_CLIPPED_SHEETS, PdfSheetOverflowError } from '@/lib/pdf/sheet-overflow'
 import type { InvoiceWithDetails, QuoteWithDetails } from '@/types/invoices'
 
-// Helper to load puppeteer deps dynamically
-async function loadPuppeteer() {
-  const puppeteer = (await import('puppeteer')).default
-  const chromium = (await import('@sparticuz/chromium')).default
-  return { puppeteer, chromium }
-}
 
 type PdfGeneratorBrowser = {
   newPage: () => Promise<any>
@@ -117,17 +111,25 @@ async function closePdfPage(page: PdfGeneratorPage): Promise<void> {
 }
 
 export async function createPdfBrowser(): Promise<PdfGeneratorBrowser> {
-  const { puppeteer, chromium } = await loadPuppeteer()
   const useSparticuzChromium = Boolean(process.env.VERCEL) && process.platform === 'linux'
 
-  const executablePath = useSparticuzChromium
-    ? await getChromiumExecutablePath(chromium)
-    : puppeteer.executablePath()
+  if (useSparticuzChromium) {
+    // Production: puppeteer-core drives the Chromium build made for serverless functions.
+    const puppeteer = (await import('puppeteer-core')).default
+    const chromium = (await import('@sparticuz/chromium')).default
+    return puppeteer.launch({
+      headless: true,
+      args: chromium.args,
+      executablePath: await getChromiumExecutablePath(chromium),
+    })
+  }
 
+  // Local runs: full puppeteer, a dev dependency, finds the Chrome it downloaded on install.
+  const puppeteer = (await import('puppeteer')).default
   return puppeteer.launch({
     headless: true,
-    args: useSparticuzChromium ? chromium.args : LOCAL_CHROMIUM_ARGS,
-    executablePath,
+    args: LOCAL_CHROMIUM_ARGS,
+    executablePath: puppeteer.executablePath(),
   })
 }
 

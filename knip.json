@@ -17,6 +17,7 @@
     "supabase",
     "tailwindcss"
   ],
+  "ignore": [".puppeteerrc.cjs"],
   "ignoreIssues": {
     "src/types/database.generated.ts": ["exports", "types"]
   }

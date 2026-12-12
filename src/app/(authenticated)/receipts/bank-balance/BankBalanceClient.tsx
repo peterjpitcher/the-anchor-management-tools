@@ -1,7 +1,8 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Card, CardBody, CardHeader, Empty, LineChart, Segmented, Stat, StatGrid, type ChartSeries } from '@/ds'
+import { Card, CardBody, CardHeader, Empty, Segmented, Stat, StatGrid } from '@/ds'
+import { LineChart, type ChartSeries } from '@/ds/composites/Chart'
 import { ReceiptsPageChrome } from '../_components/ReceiptsPageChrome'
 import {
   BANK_BALANCE_RANGES,

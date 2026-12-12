@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Alert, Button, Modal, Card, CardBody, CardHeader, Empty, PageLoading, Sparkline, StatGrid } from '@/ds'
+import { Alert, Button, Modal, Card, CardBody, CardHeader, Empty, PageLoading, StatGrid } from '@/ds'
+import { Sparkline } from '@/ds/composites/Chart'
 import { Stat, Badge } from '@/ds'
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getErrorCode } from '@/lib/errors'
 import { getOAuth2Client } from '@/lib/google-calendar'

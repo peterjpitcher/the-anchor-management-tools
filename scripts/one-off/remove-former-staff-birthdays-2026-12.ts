@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     .order('last_name')
   if (error) throw new Error(`Could not load former staff: ${error.message}`)
 
-  const { google } = await import('googleapis')
+  const { google } = await import('@/lib/google-calendar-api')
   const calendar = google.calendar('v3')
   const auth = await getOAuth2Client()
   const calendarId = getSharedOperationsCalendarId()

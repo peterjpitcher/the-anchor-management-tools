@@ -1,4 +1,5 @@
-import { Alert, BarChart, Card, CardBody, CardHeader, Empty, ProgressBar } from '@/ds'
+import { Alert, Card, CardBody, CardHeader, Empty, ProgressBar } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import type { TillAgainstTarget, TillChartPoint, TillPerformanceView } from '@/lib/till/performance'
 import {
   formatPence,

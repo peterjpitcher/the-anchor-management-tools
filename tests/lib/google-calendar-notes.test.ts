@@ -21,7 +21,7 @@ const {
   warn: vi.fn(),
 }))
 
-vi.mock('googleapis', () => ({
+vi.mock('@/lib/google-calendar-api', () => ({
   google: {
     calendar: vi.fn(() => ({
       events: {

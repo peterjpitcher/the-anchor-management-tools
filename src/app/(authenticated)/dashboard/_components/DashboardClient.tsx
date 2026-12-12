@@ -14,10 +14,10 @@ import {
   LinkButton,
   PageLayout,
   ProgressBar,
-  RevenueChart,
   Stat,
   StatGrid,
 } from '@/ds'
+import { RevenueChart } from '@/ds/composites/Chart'
 import { ACTION_ITEM_SEVERITY_CLASSES, revenueChangeTone, type DashboardStatTone } from '../_shared/status-ui'
 
 /* ---------- Types ---------- */

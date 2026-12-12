@@ -2,10 +2,21 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
-  PageLayout, Segmented,
-  Card, CardHeader, CardBody, BarChart, Empty, StatGrid,
-  Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
+  PageLayout,
+  Segmented,
+  Card,
+  CardHeader,
+  CardBody,
+  Empty,
+  StatGrid,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
 } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import { Stat, Badge, Button } from '@/ds'
 import { getShortLinkVolumeAdvanced } from '@/app/actions/short-links'
 import { SHORT_LINKS_NAV, SHORT_LINKS_TITLE } from '../../_shared/nav'
