@@ -1,4 +1,4 @@
-import { formatDateDdMmmmYyyy } from '@/lib/dateUtils'
+import { formatDateInLondon } from '@/lib/dateUtils'
 import { signatureSlot } from '../signature-slots'
 import { PAY_CHANGE_NOTICE_TITLE, PAY_CHANGE_REASON_TEXT, type PayChangeReason } from '../pay-change-notice-wording'
 import type { SigningPartyRole } from '../types'
@@ -45,7 +45,7 @@ export function generatePayChangeNoticeHTML(data: PayChangeNoticeData): string {
   const oldRate = formatHourlyRate(data.oldRate)
   const newRate = formatHourlyRate(data.newRate)
   if (oldRate === newRate) throw new Error('The pay change notice is only for a rate that has changed.')
-  const effective = formatDateDdMmmmYyyy(data.effectiveDate)
+  const effective = formatDateInLondon(data.effectiveDate, { day: 'numeric', month: 'long', year: 'numeric' })
   if (!effective || /invalid|nan|undefined/i.test(effective)) {
     throw new Error(`The pay change notice needs a real start date, not ${data.effectiveDate}.`)
   }
@@ -60,7 +60,7 @@ export function generatePayChangeNoticeHTML(data: PayChangeNoticeData): string {
 <p class="lead">${esc(PAY_CHANGE_REASON_TEXT[data.reason])}</p>
 <p class="lead">Your hourly rate changes from <b>${esc(oldRate)}</b> to <b>${esc(newRate)}</b>, from <b>${esc(effective)}</b>.</p>
 <p class="section-label">What is not changing</p>
-<p class="lead">Everything else in your staff agreement is unchanged. This notice does not change your hours, your holiday pay arrangement or any other term.</p>
+<p class="lead">Everything else in your staff agreement is unchanged. This notice changes your hourly rate and nothing else.</p>
 <p class="lead">If anything here looks wrong, tell your manager before ${esc(effective)}.</p>
 <p class="section-label" style="margin-top:6mm;">Confirmation</p>
 <p class="sign-intro">This is a notice, not a request for your agreement. By confirming below, you confirm that you have read it. You can keep a copy for your records.</p>

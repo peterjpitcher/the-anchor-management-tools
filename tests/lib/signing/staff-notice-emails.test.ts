@@ -135,7 +135,7 @@ describe('the pay change notice', () => {
     const html = generatePayChangeNoticeHTML(fixture)
     expect(html).toContain('£10.85')
     expect(html).toContain('£12.71')
-    expect(html).toContain('01 April 2027')
+    expect(html).toContain('from <b>1 April 2027</b>')
     expect(html).toContain('Everything else in your staff agreement is unchanged')
     expect(html).toContain('The hourly rate for your age band has changed.')
     expect(html).toContain('<!--signing-slot:pay-change-notice:worker-->')
