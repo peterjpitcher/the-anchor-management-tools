@@ -68,6 +68,7 @@ import {
 import { OptionalCommunicationConsentSchema } from '@/lib/consent/validation'
 import { applyBookingContactConsentSafe } from '@/lib/consent/apply-booking-consent-safe'
 import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
+import { raceRequestAlert } from '@/lib/table-bookings/alert-timeout'
 
 // Flood limits (BK-108). Both count across every server copy through Upstash, falling back to a
 // per-copy count. The anonymous one is per IP and only for callers without a valid key: every
@@ -961,8 +962,8 @@ export async function POST(request: NextRequest) {
           // allergy unless a person adds it. Nothing the guest typed goes in the alert, and it
           // never changes the answer the guest gets.
           const reference = bookingResult.booking_reference || bookingResult.table_booking_id
-          try {
-            await alertMoneyNeedsAPerson(supabase, {
+          await raceRequestAlert(
+            alertMoneyNeedsAPerson(supabase, {
               domain: 'table_bookings',
               bookingId: bookingResult.table_booking_id,
               kind: 'allergies_not_saved',
@@ -971,13 +972,10 @@ export async function POST(request: NextRequest) {
               summary:
                 'A guest booked online and told us about an allergy or dietary need, but it did not save to the booking. The booking itself went through. Ring the guest, ask again and record it on the booking before the kitchen is briefed. No message has been sent to the guest about this.',
               context: { 'Booking reference': reference },
-            })
-          } catch (alertError) {
-            logger.error('Could not raise the allergy save alert', {
-              error: alertError instanceof Error ? alertError : new Error(String(alertError)),
-              metadata: { tableBookingId: bookingResult.table_booking_id },
-            })
-          }
+            }),
+            'table-bookings allergy save',
+            { tableBookingId: bookingResult.table_booking_id },
+          )
         }
       }
 
@@ -1192,8 +1190,8 @@ export async function POST(request: NextRequest) {
           // confirmed booking the guest may have heard nothing, so the manager is told (once per
           // booking, reference only).
           if (bookingResult.state === 'confirmed' && bookingResult.table_booking_id) {
-            try {
-              await alertMoneyNeedsAPerson(supabase, {
+            await raceRequestAlert(
+              alertMoneyNeedsAPerson(supabase, {
                 domain: 'table_bookings',
                 bookingId: bookingResult.table_booking_id,
                 kind: 'confirmation_not_delivered',
@@ -1205,13 +1203,10 @@ export async function POST(request: NextRequest) {
                   'Booking reference': bookingResult.booking_reference ?? 'unknown',
                   Reason: 'send_task_rejected',
                 },
-              })
-            } catch (alertError) {
-              logger.error('Could not raise the confirmation not delivered alert', {
-                error: alertError instanceof Error ? alertError : new Error(String(alertError)),
-                metadata: { tableBookingId: bookingResult.table_booking_id },
-              })
-            }
+              }),
+              'table-bookings confirmation',
+              { tableBookingId: bookingResult.table_booking_id },
+            )
           }
         }
 

@@ -10,6 +10,7 @@ import { ensureReplyInstruction } from '@/lib/sms/support'
 import { createTableManageToken } from '@/lib/table-bookings/manage-booking'
 import { logger } from '@/lib/logger'
 import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
+import { raceRequestAlert } from '@/lib/table-bookings/alert-timeout'
 import { AuditService } from '@/services/audit'
 import { extractSmsSafetyInfo } from '@/lib/sms/safety-info'
 import {
@@ -494,6 +495,12 @@ async function loadBookingPreorderDeadline(
 }
 
 /**
+ * Codes that mean a message was held on purpose (a kill switch), not that a send failed. A guest
+ * with no usable channel at all is not a failure either: nothing was attempted.
+ */
+const HELD_ON_PURPOSE_CODES = new Set(['sms_suspended', 'comms_suspended', 'email_suspended'])
+
+/**
  * Tells the manager that a CONFIRMED booking's confirmation did not reach the guest, so a person
  * can ring them. The guest has a booking and no message: they may not know the time, and the
  * website only shows the screen. Once per booking (alertMoneyNeedsAPerson keys it), naming the
@@ -507,26 +514,24 @@ async function alertConfirmationNotDelivered(
   reason: string,
 ): Promise<void> {
   if (bookingResult.state !== 'confirmed' || !bookingResult.table_booking_id) return
-  try {
-    await alertMoneyNeedsAPerson(supabase, {
+  // Bounded: this runs inside the guest's booking request, which must not wait long for an email.
+  await raceRequestAlert(
+    alertMoneyNeedsAPerson(supabase, {
       domain: 'table_bookings',
       bookingId: bookingResult.table_booking_id,
       kind: 'confirmation_not_delivered',
       subjectTag: 'BOOKING ACTION NEEDED',
       title: 'A confirmed booking could not be told to the guest',
       summary:
-        'A guest booked online and the booking is confirmed, but neither the confirmation email nor the text reached them. The system has not tried again. Open the booking and ring the guest to give them their booking details.',
+        'A guest booked online and the booking is confirmed, but the confirmation could not be sent to them: a send was tried and failed. The system has not tried again. Open the booking and ring the guest to give them their booking details.',
       context: {
         'Booking reference': bookingResult.booking_reference ?? 'unknown',
         Reason: reason,
       },
-    })
-  } catch (error) {
-    logger.error('Could not raise the confirmation not delivered alert', {
-      error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { tableBookingId: bookingResult.table_booking_id },
-    })
-  }
+    }),
+    'table-bookings confirmation',
+    { tableBookingId: bookingResult.table_booking_id },
+  )
 }
 
 export async function sendTableBookingCreatedSmsIfAllowed(
@@ -573,9 +578,6 @@ export async function sendTableBookingCreatedSmsIfAllowed(
     .maybeSingle()
 
   if (error || !customerRow) {
-    if (input.alertManagerIfNotDelivered) {
-      await alertConfirmationNotDelivered(supabase, input.bookingResult, error ? 'customer_lookup_failed' : 'customer_not_found')
-    }
     return { sms: null }
   }
 
@@ -795,7 +797,7 @@ export async function sendTableBookingCreatedSmsIfAllowed(
         code: thrownSafety.code,
       },
     })
-    if (input.alertManagerIfNotDelivered) {
+    if (input.alertManagerIfNotDelivered && !HELD_ON_PURPOSE_CODES.has(thrownSafety.code)) {
       await alertConfirmationNotDelivered(supabase, input.bookingResult, `send_threw (${thrownSafety.code ?? 'no code'})`)
     }
     return {
@@ -855,7 +857,13 @@ export async function sendTableBookingCreatedSmsIfAllowed(
     },
   })
 
-  if (!notificationDeliveredOrUnknown && input.alertManagerIfNotDelivered) {
+  // Only a send that was tried and failed is alerted. Nothing selected (opted out, no email), a
+  // kill switch, and a text deferred past quiet hours (which counts as delivered above) are all
+  // deliberate, and a held message is not a failure.
+  const sendFailed = notificationResult.attempts.some(
+    (attempt) => attempt.success !== true && !(typeof attempt.code === 'string' && HELD_ON_PURPOSE_CODES.has(attempt.code)),
+  )
+  if (!notificationDeliveredOrUnknown && sendFailed && input.alertManagerIfNotDelivered) {
     await alertConfirmationNotDelivered(supabase, input.bookingResult, `not_delivered (${smsCode ?? 'no code'})`)
   }
 

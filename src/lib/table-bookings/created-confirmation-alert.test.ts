@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const notifyCustomerMock = vi.fn()
 const alertMock = vi.fn()
 const auditMock = vi.fn()
+const errorMock = vi.fn()
 
 vi.mock('@/lib/notifications/notify', () => ({ notifyCustomer: (input: unknown) => notifyCustomerMock(input) }))
 vi.mock('@/lib/money-alerts', () => ({ alertMoneyNeedsAPerson: (...args: unknown[]) => alertMock(...args) }))
@@ -19,7 +20,7 @@ vi.mock('@/lib/table-bookings/manage-booking', () => ({
 }))
 vi.mock('@/services/audit', () => ({ AuditService: { logAuditEvent: (...args: unknown[]) => auditMock(...args) } }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: vi.fn() })) }))
-vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), error: (...args: unknown[]) => errorMock(...args), info: vi.fn() } }))
 
 import { sendTableBookingCreatedSmsIfAllowed, type TableBookingRpcResult } from './bookings'
 
@@ -56,7 +57,7 @@ describe('sendTableBookingCreatedSmsIfAllowed: confirmation not delivered', () =
     notifyCustomerMock.mockResolvedValue({
       selectedChannels: ['email', 'sms'],
       attempts: [
-        { channel: 'email', success: false, error: 'mailbox for sam@example.test is full' },
+        { channel: 'email', success: false, code: 'provider_error', error: 'mailbox for sam@example.test is full' },
         { channel: 'sms', success: false, code: 'rate_limit', error: 'To +447700900123 failed' },
       ],
     })
@@ -84,12 +85,69 @@ describe('sendTableBookingCreatedSmsIfAllowed: confirmation not delivered', () =
     expect(notifyCustomerMock).toHaveBeenCalledTimes(1)
   })
 
-  it('alerts when the customer cannot be loaded, so no confirmation was even attempted', async () => {
+  it('does not alert when the customer cannot be loaded: no send was attempted', async () => {
     const out = await sendTableBookingCreatedSmsIfAllowed(client(null, { message: 'connection refused' }), { ...base, bookingResult: result() })
 
     expect(out).toEqual({ sms: null })
     expect(notifyCustomerMock).not.toHaveBeenCalled()
-    expect(alertMock).toHaveBeenCalledTimes(1)
+    expect(alertMock).not.toHaveBeenCalled()
+  })
+
+  it('does not alert when a kill switch held the message on purpose', async () => {
+    for (const attempts of [
+      [{ channel: 'sms', success: false, code: 'sms_suspended' }],
+      [{ channel: 'sms', success: false, code: 'comms_suspended' }],
+      [{ channel: 'email', success: false, code: 'email_suspended' }],
+      [{ channel: 'email', success: false, code: 'email_suspended' }, { channel: 'sms', success: false, code: 'comms_suspended' }],
+    ]) {
+      notifyCustomerMock.mockResolvedValue({ selectedChannels: attempts.map((a) => a.channel), attempts })
+      await sendTableBookingCreatedSmsIfAllowed(client(), { ...base, bookingResult: result() })
+    }
+    expect(alertMock).not.toHaveBeenCalled()
+  })
+
+  it('does not alert when a thrown send carries a kill switch code', async () => {
+    notifyCustomerMock.mockRejectedValue(Object.assign(new Error('suspended'), { code: 'sms_suspended' }))
+    await sendTableBookingCreatedSmsIfAllowed(client(), { ...base, bookingResult: result() })
+    expect(alertMock).not.toHaveBeenCalled()
+  })
+
+  it('does not alert when the guest has no usable channel (opted out, no email): nothing was attempted', async () => {
+    notifyCustomerMock.mockResolvedValue({ selectedChannels: [], attempts: [], finalStatus: 'no_channel', noChannelReason: 'opted_out' })
+    const out = await sendTableBookingCreatedSmsIfAllowed(client(), { ...base, bookingResult: result() })
+    expect(out.notificationSent).toBe(false)
+    expect(alertMock).not.toHaveBeenCalled()
+  })
+
+  it('does not alert when the text was deferred past quiet hours', async () => {
+    notifyCustomerMock.mockResolvedValue({
+      selectedChannels: ['sms'],
+      attempts: [{ channel: 'sms', success: true, scheduledFor: '2026-07-10T08:00:00.000Z' }],
+    })
+    const out = await sendTableBookingCreatedSmsIfAllowed(client(), { ...base, bookingResult: result() })
+    expect(out.notificationSent).toBe(true)
+    expect(out.scheduledFor).toBe('2026-07-10T08:00:00.000Z')
+    expect(alertMock).not.toHaveBeenCalled()
+  })
+
+  it('does not wait long for an alert that hangs', async () => {
+    vi.useFakeTimers()
+    try {
+      notifyCustomerMock.mockResolvedValue({ selectedChannels: ['email'], attempts: [{ channel: 'email', success: false, code: 'provider_error' }] })
+      alertMock.mockReturnValue(new Promise(() => undefined))
+      let finished = false
+      const pending = sendTableBookingCreatedSmsIfAllowed(client(), { ...base, bookingResult: result() }).then((value) => {
+        finished = true
+        return value
+      })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(finished).toBe(false)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect((await pending).notificationSent).toBe(false)
+      expect(errorMock).toHaveBeenCalledWith(expect.stringContaining('took too long'), expect.anything())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('stays quiet when the guest was told, when the caller did not ask for alerts, and for a pending-payment booking', async () => {

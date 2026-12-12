@@ -6,6 +6,7 @@ import { createInlinePayPalOrder, getPayPalOrder } from '@/lib/paypal';
 import { logAuditEvent } from '@/app/actions/audit';
 import { logger } from '@/lib/logger';
 import { alertMoneyNeedsAPerson } from '@/lib/money-alerts';
+import { raceRequestAlert } from '@/lib/table-bookings/alert-timeout';
 import { loadPayPalPayerPrefill } from '@/lib/payments/paypal-payer-prefill';
 import { getCanonicalDeposit } from '@/lib/table-bookings/deposit';
 import {
@@ -182,33 +183,38 @@ export async function POST(
         });
       } catch (err) {
         // A guest on the website could not start paying, and nobody was told: the website only
-        // shows them an error. Log it and tell the manager (at most hourly per booking). The
-        // provider's message stays out of the email, because the order carries the payer's details.
+        // shows them an error. Log it and tell the manager (at most once a day per booking). The
+        // raw error is not logged or emailed: PayPal can echo the payer's details back in it, so
+        // only its type and any status code are kept.
+        const statusCode = (() => {
+          const candidate = (err as { statusCode?: unknown; status?: unknown } | null) ?? {};
+          const value = candidate.statusCode ?? candidate.status;
+          return typeof value === 'number' ? value : null;
+        })();
+        const errorName = err instanceof Error ? err.name : typeof err;
         logger.error('create-order: PayPal order creation failed', {
-          error: err instanceof Error ? err : new Error(String(err)),
-          metadata: { bookingId, amount: depositAmount },
+          metadata: { bookingId, amount: depositAmount, errorName, statusCode },
         });
-        try {
-          await alertMoneyNeedsAPerson(supabase, {
+        // Bounded: the guest's answer never waits long for an email.
+        await raceRequestAlert(
+          alertMoneyNeedsAPerson(supabase, {
             domain: 'table_bookings',
             bookingId,
             kind: 'paypal_create_order_failed',
-            ttlHours: 1,
+            ttlHours: 24,
             title: 'A guest could not start paying a table deposit',
             summary:
-              'A guest on the website tried to pay the deposit for this booking and PayPal would not make the order, so they were shown an error. Check PayPal is working, and call the guest if the payment hold is close to running out. The error is in the logs against this booking. This email is sent at most once an hour for the same booking.',
+              'A guest on the website tried to pay the deposit for this booking and PayPal would not make the order, so they were shown an error. Check PayPal is working, and call the guest if the payment hold is close to running out. This email is sent at most once a day for the same booking.',
             context: {
               'Deposit': `£${depositAmount.toFixed(2)}`,
               'Party size': booking.party_size,
-              'Error type': err instanceof Error ? err.name : typeof err,
+              'Error type': errorName,
+              ...(statusCode !== null ? { 'Status code': statusCode } : {}),
             },
-          });
-        } catch (alertError) {
-          logger.error('create-order: could not raise the PayPal order alert', {
-            error: alertError instanceof Error ? alertError : new Error(String(alertError)),
-            metadata: { bookingId },
-          });
-        }
+          }),
+          'create-order',
+          { bookingId },
+        );
         return NextResponse.json(
           { success: false, error: 'Failed to create PayPal order. Please try again.', code: 'PAYPAL_ORDER_FAILED' },
           { status: 502 },

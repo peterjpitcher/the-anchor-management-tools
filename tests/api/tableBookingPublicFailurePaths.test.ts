@@ -437,4 +437,18 @@ describe('POST /api/table-bookings when a dependency fails', () => {
 
     expect(sendTableBookingCreatedSmsIfAllowed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ alertManagerIfNotDelivered: true }))
   })
+
+  it('does not hold the booking answer for a manager alert that hangs, and logs the timeout', async () => {
+    vi.useFakeTimers()
+    const supabase = buildSupabase({ rpcResult: CONFIRMED, failArraysWrite: true })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+    alertMoneyNeedsAPerson.mockReturnValue(new Promise(() => undefined))
+
+    const pending = POST(buildRequest({ allergies: ['peanut'] }) as never)
+    await vi.advanceTimersByTimeAsync(4500)
+    const response = await pending
+
+    expect(response.status).toBe(201)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('took too long'), expect.anything())
+  })
 })
