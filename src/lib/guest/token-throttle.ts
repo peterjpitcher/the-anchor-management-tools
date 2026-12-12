@@ -1,6 +1,7 @@
 import { hashGuestToken } from '@/lib/guest/tokens'
 import crypto from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { logger } from '@/lib/logger'
 
 type ThrottleEntry = {
   attempts: number
@@ -18,6 +19,13 @@ type GuestTokenThrottleInput = {
   scope: string
   maxAttempts?: number
   windowMs?: number
+  /**
+   * Let the caller through when the throttle's own database read or write fails, instead of
+   * refusing in production. For a guest's answer to "are you still coming?" only: a refusal there
+   * costs a confirmation the pub needs and sends the guest to the phone, while one extra tap
+   * costs nothing. Every other caller keeps failing closed.
+   */
+  failOpenOnDbError?: boolean
 }
 
 type GuestTokenThrottleResult = {
@@ -250,7 +258,22 @@ export async function checkGuestTokenThrottle(input: GuestTokenThrottleInput): P
       retryAfterSeconds,
       remaining
     }
-  } catch {
+  } catch (error) {
+    // Logged with logger.error: logger.warn is silent in production, and this used to refuse the
+    // guest with no trace at all.
+    logger.error('Guest token throttle database error', {
+      error: error instanceof Error ? error : new Error(String((error as { message?: unknown })?.message ?? error)),
+      metadata: { scope: input.scope, failOpen: input.failOpenOnDbError === true },
+    })
+
+    if (input.failOpenOnDbError) {
+      return {
+        allowed: true,
+        retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
+        remaining: maxAttempts
+      }
+    }
+
     if (shouldFailClosedOnThrottleDbError()) {
       return {
         allowed: false,

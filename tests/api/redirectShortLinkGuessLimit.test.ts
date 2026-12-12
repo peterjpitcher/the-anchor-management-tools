@@ -51,14 +51,15 @@ describe('short link guess limit', () => {
     limits.recordDistributedRateLimitHit.mockResolvedValue(undefined)
   })
 
-  it('counts a code that resolves to nothing, and still sends the visitor to the website', async () => {
+  it('counts a code that resolves to nothing, and tells the visitor the link did not work', async () => {
     const db = database(null)
     vi.mocked(createClient).mockReturnValue(db as never)
 
     const response = await open('zzzzzz')
 
-    expect(response.status).toBe(307)
-    expect(response.headers.get('location')).toBe('https://www.the-anchor.pub/')
+    expect(response.status).toBe(404)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('text/html')
     expect(limits.recordDistributedRateLimitHit).toHaveBeenCalledOnce()
     expect(limits.recordDistributedRateLimitHit.mock.calls[0][1]).toMatchObject({ prefix: 'short-link-miss', max: 30 })
   })

@@ -9,6 +9,9 @@ import { render, screen } from '@testing-library/react'
  */
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
+vi.mock('@/lib/table-bookings/manage-booking', () => ({
+  getTableManagePreviewByRawToken: vi.fn(async () => ({ state: 'ready', can_cancel: true, event_linked: false })),
+}))
 vi.mock('@/lib/table-bookings/confirm-token', () => ({
   isAnswerable: (status: string) => status === 'confirmed',
   hasBookingStarted: () => false,

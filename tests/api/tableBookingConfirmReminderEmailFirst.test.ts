@@ -249,3 +249,31 @@ describe('tap-to-confirm email renders', () => {
     expect(email.html).toContain(`href="${SHORT}"`)
   })
 })
+
+describe('tap-to-confirm email fallback line', () => {
+  const email = buildTableBookingConfirmReminderEmail({
+    firstName: 'Jane',
+    bookingReference: 'TB-0001',
+    bookingDate: '2026-09-12',
+    bookingTime: '19:30:00',
+    partySize: 4,
+    confirmUrl: SHORT,
+  })
+
+  it('shows the link as plain text under the button, not as a second anchor, with the phone number', () => {
+    assertCleanRender(email)
+    const expectedLine = `If the button does not work, copy this link into your browser: ${SHORT}`
+
+    expect(email.html).toContain(expectedLine)
+    // The button is the only anchor to the link: the mail provider rewrites anchors through its
+    // click tracker, and the plain text is there for when that rewrite breaks the button.
+    expect(email.html.split(`href="${SHORT}"`).length - 1).toBe(1)
+    expect(email.html).not.toMatch(new RegExp(`<a [^>]*>[^<]*${SHORT.replaceAll('.', '\\.')}`))
+    expect(email.html).toContain('Or call us on 01753 682707.')
+
+    expect(email.text).toContain(expectedLine)
+    expect(email.text).toContain('Or call us on 01753 682707.')
+    // The line sits after the button and before the contact block.
+    expect(email.html.indexOf('Confirm or cancel your booking')).toBeLessThan(email.html.indexOf(expectedLine))
+  })
+})
