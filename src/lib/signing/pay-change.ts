@@ -65,11 +65,15 @@ interface BandRate {
   band_id: string
   hourly_rate: number
   effective_from: string
+  /** The London date the row was entered, when known. */
+  entered_on?: string | null
 }
 interface Override {
   employee_id: string
   hourly_rate: number
   effective_from: string
+  /** The London date the row was entered, when known. */
+  entered_on?: string | null
 }
 
 export interface PayData {
@@ -150,7 +154,7 @@ export async function loadPayData(employeeIds: string[]): Promise<PayData> {
       admin.from('employee_pay_settings').select('employee_id, pay_type').in('employee_id', batch),
       admin
         .from('employee_rate_overrides')
-        .select('employee_id, hourly_rate, effective_from')
+        .select('employee_id, hourly_rate, effective_from, created_at')
         .in('employee_id', batch)
         .order('effective_from', { ascending: false }),
     ])
@@ -159,9 +163,9 @@ export async function loadPayData(employeeIds: string[]): Promise<PayData> {
     for (const row of (settings.data ?? []) as Array<{ employee_id: string; pay_type: string }>) {
       if (row.pay_type === 'salaried') salaried.add(row.employee_id)
     }
-    for (const row of (rows.data ?? []) as Array<{ employee_id: string; hourly_rate: number | string; effective_from: string }>) {
+    for (const row of (rows.data ?? []) as Array<{ employee_id: string; hourly_rate: number | string; effective_from: string; created_at?: string | null }>) {
       const list = overrides.get(row.employee_id) ?? []
-      list.push({ employee_id: row.employee_id, hourly_rate: Number(row.hourly_rate), effective_from: row.effective_from })
+      list.push({ employee_id: row.employee_id, hourly_rate: Number(row.hourly_rate), effective_from: row.effective_from, entered_on: enteredOn(row.created_at) })
       overrides.set(row.employee_id, list)
     }
   }
@@ -173,17 +177,43 @@ export async function loadPayData(employeeIds: string[]): Promise<PayData> {
   if (bands.length > 0) {
     const ratesResult = await admin
       .from('pay_band_rates')
-      .select('band_id, hourly_rate, effective_from')
+      .select('band_id, hourly_rate, effective_from, created_at')
       .in('band_id', bands.map((band) => band.id))
       .order('effective_from', { ascending: false })
     if (ratesResult.error) fail('pay band rates', ratesResult.error)
-    for (const row of (ratesResult.data ?? []) as Array<{ band_id: string; hourly_rate: number | string; effective_from: string }>) {
+    for (const row of (ratesResult.data ?? []) as Array<{ band_id: string; hourly_rate: number | string; effective_from: string; created_at?: string | null }>) {
       const list = bandRates.get(row.band_id) ?? []
-      list.push({ band_id: row.band_id, hourly_rate: Number(row.hourly_rate), effective_from: row.effective_from })
+      list.push({ band_id: row.band_id, hourly_rate: Number(row.hourly_rate), effective_from: row.effective_from, entered_on: enteredOn(row.created_at) })
       bandRates.set(row.band_id, list)
     }
   }
   return { salaried, overrides, bands, bandRates }
+}
+
+/** The London date a row was entered, from its created_at timestamp. */
+function enteredOn(createdAt: string | null | undefined): string | null {
+  if (!createdAt) return null
+  const date = new Date(createdAt)
+  return Number.isNaN(date.getTime()) ? null : toLocalIsoDate(date)
+}
+
+/**
+ * Start dates of rates entered late: a row entered within the window (on or after `windowStart`)
+ * whose start date is already past and before the window. Without this, a rate entered more than
+ * the lookback after it started (the 1 April rates typed in on 10 April) would never get a notice.
+ */
+export function lateEnteredEffectiveDates(data: PayData, windowStart: string, today: string): string[] {
+  const found = new Set<string>()
+  const rows: Array<{ effective_from: string; entered_on?: string | null }> = [
+    ...[...data.overrides.values()].flat(),
+    ...[...data.bandRates.values()].flat(),
+  ]
+  for (const row of rows) {
+    if (!row.entered_on || row.entered_on < windowStart) continue
+    const start = row.effective_from.slice(0, 10)
+    if (start < windowStart && start <= today) found.add(start)
+  }
+  return [...found].sort()
 }
 
 /** The series key a change is filed under: one per person per effective date. */
@@ -276,7 +306,8 @@ export async function runPayChangeNotices(
   const run: PayNoticeRun = { londonDate: today, considered: 0, changesFound: 0, sent: 0, alreadySent: 0, suspended: 0, failed: 0, notAttempted: 0, errors: [] }
   const started = Date.now()
   const budget = options.timeBudgetMs ?? PAY_NOTICE_TIME_BUDGET_MS
-  const dates = datesBackFrom(today, options.lookbackDays ?? PAY_CHANGE_LOOKBACK_DAYS).filter((date) => date >= PAY_NOTICES_FROM)
+  const windowDates = datesBackFrom(today, options.lookbackDays ?? PAY_CHANGE_LOOKBACK_DAYS)
+  let dates = windowDates.filter((date) => date >= PAY_NOTICES_FROM)
   const admin = createAdminClient()
 
   let staff: PayEmployee[]
@@ -296,6 +327,8 @@ export async function runPayChangeNotices(
       )
     ).filter((person) => !hasLeft(person, today) && (!options.onlyEmployeeIds || options.onlyEmployeeIds.includes(person.employee_id)))
     data = await loadPayData(staff.map((person) => person.employee_id))
+    const late = lateEnteredEffectiveDates(data, windowDates[0] ?? today, today).filter((date) => date >= PAY_NOTICES_FROM)
+    dates = [...new Set([...late, ...dates])].sort()
     const seriesKeys = dates.map(payChangeSeriesKey)
     existing = new Set<string>()
     const docs = await fetchAllRows<{ subject_id: string; series_key: string }>(

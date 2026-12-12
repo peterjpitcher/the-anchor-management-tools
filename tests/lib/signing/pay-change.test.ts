@@ -191,6 +191,42 @@ describe('runPayChangeNotices', () => {
     expect(mocks.create).not.toHaveBeenCalled()
   })
 
+  it('sends a notice for a rate entered late, after its start date has left the window', async () => {
+    seed({ overrides: [{ id: 'o1', employee_id: EMP, hourly_rate: 11.5, effective_from: '2027-04-01', created_at: '2027-04-10T08:00:00Z' }] })
+    const run = await runPayChangeNotices({ now: new Date('2027-04-10T09:45:00Z') })
+    expect(run.sent).toBe(1)
+    expect(mocks.create.mock.calls[0][0]).toMatchObject({ seriesKey: 'pay_change:2027-04-01', context: { effective_date: '2027-04-01', old_rate: 10, new_rate: 11.5 } })
+    const again = await runPayChangeNotices({ now: new Date('2027-04-11T09:45:00Z') })
+    expect(again.sent).toBe(0)
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a notice for a band rate entered late', async () => {
+    seed({ overrides: [] })
+    db = createFakeDb({
+      employees: [{ id: 'e0', employee_id: EMP, first_name: 'Sam', last_name: 'Example', email_address: 'sam@example.com', date_of_birth: '2007-06-15', employment_start_date: '2024-01-08', status: 'Active', employment_end_date: null }],
+      employee_pay_settings: [],
+      employee_rate_overrides: [],
+      pay_age_bands: [{ id: BAND_18, label: '18 to 20', min_age: 18, max_age: 20, is_active: true, sort_order: 2 }],
+      pay_band_rates: [
+        { id: 'r1', band_id: BAND_18, hourly_rate: 10.0, effective_from: '2026-04-01', created_at: '2026-03-01T08:00:00Z' },
+        { id: 'r2', band_id: BAND_18, hourly_rate: 10.85, effective_from: '2027-04-01', created_at: '2027-04-10T08:00:00Z' },
+      ],
+      signing_documents: [],
+    })
+    mocks.client = db.client
+    const run = await runPayChangeNotices({ now: new Date('2027-04-10T09:45:00Z') })
+    expect(run.sent).toBe(1)
+    expect(mocks.create.mock.calls[0][0]).toMatchObject({ seriesKey: 'pay_change:2027-04-01', context: { old_rate: 10, new_rate: 10.85, reason: 'age_band_rate' } })
+  })
+
+  it('does not reach back for a rate entered long ago', async () => {
+    seed({ overrides: [{ id: 'o1', employee_id: EMP, hourly_rate: 11.5, effective_from: '2027-04-01', created_at: '2027-03-01T08:00:00Z' }] })
+    const run = await runPayChangeNotices({ now: new Date('2027-04-20T09:45:00Z') })
+    expect(run.changesFound).toBe(0)
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
   it('skips leavers and workers past their last day', async () => {
     seed({
       employees: [
