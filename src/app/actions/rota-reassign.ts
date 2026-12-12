@@ -9,6 +9,7 @@ import { getTodayIsoDate } from '@/lib/dateUtils';
 import { displayName } from '@/lib/employees/display-name';
 import { moveShift } from '@/app/actions/rota';
 import { shiftAfterLastWorkingDayRefusal } from '@/lib/rota/last-working-day-guard';
+import { shiftWithoutRightToWorkRefusal } from '@/lib/rota/right-to-work-guard';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -457,6 +458,10 @@ export async function approveOpenShiftVolunteer(
     { employeeId: request.employee_id, shiftDate: shift.shift_date },
   ]);
   if (lastDayRefusal) return { success: false, error: lastDayRefusal };
+
+  // Nobody without a recorded right to work check is put on the rota.
+  const rightToWorkRefusal = await shiftWithoutRightToWorkRefusal(admin, [request.employee_id]);
+  if (rightToWorkRefusal) return { success: false, error: rightToWorkRefusal };
 
   // The queue renders live data, so what is on screen IS the expected state.
   const { data, error } = await admin.rpc('approve_rota_open_shift_request', {
