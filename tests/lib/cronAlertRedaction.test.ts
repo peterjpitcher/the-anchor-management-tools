@@ -29,4 +29,15 @@ describe('redactPii', () => {
       'Invoice 18e42324-f9d1-4344-b431-82268a22834b on 2026-10-05: tell [REDACTED_EMAIL] on [REDACTED_PHONE]'
     )
   })
+
+  it('leaves a booking reference alone, even an all-digit one, but not a longer digit run', () => {
+    expect(redactPii('Failed: TB-12345678, TB-0A1B2C3D')).toBe('Failed: TB-12345678, TB-0A1B2C3D')
+    expect(redactPii('TB-123456789')).toBe('TB-[REDACTED_PHONE]')
+  })
+
+  it('still removes a phone number next to a booking reference', () => {
+    expect(redactPii('TB-12345678 rang 07700 900123 and +447700900123')).toBe(
+      'TB-12345678 rang [REDACTED_PHONE] and [REDACTED_PHONE]'
+    )
+  })
 })

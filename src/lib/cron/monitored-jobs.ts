@@ -185,6 +185,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     monitoredFrom: TABLE_BOOKING_JOBS_WATCHED_FROM,
   },
   {
+    jobName: 'table-booking-confirm-nudge',
+    path: '/api/cron/table-booking-confirm-nudge',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 300,
+    recording: 'every_run',
+    label: 'Table booking confirm text nudge',
+    // New in the reminder reliability release (13 December 2026); see signing-reminders above.
+    monitoredFrom: '2026-12-13T00:00:00.000Z',
+  },
+  {
     jobName: 'preorder-reminders',
     path: '/api/cron/preorder-reminders',
     // vercel.json runs it at 09:00 and 12:00 UTC and both runs do work. The check counts it as

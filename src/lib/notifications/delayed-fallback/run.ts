@@ -5,6 +5,7 @@ import { isMessagingFlagOn } from '@/lib/messaging/flags'
 import { reportCronFailure } from '@/lib/cron/alerting'
 import { sendSMS } from '@/lib/twilio'
 import { evaluateSmsQuietHours } from '@/lib/sms/quiet-hours'
+import { CONFIRM_NUDGE_TEMPLATE_KEY, CONFIRM_REMINDER_TEMPLATE_KEY } from '@/lib/table-bookings/confirm-reminder'
 import { AuditService } from '@/services/audit'
 import { recordNotificationAttempt, updateNotificationDelivery } from '@/lib/notifications/delivery-ledger'
 import { findDelayedFallbackRenderer } from '@/lib/notifications/delayed-fallback/renderers'
@@ -61,6 +62,8 @@ const REASON_TEXT: Record<string, string> = {
   needs_approval: 'this text needs staff approval before it can be sent, so staff should contact the guest',
   no_sms_channel: 'the guest has no mobile number we can text',
   sms_failed: 'the text could not be sent',
+  nudge_text_already_sent: 'the guest has already been sent the same question by text',
+  nudge_check_failed: 'whether the guest had already been texted could not be checked',
   booking_missing: 'the booking could not be found',
   render_failed: 'the text could not be rebuilt',
   customer_missing: "the guest's customer record could not be found",
@@ -437,6 +440,23 @@ export async function runDelayedFallbackJob(
 
   if (!render.sms.to) {
     return recordFailed({ client, delivery, booking: bookingRef, reason: 'no_sms_channel', nowIso })
+  }
+
+  // The 14:00 nudge text carries its own template key, so neither duplicate guard sees it as the
+  // same message as this fallback. A guest already texted the question is not texted it again.
+  if (delivery.template_key === CONFIRM_REMINDER_TEMPLATE_KEY && bookingRef.type === 'table_booking') {
+    const { data: nudges, error: nudgeError } = await (client.from('messages') as any)
+      .select('id')
+      .eq('table_booking_id', bookingRef.id)
+      .eq('template_key', CONFIRM_NUDGE_TEMPLATE_KEY)
+      .neq('status', 'failed')
+      .limit(1)
+    if (nudgeError) {
+      return recordFailed({ client, delivery, booking: bookingRef, reason: 'nudge_check_failed', error: nudgeError.message, nowIso })
+    }
+    if (Array.isArray(nudges) && nudges.length > 0) {
+      return recordSkipped({ client, delivery, booking: bookingRef, reason: 'nudge_text_already_sent', nowIso })
+    }
   }
 
   const attemptOrder = await nextAttemptOrder(client, deliveryId)
