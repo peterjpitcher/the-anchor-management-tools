@@ -346,6 +346,10 @@
       "schedule": "0 9 * * *"
     },
     {
+      "path": "/api/cron/right-to-work-daily",
+      "schedule": "15 9 * * *"
+    },
+    {
       "path": "/api/cron/christmas-follow-ups",
       "schedule": "0 9,10 * * *"
     },

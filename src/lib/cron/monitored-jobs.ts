@@ -156,6 +156,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     monitoredFrom: '2026-11-09T00:00:00.000Z',
   },
   {
+    jobName: 'right-to-work-daily',
+    path: '/api/cron/right-to-work-daily',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 60,
+    recording: 'every_run',
+    label: 'Right to work: missing checks list and expiry warnings',
+    // New in the right to work release (12 December 2026); see signing-reminders above.
+    monitoredFrom: '2026-12-14T00:00:00.000Z',
+  },
+  {
     jobName: 'christmas-follow-ups',
     path: '/api/cron/christmas-follow-ups',
     // vercel.json runs it at 09:00 and 10:00 UTC so one run lands at 10:00 London all year; it

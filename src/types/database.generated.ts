@@ -17188,6 +17188,51 @@ export type Database = {
           },
         ]
       }
+      right_to_work_notices: {
+        Row: {
+          claim_key: string
+          created_at: string
+          detail: NonNullable<Json>
+          employee_id: string | null
+          id: string
+          kind: string
+          london_date: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          claim_key: string
+          created_at?: string
+          detail?: NonNullable<Json>
+          employee_id?: string | null
+          id?: string
+          kind: string
+          london_date: string
+          status: string
+          updated_at?: string
+        }
+        Update: {
+          claim_key?: string
+          created_at?: string
+          detail?: NonNullable<Json>
+          employee_id?: string | null
+          id?: string
+          kind?: string
+          london_date?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "right_to_work_notices_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["employee_id"]
+          },
+        ]
+      }
       role_permissions: {
         Row: {
           created_at: string | null

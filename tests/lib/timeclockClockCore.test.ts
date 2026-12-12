@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Right to work (owner decision, 12 December 2026) has its own tests; here nobody is blocked.
+vi.mock('@/lib/employees/right-to-work-loader', () => ({
+  loadRightToWorkVerdicts: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map() })),
+  loadRightToWorkVerdictsByIds: vi.fn(async () => ({ ok: true, enforceForEveryone: false, verdicts: new Map(), people: new Map() })),
+}))
+
 /**
  * The clock shared by the kiosk and the till (src/lib/timeclock/clock-core.ts). The kiosk's own
  * behaviour is covered by the existing tests/actions/timeclock*.test.ts suites, which call

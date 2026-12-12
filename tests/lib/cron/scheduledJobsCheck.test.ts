@@ -183,6 +183,7 @@ describe('checkScheduledJobs', () => {
         'christmas-follow-ups',
         'preorder-reminders',
         'preorder-reports',
+        'right-to-work-daily',
         'signing-reminders',
         'staff-documents-daily',
         'table-booking-confirm',
