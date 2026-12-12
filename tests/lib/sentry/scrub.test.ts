@@ -26,6 +26,14 @@ describe('scrubText', () => {
     expect(scrubText(`SMS to ${phone} failed`)).toBe('SMS to [phone] failed')
   })
 
+  it('redacts signed tokens in links inside free text, such as an SMS body', () => {
+    const token = 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY'
+    const body = `Manage your booking: https://management.orangejelly.co.uk/g/${token}/manage-booking?t=${token} thanks`
+    const scrubbed = scrubText(body)
+    expect(scrubbed).not.toContain(token)
+    expect(scrubbed).toContain('https://management.orangejelly.co.uk/g/:token/manage-booking')
+  })
+
   it('leaves identifiers and timestamps alone', () => {
     const text = 'booking 3f2b8c1e-0123-4567-89ab-0123456789ab at 1765500000000 on 2026-12-12'
     expect(scrubText(text)).toBe(text)

@@ -18,6 +18,8 @@ const EMAIL_PATTERN = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
 const UK_PHONE_PATTERN = /(?<![\w.+-])(?:(?:\+|00)44[\s-]?\(?0?\)?|0)(?:[\s-]?\d){9,10}(?![\w-])/g
 const E164_PATTERN = /(?<![\w.+-])\+\d(?:[\s-]?\d){7,14}(?![\w-])/g
 
+const URL_IN_TEXT_PATTERN = /\bhttps?:\/\/[^\s"'<>]+/gi
+
 const EMAIL_REPLACEMENT = '[email]'
 const PHONE_REPLACEMENT = '[phone]'
 const REDACTED = '[redacted]'
@@ -39,6 +41,9 @@ const MAX_DEPTH = 8
 /** Redacts email addresses and phone numbers inside free text. */
 export function scrubText(text: string): string {
   return text
+    // Links inside free text (an SMS body in a logged job payload, say) can carry signed guest
+    // tokens, so each one gets the same path and query scrubbing as a request URL.
+    .replace(URL_IN_TEXT_PATTERN, (url) => scrubUrl(url))
     .replace(EMAIL_PATTERN, EMAIL_REPLACEMENT)
     .replace(UK_PHONE_PATTERN, PHONE_REPLACEMENT)
     .replace(E164_PATTERN, PHONE_REPLACEMENT)
