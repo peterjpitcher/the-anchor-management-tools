@@ -56,6 +56,8 @@ const SEATED = {
   left_at: null,
 }
 
+const SEATED_READ_EXTRAS = { deposit_refund_status: null, paypal_deposit_capture_id: null }
+
 function setUp(booking: Record<string, unknown>) {
   const db = createRecordingSupabase({
     tables: {
@@ -73,7 +75,6 @@ function setUp(booking: Record<string, unknown>) {
   mocks.logAuditEvent.mockResolvedValue(undefined)
   return db
 }
-const SEATED_READ_EXTRAS = { deposit_refund_status: null, paypal_deposit_capture_id: null }
 
 function updates(db: ReturnType<typeof createRecordingSupabase>) {
   return db.queries.filter((q) => q.table === 'table_bookings' && q.calls.some((c) => c.method === 'update'))
