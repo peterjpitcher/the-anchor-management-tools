@@ -46,6 +46,8 @@ interface EmployeesClientProps {
   initialData: EmployeeRosterResult
   initialError?: string | null
   permissions: { canCreate: boolean; canExport: boolean; canEdit: boolean }
+  /** Optional card shown under the roster (the right to work switch, for people who can manage employees). */
+  footerSlot?: React.ReactNode
 }
 
 // Onboarding rows have no name on them yet, so the email address stays the fallback.
@@ -97,7 +99,7 @@ function PortalInviteButton({ employeeId }: { employeeId: string }) {
   )
 }
 
-export default function EmployeesClient({ initialData, initialError, permissions }: EmployeesClientProps) {
+export default function EmployeesClient({ initialData, initialError, permissions, footerSlot }: EmployeesClientProps) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -316,6 +318,7 @@ export default function EmployeesClient({ initialData, initialError, permissions
             </>
           )}
         </Card>
+        {footerSlot}
       </PageLayout>
 
       {showInviteModal && (
