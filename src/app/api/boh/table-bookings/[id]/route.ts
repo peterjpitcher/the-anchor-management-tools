@@ -11,6 +11,7 @@ import { sendTableBookingRescheduledNotificationIfAllowed } from '@/lib/table-bo
 import { resolveStaffCancellation, staffCancellationAuditInfo } from '@/lib/table-bookings/staff-cancellation-auth'
 import { extractServiceWindowRuleErrorMessage } from '@/lib/table-bookings/service-window-guard'
 import { carriedTurnaroundMs } from '@/lib/table-bookings/move-table'
+import { seatedPartyProblem } from '@/lib/table-bookings/staff-status-actions'
 import { expireStripeCheckoutSession, isStripeConfigured } from '@/lib/payments/stripe'
 import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
@@ -407,7 +408,7 @@ export async function DELETE(
     // The PayPal columns are selected so the delete can be guarded on them and so the audit
     // row's old_values still carries the transaction pointer. Without them the audit trail
     // for a deleted paid booking named no way to find the money again.
-    .select('id, customer_id, booking_reference, booking_date, status, payment_status, cancelled_at, cancellation_reason, paypal_deposit_capture_id, paypal_deposit_order_id, deposit_amount, deposit_amount_locked, deposit_refund_status, event_booking_id')
+    .select('id, customer_id, booking_reference, booking_date, status, payment_status, cancelled_at, cancellation_reason, paypal_deposit_capture_id, paypal_deposit_order_id, deposit_amount, deposit_amount_locked, deposit_refund_status, event_booking_id, seated_at, left_at')
     .eq('id', id)
     .maybeSingle()
 
@@ -531,6 +532,13 @@ export async function DELETE(
       { error: `Booking cannot be deleted because it is already ${existing.status.replace('_', ' ')}` },
       { status: 409 }
     )
+  }
+
+  // Deleting a live booking cancels it, so a party at its table is marked left first (owner
+  // decision, 12 December 2026). Before the payment session is expired.
+  const seatedProblem = seatedPartyProblem('cancelled', existing)
+  if (seatedProblem) {
+    return NextResponse.json({ error: seatedProblem }, { status: 409 })
   }
 
   // Expire any pending Stripe checkout session to prevent the guest completing
