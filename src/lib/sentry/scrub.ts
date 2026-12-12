@@ -1,0 +1,202 @@
+import type { Breadcrumb, ErrorEvent } from '@sentry/nextjs'
+
+/**
+ * Scrubbing for everything that leaves the app for Sentry. Pure functions with no Sentry runtime
+ * dependency, so they are unit-tested directly (tests/lib/sentry/scrub.test.ts).
+ *
+ * The app holds customer names, phones, emails and payment data, and public pages carry signed
+ * tokens in the path or the query string. None of that may reach Sentry. Free text cannot be
+ * proven clean, so this is a safety net on top of `sendDefaultPii: false`, not a licence to log
+ * personal data.
+ */
+
+const EMAIL_PATTERN = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
+
+// UK numbers (0 or +44 / 0044 prefix, 10 or 11 digits, spaces, hyphens or brackets allowed) and
+// any other E.164 number (+ then 8 to 15 digits). The lookbehind stops it eating the middle of a
+// longer identifier, such as a UUID segment or a timestamp.
+const UK_PHONE_PATTERN = /(?<![\w.+-])(?:(?:\+|00)44[\s-]?\(?0?\)?|0)(?:[\s-]?\d){9,10}(?![\w-])/g
+const E164_PATTERN = /(?<![\w.+-])\+\d(?:[\s-]?\d){7,14}(?![\w-])/g
+
+const EMAIL_REPLACEMENT = '[email]'
+const PHONE_REPLACEMENT = '[phone]'
+const REDACTED = '[redacted]'
+const TOKEN_REPLACEMENT = ':token'
+
+// Keys whose value is dropped whole, wherever they sit in extra data or contexts.
+const SENSITIVE_KEY_PATTERN =
+  /(^|[_-])(e?mail|phone|mobile|tel|telephone|password|passwd|secret|token|authorization|cookie|cookies|api[_-]?key|apikey|signature|iban|sort[_-]?code|account[_-]?number|card|pan|cvv|dob|birth|address|postcode)([_-]|$)|^(first|last|full|customer|guest|contact|display)[_-]?name$|(email|phone|token|secret|password|key)$/i
+
+// A query parameter is token-like when its name says so or its value is a long opaque string.
+const SENSITIVE_QUERY_KEY_PATTERN = /token|secret|key|sig|signature|code|auth|password|session|jwt|hash/i
+const OPAQUE_VALUE_PATTERN = /^[A-Za-z0-9._~+/=-]{20,}$/
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// A path segment that is a signed token (/sign/<token>, /g/<token>/..., /invoice-portal/<token>).
+const OPAQUE_SEGMENT_PATTERN = /^[A-Za-z0-9._~%+=-]{24,}$/
+
+const MAX_DEPTH = 8
+
+/** Redacts email addresses and phone numbers inside free text. */
+export function scrubText(text: string): string {
+  return text
+    .replace(EMAIL_PATTERN, EMAIL_REPLACEMENT)
+    .replace(UK_PHONE_PATTERN, PHONE_REPLACEMENT)
+    .replace(E164_PATTERN, PHONE_REPLACEMENT)
+}
+
+function scrubPathname(pathname: string): string {
+  return pathname
+    .split('/')
+    .map((segment) => {
+      if (!segment || UUID_PATTERN.test(segment)) return segment
+      return OPAQUE_SEGMENT_PATTERN.test(segment) ? TOKEN_REPLACEMENT : scrubText(segment)
+    })
+    .join('/')
+}
+
+function scrubQueryValue(key: string, value: string): string {
+  if (SENSITIVE_QUERY_KEY_PATTERN.test(key) || OPAQUE_VALUE_PATTERN.test(value)) {
+    return REDACTED
+  }
+  return scrubText(value)
+}
+
+/** Redacts a bare query string (with or without the leading question mark). */
+export function scrubQueryString(query: string): string {
+  const raw = query.startsWith('?') ? query.slice(1) : query
+  if (!raw) return query
+  const params = new URLSearchParams(raw)
+  const out: string[] = []
+  params.forEach((value, key) => {
+    out.push(`${encodeURIComponent(key)}=${encodeURIComponent(scrubQueryValue(key, value))}`)
+  })
+  return out.join('&')
+}
+
+/** Redacts token-like path segments, token-like query values and any hash fragment in a URL. */
+export function scrubUrl(url: string): string {
+  const hashIndex = url.indexOf('#')
+  const withoutHash = hashIndex === -1 ? url : url.slice(0, hashIndex)
+  const queryIndex = withoutHash.indexOf('?')
+  const base = queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex)
+  const query = queryIndex === -1 ? '' : withoutHash.slice(queryIndex + 1)
+
+  // Keep the scheme and host out of the segment rewrite.
+  const match = /^([a-z][a-z0-9+.-]*:\/\/[^/]*)?(.*)$/i.exec(base)
+  const origin = match?.[1] ?? ''
+  const path = match?.[2] ?? base
+  const scrubbedQuery = query ? scrubQueryString(query) : ''
+  return `${origin}${scrubPathname(path)}${scrubbedQuery ? `?${scrubbedQuery}` : ''}`
+}
+
+/** Recursively scrubs strings and drops values held under sensitive keys. Never mutates input. */
+function scrubValue(value: unknown, depth = 0, key?: string): unknown {
+  if (key && SENSITIVE_KEY_PATTERN.test(key) && value !== null && value !== undefined) {
+    return REDACTED
+  }
+  if (typeof value === 'string') return scrubText(value)
+  if (value === null || typeof value !== 'object') return value
+  if (depth >= MAX_DEPTH) return '[truncated]'
+  if (Array.isArray(value)) return value.map((entry) => scrubValue(entry, depth + 1))
+  if (value instanceof Error) {
+    return { name: value.name, message: scrubText(value.message) }
+  }
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, scrubValue(v, depth + 1, k)]),
+  )
+}
+
+/** Scrubs a metadata object (the `metadata` of a logger context) before it goes to Sentry. */
+export function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
+  return scrubValue(record) as Record<string, unknown>
+}
+
+const DROPPED_HEADERS = new Set([
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'proxy-authorization',
+  'x-api-key',
+  'x-forwarded-for',
+  'x-real-ip',
+])
+
+/**
+ * Sentry `beforeBreadcrumb`. Console breadcrumbs are dropped: our logger prints a context blob
+ * (metadata, ids) to the console, and that must not ride along on an event. Every other
+ * breadcrumb has its message, URLs and data scrubbed.
+ */
+export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
+  if (breadcrumb.category === 'console') return null
+  const next: Breadcrumb = { ...breadcrumb }
+  if (typeof next.message === 'string') next.message = scrubText(next.message)
+  if (next.data) {
+    const data = scrubValue(next.data) as Record<string, unknown>
+    for (const urlKey of ['url', 'from', 'to']) {
+      const raw = (next.data as Record<string, unknown>)[urlKey]
+      if (typeof raw === 'string') data[urlKey] = scrubUrl(raw)
+    }
+    next.data = data
+  }
+  return next
+}
+
+/**
+ * Sentry `beforeSend`. Removes cookies, authorisation headers and request bodies; redacts
+ * token-like URL parts, emails and phone numbers in messages, exception values, breadcrumbs, extra
+ * data and contexts; reduces the user to an id only.
+ */
+export function scrubEvent<T extends ErrorEvent>(event: T): T {
+  const next: T = { ...event }
+
+  if (next.request) {
+    const request = { ...next.request }
+    delete request.cookies
+    delete request.data
+    if (request.headers) {
+      request.headers = Object.fromEntries(
+        Object.entries(request.headers).filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase())),
+      )
+      if (typeof request.headers.referer === 'string') request.headers.referer = scrubUrl(request.headers.referer)
+      if (typeof request.headers.Referer === 'string') request.headers.Referer = scrubUrl(request.headers.Referer)
+    }
+    if (typeof request.url === 'string') request.url = scrubUrl(request.url)
+    if (typeof request.query_string === 'string') {
+      request.query_string = scrubQueryString(request.query_string)
+    } else if (request.query_string) {
+      request.query_string = scrubValue(request.query_string) as typeof request.query_string
+    }
+    next.request = request
+  }
+
+  if (typeof next.message === 'string') next.message = scrubText(next.message)
+  if (next.logentry?.message) {
+    next.logentry = { ...next.logentry, message: scrubText(next.logentry.message) }
+  }
+  if (typeof next.transaction === 'string') next.transaction = scrubUrl(next.transaction)
+
+  if (next.exception?.values) {
+    next.exception = {
+      ...next.exception,
+      values: next.exception.values.map((entry) =>
+        typeof entry.value === 'string' ? { ...entry, value: scrubText(entry.value) } : entry,
+      ),
+    }
+  }
+
+  if (next.breadcrumbs) {
+    next.breadcrumbs = next.breadcrumbs
+      .map((crumb) => scrubBreadcrumb(crumb))
+      .filter((crumb): crumb is Breadcrumb => crumb !== null)
+  }
+
+  if (next.extra) next.extra = scrubRecord(next.extra)
+  if (next.contexts) next.contexts = scrubRecord(next.contexts) as typeof next.contexts
+
+  if (next.user) {
+    const id = next.user.id
+    next.user = id !== undefined && id !== null && id !== '' ? { id: String(id) } : undefined
+  }
+
+  return next
+}
