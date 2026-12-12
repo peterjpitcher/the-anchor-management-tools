@@ -2,6 +2,8 @@ import { withSentryConfig } from '@sentry/nextjs/config'
 
 const appOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://management.orangejelly.co.uk'
 const isDevelopment = process.env.NODE_ENV !== 'production'
+// Vercel sets VERCEL=1 in its build environment; it is unset locally and in GitHub CI.
+const isVercelBuild = process.env.VERCEL === '1'
 
 const scriptSources = [
   "'self'",
@@ -71,6 +73,14 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // On Vercel only, `next build` skips its own lint and type-check. They took about 2 minutes of a
+  // 6 to 7 minute build and the type-check was the build's biggest memory peak (about 6 GB of the
+  // 8 GB machine). The required GitHub check `build-and-lint` already runs `npm run lint` and
+  // `npx tsc --noEmit` before anything can merge to main, so nothing reaches Vercel unchecked.
+  // Local and CI builds (VERCEL unset) still lint and type-check. See
+  // tasks/discovery-2026-12-12-app-weight.md.
+  eslint: { ignoreDuringBuilds: isVercelBuild },
+  typescript: { ignoreBuildErrors: isVercelBuild },
   // The recruitment PDFs read the logo off disk and inline it, rather than fetching
   // it over HTTP from inside the function. Next does not trace public/ files on its
   // own, so name it here or the serverless bundle ships without it.
