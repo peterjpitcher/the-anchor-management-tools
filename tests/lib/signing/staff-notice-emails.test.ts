@@ -114,6 +114,9 @@ describe('the staff document emails', () => {
     expect(() => assertCleanEmail(bad)).toThrow()
     const nan = buildOutstandingStaffDocumentsEmail({ today: '2026-12-13', documents: [{ person: 'NaN', document: 'x', sentAt: '2026-12-10T10:00:00.000Z', lastReminderAt: null, url: URL }] })
     expect(() => assertCleanEmail(nan)).toThrow()
+    // A person who is really called Nan or Null must not stop the whole list going out.
+    const nameLike = buildOutstandingStaffDocumentsEmail({ today: '2026-12-13', documents: [{ person: 'Nan Null', document: 'Staff handbook', sentAt: '2026-12-10T10:00:00.000Z', lastReminderAt: null, url: URL }] })
+    expect(() => assertCleanEmail(nameLike)).not.toThrow()
     const date = buildStaffDocumentExpiredEmail({ person: 'Sam', document: 'x', sentAt: 'not a date', employeeUrl: URL })
     expect(() => assertCleanEmail(date)).toThrow()
   })

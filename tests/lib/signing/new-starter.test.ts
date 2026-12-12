@@ -26,7 +26,10 @@ vi.mock('@/lib/signing/issue-agreement', () => ({ issueEmploymentAgreement: mock
 vi.mock('@/lib/signing/issue-alcohol', () => ({ issueAlcoholAuthorisation: mocks.alcohol }))
 vi.mock('@/lib/signing/staff-handbook', () => ({ issueStaffHandbook: mocks.handbook }))
 vi.mock('@/lib/signing/send-template', () => ({ sendTemplateSigningRequest: mocks.template }))
-vi.mock('@/lib/signing/staff-notices', () => ({ sendManagerNotice: mocks.notice }))
+vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/signing/staff-notices')>()),
+  sendManagerNotice: mocks.notice,
+}))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: mocks.audit }))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 vi.mock('next/server', () => ({ after: mocks.after }))
@@ -46,10 +49,20 @@ const SENT = (documentId: string) => ({ documentId, version: 1, deliveries: [{ p
 
 let db: FakeDb
 
+// Every date is worked out from the automation date, so setting the real release date in
+// new-starter.ts never breaks these tests. day(0) is the day after it, at 10:00 UTC (the same
+// London date in winter and summer).
+function day(offset: number): Date {
+  return new Date(Date.parse(`${NEW_STARTER_AUTOMATION_FROM}T10:00:00Z`) + (offset + 1) * 86_400_000)
+}
+function dayIso(offset: number): string {
+  return day(offset).toISOString().slice(0, 10)
+}
+
 function employee(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     employee_id: EMP, first_name: 'Sam', last_name: 'Example', preferred_name: null, email_address: 'sam@example.com',
-    date_of_birth: '1990-05-01', status: 'Active', employment_end_date: null, onboarding_completed_at: '2026-12-13T09:00:00.000Z', ...extra,
+    date_of_birth: '1990-05-01', status: 'Active', employment_end_date: null, onboarding_completed_at: `${NEW_STARTER_AUTOMATION_FROM}T09:00:00.000Z`, ...extra,
   }
 }
 
@@ -68,7 +81,7 @@ async function insertDoc(employeeId: string, kind: string): Promise<void> {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-12-13T10:00:00Z'))
+  vi.setSystemTime(day(0))
   seed()
   mocks.peter.mockResolvedValue(PETER)
   mocks.billy.mockResolvedValue(BILLY)
@@ -250,7 +263,7 @@ describe('runNewStarterDocuments: the manager email', () => {
     expect(run.managerEmailed).toBe(true)
     expect(mocks.notice).toHaveBeenCalledTimes(1)
     const call = mocks.notice.mock.calls[0][0]
-    expect(call.onceKey).toBe(`new-starter-docs:${EMP}:2026-12-13`)
+    expect(call.onceKey).toBe(`new-starter-docs:${EMP}:${dayIso(0)}`)
     expect(call.email.subject).toBe('Documents not sent: Sam Example')
     expect(call.email.text).toContain('date of birth')
     expect(call.email.text).toContain(`https://management.example.test/employees/${EMP}`)
@@ -273,9 +286,9 @@ describe('runNewStarterDocuments: the manager email', () => {
   it('is a new key the next London day, so a blocked person is told again but never twice in one day', async () => {
     mocks.agreement.mockResolvedValue({ status: 'refused', error: 'x', needsGuardian: false, missing: ['date of birth'] })
     await runNewStarterDocuments(EMP)
-    await runNewStarterDocuments(EMP, { now: new Date('2026-12-14T10:00:00Z') })
+    await runNewStarterDocuments(EMP, { now: day(1) })
     const keys = mocks.notice.mock.calls.map((call) => call[0].onceKey)
-    expect(keys).toEqual([`new-starter-docs:${EMP}:2026-12-13`, `new-starter-docs:${EMP}:2026-12-14`])
+    expect(keys).toEqual([`new-starter-docs:${EMP}:${dayIso(0)}`, `new-starter-docs:${EMP}:${dayIso(1)}`])
   })
 })
 
@@ -332,7 +345,7 @@ describe('runNewStarterSweep: the daily retry', () => {
       employee({ employee_id: '44444444-4444-4444-8444-444444444444', first_name: 'Never', onboarding_completed_at: null }),
     ])
     const run = await runNewStarterSweep()
-    expect(NEW_STARTER_AUTOMATION_FROM).toBe('2026-12-12')
+    expect(NEW_STARTER_AUTOMATION_FROM).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(run.considered).toBe(1)
     expect(mocks.agreement).toHaveBeenCalledTimes(1)
     expect(mocks.agreement.mock.calls[0][0].employee.employee_id).toBe(EMP)
@@ -345,13 +358,22 @@ describe('runNewStarterSweep: the daily retry', () => {
     expect(first.managerEmails).toBe(1)
     // Fixed overnight: the next morning's run sends it. The other three are already held.
     mocks.handbook.mockResolvedValue({ status: 'skipped', reason: 'open' })
-    const second = await runNewStarterSweep({ now: new Date('2026-12-14T10:00:00Z') })
+    const second = await runNewStarterSweep({ now: day(1) })
     expect(second.stillBlocked).toBe(0)
     expect(second.documentsSent).toBe(1)
     expect(mocks.agreement).toHaveBeenCalledTimes(2)
-    const third = await runNewStarterSweep({ now: new Date('2026-12-15T10:00:00Z') })
+    const third = await runNewStarterSweep({ now: day(2) })
     expect(third.documentsSent).toBe(0)
     expect(mocks.agreement).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts a manager email that should have gone and did not as a run error, but not a kill switch', async () => {
+    mocks.agreement.mockResolvedValue({ status: 'refused', error: 'x', needsGuardian: false, missing: ['date of birth'] })
+    mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: false, error: 'Graph is down' })
+    const failed = await runNewStarterSweep()
+    expect(failed.errors).toEqual([`${EMP}: manager email not sent: Graph is down`])
+    mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: false, suspended: true, error: 'suspended' })
+    expect((await runNewStarterSweep({ now: day(1) })).errors).toEqual([])
   })
 
   it('leaves what it ran out of time for to tomorrow, and says so', async () => {

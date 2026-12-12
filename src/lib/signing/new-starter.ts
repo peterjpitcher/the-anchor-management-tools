@@ -10,7 +10,7 @@ import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { getCompanySignatory, getDpsSignatory } from './company-signatory'
 import { issueAlcoholAuthorisation } from './issue-alcohol'
 import { issueEmploymentAgreement } from './issue-agreement'
-import { sendManagerNotice } from './staff-notices'
+import { noticeFailure, sendManagerNotice } from './staff-notices'
 import { buildNewStarterProblemsEmail, type NewStarterProblem } from './staff-notice-emails'
 import { isEighteenOrOver } from './staff-age'
 import { employeeName, loadStaffEmployee, STAFF_EMPLOYEE_COLUMNS, workerParty, type StaffEmployee } from './staff-employee'
@@ -306,6 +306,8 @@ export async function issueNewStarterDocuments(employeeId: string, options: { no
 export interface NewStarterNoticeRun extends NewStarterIssueRun {
   /** The manager mailbox was emailed about what is blocked. */
   managerEmailed: boolean
+  /** Set when the manager email should have gone and did not (not a repeat, not a kill switch). */
+  managerEmailFailure?: string
 }
 
 /**
@@ -328,6 +330,7 @@ export async function runNewStarterDocuments(employeeId: string, options: { now?
     }
   }
   let managerEmailed = false
+  let managerEmailFailure: string | undefined
   if (run.considered && run.problems.length > 0) {
     let name = employeeId
     try {
@@ -347,8 +350,9 @@ export async function runNewStarterDocuments(employeeId: string, options: { now?
       metadata: { employee_id: employeeId, problems: run.problems.length },
     })
     managerEmailed = outcome.sent
+    managerEmailFailure = noticeFailure(outcome) ?? undefined
   }
-  return { ...run, managerEmailed }
+  return { ...run, managerEmailed, ...(managerEmailFailure ? { managerEmailFailure } : {}) }
 }
 
 /** Where the daily job starts: people who finished onboarding on or after the automation date. */
@@ -414,6 +418,7 @@ export async function runNewStarterSweep(options: { now?: Date; timeBudgetMs?: n
         run.documentsSent += outcome.results.filter((item) => item.outcome === 'sent' || item.outcome === 'suspended').length
         if (outcome.problems.length > 0) run.stillBlocked += 1
         if (outcome.managerEmailed) run.managerEmails += 1
+        if (outcome.managerEmailFailure) run.errors.push(`${person.employee_id}: manager email not sent: ${outcome.managerEmailFailure}`)
       } catch (error) {
         // The id only: no names or addresses in an alert.
         run.errors.push(`${person.employee_id}: ${getErrorMessage(error)}`)

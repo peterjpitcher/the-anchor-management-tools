@@ -25,7 +25,15 @@ export interface StaffNoticeOutcome {
   sent: boolean
   /** Already sent inside the window, so this one was not. */
   duplicate: boolean
+  /** An email kill switch is on: not sent on purpose, so not a fault to alert about. */
+  suspended?: boolean
   error?: string
+}
+
+/** The error text when a notice should have gone and did not (not sent, not a repeat, not a kill switch). */
+export function noticeFailure(outcome: StaffNoticeOutcome): string | null {
+  if (outcome.sent || outcome.duplicate || outcome.suspended) return null
+  return outcome.error ?? 'not sent'
 }
 
 export async function sendManagerNotice(input: {
@@ -40,7 +48,7 @@ export async function sendManagerNotice(input: {
   } catch (error) {
     // A malformed notice is a bug to see, not an email to send.
     logger.error('A staff document notice was malformed and was not sent', { error: error instanceof Error ? error : new Error(String(error)) })
-    return { sent: false, duplicate: false, error: 'malformed' }
+    return { sent: false, duplicate: false, error: 'the notice was malformed and was not sent' }
   }
 
   const admin = createAdminClient()
@@ -63,6 +71,7 @@ export async function sendManagerNotice(input: {
 
   let sent = false
   let error: string | undefined
+  let suspended = false
   try {
     const result = await sendEmail({
       to: STAFF_NOTICE_RECIPIENT,
@@ -73,6 +82,7 @@ export async function sendManagerNotice(input: {
       metadata: input.metadata,
     })
     sent = result.success === true
+    suspended = !sent && result.code === 'email_suspended'
     if (!sent) error = result.error ?? 'not sent'
   } catch (sendError) {
     error = sendError instanceof Error ? sendError.message : String(sendError)
@@ -90,5 +100,5 @@ export async function sendManagerNotice(input: {
     }
   }
   if (!sent) console.error(`[staff documents] The manager notice was not sent: ${error ?? 'unknown'}`)
-  return { sent, duplicate: false, ...(error ? { error } : {}) }
+  return { sent, duplicate: false, ...(suspended ? { suspended } : {}), ...(error ? { error } : {}) }
 }

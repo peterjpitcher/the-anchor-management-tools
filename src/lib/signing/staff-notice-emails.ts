@@ -124,7 +124,7 @@ export function buildPayRatesReminderEmail(input: { year: number; payRatesUrl: s
  */
 export function assertCleanEmail(built: SigningEmail): void {
   for (const part of [built.subject, built.text, built.html]) {
-    if (/\bundefined\b|\bNaN\b|Invalid Date|\bnull\b|\[object /i.test(part)) {
+    if (/\bundefined\b|\bNaN\b|Invalid Date|\bnull\b|\[object /.test(part)) {
       throw new Error(`A staff notice held a value that is not real: ${part.slice(0, 120)}`)
     }
     if (/£0\.00\b/.test(part)) throw new Error('A staff notice held a zero amount.')

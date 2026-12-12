@@ -5,7 +5,7 @@ import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { signingKindOptions } from './kinds'
 import { staffScreenName } from './staff-employee'
 import { buildOutstandingStaffDocumentsEmail, buildStaffDocumentExpiredEmail, type OutstandingStaffDocument } from './staff-notice-emails'
-import { sendManagerNotice } from './staff-notices'
+import { noticeFailure, sendManagerNotice } from './staff-notices'
 import { SIGNING_OPEN_STATUSES, type SigningDocumentRow } from './types'
 
 /**
@@ -18,9 +18,9 @@ import { SIGNING_OPEN_STATUSES, type SigningDocumentRow } from './types'
  *    document, when it was sent and when they were last reminded. It is sent only when there is at
  *    least one (`runOutstandingStaffDocuments`).
  *
- * "Staff document" is anything tied to an employee that the signing job chases. Staff training
- * (`signingReminders: false`) chases its own items, so it is not listed or reported here: that was
- * a choice, recorded in the spec. Not a server action.
+ * The expiry notice covers every document tied to an employee (decision 7: "any staff document").
+ * The daily list leaves out staff training (`signingReminders: false`), which chases its own items
+ * through the training feature: that was a choice, reported to the owner. Not a server action.
  */
 
 /** A kind that belongs on these emails: tied to an employee and chased by the signing job. */
@@ -28,6 +28,7 @@ export function isStaffDocumentKind(kind: string): boolean {
   return signingKindOptions(kind).signingReminders
 }
 
+/** For the daily list: tied to an employee and chased by the signing job (not training). */
 export function isStaffDocument(document: Pick<SigningDocumentRow, 'subject_type' | 'kind'>): boolean {
   return document.subject_type === 'employee' && isStaffDocumentKind(document.kind)
 }
@@ -37,7 +38,7 @@ export function isStaffDocument(document: Pick<SigningDocumentRow, 'subject_type
  * (the caller records that, so the daily alert sees it); true when sent or not a staff document.
  */
 export async function notifyManagerOfStaffExpiry(document: SigningDocumentRow): Promise<boolean> {
-  if (!isStaffDocument(document)) return true
+  if (document.subject_type !== 'employee') return true
   const { data } = await createAdminClient()
     .from('employees')
     .select('first_name, last_name, preferred_name')
@@ -55,7 +56,7 @@ export async function notifyManagerOfStaffExpiry(document: SigningDocumentRow): 
     ttlHours: 24 * 30,
     metadata: { signing_document_id: document.id },
   })
-  return outcome.sent || outcome.duplicate
+  return outcome.sent || outcome.duplicate || outcome.suspended === true
 }
 
 export interface OutstandingStaffDocumentsRun {
@@ -130,5 +131,7 @@ export async function runOutstandingStaffDocuments(options: { now?: Date } = {})
     metadata: { outstanding: items.length },
   })
   run.sent = outcome.sent
+  const failure = noticeFailure(outcome)
+  if (failure) throw new Error(`The outstanding staff documents email was not sent: ${failure}`)
   return run
 }

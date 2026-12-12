@@ -7,7 +7,10 @@ import { createFakeDb, type FakeDb } from '../../helpers/fakeSupabaseDb'
 const mocks = vi.hoisted(() => ({ client: null as unknown, notice: vi.fn() }))
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }))
-vi.mock('@/lib/signing/staff-notices', () => ({ sendManagerNotice: mocks.notice }))
+vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/signing/staff-notices')>()),
+  sendManagerNotice: mocks.notice,
+}))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 
 import { isStaffDocumentKind, notifyManagerOfStaffExpiry, runOutstandingStaffDocuments } from '@/lib/signing/staff-document-alerts'
@@ -84,9 +87,15 @@ describe('runOutstandingStaffDocuments', () => {
 
   it('reports not sent when the email did not go, so a person can see it in the run', async () => {
     seed([{ id: 'd1', subject_type: 'employee', subject_id: 'emp-1', kind: 'staff_handbook', status: 'sent', title: 'Handbook', sent_at: '2026-12-10T10:00:00.000Z' }])
-    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, error: 'Email sending is currently suspended' })
+    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, suspended: true, error: 'Email sending is currently suspended' })
     const run = await runOutstandingStaffDocuments({ now: NOW })
     expect(run).toMatchObject({ outstanding: 1, sent: false })
+  })
+
+  it('fails the step, so the cron alerts, when the email should have gone and did not', async () => {
+    seed([{ id: 'd1', subject_type: 'employee', subject_id: 'emp-1', kind: 'staff_handbook', status: 'sent', title: 'Handbook', sent_at: '2026-12-10T10:00:00.000Z' }])
+    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, error: 'Graph is down' })
+    await expect(runOutstandingStaffDocuments({ now: NOW })).rejects.toThrow('was not sent: Graph is down')
   })
 
   it('stops with an error when the documents cannot be read', async () => {
@@ -111,8 +120,19 @@ describe('notifyManagerOfStaffExpiry', () => {
   it('says nothing for a document that is not a staff document', async () => {
     seed([])
     expect(await notifyManagerOfStaffExpiry(doc({ subject_type: 'private_booking' }))).toBe(true)
-    expect(await notifyManagerOfStaffExpiry(doc({ kind: 'training_completion' }))).toBe(true)
     expect(mocks.notice).not.toHaveBeenCalled()
+  })
+
+  it('also covers staff training, which the daily list leaves out', async () => {
+    seed([])
+    expect(await notifyManagerOfStaffExpiry(doc({ kind: 'training_completion', title: 'Fire safety' }))).toBe(true)
+    expect(mocks.notice).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not count a kill switch as a failure', async () => {
+    seed([])
+    mocks.notice.mockResolvedValueOnce({ sent: false, duplicate: false, suspended: true, error: 'suspended' })
+    expect(await notifyManagerOfStaffExpiry(doc({}))).toBe(true)
   })
 
   it('answers false when the email did not go, and true when it was already sent', async () => {

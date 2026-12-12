@@ -276,8 +276,9 @@ function handbookDeliveryWarning(deliveries: PartyDelivery[]): string | null {
 const KeyholderSchema = z.object({
   employeeId: UuidSchema,
   /**
-   * Set by the employee save when a manager ticks keyholder: an agreement already out or signed
-   * is then not an error, there is simply nothing to send.
+   * An agreement already out or signed is then not an error, there is simply nothing to send.
+   * Nothing sends the keyholder agreement automatically any more (owner decision, 12 December
+   * 2026): the Signing tab button is the only sender.
    */
   onlyIfNone: z.boolean().optional(),
 })

@@ -61,7 +61,7 @@ export function generatePayChangeNoticeHTML(data: PayChangeNoticeData): string {
 <p class="lead">Your hourly rate changes from <b>${esc(oldRate)}</b> to <b>${esc(newRate)}</b>, from <b>${esc(effective)}</b>.</p>
 <p class="section-label">What is not changing</p>
 <p class="lead">Everything else in your staff agreement is unchanged. This notice changes your hourly rate and nothing else.</p>
-<p class="lead">If anything here looks wrong, tell your manager before ${esc(effective)}.</p>
+<p class="lead">If anything here looks wrong, tell your manager.</p>
 <p class="section-label" style="margin-top:6mm;">Confirmation</p>
 <p class="sign-intro">This is a notice, not a request for your agreement. By confirming below, you confirm that you have read it. You can keep a copy for your records.</p>
 <div class="sign-grid single">

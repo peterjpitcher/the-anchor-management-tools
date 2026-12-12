@@ -10,7 +10,7 @@ import { runPayChangeNotices } from './pay-change'
 import { datesBackFrom, turnsEighteenOn } from './staff-age'
 import { employeeName, STAFF_EMPLOYEE_COLUMNS, type StaffEmployee } from './staff-employee'
 import { buildNewStarterProblemsEmail } from './staff-notice-emails'
-import { sendManagerNotice } from './staff-notices'
+import { noticeFailure, sendManagerNotice } from './staff-notices'
 
 /**
  * The 18th birthday job (owner decision 5, 12 December 2026). On the London date someone turns 18
@@ -90,6 +90,8 @@ export async function runEighteenthBirthdays(options: { now?: Date; lookbackDays
           metadata: { employee_id: person.employee_id },
         })
         if (sent.sent) run.managerEmails += 1
+        const failure = noticeFailure(sent)
+        if (failure) run.errors.push(`${person.employee_id}: manager email not sent: ${failure}`)
       }
     } catch (error) {
       run.errors.push(`${person.employee_id}: ${getErrorMessage(error)}`)

@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }))
 vi.mock('@/lib/signing/new-starter', () => ({ issueAdultDocuments: mocks.adult }))
 vi.mock('@/lib/signing/pay-change', () => ({ runPayChangeNotices: mocks.pay }))
-vi.mock('@/lib/signing/staff-notices', () => ({ sendManagerNotice: mocks.notice }))
+vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/signing/staff-notices')>()),
+  sendManagerNotice: mocks.notice,
+}))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 
 import { runEighteenthBirthdays } from '@/lib/signing/staff-birthdays'

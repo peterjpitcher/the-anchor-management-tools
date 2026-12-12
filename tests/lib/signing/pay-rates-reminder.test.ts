@@ -7,7 +7,10 @@ import { createFakeDb, type FakeDb } from '../../helpers/fakeSupabaseDb'
 const mocks = vi.hoisted(() => ({ client: null as unknown, notice: vi.fn() }))
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.client }))
-vi.mock('@/lib/signing/staff-notices', () => ({ sendManagerNotice: mocks.notice }))
+vi.mock('@/lib/signing/staff-notices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/signing/staff-notices')>()),
+  sendManagerNotice: mocks.notice,
+}))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 
 import { runPayRatesReminder } from '@/lib/signing/pay-rates-reminder'
@@ -84,10 +87,15 @@ describe('runPayRatesReminder', () => {
     expect(mocks.notice).not.toHaveBeenCalled()
   })
 
-  it('reports not sent when the email could not go, so the next run tries again', async () => {
-    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, error: 'Email sending is currently suspended' })
+  it('reports not sent, without an error, while an email kill switch is on', async () => {
+    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, suspended: true, error: 'Email sending is currently suspended' })
     const run = await runPayRatesReminder(at('2027-03-01'))
     expect(run.sent).toBe(false)
+  })
+
+  it('fails the step, so the cron alerts, when the reminder should have gone and did not', async () => {
+    mocks.notice.mockResolvedValue({ sent: false, duplicate: false, error: 'Graph is down' })
+    await expect(runPayRatesReminder(at('2027-03-01'))).rejects.toThrow('was not sent: Graph is down')
   })
 
   it('stops with an error when the bands cannot be read', async () => {

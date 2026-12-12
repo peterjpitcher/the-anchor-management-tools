@@ -77,7 +77,7 @@ describe('sendManagerNotice', () => {
 
   it('refuses a notice holding undefined, NaN or an invalid date, and sends nothing', async () => {
     const outcome = await sendManagerNotice({ email: { ...EMAIL, text: 'Sent Invalid Date' }, onceKey: 'k' })
-    expect(outcome).toMatchObject({ sent: false, error: 'malformed' })
+    expect(outcome).toMatchObject({ sent: false, error: expect.stringContaining('malformed') })
     expect(mocks.sendEmail).not.toHaveBeenCalled()
     expect(mocks.claim).not.toHaveBeenCalled()
   })

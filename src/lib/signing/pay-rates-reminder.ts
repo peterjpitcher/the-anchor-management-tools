@@ -3,7 +3,7 @@ import { getAppUrl } from '@/lib/env'
 import { getErrorMessage } from '@/lib/errors'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildPayRatesReminderEmail } from './staff-notice-emails'
-import { sendManagerNotice } from './staff-notices'
+import { noticeFailure, sendManagerNotice } from './staff-notices'
 
 /**
  * The April pay rates reminder (owner decision 6, 12 December 2026). From 1 March, once a week,
@@ -64,5 +64,7 @@ export async function runPayRatesReminder(options: { now?: Date } = {}): Promise
     metadata: { year, week },
   })
   run.sent = outcome.sent
+  const failure = noticeFailure(outcome)
+  if (failure) throw new Error(`The pay rates reminder was not sent: ${failure}`)
   return run
 }

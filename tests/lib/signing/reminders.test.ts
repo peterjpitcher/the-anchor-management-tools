@@ -232,7 +232,7 @@ describe('the daily signing run', () => {
     expect(mocks.resend).not.toHaveBeenCalled()
   })
 
-  it('also emails the manager mailbox when a staff document expires unsigned, and not for other records', async () => {
+  it('also emails the manager mailbox when a staff document expires unsigned, and not for a record that is not about an employee', async () => {
     seed(
       [
         { id: 'late', kind: 'staff_handbook', status: 'sent', title: 'Staff handbook and privacy notice', sent_at: daysAgo(31), expires_at: daysAgo(1), created_by: null, subject_type: 'employee', subject_id: 'emp-1', final_pdf_path: null, completion_applied_at: null },
@@ -244,7 +244,9 @@ describe('the daily signing run', () => {
     expect(run.expired).toBe(3)
     expect(run.errors).toEqual([])
     const manager = mocks.sendEmail.mock.calls.map((call) => call[0]).filter((message) => message.to === 'manager@the-anchor.pub')
-    expect(manager).toHaveLength(1)
+    // The handbook and the training confirmation (both about an employee), not the booking contract.
+    expect(manager).toHaveLength(2)
+    expect(manager.map((message) => message.subject).join('|')).not.toContain('Booking contract')
     expect(manager[0].subject).toContain('Not signed in time: Staff handbook and privacy notice')
     expect(manager[0].html).toContain('https://management.example.test/employees/emp-1')
   })
