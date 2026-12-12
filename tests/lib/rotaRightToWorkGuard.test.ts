@@ -35,7 +35,7 @@ const person = (id: string, name: string, onboarded: string): Row => ({
   employee_id: id, first_name: name, last_name: 'Test', preferred_name: null, status: 'Active', employment_end_date: null,
   onboarding_completed_at: onboarded, created_at: onboarded,
 })
-const check = (id: string): Row => ({ employee_id: id, check_method: 'manual', verification_date: '2026-12-14', document_expiry_date: null })
+const check = (id: string): Row => ({ employee_id: id, check_method: 'manual', verification_date: '2026-12-14', follow_up_date: null })
 
 const NEW = '2026-12-14T09:00:00Z'
 const OLD = '2026-04-01T09:00:00Z'

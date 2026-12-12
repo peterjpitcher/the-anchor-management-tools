@@ -115,7 +115,7 @@ export async function loadRightToWorkVerdicts(
   const [recordsResult, setting] = await Promise.all([
     admin
       .from('employee_right_to_work')
-      .select('employee_id, check_method, verification_date, document_expiry_date')
+      .select('employee_id, check_method, verification_date, follow_up_date')
       .in('employee_id', ids),
     readRightToWorkEnforceSetting(admin),
   ])
@@ -132,7 +132,7 @@ export async function loadRightToWorkVerdicts(
     records.set(row.employee_id, {
       check_method: row.check_method,
       verification_date: row.verification_date,
-      document_expiry_date: row.document_expiry_date,
+      follow_up_date: row.follow_up_date,
     })
   }
 

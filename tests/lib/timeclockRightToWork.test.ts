@@ -63,7 +63,7 @@ const TILL = { kind: 'till', deviceId: 'till-1' } as const
 const base = { employee_id: 'emp-1', first_name: 'Sam', last_name: 'Lee', preferred_name: null, status: 'Active', employment_end_date: null }
 const newStarter = { ...base, onboarding_completed_at: '2026-12-14T09:00:00Z', created_at: '2026-12-10T09:00:00Z' }
 const existing = { ...base, onboarding_completed_at: '2026-05-01T09:00:00Z', created_at: '2026-05-01T09:00:00Z' }
-const goodRecord = { employee_id: 'emp-1', check_method: 'online', verification_date: '2026-12-14', document_expiry_date: null }
+const goodRecord = { employee_id: 'emp-1', check_method: 'online', verification_date: '2026-12-14', follow_up_date: null }
 
 function world(partial: Partial<World>): World {
   return { employee: existing, records: [], inserts: [], updates: [], ...partial }
@@ -112,7 +112,7 @@ describe('clocking in without a recorded right to work check', () => {
   })
 
   it('refuses a new starter whose document has expired', async () => {
-    const w = world({ employee: newStarter, records: [{ ...goodRecord, document_expiry_date: '2026-01-01' }] })
+    const w = world({ employee: newStarter, records: [{ ...goodRecord, follow_up_date: '2026-01-01' }] })
     install(w)
     expect((await performClockIn('emp-1', TILL)).kind).toBe('refused')
   })

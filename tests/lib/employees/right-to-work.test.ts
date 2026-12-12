@@ -18,7 +18,7 @@ import {
  */
 
 const TODAY = '2026-12-14'
-const valid = { check_method: 'manual', verification_date: '2026-11-01', document_expiry_date: null }
+const valid = { check_method: 'manual', verification_date: '2026-11-01', follow_up_date: null }
 
 describe('evaluateRightToWork', () => {
   it('is valid with a method, a date and no expiry', () => {
@@ -47,12 +47,17 @@ describe('evaluateRightToWork', () => {
   })
 
   it('is still valid on the expiry date and expired from the day after', () => {
-    expect(evaluateRightToWork({ ...valid, document_expiry_date: TODAY }, TODAY)).toEqual({ state: 'valid', expiresOn: TODAY })
-    expect(evaluateRightToWork({ ...valid, document_expiry_date: '2026-12-13' }, TODAY)).toEqual({ state: 'expired', expiredOn: '2026-12-13' })
+    expect(evaluateRightToWork({ ...valid, follow_up_date: TODAY }, TODAY)).toEqual({ state: 'valid', expiresOn: TODAY })
+    expect(evaluateRightToWork({ ...valid, follow_up_date: '2026-12-13' }, TODAY)).toEqual({ state: 'expired', expiredOn: '2026-12-13' })
+  })
+
+  it('ignores the passport expiry: an expired British passport is still a valid check', () => {
+    const expiredPassport = { ...valid, document_expiry_date: '2024-01-01' }
+    expect(evaluateRightToWork(expiredPassport, TODAY)).toEqual({ state: 'valid', expiresOn: null })
   })
 
   it('reads an expiry timestamp as its date', () => {
-    expect(evaluateRightToWork({ ...valid, document_expiry_date: '2026-12-13T00:00:00+00:00' }, TODAY).state).toBe('expired')
+    expect(evaluateRightToWork({ ...valid, follow_up_date: '2026-12-13T00:00:00+00:00' }, TODAY).state).toBe('expired')
   })
 })
 
@@ -99,12 +104,12 @@ describe('isRightToWorkBlocked', () => {
 
   it('blocks a new starter whose only record has no method, or has expired', () => {
     expect(isRightToWorkBlocked({ ...newStarter, record: { ...valid, check_method: null } }, { today: TODAY, enforceForEveryone: false })).toBe(true)
-    expect(isRightToWorkBlocked({ ...newStarter, record: { ...valid, document_expiry_date: '2026-12-01' } }, { today: TODAY, enforceForEveryone: false })).toBe(true)
+    expect(isRightToWorkBlocked({ ...newStarter, record: { ...valid, follow_up_date: '2026-12-01' } }, { today: TODAY, enforceForEveryone: false })).toBe(true)
   })
 
   it('does not block existing staff with no check while the switch is off', () => {
     expect(isRightToWorkBlocked({ ...existing, record: null }, { today: TODAY, enforceForEveryone: false })).toBe(false)
-    expect(isRightToWorkBlocked({ ...existing, record: { ...valid, document_expiry_date: '2026-12-01' } }, { today: TODAY, enforceForEveryone: false })).toBe(false)
+    expect(isRightToWorkBlocked({ ...existing, record: { ...valid, follow_up_date: '2026-12-01' } }, { today: TODAY, enforceForEveryone: false })).toBe(false)
   })
 
   it('blocks existing staff with no valid check once the switch is on', () => {

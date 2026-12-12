@@ -80,7 +80,7 @@ function person(id: string, extra: Row = {}): Row {
 }
 
 function record(id: string, extra: Row = {}): Row {
-  return { employee_id: id, check_method: 'manual', verification_date: '2026-06-02', document_expiry_date: null, ...extra }
+  return { employee_id: id, check_method: 'manual', verification_date: '2026-06-02', follow_up_date: null, ...extra }
 }
 
 function plusDays(days: number): string {
@@ -119,7 +119,7 @@ describe('the daily list', () => {
   it('lists staff with no record, no method or an expired document, to the manager inbox', async () => {
     const w = world({
       employees: [person('a'), person('b'), person('c'), person('d')],
-      records: [record('b', { check_method: null }), record('c', { document_expiry_date: '2026-12-01' }), record('d')],
+      records: [record('b', { check_method: null }), record('c', { follow_up_date: '2026-12-01' }), record('d')],
     })
     const result = await runRightToWorkDaily(deps(w))
     expect(result.missing).toBe(3)
@@ -167,11 +167,11 @@ describe('the expiry warnings', () => {
     const w = world({
       employees: [person('a'), person('b'), person('c'), person('d'), person('e'), person('f')],
       records: [
-        record('a', { document_expiry_date: plusDays(60) }),
-        record('b', { document_expiry_date: plusDays(30) }),
-        record('c', { document_expiry_date: plusDays(7) }),
-        record('d', { document_expiry_date: plusDays(0) }),
-        record('e', { document_expiry_date: plusDays(90) }),
+        record('a', { follow_up_date: plusDays(60) }),
+        record('b', { follow_up_date: plusDays(30) }),
+        record('c', { follow_up_date: plusDays(7) }),
+        record('d', { follow_up_date: plusDays(0) }),
+        record('e', { follow_up_date: plusDays(90) }),
         record('f'),
       ],
     })
@@ -188,7 +188,7 @@ describe('the expiry warnings', () => {
   })
 
   it('is idempotent per person per threshold, and only sends the new ones', async () => {
-    const w = world({ employees: [person('a'), person('b')], records: [record('a', { document_expiry_date: plusDays(30) })] })
+    const w = world({ employees: [person('a'), person('b')], records: [record('a', { follow_up_date: plusDays(30) })] })
     await runRightToWorkDaily(deps(w))
     sendEmail.mockClear()
     const again = await runRightToWorkDaily(deps(w))
@@ -197,7 +197,7 @@ describe('the expiry warnings', () => {
     expect(sendEmail).not.toHaveBeenCalled()
 
     // A second person reaches 30 days later the same day: only that one is sent.
-    w.records.push(record('b', { document_expiry_date: plusDays(30) }))
+    w.records.push(record('b', { follow_up_date: plusDays(30) }))
     const third = await runRightToWorkDaily(deps(w))
     expect(third.warningsSent).toBe(1)
     expect(sendEmail).toHaveBeenCalledTimes(1)
@@ -206,7 +206,7 @@ describe('the expiry warnings', () => {
   })
 
   it('catches up a missed day with the threshold reached, once', async () => {
-    const w = world({ employees: [person('a')], records: [record('a', { document_expiry_date: plusDays(28) })] })
+    const w = world({ employees: [person('a')], records: [record('a', { follow_up_date: plusDays(28) })] })
     const first = await runRightToWorkDaily(deps(w))
     expect(first.warningsSent).toBe(1)
     expect(w.notices.some((n) => n.claim_key === expiryClaimKey('a', plusDays(28), 30))).toBe(true)
@@ -215,9 +215,9 @@ describe('the expiry warnings', () => {
   })
 
   it('warns again for a renewed document', async () => {
-    const w = world({ employees: [person('a')], records: [record('a', { document_expiry_date: plusDays(7) })] })
+    const w = world({ employees: [person('a')], records: [record('a', { follow_up_date: plusDays(7) })] })
     await runRightToWorkDaily(deps(w))
-    w.records = [record('a', { document_expiry_date: plusDays(30) })]
+    w.records = [record('a', { follow_up_date: plusDays(30) })]
     const result = await runRightToWorkDaily(deps(w))
     expect(result.warningsSent).toBe(1)
   })
@@ -225,14 +225,14 @@ describe('the expiry warnings', () => {
   it('skips someone who leaves before their document expires', async () => {
     const w = world({
       employees: [person('a', { status: 'Started Separation', employment_end_date: plusDays(5) })],
-      records: [record('a', { document_expiry_date: plusDays(7) })],
+      records: [record('a', { follow_up_date: plusDays(7) })],
     })
     const result = await runRightToWorkDaily(deps(w))
     expect(result.warningsDue).toBe(0)
   })
 
   it('leaves an already lapsed document to the daily list', async () => {
-    const w = world({ employees: [person('a')], records: [record('a', { document_expiry_date: plusDays(-1) })] })
+    const w = world({ employees: [person('a')], records: [record('a', { follow_up_date: plusDays(-1) })] })
     const result = await runRightToWorkDaily(deps(w))
     expect(result.warningsDue).toBe(0)
     expect(result.missing).toBe(1)

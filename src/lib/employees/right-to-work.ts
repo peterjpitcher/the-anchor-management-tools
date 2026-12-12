@@ -8,9 +8,11 @@ import { toLocalIsoDate } from '@/lib/dateUtils'
  * rule. The database reads are in src/lib/employees/right-to-work-loader.ts.
  *
  * A VALID CHECK is a row in `employee_right_to_work` with a check method (manual, online or
- * digital) and a verification date, whose expiry date, when it has one, has not passed. The
- * document is still valid on its expiry date and lapsed from the day after, the same reading
- * the Insights employees section uses. A row with no method does not count: it is a record that
+ * digital) and a verification date, whose follow-up date, when it has one, has not passed.
+ * `follow_up_date` is where a time-limited permission to work ends (a share code, an eVisa). It
+ * is NOT `document_expiry_date`, which is the passport's own expiry: a British citizen with an
+ * expired British passport still has a valid check (owner, 12 December 2026). The permission is
+ * still valid on its end date and lapsed from the day after. A row with no method does not count: it is a record that
  * a document was noted, not that a check was done.
  *
  * BLOCKED means "may not be put on the rota or clock in". It applies only to someone with no
@@ -37,7 +39,7 @@ export type RightToWorkWarningDay = (typeof RIGHT_TO_WORK_WARNING_DAYS)[number]
 export interface RightToWorkRecord {
   check_method: string | null
   verification_date: string | null
-  document_expiry_date: string | null
+  follow_up_date: string | null
 }
 
 export type RightToWorkStatus =
@@ -58,7 +60,7 @@ export function evaluateRightToWork(record: RightToWorkRecord | null | undefined
   if (!record) return { state: 'missing' }
   const method = (record.check_method ?? '').trim()
   if (!CHECK_METHODS.includes(method) || !dateOnly(record.verification_date)) return { state: 'no_method' }
-  const expiry = dateOnly(record.document_expiry_date)
+  const expiry = dateOnly(record.follow_up_date)
   if (expiry && expiry < today) return { state: 'expired', expiredOn: expiry }
   return { state: 'valid', expiresOn: expiry }
 }

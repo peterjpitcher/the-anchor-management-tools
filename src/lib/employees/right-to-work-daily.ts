@@ -30,7 +30,7 @@ import {
  *
  *   1. one list of current staff with no valid recorded check, once per London day, only when the
  *      list is not empty;
- *   2. warnings for time-limited documents, at 60, 30 and 7 days before the expiry date and on the
+ *   2. warnings for time-limited documents, at 60, 30 and 7 days before the permission ends (follow_up_date) and on the
  *      expiry date itself, one email batching everyone due that day, only when someone is due.
  *
  * "Current staff" is the app's one rule (isCurrentStaff). Someone whose last working day falls
@@ -164,14 +164,14 @@ export async function runRightToWorkDaily(overrides: Partial<RightToWorkDailyDep
 
   const { data: records, error: recordsError } = await admin
     .from('employee_right_to_work')
-    .select('employee_id, check_method, verification_date, document_expiry_date')
+    .select('employee_id, check_method, verification_date, follow_up_date')
   if (recordsError) throw new Error(`Could not read right to work records: ${recordsError.message}`)
   const recordBy = new Map<string, RightToWorkRecord>()
   for (const row of (records ?? []) as Array<RightToWorkRecord & { employee_id: string }>) {
     recordBy.set(row.employee_id, {
       check_method: row.check_method,
       verification_date: row.verification_date,
-      document_expiry_date: row.document_expiry_date,
+      follow_up_date: row.follow_up_date,
     })
   }
 
