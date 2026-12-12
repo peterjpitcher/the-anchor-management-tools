@@ -32,6 +32,7 @@ vi.mock('@/lib/events/staff-seat-updates', () => ({
   PartySizeUpdateFailedAfterMoveError: class PartySizeUpdateFailedAfterMoveError extends Error {},
 }))
 vi.mock('@/lib/table-bookings/staff-deposit-transitions', () => ({
+  checkPartySizeDepositCanProceed: vi.fn(async () => ({ ok: true })),
   applyPartySizeDepositTransition: mocks.deposit,
   PARTY_SIZE_DEPOSIT_COLUMNS: 'id, party_size, status',
 }))

@@ -7,7 +7,7 @@
 //
 // Instants are written in UTC so the file reads the same in both test zones: London is on GMT
 // from 25 October 2026 to 28 March 2027 and on BST (UTC+1) either side.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
@@ -25,6 +25,14 @@ vi.mock('@/lib/table-bookings/bookings', async (importActual) => ({
 
 import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
 import { PATCH as patchBooking } from '@/app/api/boh/table-bookings/[id]/route'
+
+// The edit refuses a date that has passed, and these tests move bookings on July 2026 dates, so
+// the clock is pinned to before them.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-07-01T09:00:00.000Z'))
+})
+afterEach(() => vi.useRealTimers())
 
 const BOOKING_ID = '00000000-0000-4000-8000-000000000001'
 

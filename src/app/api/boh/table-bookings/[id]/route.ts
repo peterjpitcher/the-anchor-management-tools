@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { eventLinkedTableBookingResponse, isEventLinkedTableBooking } from '@/lib/table-bookings/event-link'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { loadTradingHours, serviceInstantFor } from '@/lib/business-hours/trading-day'
-import type { TradingHours } from '@/lib/business-hours/open-now'
+import { loadTradingHours, resolveTradingDayNow, serviceInstantFor } from '@/lib/business-hours/trading-day'
+import { tradingWindowFor, type TradingHours } from '@/lib/business-hours/open-now'
+import { toLocalIsoDate } from '@/lib/dateUtils'
 import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
 import { refundAndNotifyOnCancel } from '@/lib/table-bookings/cancel-notify'
 import { toDepositRefundOutcome, type DepositRefundOutcome } from '@/lib/table-bookings/deposit-refund-outcome'
@@ -11,6 +12,7 @@ import { sendTableBookingRescheduledNotificationIfAllowed } from '@/lib/table-bo
 import { resolveStaffCancellation, staffCancellationAuditInfo } from '@/lib/table-bookings/staff-cancellation-auth'
 import { extractServiceWindowRuleErrorMessage } from '@/lib/table-bookings/service-window-guard'
 import { carriedTurnaroundMs } from '@/lib/table-bookings/move-table'
+import { seatedPartyProblem } from '@/lib/table-bookings/staff-status-actions'
 import { expireStripeCheckoutSession, isStripeConfigured } from '@/lib/payments/stripe'
 import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
@@ -98,6 +100,34 @@ async function restoreAssignmentWindows(
       })
     }
   }
+}
+
+/**
+ * Why a reschedule is refused, or null when it may go ahead. Only a change of date or time is a
+ * reschedule: a notes-only save on a booking from last week must still go through. The date must
+ * not have passed (the trading day in force counts as today, so the small hours of a late night
+ * still reach yesterday's service) and the time must sit inside that date's own opening hours,
+ * read by date and never by weekday (review of 12 December 2026).
+ */
+async function rescheduleProblem(
+  supabase: Parameters<typeof resolveTradingDayNow>[0],
+  input: { bookingDate: string; bookingTime: string; hours: TradingHours | null | undefined; startIso: string },
+): Promise<string | null> {
+  const now = new Date()
+  if (input.bookingDate < toLocalIsoDate(now)) {
+    const tradingDay = (await resolveTradingDayNow(supabase, now)).date
+    if (input.bookingDate < tradingDay) return 'That date has already passed. Choose today or a later date.'
+  }
+
+  const window = tradingWindowFor(input.bookingDate, input.hours)
+  if (!window) return 'The pub is closed on that date.'
+  const startMs = Date.parse(input.startIso)
+  if (!Number.isFinite(startMs) || startMs < window.opensAt.getTime() || startMs >= window.closesAt.getTime()) {
+    const opens = (input.hours?.opens ?? '').slice(0, 5)
+    const closes = (input.hours?.closes ?? '').slice(0, 5)
+    return `The pub is open ${opens} to ${closes} on that date, so ${input.bookingTime.slice(0, 5)} is outside opening hours.`
+  }
+  return null
 }
 
 export async function PATCH(
@@ -191,6 +221,24 @@ export async function PATCH(
     return NextResponse.json({ error: 'Invalid booking window' }, { status: 400 })
   }
 
+  // A change of date or time is a reschedule: refuse a date that has passed and a time outside that
+  // date's opening hours before anything is moved. The screen sends every field, so a plain save of
+  // the same date and time is never held to this.
+  const isReschedule =
+    existing.booking_date !== parsed.data.booking_date ||
+    (existing.booking_time ?? '').slice(0, 5) !== parsed.data.booking_time.slice(0, 5)
+  if (isReschedule) {
+    const problem = await rescheduleProblem(auth.supabase, {
+      bookingDate: parsed.data.booking_date,
+      bookingTime: parsed.data.booking_time,
+      hours: bookingDateHours,
+      startIso: window.startIso,
+    })
+    if (problem) {
+      return NextResponse.json({ error: problem }, { status: 400 })
+    }
+  }
+
   const nowIso = new Date().toISOString()
   const isOutsideSeating = existing.is_outside_seating === true
 
@@ -207,12 +255,14 @@ export async function PATCH(
     duration_minutes: parsed.data.duration_minutes,
     start_datetime: window.startIso,
     end_datetime: window.endIso,
-    customer_id: parsed.data.customer_id ?? null,
-    special_requirements: parsed.data.special_requirements ?? null,
-    dietary_requirements: parsed.data.dietary_requirements ?? [],
-    allergies: parsed.data.allergies ?? [],
-    celebration_type: parsed.data.celebration_type ?? null,
-    internal_notes: parsed.data.internal_notes ?? null,
+    // Left out means unchanged; an explicit null (or an empty list) clears the field. Spreading only
+    // what was sent keeps a caller that omits a field from wiping it.
+    ...(parsed.data.customer_id !== undefined ? { customer_id: parsed.data.customer_id } : {}),
+    ...(parsed.data.special_requirements !== undefined ? { special_requirements: parsed.data.special_requirements } : {}),
+    ...(parsed.data.dietary_requirements !== undefined ? { dietary_requirements: parsed.data.dietary_requirements } : {}),
+    ...(parsed.data.allergies !== undefined ? { allergies: parsed.data.allergies } : {}),
+    ...(parsed.data.celebration_type !== undefined ? { celebration_type: parsed.data.celebration_type } : {}),
+    ...(parsed.data.internal_notes !== undefined ? { internal_notes: parsed.data.internal_notes } : {}),
     updated_at: nowIso,
   }
 
@@ -407,7 +457,7 @@ export async function DELETE(
     // The PayPal columns are selected so the delete can be guarded on them and so the audit
     // row's old_values still carries the transaction pointer. Without them the audit trail
     // for a deleted paid booking named no way to find the money again.
-    .select('id, customer_id, booking_reference, booking_date, status, payment_status, cancelled_at, cancellation_reason, paypal_deposit_capture_id, paypal_deposit_order_id, deposit_amount, deposit_amount_locked, deposit_refund_status, event_booking_id')
+    .select('id, customer_id, booking_reference, booking_date, status, payment_status, cancelled_at, cancellation_reason, paypal_deposit_capture_id, paypal_deposit_order_id, deposit_amount, deposit_amount_locked, deposit_refund_status, event_booking_id, seated_at, left_at')
     .eq('id', id)
     .maybeSingle()
 
@@ -531,6 +581,13 @@ export async function DELETE(
       { error: `Booking cannot be deleted because it is already ${existing.status.replace('_', ' ')}` },
       { status: 409 }
     )
+  }
+
+  // Deleting a live booking cancels it, so a party at its table is marked left first (owner
+  // decision, 12 December 2026). Before the payment session is expired.
+  const seatedProblem = seatedPartyProblem('cancelled', existing)
+  if (seatedProblem) {
+    return NextResponse.json({ error: seatedProblem }, { status: 409 })
   }
 
   // Expire any pending Stripe checkout session to prevent the guest completing

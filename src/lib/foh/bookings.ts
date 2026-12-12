@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { recordAnalyticsEvent } from '@/lib/analytics/events'
 import { logger } from '@/lib/logger'
-import { requiresDeposit } from '@/lib/table-bookings/deposit'
+import { getCanonicalDeposit, requiresDeposit } from '@/lib/table-bookings/deposit'
 import { isChristmasBookingType } from '@/lib/table-bookings/christmas'
 
 const DEFAULT_FEE_PER_HEAD = 15
@@ -56,6 +56,10 @@ export type TableBookingForFoh = {
   paypal_deposit_capture_id: string | null
   party_size: number | null
   committed_party_size: number | null
+  /** What the deposit step recorded, if anything. The PayPal create-order route does not write it. */
+  deposit_amount?: number | string | null
+  deposit_amount_locked?: number | string | null
+  christmas_diner_count?: number | null
   booking_date: string
   booking_time: string
   duration_minutes: number | null
@@ -75,7 +79,7 @@ export async function getTableBookingForFoh(
 ): Promise<TableBookingForFoh | null> {
   const { data, error } = await supabase.from('table_bookings')
     .select(
-      'id, customer_id, booking_reference, status, booking_type, payment_status, deposit_waived, paypal_deposit_capture_id, party_size, committed_party_size, booking_date, booking_time, duration_minutes, start_datetime, end_datetime, seated_at, left_at, high_chair_count, is_outside_seating, event_booking_id'
+      'id, customer_id, booking_reference, status, booking_type, payment_status, deposit_waived, paypal_deposit_capture_id, party_size, committed_party_size, deposit_amount, deposit_amount_locked, christmas_diner_count, booking_date, booking_time, duration_minutes, start_datetime, end_datetime, seated_at, left_at, high_chair_count, is_outside_seating, event_booking_id'
     )
     .eq('id', bookingId)
     .maybeSingle()
@@ -89,7 +93,7 @@ export async function getTableBookingForFoh(
 
 export function hasUnpaidRequiredDeposit(
   booking: Pick<TableBookingForFoh, 'status' | 'payment_status' | 'deposit_waived' | 'party_size' | 'committed_party_size'>
-    & Partial<Pick<TableBookingForFoh, 'paypal_deposit_capture_id' | 'booking_type'>>
+    & Partial<Pick<TableBookingForFoh, 'paypal_deposit_capture_id' | 'booking_type' | 'deposit_amount' | 'deposit_amount_locked' | 'christmas_diner_count'>>
 ): boolean {
   if (booking.deposit_waived === true) return false
   if (booking.payment_status === 'completed' || booking.paypal_deposit_capture_id) return false
@@ -101,7 +105,25 @@ export function hasUnpaidRequiredDeposit(
 
   // Christmas bookings owe a deposit at any party size, so callers must pass
   // booking_type through or a Christmas party of 6 would read as fully paid.
-  if (!requiresDeposit(partySize, { isChristmas: isChristmasBookingType(booking.booking_type) })) return false
+  // The party-size and Christmas rule, or a deposit the booking itself says is owed (a seasonal
+  // period can set one at any size). The canonical reader looks at the recorded amount first and
+  // computes from the booking otherwise, so it also covers a booking whose amount was never
+  // written, as the PayPal create-order route leaves it. The state check below keeps a booking
+  // taken without a deposit before the threshold moved from being asked for one now.
+  const owedByRule = requiresDeposit(partySize, { isChristmas: isChristmasBookingType(booking.booking_type) })
+  const owedByRecord = getCanonicalDeposit(
+    {
+      party_size: partySize,
+      deposit_amount: booking.deposit_amount,
+      deposit_amount_locked: booking.deposit_amount_locked,
+      status: booking.status,
+      payment_status: booking.payment_status,
+      deposit_waived: booking.deposit_waived,
+      booking_type: booking.booking_type,
+      christmas_diner_count: booking.christmas_diner_count,
+    },
+  ) > 0
+  if (!owedByRule && !owedByRecord) return false
 
   return booking.status === 'pending_payment' || booking.payment_status === 'pending'
 }
