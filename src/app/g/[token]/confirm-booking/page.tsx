@@ -12,6 +12,8 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { formatDateWithTimeForSms } from '@/lib/dateUtils'
 import { hasBookingStarted, isAnswerable, lookupConfirmToken } from '@/lib/table-bookings/confirm-token'
+import { getTableManagePreviewByRawToken } from '@/lib/table-bookings/manage-booking'
+import { logger } from '@/lib/logger'
 import {
   GuestAlert,
   GuestButton,
@@ -92,8 +94,8 @@ export default async function ConfirmBookingPage({ params, searchParams }: PageP
     return (
       <Shell title="This link has expired">
         <p className={GUEST_MESSAGE_CLASS}>
-          Confirmation links only work up to the time of the booking. If your table is still
-          coming up, give us a ring and we will sort it out in a moment.
+          This link no longer works. If your table is still coming up, give us a ring and we will
+          sort it out in a moment.
         </p>
       </Shell>
     )
@@ -139,6 +141,21 @@ export default async function ConfirmBookingPage({ params, searchParams }: PageP
     )
   }
 
+  // Ask the cancel path's own preview whether it would accept a cancellation, so the button is
+  // only offered when it will work: an event-linked table or a booking with no start time is
+  // refused there, and the guest used to be offered the button and then told something went wrong.
+  // A preview that cannot be read offers the phone number, never a button that may fail.
+  let canCancel = false
+  try {
+    const preview = await getTableManagePreviewByRawToken(supabase, token, ['booking_confirm'])
+    canCancel = preview.state === 'ready' && preview.can_cancel === true && preview.event_linked !== true
+  } catch (error) {
+    logger.error('The confirm page could not check whether a booking can be cancelled', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { tableBookingId: booking.id },
+    })
+  }
+
   return (
     <Shell title="Are you still coming?">
       {/* Under the intro, where every guest page puts its banners, rather than below the buttons. */}
@@ -156,10 +173,17 @@ export default async function ConfirmBookingPage({ params, searchParams }: PageP
         <GuestButton type="submit" name="answer" value="yes" variant="primary" size="lg" fullWidth>
           Yes, we&apos;ll be there
         </GuestButton>
-        <GuestButton type="submit" name="answer" value="no" variant="outline" size="lg" fullWidth>
-          Sorry, I need to cancel
-        </GuestButton>
+        {canCancel ? (
+          <GuestButton type="submit" name="answer" value="no" variant="outline" size="lg" fullWidth>
+            Sorry, I need to cancel
+          </GuestButton>
+        ) : null}
       </form>
+      {canCancel ? null : (
+        <p className={GUEST_MESSAGE_CLASS}>
+          To cancel or change this booking, call us on <GuestPhoneLink />.
+        </p>
+      )}
     </Shell>
   )
 }
