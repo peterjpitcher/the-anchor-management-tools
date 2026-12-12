@@ -912,6 +912,13 @@ export function buildTableBookingConfirmReminderEmail(input: BookingFacts & { co
     ],
     details: bookingDetailRows(input),
     cta: { label: 'Confirm or cancel your booking', url: input.confirmUrl },
+    // The link again as plain text, deliberately not an anchor: the mail provider rewrites anchors
+    // through its click tracker, and a guest whose button did not work (one did not, 12 December
+    // 2026) needs something to copy or a number to ring.
+    afterCta: [
+      `If the button does not work, copy this link into your browser: ${input.confirmUrl}`,
+      `Or call us on ${GUEST_CONTACT.phoneDisplay}.`,
+    ],
     beforeContact: ['If you need to change anything, let us know.'],
   })
 }
