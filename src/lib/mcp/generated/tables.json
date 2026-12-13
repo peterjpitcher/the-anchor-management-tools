@@ -19484,6 +19484,114 @@
   ]
  },
  {
+  "name": "till_bill_payment_refunds",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "amount_pence",
+    "type": "number"
+   },
+   {
+    "name": "bill_payment_id",
+    "type": "string"
+   },
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "request_id",
+    "type": "string"
+   },
+   {
+    "name": "status",
+    "type": "string"
+   },
+   {
+    "name": "stripe_refund_id",
+    "type": "string | null"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
+   }
+  ]
+ },
+ {
+  "name": "till_bill_payments",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "amount_pence",
+    "type": "number"
+   },
+   {
+    "name": "completed_at",
+    "type": "string | null"
+   },
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   },
+   {
+    "name": "declined_at",
+    "type": "string | null"
+   },
+   {
+    "name": "fee_pence",
+    "type": "number | null"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "label",
+    "type": "string"
+   },
+   {
+    "name": "problem",
+    "type": "string | null"
+   },
+   {
+    "name": "refunded_at",
+    "type": "string | null"
+   },
+   {
+    "name": "refunded_pence",
+    "type": "number"
+   },
+   {
+    "name": "state",
+    "type": "string"
+   },
+   {
+    "name": "stripe_charge_id",
+    "type": "string | null"
+   },
+   {
+    "name": "stripe_payment_intent_id",
+    "type": "string | null"
+   },
+   {
+    "name": "till_online_payment_id",
+    "type": "string"
+   },
+   {
+    "name": "updated_at",
+    "type": "string"
+   }
+  ]
+ },
+ {
   "name": "till_staff_access",
   "kind": "table",
   "columns": [

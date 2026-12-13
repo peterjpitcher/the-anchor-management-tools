@@ -6,7 +6,7 @@
 | Microsoft Graph | Email transport for Orange Jelly invoices, receipts and quotes | `src/lib/microsoft-graph.ts` |
 | Resend | Venue email and all B2B marketing email; delivery webhook | `src/lib/email/`, `api/webhooks/resend` |
 | PayPal | Every live payment: table-booking deposits, event bookings, private bookings, parking, invoices | `src/lib/paypal.ts`. Detail: `.claude/rules/paypal-payments.md`. |
-| Stripe | Historical only (see `.claude/rules/deposits-and-bookings.md`) | `src/lib/payments/stripe.ts`, `api/stripe/webhook` |
+| Stripe | Historical for deposits (see `.claude/rules/deposits-and-bookings.md`); live for the till's phone payments of part of a bill (`src/lib/till/bill-payments-service.ts`, A18) | `src/lib/payments/stripe.ts`, `api/stripe/webhook` |
 | Google Calendar | Shared "Pub Ops" calendar: private bookings, birthdays, events, notes, recruitment slots | `src/lib/google-calendar*.ts` |
 | Google Routes API | Mileage distance backfill script only | `npm run mileage:distances:routes` |
 | OpenAI | Receipt parsing, recruitment sweep, event SEO and content, menu parsing | `src/lib/openai*`; per-feature `OPENAI_*_MODEL` vars |

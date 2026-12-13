@@ -69,6 +69,7 @@ Used for card payment processing. See [[Stripe]].
 | Variable | Purpose |
 |---|---|
 | `STRIPE_SECRET_KEY` | Stripe API secret key — server-only |
+| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key (public, starts `pk_`), answered to the till for phone payments of part of a bill |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret for validating inbound [[Webhooks]] from Stripe |
 
 ## PayPal

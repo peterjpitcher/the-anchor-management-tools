@@ -72,6 +72,35 @@ describe('tillCashupBodySchema', () => {
     ).toContain('payment_breakdowns.1.payment_type_code')
   })
 
+  it('accepts one optional ONLINE row beside the CASH and CARD rows (A18), and passes it to the RPC as its own line', () => {
+    const online = {
+      payment_type_code: 'ONLINE',
+      payment_type_label: 'Online',
+      expected_amount_pence: 2350,
+      counted_amount_pence: 2350,
+    }
+    const result = parse((body) => body.payment_breakdowns.push(online))
+    expect(result.success).toBe(true)
+    if (!result.success) return
+    const args = toRpcArgs(result.data, { existingId: null, siteId: FIXTURE_SITE_ID, sessionDate: '2027-01-14' }) as {
+      p_payment_breakdowns: Array<{ payment_type_code: string; counted_amount: string }>
+    }
+    expect(args.p_payment_breakdowns.map((row) => row.payment_type_code)).toEqual(['CASH', 'CARD', 'ONLINE'])
+    expect(args.p_payment_breakdowns[2].counted_amount).toBe('23.50')
+  })
+
+  it('refuses a second ONLINE row, and ONLINE standing in for CASH or CARD', () => {
+    const online = { payment_type_code: 'ONLINE', payment_type_label: 'Online', expected_amount_pence: 1, counted_amount_pence: 1 }
+    expect(fieldsOf(parse((body) => body.payment_breakdowns.push(online, { ...online })))).toContain('payment_breakdowns')
+    expect(
+      fieldsOf(
+        parse((body) => {
+          body.payment_breakdowns[1] = online
+        }),
+      ),
+    ).toContain('payment_breakdowns')
+  })
+
   it('needs each sales category exactly once, and accepts a negative sales amount (a day of net refunds, LA18 A2)', () => {
     expect(fieldsOf(parse((body) => body.sales_breakdowns.pop()))).toContain('sales_breakdowns')
     expect(

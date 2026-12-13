@@ -676,6 +676,25 @@ export async function withTillCashupAuth(
 }
 
 /**
+ * The guard for /api/till/bill-payments/*, the till's phone payments of part of a bill. Same
+ * answers as withTillCashupAuth, and the '*' wildcard does not open it: a key must hold
+ * `write:till_bill_payments` by name, so the website's key can never take or refund one.
+ */
+export async function withTillBillPaymentsAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(
+    request,
+    label,
+    'write:till_bill_payments',
+    'This key does not have till bill payment access',
+    handler
+  );
+}
+
+/**
  * The guard for POST /api/till/purchase-orders/send, the till's way of emailing a supplier order.
  * Same answers as withTillStaffAuth, and the '*' wildcard does not open it: a key must hold
  * `write:till_purchase_orders` by name, so the website's key can never send a supplier order.

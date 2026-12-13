@@ -27,6 +27,8 @@ const envSchema = z.object({
   TWILIO_WHATSAPP_MESSAGING_SERVICE_SID: z.string().optional(),
   TWILIO_WHATSAPP_APPROVED_TEMPLATE_KEYS: z.string().optional(),
   STRIPE_SECRET_KEY: z.string().optional(),
+  // The public key the till's bill page needs to load Stripe.js (till bill payments). Not a secret.
+  STRIPE_PUBLISHABLE_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   SUSPEND_EVENT_SMS: z.string().optional(),
   SUSPEND_ALL_SMS: z.string().optional(),

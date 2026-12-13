@@ -20408,6 +20408,106 @@ export type Database = {
         }
         Relationships: []
       }
+      till_bill_payment_refunds: {
+        Row: {
+          amount_pence: number
+          bill_payment_id: string
+          created_at: string
+          id: string
+          request_id: string
+          status: string
+          stripe_refund_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_pence: number
+          bill_payment_id: string
+          created_at?: string
+          id?: string
+          request_id: string
+          status?: string
+          stripe_refund_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          amount_pence?: number
+          bill_payment_id?: string
+          created_at?: string
+          id?: string
+          request_id?: string
+          status?: string
+          stripe_refund_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "till_bill_payment_refunds_bill_payment_id_fkey"
+            columns: ["bill_payment_id"]
+            isOneToOne: false
+            referencedRelation: "till_bill_payments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      till_bill_payments: {
+        Row: {
+          amount_pence: number
+          completed_at: string | null
+          created_at: string
+          currency: string
+          declined_at: string | null
+          fee_pence: number | null
+          id: string
+          label: string
+          problem: string | null
+          refunded_at: string | null
+          refunded_pence: number
+          state: string
+          stripe_charge_id: string | null
+          stripe_payment_intent_id: string | null
+          till_online_payment_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_pence: number
+          completed_at?: string | null
+          created_at?: string
+          currency?: string
+          declined_at?: string | null
+          fee_pence?: number | null
+          id?: string
+          label: string
+          problem?: string | null
+          refunded_at?: string | null
+          refunded_pence?: number
+          state?: string
+          stripe_charge_id?: string | null
+          stripe_payment_intent_id?: string | null
+          till_online_payment_id: string
+          updated_at?: string
+        }
+        Update: {
+          amount_pence?: number
+          completed_at?: string | null
+          created_at?: string
+          currency?: string
+          declined_at?: string | null
+          fee_pence?: number | null
+          id?: string
+          label?: string
+          problem?: string | null
+          refunded_at?: string | null
+          refunded_pence?: number
+          state?: string
+          stripe_charge_id?: string | null
+          stripe_payment_intent_id?: string | null
+          till_online_payment_id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       till_staff_access: {
         Row: {
           approval_phone: string | null
