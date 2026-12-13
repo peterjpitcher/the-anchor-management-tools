@@ -670,6 +670,9 @@ function expandCharge(params: URLSearchParams): URLSearchParams {
   return params
 }
 
+/** What a till bill payment adds after the account's card statement prefix. */
+export const TILL_BILL_STATEMENT_SUFFIX = 'THE ANCHOR'
+
 /**
  * Creates the PaymentIntent for a till bill payment: GBP, manual capture, cards and wallets with no
  * redirects. The Idempotency-Key is fixed per hold, so asking twice gives back the same intent.
@@ -691,6 +694,9 @@ export async function createStripeTillBillPaymentIntent(input: {
   params.set('automatic_payment_methods[allow_redirects]', 'never')
   params.set('metadata[till_online_payment_id]', input.onlinePaymentId)
   params.set('description', input.description)
+  // The account's own descriptor is "ORANGE JELLY LIMITED"; card statements then read "ORANGE JEL* THE ANCHOR"
+  // (22 characters, the card limit), so a customer recognises the pub's charge and does not dispute it.
+  params.set('statement_descriptor_suffix', TILL_BILL_STATEMENT_SUFFIX)
   return stripePaymentIntentRequest('payment intent creation', '/payment_intents', 'POST', params, `till-bill-${input.onlinePaymentId}`)
 }
 

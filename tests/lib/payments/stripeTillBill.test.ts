@@ -66,6 +66,7 @@ describe('Stripe till bill payment calls', () => {
       'automatic_payment_methods[allow_redirects]': 'never',
       'metadata[till_online_payment_id]': HOLD,
       description: 'Order 7',
+      statement_descriptor_suffix: 'THE ANCHOR',
     })
     // No customer, no email, no receipt_email: nothing about a person.
     expect(init.body).not.toMatch(/customer|email|receipt|name|phone/)
