@@ -357,6 +357,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/foh/booking-status",
+  "module": "api/foh/booking-status/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/foh/bookings",
   "module": "api/foh/bookings/route",
   "methods": [
@@ -1263,6 +1271,14 @@
   "module": "api/till/foh/awaiting-confirmation/route",
   "methods": [
    "GET",
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/booking-status",
+  "module": "api/till/foh/booking-status/route",
+  "methods": [
    "POST"
   ],
   "auth": "other"

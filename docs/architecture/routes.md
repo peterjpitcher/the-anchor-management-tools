@@ -83,6 +83,7 @@ Auth legend: **session** = `auth.getUser()`; **rbac** = `checkUserPermission`; *
 | `/api/boh/table-bookings/[id]/preorder` | GET, POST | `.../[id]/preorder/route.ts` |
 | `/api/boh/table-bookings/[id]/sms` | POST | `.../[id]/sms/route.ts` |
 | `/api/boh/table-bookings/[id]/status` | POST | `.../[id]/status/route.ts` |
+| `/api/foh/booking-status` | POST | `src/app/api/foh/booking-status/route.ts` |
 | `/api/foh/bookings` | POST | `src/app/api/foh/bookings/route.ts` |
 | `/api/foh/bookings/[id]/cancel` · `/left` · `/move-table` · `/no-show` · `/party-size` · `/seated` · `/time` · `/walkout` | POST (move-table also GET; time PATCH) | `src/app/api/foh/bookings/[id]/*/route.ts` |
 | `/api/foh/customers/search` | GET | `src/app/api/foh/customers/search/route.ts` |
