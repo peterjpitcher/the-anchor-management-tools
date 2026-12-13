@@ -41,14 +41,19 @@ export default function UserRolesModal({
 
     setLoading(true);
     setLoadError(null);
-    const result = await getUserRoles(user.id);
-    if (result.success && result.data) {
-      const roleIds = result.data.map((r: { role_id: string }) => r.role_id);
-      setSelectedRoles(new Set(roleIds));
-    } else if (result.error) {
-      setLoadError(result.error);
+    try {
+      const result = await getUserRoles(user.id);
+      if (result.success && result.data) {
+        const roleIds = result.data.map((r: { role_id: string }) => r.role_id);
+        setSelectedRoles(new Set(roleIds));
+      } else if (result.error) {
+        setLoadError(result.error);
+      }
+    } catch {
+      setLoadError('Could not load this user\'s roles. Close this and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [user.id, readOnly]);
 
   useEffect(() => {

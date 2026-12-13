@@ -136,6 +136,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     monitoredFrom: '2026-11-09T00:00:00.000Z',
   },
   {
+    jobName: 'staff-documents-daily',
+    path: '/api/cron/staff-documents-daily',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 300,
+    recording: 'every_run',
+    label: 'Staff documents: new starters, 18th birthdays, pay notices and outstanding list',
+    // New on 12 December 2026; monitored from the day after the release (13 December 2026).
+    monitoredFrom: '2026-12-13T00:00:00.000Z',
+  },
+  {
     jobName: 'training-daily',
     path: '/api/cron/training-daily',
     intervalMinutes: 1440,
@@ -193,6 +203,16 @@ export const MONITORED_CRON_JOBS: readonly MonitoredCronJob[] = [
     recording: 'every_run',
     label: 'Table booking confirm reminders',
     monitoredFrom: TABLE_BOOKING_JOBS_WATCHED_FROM,
+  },
+  {
+    jobName: 'table-booking-confirm-nudge',
+    path: '/api/cron/table-booking-confirm-nudge',
+    intervalMinutes: 1440,
+    maxDurationSeconds: 300,
+    recording: 'every_run',
+    label: 'Table booking confirm text nudge',
+    // New in the reminder reliability release (13 December 2026); see signing-reminders above.
+    monitoredFrom: '2026-12-13T00:00:00.000Z',
   },
   {
     jobName: 'preorder-reminders',

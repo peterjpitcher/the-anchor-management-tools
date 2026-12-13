@@ -20,24 +20,29 @@ export function FohClockBand({ employeeId }: FohClockBandProps) {
   const [actionLoading, setActionLoading] = useState(false)
 
   const fetchStatus = useCallback(async () => {
-    const result = await getOpenSessions()
-    if (result.success) {
-      const mySession = result.data.find(s => s.employee_id === employeeId)
-      if (mySession) {
-        setClockedIn(true)
-        // Convert UTC clock_in_at to London local HH:MM for display
-        const localTime = formatInTimeZone(
-          new Date(mySession.clock_in_at),
-          'Europe/London',
-          'HH:mm'
-        )
-        setClockInTime(localTime)
-      } else {
-        setClockedIn(false)
-        setClockInTime(null)
+    try {
+      const result = await getOpenSessions()
+      if (result.success) {
+        const mySession = result.data.find(s => s.employee_id === employeeId)
+        if (mySession) {
+          setClockedIn(true)
+          // Convert UTC clock_in_at to London local HH:MM for display
+          const localTime = formatInTimeZone(
+            new Date(mySession.clock_in_at),
+            'Europe/London',
+            'HH:mm'
+          )
+          setClockInTime(localTime)
+        } else {
+          setClockedIn(false)
+          setClockInTime(null)
+        }
       }
+    } catch {
+      // A failed status read leaves the band showing "not clocked in"; clocking itself reports its own errors.
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }, [employeeId])
 
   useEffect(() => {

@@ -59,6 +59,9 @@ export default function HolidayDetailModal({
         setFetchError(res.error);
       }
       setLoading(false);
+    }).catch(() => {
+      setFetchError('Could not load this leave request. Close this and try again.');
+      setLoading(false);
     });
   }, [requestId]);
 

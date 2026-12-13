@@ -129,6 +129,9 @@ export function ShortLinksClient({ initialLinks, initialTotal, initialLinkTotal,
       setTotalLinks(result.total ?? 0)
       setLinkTotal(result.linkTotal ?? 0)
       setCurrentPage(result.page ?? page)
+    } catch {
+      // Same rule as an error result: only a list that never loaded is replaced by the error.
+      setLoadError((current) => (current ? 'Failed to load short links' : current))
     } finally {
       setIsRefreshing(false)
     }

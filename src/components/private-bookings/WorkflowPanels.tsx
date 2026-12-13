@@ -640,7 +640,15 @@ export function SuppliersPanel({
 
   const load = useCallback(async () => {
     setLoading(true)
-    const result = await listBookingSuppliers(bookingId)
+    let result: Awaited<ReturnType<typeof listBookingSuppliers>>
+    try {
+      result = await listBookingSuppliers(bookingId)
+    } catch {
+      // A dropped connection, or the call outliving the page. No toast: the user may have left.
+      setLoadError('please refresh the page to try again.')
+      setLoading(false)
+      return
+    }
     if (result.error) {
       toast.error(result.error)
       setLoadError(result.error)
@@ -859,7 +867,16 @@ export function DeductionsPanel({
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [result, agreementResult] = await Promise.all([listDeductions(bookingId), getDeductionAgreements(bookingId)])
+    let result: Awaited<ReturnType<typeof listDeductions>>
+    let agreementResult: Awaited<ReturnType<typeof getDeductionAgreements>>
+    try {
+      ;[result, agreementResult] = await Promise.all([listDeductions(bookingId), getDeductionAgreements(bookingId)])
+    } catch {
+      // A dropped connection, or the call outliving the page. No toast: the user may have left.
+      setLoadError('please refresh the page to try again.')
+      setLoading(false)
+      return
+    }
     if (result.error) {
       toast.error(result.error)
       setLoadError(result.error)
@@ -1230,7 +1247,15 @@ export function ComplaintsPanel({
 
   const load = useCallback(async () => {
     setLoading(true)
-    const result = await listComplaints({ bookingId })
+    let result: Awaited<ReturnType<typeof listComplaints>>
+    try {
+      result = await listComplaints({ bookingId })
+    } catch {
+      // A dropped connection, or the call outliving the page. No toast: the user may have left.
+      setLoadError('please refresh the page to try again.')
+      setLoading(false)
+      return
+    }
     if (result.error) {
       toast.error(result.error)
       setLoadError(result.error)

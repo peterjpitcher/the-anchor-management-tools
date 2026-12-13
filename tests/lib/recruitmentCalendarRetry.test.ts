@@ -4,7 +4,7 @@ const { eventsDelete } = vi.hoisted(() => ({
   eventsDelete: vi.fn(),
 }))
 
-vi.mock('googleapis', () => ({
+vi.mock('@/lib/google-calendar-api', () => ({
   google: {
     calendar: vi.fn(() => ({
       events: {

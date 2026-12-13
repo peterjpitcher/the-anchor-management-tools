@@ -17,6 +17,24 @@ export type StaffStatusBooking = {
   end_datetime?: string | null
   /** When the party was seated, if it was. A seated party can always be marked left. */
   seated_at?: string | null
+  /** When the party left, if it did. Seated with no left time means the party is at its table now. */
+  left_at?: string | null
+}
+
+export const SEATED_PARTY_ERROR = 'This party is seated. Mark them as left first.'
+
+/**
+ * A party that is at its table (seated, not yet left) cannot be cancelled or marked a no-show by
+ * staff (owner decision, 12 December 2026). Either one frees the table under them; a cancel also
+ * refunds the deposit and texts the guest, and a no-show adds to their tally. Routes call this
+ * before any side effect, and the shared guard below repeats it, so no route can bypass it.
+ */
+export function seatedPartyProblem(
+  action: StaffStatusAction,
+  booking: Pick<StaffStatusBooking, 'seated_at' | 'left_at'>,
+): string | null {
+  if (action !== 'cancelled' && action !== 'no_show') return null
+  return booking.seated_at && !booking.left_at ? SEATED_PARTY_ERROR : null
 }
 
 export const LEFT_BEFORE_ARRIVAL_ERROR =
@@ -124,6 +142,11 @@ function blocks(action: string, booking: StaffStatusBooking): StaffStatusTransit
       status: 409,
       error: 'A completed booking cannot be put back to confirmed.',
     }
+  }
+
+  const seatedProblem = CLOSED_STATUSES.has(booking.status) ? null : seatedPartyProblem(action as StaffStatusAction, booking)
+  if (seatedProblem) {
+    return { ok: false, status: 409, error: seatedProblem }
   }
 
   if (action === 'completed') {

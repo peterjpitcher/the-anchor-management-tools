@@ -303,7 +303,11 @@
     },
     {
       "path": "/api/cron/table-booking-confirm",
-      "schedule": "0 10 * * *"
+      "schedule": "0 9,10 * * *"
+    },
+    {
+      "path": "/api/cron/table-booking-confirm-nudge",
+      "schedule": "0 13,14 * * *"
     },
     {
       "path": "/api/cron/preorder-reports",
@@ -328,6 +332,10 @@
     {
       "path": "/api/cron/staff-handbook-annual",
       "schedule": "0 9 1 1 *"
+    },
+    {
+      "path": "/api/cron/staff-documents-daily",
+      "schedule": "45 9 * * *"
     },
     {
       "path": "/api/cron/scheduled-jobs-check",

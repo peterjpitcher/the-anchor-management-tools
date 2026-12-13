@@ -86,15 +86,19 @@ export function RepeatingEventsPanel({ categories, canManage, onMakeFullEvent, r
   const [expanded, setExpanded] = useState<string | null>(focusSeriesId)
 
   const load = useCallback(async () => {
-    const result = await listEventSeries()
-    if (result.error || !result.data) {
-      setLoadError(result.error ?? 'Repeating events could not be loaded')
-      return
+    try {
+      const result = await listEventSeries()
+      if (result.error || !result.data) {
+        setLoadError(result.error ?? 'Repeating events could not be loaded')
+        return
+      }
+      setLoadError(null)
+      setSeries(result.data.series)
+      setClosedDays(result.data.closedDays)
+      setToday(result.data.today)
+    } catch {
+      setLoadError('Repeating events could not be loaded. Refresh the page to try again.')
     }
-    setLoadError(null)
-    setSeries(result.data.series)
-    setClosedDays(result.data.closedDays)
-    setToday(result.data.today)
   }, [])
 
   useEffect(() => {

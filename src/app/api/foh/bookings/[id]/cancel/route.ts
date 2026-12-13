@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireFohPermission } from '@/lib/foh/api-auth'
 import { getTableBookingForFoh } from '@/lib/foh/bookings'
-import { buildStaffStatusTransitionPlan } from '@/lib/table-bookings/staff-status-actions'
+import { buildStaffStatusTransitionPlan, seatedPartyProblem } from '@/lib/table-bookings/staff-status-actions'
 import { expireStripeCheckoutSession, isStripeConfigured } from '@/lib/payments/stripe'
 import { refundAndNotifyOnCancel } from '@/lib/table-bookings/cancel-notify'
 import { toDepositRefundOutcome, type DepositRefundOutcome } from '@/lib/table-bookings/deposit-refund-outcome'
@@ -42,6 +42,13 @@ export async function POST(
   // The table half of an event booking is cancelled from the event, with its ticket (BK-074).
   if (isEventLinkedTableBooking(booking)) {
     return eventLinkedTableBookingResponse()
+  }
+
+  // A party at its table is marked left first (owner decision, 12 December 2026). Checked before
+  // the payment session is expired, so a refused cancel leaves everything as it was.
+  const seatedProblem = seatedPartyProblem('cancelled', booking)
+  if (seatedProblem) {
+    return NextResponse.json({ error: seatedProblem }, { status: 409 })
   }
 
   // Expire any pending Stripe checkout session to prevent the guest completing

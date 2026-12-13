@@ -380,6 +380,9 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           setChecklistItems(result.items)
         }
         setChecklistLoading(false)
+      }).catch(() => {
+        // A failed background read leaves the checklist empty; nothing else to show here.
+        setChecklistLoading(false)
       })
     } else {
       setChecklistItems([])

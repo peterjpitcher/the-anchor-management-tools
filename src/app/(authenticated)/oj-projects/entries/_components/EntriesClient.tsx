@@ -175,6 +175,8 @@ export function EntriesClient({
       if (res.entries) setEntries(res.entries)
       if (typeof res.total === 'number') setEntriesTotal(res.total)
       if (typeof res.page === 'number') setEntryPage(res.page)
+    } catch {
+      // The list already on screen stays; a failed refresh must not become an unhandled rejection.
     } finally {
       if (requestId === requestSequence.current) setLoadingPage(false)
     }

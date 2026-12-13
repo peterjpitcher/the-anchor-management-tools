@@ -450,6 +450,75 @@ export async function sendPartySizeDepositRequestEmailFirst(
   }
 }
 
+export type PartySizeDepositCheck = { ok: true } | { ok: false; error: string }
+
+/**
+ * Whether the deposit step of a party-size change can succeed, asked BEFORE the new size is saved
+ * (review of 12 December 2026). The size used to be saved first and this step ran after it in a
+ * try/catch that only warned, so a party growing across the 7-guest line could stay confirmed with
+ * no deposit asked for. It mirrors the one branch of applyPartySizeDepositTransition that asks a
+ * confirmed booking for a new deposit, and refuses what that branch would throw on or what would
+ * leave the guest in the dark: no customer, a booking that has started with nobody seated, or a
+ * hold the guest is not told about (they would be cancelled 24 hours later without a word). It
+ * writes nothing. Every other path through the deposit step is left to the step itself.
+ */
+export async function checkPartySizeDepositCanProceed(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: {
+    booking: PartySizeDepositTransitionBooking
+    previousPartySize: number
+    newPartySize: number
+    sendSms: boolean
+    seatedNow?: boolean
+    now?: Date
+  },
+): Promise<PartySizeDepositCheck> {
+  const { booking, previousPartySize, newPartySize } = input
+  if (previousPartySize === newPartySize) return { ok: true }
+  if (booking.deposit_waived === true) return { ok: true }
+
+  const paid =
+    toAmount(booking.deposit_amount_locked) !== null
+    || Boolean(booking.paypal_deposit_capture_id)
+    || PAID_PAYMENT_STATUSES.has(booking.payment_status || '')
+  if (paid) return { ok: true }
+
+  const owedNow = booking.status === 'pending_payment' || booking.payment_status === 'pending'
+  // Only a confirmed booking that owes nothing yet is asked for a new deposit.
+  if (owedNow || booking.status !== 'confirmed') return { ok: true }
+  // A party already at its table is never sent to a payment screen.
+  if (input.seatedNow) return { ok: true }
+
+  const priced = await depositForPartySize(supabase, booking, newPartySize)
+  if (!priced.ok || priced.amount <= 0) return { ok: true }
+  // Over the line before as well, and taken without a deposit: left alone.
+  if (priced.rule === 'group' && computeDepositAmount(previousPartySize) > 0) return { ok: true }
+
+  if (!booking.customer_id) {
+    return {
+      ok: false,
+      error: 'This party now owes a deposit, but the booking has no customer to ask. Nothing was changed. Add the customer, or waive the deposit first.',
+    }
+  }
+
+  const now = input.now ?? new Date()
+  if (!partySizeDepositHoldExpiry(booking.start_datetime, now)) {
+    return {
+      ok: false,
+      error: 'This party now owes a deposit, but the booking has already started. Nothing was changed. Mark them as seated (no deposit is asked for a party at its table), or waive the deposit first.',
+    }
+  }
+
+  if (!input.sendSms && !partySizeChangeKeepsBooking(booking.start_datetime, now)) {
+    return {
+      ok: false,
+      error: `A party of ${newPartySize} owes a ${formatGbp(priced.amount)} deposit and would be held for it, but you have chosen not to message the guest. They would not know, and the booking would be cancelled after 24 hours. Send the message, or waive the deposit first.`,
+    }
+  }
+
+  return { ok: true }
+}
+
 /**
  * Brings a booking's deposit in line with a party-size change that has just been saved. `booking`
  * is the row as it was BEFORE the change (its status and payment state), read with

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -39,6 +39,14 @@ import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
 import { PATCH as patchBooking } from '@/app/api/boh/table-bookings/[id]/route'
 import { PATCH as patchPreorder } from '@/app/api/boh/table-bookings/[id]/preorder/route'
+
+// The edit refuses a date that has passed, and these tests move bookings on July 2026 dates, so
+// the clock is pinned to before them.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-07-01T09:00:00.000Z'))
+})
+afterEach(() => vi.useRealTimers())
 
 const BOOKING_ID = '00000000-0000-4000-8000-000000000001'
 const CUSTOMER_ID = '00000000-0000-4000-8000-000000000011'

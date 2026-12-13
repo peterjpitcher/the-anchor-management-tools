@@ -4804,6 +4804,8 @@ export type Database = {
           first_name: string | null
           first_shift_date: string | null
           invited_at: string | null
+          guardian_email: string | null
+          guardian_name: string | null
           job_title: string | null
           keyholder_status: boolean | null
           last_name: string | null
@@ -4833,6 +4835,8 @@ export type Database = {
           first_name?: string | null
           first_shift_date?: string | null
           invited_at?: string | null
+          guardian_email?: string | null
+          guardian_name?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null
@@ -4861,6 +4865,8 @@ export type Database = {
           first_name?: string | null
           first_shift_date?: string | null
           invited_at?: string | null
+          guardian_email?: string | null
+          guardian_name?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null

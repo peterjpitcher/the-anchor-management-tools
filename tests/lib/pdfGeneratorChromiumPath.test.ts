@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   executablePath: vi.fn<() => Promise<string>>(),
   launch: vi.fn(),
+  coreLaunch: vi.fn(),
 }))
 
 vi.mock('@sparticuz/chromium', () => ({
@@ -15,6 +16,11 @@ vi.mock('@sparticuz/chromium', () => ({
 
 vi.mock('puppeteer', () => ({
   default: { launch: mocks.launch, executablePath: () => '/local/chrome' },
+}))
+// Vercel renders through puppeteer-core (a production dependency); local renders through full
+// puppeteer (a dev dependency, not installed in the production function). Separate mocks prove which.
+vi.mock('puppeteer-core', () => ({
+  default: { launch: mocks.coreLaunch },
 }))
 
 const originalPlatform = process.platform
@@ -31,6 +37,8 @@ describe('createPdfBrowser Chromium unpack on Vercel', () => {
     mocks.executablePath.mockReset()
     mocks.launch.mockReset()
     mocks.launch.mockResolvedValue({ newPage: vi.fn(), close: vi.fn() })
+    mocks.coreLaunch.mockReset()
+    mocks.coreLaunch.mockResolvedValue({ newPage: vi.fn(), close: vi.fn() })
     process.env.VERCEL = '1'
     Object.defineProperty(process, 'platform', { value: 'linux' })
   })
@@ -62,9 +70,9 @@ describe('createPdfBrowser Chromium unpack on Vercel', () => {
     await Promise.all([first, second])
 
     expect(mocks.executablePath).toHaveBeenCalledTimes(1)
-    expect(mocks.launch).toHaveBeenCalledTimes(2)
-    expect(mocks.launch).toHaveBeenNthCalledWith(1, expect.objectContaining({ executablePath: '/tmp/chromium' }))
-    expect(mocks.launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ executablePath: '/tmp/chromium' }))
+    expect(mocks.coreLaunch).toHaveBeenCalledTimes(2)
+    expect(mocks.coreLaunch).toHaveBeenNthCalledWith(1, expect.objectContaining({ executablePath: '/tmp/chromium' }))
+    expect(mocks.coreLaunch).toHaveBeenNthCalledWith(2, expect.objectContaining({ executablePath: '/tmp/chromium' }))
   })
 
   it('reuses a finished unpack for later renders', async () => {
@@ -75,6 +83,8 @@ describe('createPdfBrowser Chromium unpack on Vercel', () => {
     await createPdfBrowser()
 
     expect(mocks.executablePath).toHaveBeenCalledTimes(1)
+    expect(mocks.coreLaunch).toHaveBeenCalledTimes(2)
+    expect(mocks.launch).not.toHaveBeenCalled()
   })
 
   it('forgets a failed unpack so the next render retries and succeeds', async () => {
@@ -84,11 +94,11 @@ describe('createPdfBrowser Chromium unpack on Vercel', () => {
       .mockResolvedValueOnce('/tmp/chromium')
 
     await expect(createPdfBrowser()).rejects.toThrow('unpack failed')
-    expect(mocks.launch).not.toHaveBeenCalled()
+    expect(mocks.coreLaunch).not.toHaveBeenCalled()
 
     await expect(createPdfBrowser()).resolves.toBeDefined()
     expect(mocks.executablePath).toHaveBeenCalledTimes(2)
-    expect(mocks.launch).toHaveBeenCalledWith(expect.objectContaining({ executablePath: '/tmp/chromium' }))
+    expect(mocks.coreLaunch).toHaveBeenCalledWith(expect.objectContaining({ executablePath: '/tmp/chromium' }))
   })
 
   it('does not unpack Chromium off Vercel', async () => {
@@ -99,5 +109,6 @@ describe('createPdfBrowser Chromium unpack on Vercel', () => {
 
     expect(mocks.executablePath).not.toHaveBeenCalled()
     expect(mocks.launch).toHaveBeenCalledWith(expect.objectContaining({ executablePath: '/local/chrome' }))
+    expect(mocks.coreLaunch).not.toHaveBeenCalled()
   })
 })

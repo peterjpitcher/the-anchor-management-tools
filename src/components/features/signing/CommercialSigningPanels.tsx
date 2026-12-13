@@ -42,7 +42,14 @@ function useSubjectDocuments(subjectType: SigningSubjectType, subjectId: string)
   const [documents, setDocuments] = useState<SigningDocumentSummary[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const reload = useCallback(async (): Promise<void> => {
-    const result = await getSigningDocumentsForSubject(subjectType, subjectId)
+    let result: Awaited<ReturnType<typeof getSigningDocumentsForSubject>>
+    try {
+      result = await getSigningDocumentsForSubject(subjectType, subjectId)
+    } catch {
+      // A dropped connection, or the call outliving the page: say so rather than reject unhandled.
+      setLoadError('Refresh the page to try again.')
+      return
+    }
     if (result.error) {
       setLoadError(result.error)
       return
@@ -266,7 +273,14 @@ export function BookingSuppliersPanel({ bookingId }: { bookingId: string }): Rea
   const [fee, setFee] = useState('')
 
   const load = useCallback(async (): Promise<void> => {
-    const result = await getBookingSupplierState(bookingId)
+    let result: Awaited<ReturnType<typeof getBookingSupplierState>>
+    try {
+      result = await getBookingSupplierState(bookingId)
+    } catch {
+      // A dropped connection, or the call outliving the page: say so rather than reject unhandled.
+      setLoadError('Refresh the page to try again.')
+      return
+    }
     if (result.error || !result.data) {
       setLoadError(result.error ?? 'The supplier confirmations could not be loaded.')
       return

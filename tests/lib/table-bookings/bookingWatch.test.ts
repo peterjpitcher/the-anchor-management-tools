@@ -204,7 +204,7 @@ describe('runTableBookingWatch', () => {
   it('sends nothing when bookings and calls are arriving', async () => {
     const db = healthyDb()
     const outcomes = await runTableBookingWatch(db.client as never, NOW)
-    expect(outcomes.map((outcome) => outcome.alert)).toEqual(['not_needed', 'not_needed', 'not_needed'])
+    expect(outcomes.map((outcome) => outcome.alert)).toEqual(['not_needed', 'not_needed', 'not_needed', 'not_needed'])
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
@@ -334,7 +334,112 @@ describe('runTableBookingWatch', () => {
       api_usage: [],
     })
     const outcomes = await runTableBookingWatch(db.client as never, NOW)
-    expect(outcomes.map((outcome) => outcome.alert)).toEqual(['not_needed', 'failed', 'failed'])
+    expect(outcomes.map((outcome) => outcome.alert)).toEqual(['not_needed', 'failed', 'failed', 'not_needed'])
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('runTableBookingWatch: confirmed bookings that owe a deposit', () => {
+  /** A confirmed booking that owes an unpaid deposit, unless the overrides say otherwise. */
+  function owing(id: string, bookingDate: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      booking_reference: `TB-${id}`,
+      booking_date: bookingDate,
+      party_size: 8,
+      status: 'confirmed',
+      payment_status: 'pending',
+      deposit_amount: null,
+      deposit_amount_locked: null,
+      deposit_waived: false,
+      booking_type: 'regular',
+      christmas_diner_count: null,
+      first_name: 'Guest',
+      ...overrides,
+    }
+  }
+
+  function depositCheck(outcomes: Awaited<ReturnType<typeof runTableBookingWatch>>) {
+    return outcomes.find((outcome) => outcome.kind === 'deposit_owed')!
+  }
+
+  function dbWith(...bookings: Array<Record<string, unknown>>) {
+    const db = healthyDb()
+    db.rows('table_bookings').push(...bookings)
+    return db
+  }
+
+  it('emails the manager once a day, listing references, dates and the canonical deposit, and no guest detail', async () => {
+    // deposit_amount is null, as the create-order route leaves it: the canonical deposit is 8 x 10.
+    const db = dbWith(owing('a1', '2026-11-25'), owing('a2', '2026-11-29', { booking_type: 'christmas', party_size: 4 }))
+
+    const first = await runTableBookingWatch(db.client as never, NOW)
+    const second = await runTableBookingWatch(db.client as never, hoursAfter(NOW, 1))
+
+    expect(depositCheck(first).alert).toBe('sent')
+    expect(depositCheck(second).alert).toBe('already_sent')
+    const emails = emailsSent().filter((email) => email.subject.includes('unpaid deposit'))
+    expect(emails).toHaveLength(1)
+    expect(emails[0].to).toBe(MANAGER_ALERT_RECIPIENT)
+    expect(emails[0].subject).toContain('2 confirmed bookings')
+    expect(emails[0].text).toContain('TB-a1: Wednesday 25 November, party of 8, deposit £80.00')
+    expect(emails[0].text).toContain('TB-a2: Sunday 29 November, party of 4, deposit £40.00')
+    expect(emails[0].text).not.toMatch(/Guest|undefined|NaN|Invalid Date/)
+  })
+
+  it('reports again the next day while the list is unchanged, and at once when a booking joins it', async () => {
+    const db = dbWith(owing('a1', '2026-11-25'))
+    expect(depositCheck(await runTableBookingWatch(db.client as never, NOW)).alert).toBe('sent')
+
+    db.rows('table_bookings').push(owing('a2', '2026-11-26'))
+    expect(depositCheck(await runTableBookingWatch(db.client as never, hoursAfter(NOW, 1))).alert).toBe('sent')
+    expect(depositCheck(await runTableBookingWatch(db.client as never, hoursAfter(NOW, 2))).alert).toBe('already_sent')
+    expect(depositCheck(await runTableBookingWatch(db.client as never, hoursAfter(NOW, 24))).alert).toBe('sent')
+  })
+
+  it('leaves out bookings that do not owe an unpaid deposit within seven days', async () => {
+    const db = dbWith(
+      owing('paid', '2026-11-25', { payment_status: 'completed' }),
+      owing('waiting', '2026-11-25', { status: 'pending_payment' }),
+      owing('cancelled', '2026-11-25', { status: 'cancelled' }),
+      owing('waived', '2026-11-25', { deposit_waived: true, deposit_amount: 80 }),
+      owing('small', '2026-11-25', { party_size: 4 }),
+      owing('nothing-stored', '2026-11-25', { party_size: 4, deposit_amount: 0 }),
+      owing('too-far', '2026-11-30'),
+      owing('past', '2026-11-21'),
+    )
+
+    const outcomes = await runTableBookingWatch(db.client as never, NOW)
+
+    expect(depositCheck(outcomes).alert).toBe('not_needed')
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('counts a booking that starts today and one seven days away', async () => {
+    const db = dbWith(owing('today', '2026-11-22'), owing('edge', '2026-11-29'))
+    await runTableBookingWatch(db.client as never, NOW)
+    const text = emailsSent()[0].text as string
+    expect(text).toContain('TB-today')
+    expect(text).toContain('TB-edge')
+  })
+
+  it('tries again next time when the alert email could not be sent', async () => {
+    const db = dbWith(owing('a1', '2026-11-25'))
+    vi.mocked(sendEmail).mockResolvedValueOnce({ success: false, error: 'provider down' } as never)
+
+    expect(depositCheck(await runTableBookingWatch(db.client as never, NOW))).toMatchObject({ alert: 'failed' })
+    expect(depositCheck(await runTableBookingWatch(db.client as never, hoursAfter(NOW, 1))).alert).toBe('sent')
+  })
+
+  it('never reads a failed lookup as "nothing owed": the check fails and the others still run', async () => {
+    const db = dbWith(owing('a1', '2026-11-25'))
+    // The first read is the quiet-bookings check; the second is this one.
+    db.failNext({ table: 'table_bookings', operation: 'select', message: 'connection refused', times: 2 })
+
+    const outcomes = await runTableBookingWatch(db.client as never, NOW)
+
+    expect(depositCheck(outcomes)).toMatchObject({ alert: 'failed', error: expect.stringContaining('connection refused') })
+    expect(outcomes.find((outcome) => outcome.kind === 'website_silent')!.alert).toBe('not_needed')
     expect(sendEmail).not.toHaveBeenCalled()
   })
 })

@@ -2,7 +2,7 @@ import 'server-only'
 
 import { createHash } from 'crypto'
 import { getAppUrl } from '@/lib/env'
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import type { OAuth2Client } from 'google-auth-library'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays, addMinutes } from 'date-fns'

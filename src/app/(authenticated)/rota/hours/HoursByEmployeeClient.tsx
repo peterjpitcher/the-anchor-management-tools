@@ -7,9 +7,7 @@ import {
   Card,
   CardBody,
   CardHeader,
-  ChartTooltipRow,
   Checkbox,
-  ComboChart,
   Empty,
   Field,
   Input,
@@ -24,9 +22,8 @@ import {
   TableHeader,
   TableRow,
   Icon,
-  type ChartSeries,
-  type ChartTooltipContext,
-} from '@/ds';
+} from '@/ds'
+import { ChartTooltipRow, ComboChart, type ChartSeries, type ChartTooltipContext } from '@/ds/composites/Chart';
 import { cn } from '@/lib/utils';
 import { ROTA_CHART_COLOURS } from '@/lib/rota/status-ui';
 

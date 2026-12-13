@@ -382,7 +382,16 @@ export function MessagesClient() {
     let cancelled = false
     setSearching(true)
     const timer = setTimeout(async () => {
-      const response = await searchConversations(query)
+      let response: Awaited<ReturnType<typeof searchConversations>>
+      try {
+        response = await searchConversations(query)
+      } catch {
+        // No toast here: it would fire after the user has left the page.
+        if (cancelled) return
+        setSearching(false)
+        setSearchResults(null)
+        return
+      }
       if (cancelled) return
       setSearching(false)
       if ('error' in response) {

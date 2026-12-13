@@ -48,6 +48,14 @@ vi.mock('@/lib/payments/paypal-payer-prefill', () => ({
   loadPayPalPayerPrefill: mockLoadPayer,
 }));
 
+const { mockAlertMoney, mockLoggerError } = vi.hoisted(() => ({
+  mockAlertMoney: vi.fn(),
+  mockLoggerError: vi.fn(),
+}));
+
+vi.mock('@/lib/money-alerts', () => ({ alertMoneyNeedsAPerson: mockAlertMoney }));
+vi.mock('@/lib/logger', () => ({ logger: { error: mockLoggerError, warn: vi.fn(), info: vi.fn() } }));
+
 vi.mock('@/app/actions/audit', () => ({
   logAuditEvent: vi.fn().mockResolvedValue(undefined),
 }));
@@ -206,5 +214,64 @@ describe('POST /api/external/table-bookings/[id]/paypal/create-order', () => {
 
     expect(res.status).toBe(502);
     expect(body.error).toBeDefined();
+  });
+
+  it('logs an error and tells the manager when PayPal refuses to make the order, and the website still reads the same 502', async () => {
+    mockAlertMoney.mockResolvedValue({ sent: true, duplicate: false });
+    const booking = makeBooking();
+    mockBookingFetch(booking);
+    mockCreateSimplePayPalOrder.mockRejectedValueOnce(Object.assign(new Error('PayPal 500 for payer someone@example.com'), { status: 500 }));
+
+    const res = await callRoute('booking-uuid-1');
+    const body = await res.json();
+
+    // The answer the website handles is unchanged.
+    expect(res.status).toBe(502);
+    expect(body).toEqual({
+      success: false,
+      error: 'Failed to create PayPal order. Please try again.',
+      code: 'PAYPAL_ORDER_FAILED',
+    });
+    expect(mockLoggerError).toHaveBeenCalledWith(
+      'create-order: PayPal order creation failed',
+      expect.objectContaining({ metadata: expect.objectContaining({ errorName: 'Error', statusCode: 500 }) }),
+    );
+    // The raw PayPal error can carry payer details, so it is never logged.
+    expect(JSON.stringify(mockLoggerError.mock.calls)).not.toContain('someone@example.com');
+    expect(mockAlertMoney).toHaveBeenCalledTimes(1);
+    const alert = mockAlertMoney.mock.calls[0][1];
+    expect(alert).toMatchObject({ domain: 'table_bookings', bookingId: 'booking-uuid-1', kind: 'paypal_create_order_failed', ttlHours: 24 });
+    // Staff only, and nothing the guest typed: the provider's message is kept out of the email.
+    expect(JSON.stringify(alert)).not.toContain('someone@example.com');
+  });
+
+  it('still answers 502 when the manager alert itself throws', async () => {
+    mockAlertMoney.mockRejectedValue(new Error('alert store down'));
+    mockBookingFetch(makeBooking());
+    mockCreateSimplePayPalOrder.mockRejectedValueOnce(new Error('PayPal network error'));
+
+    const res = await callRoute('booking-uuid-1');
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe('PAYPAL_ORDER_FAILED');
+  });
+
+  it('does not hold the guest\'s answer for an alert that hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      mockAlertMoney.mockReturnValue(new Promise(() => undefined));
+      mockBookingFetch(makeBooking());
+      mockCreateSimplePayPalOrder.mockRejectedValueOnce(new Error('PayPal network error'));
+
+      const pending = callRoute('booking-uuid-1');
+      await vi.advanceTimersByTimeAsync(4500);
+      const res = await pending;
+
+      expect(res.status).toBe(502);
+      expect((await res.json()).code).toBe('PAYPAL_ORDER_FAILED');
+      expect(mockLoggerError).toHaveBeenCalledWith(expect.stringContaining('took too long'), expect.anything());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

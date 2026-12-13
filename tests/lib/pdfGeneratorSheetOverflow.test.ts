@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('puppeteer', () => ({
   default: { launch: mocks.launch, executablePath: () => '/local/chrome' },
 }))
+// Vercel renders through puppeteer-core; local renders through full puppeteer. Both share the mock.
+vi.mock('puppeteer-core', () => ({
+  default: { launch: mocks.launch },
+}))
 vi.mock('@sparticuz/chromium', () => ({
   default: { executablePath: async () => '/tmp/chromium', args: ['--headless=shell'] },
 }))

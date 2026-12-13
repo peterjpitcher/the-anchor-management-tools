@@ -5,32 +5,9 @@ export { Tabs } from './Tabs'
 export { Segmented } from './Segmented'
 export { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TablePagination } from './Table'
 export type { TableHeadProps, TableSortDirection } from './Table'
-export {
-  RevenueChart,
-  Sparkline,
-  BarChart,
-  LineChart,
-  ComboChart,
-  ChartTooltipFrame,
-  ChartTooltipRow,
-  CHART_COLOURS,
-  chartColour,
-  formatChartValue,
-} from './Chart'
-export type {
-  BarChartProps,
-  BarChartDatum,
-  LineChartProps,
-  ComboChartProps,
-  CartesianChartProps,
-  ChartSeries,
-  ChartAxisOptions,
-  ChartDomainBound,
-  ChartReferenceLine,
-  ChartTooltipContext,
-  ChartTooltipItem,
-  ChartValueFormat,
-} from './Chart'
+// Charts are not on the barrel: import them from '@/ds/composites/Chart'. Every page that imports
+// anything from '@/ds' would otherwise download the charting library (recharts, about 160 kB
+// gzipped), and most pages draw no chart. tests/guards/chart-barrel.test.ts keeps it off.
 export { PageLayout } from './PageLayout'
 export type {  HeaderNavItem } from './PageLayout'
 export { Section } from './Section'

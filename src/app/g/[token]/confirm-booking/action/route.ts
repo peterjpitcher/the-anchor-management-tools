@@ -31,6 +31,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
     rawToken: token,
     scope: 'guest_booking_confirm',
     maxAttempts: 40,
+    // A throttle that cannot read its own table must not cost the guest their answer.
+    failOpenOnDbError: true,
   })
 
   if (!throttle.allowed) {

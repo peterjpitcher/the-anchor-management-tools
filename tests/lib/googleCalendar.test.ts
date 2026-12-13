@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('googleapis', () => {
+vi.mock('@/lib/google-calendar-api', () => {
   const mockCalendar = {
     events: {
       get: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock('googleapis', () => {
   }
 })
 
-import { google } from 'googleapis'
+import { google } from '@/lib/google-calendar-api'
 import { deleteCalendarEvent, isCalendarConfigured, syncCalendarEvent } from '@/lib/google-calendar'
 import { syncBirthdayCalendarEvent } from '@/lib/google-calendar-birthdays'
 import { PUB_OPS_EVENT_BOOKINGS_CALENDAR_ID } from '@/lib/google-calendar-targets'

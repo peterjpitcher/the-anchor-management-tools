@@ -31,9 +31,9 @@ import {
   Segmented,
   RowActions,
   ConfirmDialog,
-  RevenueChart,
   toast,
 } from '@/ds'
+import { RevenueChart } from '@/ds/composites/Chart'
 import { Icon } from '@/ds/icons'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { createTimeEntry, createMileageEntry, createOneOffCharge, deleteEntry, updateEntry } from '@/app/actions/oj-projects/entries'

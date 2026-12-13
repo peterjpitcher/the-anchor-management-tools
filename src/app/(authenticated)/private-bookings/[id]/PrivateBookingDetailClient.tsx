@@ -669,28 +669,34 @@ function StatusModal({
     async function loadPreview() {
       if (!isOpen) return;
 
-      if (newStatus === 'cancelled' && currentStatus !== 'cancelled') {
-        setPreviewLoading(true);
-        const preview = await getCancellationPreview(bookingId);
-        if (!active) return;
-        setCancelPreview(preview);
-        if (preview.outcome === 'gm_review_required') {
-          // Default the retention to the maximum; the manager can reduce it.
-          setRetainedAmountStr((prev) =>
-            prev === '' ? preview.max_retainable.toFixed(2) : prev,
-          );
-          setRetentionSeeded(true);
+      try {
+        if (newStatus === 'cancelled' && currentStatus !== 'cancelled') {
+          setPreviewLoading(true);
+          const preview = await getCancellationPreview(bookingId);
+          if (!active) return;
+          setCancelPreview(preview);
+          if (preview.outcome === 'gm_review_required') {
+            // Default the retention to the maximum; the manager can reduce it.
+            setRetainedAmountStr((prev) =>
+              prev === '' ? preview.max_retainable.toFixed(2) : prev,
+            );
+            setRetentionSeeded(true);
+          }
+          setPreviewLoading(false);
+        } else if (newStatus === 'completed' && currentStatus !== 'completed') {
+          setPreviewLoading(true);
+          const preview = await getCompletionPreview(bookingId);
+          if (!active) return;
+          setCompletePreview(preview.preview_body);
+          setPreviewLoading(false);
+        } else {
+          setCancelPreview(null);
+          setCompletePreview(null);
         }
-        setPreviewLoading(false);
-      } else if (newStatus === 'completed' && currentStatus !== 'completed') {
-        setPreviewLoading(true);
-        const preview = await getCompletionPreview(bookingId);
-        if (!active) return;
-        setCompletePreview(preview.preview_body);
-        setPreviewLoading(false);
-      } else {
-        setCancelPreview(null);
-        setCompletePreview(null);
+      } catch {
+        // A failed preview must not become an unhandled rejection; stop the spinner and leave
+        // the preview empty (a toast would fire after the admin has left the page).
+        if (active) setPreviewLoading(false);
       }
     }
 
@@ -1171,10 +1177,14 @@ function AddItemModal({
         return;
       }
 
-      const rateResult = await getVendorRate(vendor.id);
-      if (cancelled) return;
-      const remoteRate = rateResult.data?.typical_rate_normalized ?? null;
-      setCustomPrice((current) => (current !== "" ? current : (remoteRate ?? "")));
+      try {
+        const rateResult = await getVendorRate(vendor.id);
+        if (cancelled) return;
+        const remoteRate = rateResult.data?.typical_rate_normalized ?? null;
+        setCustomPrice((current) => (current !== "" ? current : (remoteRate ?? "")));
+      } catch {
+        // The rate is only a pre-fill; staff can still type the price.
+      }
     };
 
     hydrateRate();
@@ -1196,16 +1206,22 @@ function AddItemModal({
   }, [selectedItem, itemType]);
 
   const loadOptions = useCallback(async () => {
-    if (itemType === "space") {
-      const result = await getVenueSpaces();
-      if (result.data) setSpaces(result.data);
-    } else if (itemType === "catering") {
-      const result = await getCateringPackages();
-      if (result.data) setPackages(result.data);
-    } else if (itemType === "vendor") {
-      const result = await getVendors();
-      if (result.data) setVendors(result.data);
-    } else if (itemType === "electricity") {
+    try {
+      if (itemType === "space") {
+        const result = await getVenueSpaces();
+        if (result.data) setSpaces(result.data);
+      } else if (itemType === "catering") {
+        const result = await getCateringPackages();
+        if (result.data) setPackages(result.data);
+      } else if (itemType === "vendor") {
+        const result = await getVendors();
+        if (result.data) setVendors(result.data);
+      }
+    } catch {
+      // A failed option list leaves the picker empty; reopening the dialog loads it again.
+      return;
+    }
+    if (itemType === "electricity") {
       // Electricity is a fixed charge, no options to load
       setCustomDescription("Additional Electricity Supply");
       setCustomPrice("25");
@@ -2006,6 +2022,8 @@ export default function PrivateBookingDetailClient({
           setBooking(null);
           setItems([]);
         }
+      } catch {
+        setPageError('Could not load this booking. Refresh the page to try again.');
       } finally {
         setLoading(false);
       }

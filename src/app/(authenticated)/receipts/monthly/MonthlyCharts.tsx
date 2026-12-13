@@ -5,12 +5,9 @@ import {
   Card,
   CardBody,
   CardHeader,
-  ChartTooltipRow,
-  ComboChart,
   Empty,
-  chartColour,
-  type ChartSeries,
-} from '@/ds';
+} from '@/ds'
+import { ChartTooltipRow, ComboChart, chartColour, type ChartSeries } from '@/ds/composites/Chart';
 import { RECEIPT_FLOW_CHART_COLOUR } from '../_shared/status-ui';
 
 type MonthlyChartPoint = {

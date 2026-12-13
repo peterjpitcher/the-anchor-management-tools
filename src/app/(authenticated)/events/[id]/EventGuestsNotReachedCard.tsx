@@ -26,6 +26,8 @@ export function EventGuestsNotReachedCard({ eventId, bookings }: { eventId: stri
       if (!live) return
       if (response.error) { setFailed(true); return }
       setResult(response.data ?? null)
+    }).catch(() => {
+      if (live) setFailed(true)
     })
     return () => { live = false }
   }, [eventId])

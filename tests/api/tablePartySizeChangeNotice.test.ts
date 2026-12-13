@@ -22,6 +22,7 @@ vi.mock('@/lib/events/staff-seat-updates', () => ({
   ChristmasCourseValidationError: class extends Error {},
 }))
 vi.mock('@/lib/table-bookings/staff-deposit-transitions', () => ({
+  checkPartySizeDepositCanProceed: vi.fn(async () => ({ ok: true })),
   applyPartySizeDepositTransition: mocks.applyTransition,
   PARTY_SIZE_DEPOSIT_COLUMNS: 'id, party_size, status, payment_status',
 }))

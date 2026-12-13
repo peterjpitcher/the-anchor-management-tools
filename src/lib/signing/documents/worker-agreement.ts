@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { normalizePersonName } from '@/lib/names'
 import { generatePDFFromHTML } from '@/lib/pdf-generator'
@@ -82,6 +83,11 @@ export async function loadWorkerAgreement(
      * as the plain download does, it is the standing issuing manager.
      */
     issuer?: { name: string; email?: string | null }
+    /**
+     * Read the rate with this client. System callers (the automatic new starter send) pass the
+     * service role client: the rate tables are closed to a session without pay permissions.
+     */
+    rateClient?: SupabaseClient
   } = {}
 ): Promise<WorkerAgreementSource | null> {
   const admin = createAdminClient()
@@ -107,7 +113,7 @@ export async function loadWorkerAgreement(
 
   const agreementDate = getTodayIsoDate()
   const [rateLookup, nmwBandLabel] = await Promise.all([
-    getHourlyRate(employee.employee_id, agreementDate),
+    getHourlyRate(employee.employee_id, agreementDate, options.rateClient),
     resolveNmwBandLabel(admin, employee.date_of_birth, agreementDate),
   ])
   // A failed read must not print as "hourly rate not set" (or as the age-band rate when an

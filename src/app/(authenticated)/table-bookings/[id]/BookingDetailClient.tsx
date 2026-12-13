@@ -665,6 +665,16 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
     )
   }
 
+  async function handleConfirmedByPhone() {
+    await runAction(
+      'confirmed-by-phone',
+      () => requestTableBookingAction('/api/foh/awaiting-confirmation', {
+        body: { booking_id: booking.id, outcome: 'confirmed_by_phone' },
+      }),
+      'Marked as confirmed by phone'
+    )
+  }
+
   function openPartySizeEdit() {
     setPartySizeEditValue(String(booking.party_size ?? ''))
     setPartySizeMoveTableId('')
@@ -1403,6 +1413,18 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
                         disabled={Boolean(actionLoadingKey)}
                       >
                         Mark Confirmed
+                      </Button>
+                    )}
+                    {/* The guest said yes on the phone: the same answer their confirm link records. */}
+                    {booking.status === 'confirmed' && !booking.guest_confirmed_at && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void handleConfirmedByPhone()}
+                        loading={actionLoadingKey === 'confirmed-by-phone'}
+                        disabled={Boolean(actionLoadingKey)}
+                      >
+                        Confirmed by phone
                       </Button>
                     )}
                     {statusActions.includes('completed') && (

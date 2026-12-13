@@ -42,14 +42,20 @@ export default function EmailCaptureClient() {
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
-    const response = await previewEmailCaptureSend()
-    if ('error' in response) {
-      setError(response.error)
+    try {
+      const response = await previewEmailCaptureSend()
+      if ('error' in response) {
+        setError(response.error)
+        setPreview(null)
+      } else {
+        setPreview(response.data)
+      }
+    } catch {
+      setError('Could not load the preview. Refresh the page to try again.')
       setPreview(null)
-    } else {
-      setPreview(response.data)
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }, [])
 
   useEffect(() => {

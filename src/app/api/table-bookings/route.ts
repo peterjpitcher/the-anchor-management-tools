@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getAppUrl } from '@/lib/env'
+import { isValidIsoDate } from '@/lib/dateUtils'
 import { z } from 'zod'
 import {
   withApiAuth,
@@ -67,6 +68,7 @@ import {
 import { OptionalCommunicationConsentSchema } from '@/lib/consent/validation'
 import { applyBookingContactConsentSafe } from '@/lib/consent/apply-booking-consent-safe'
 import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
+import { raceRequestAlert } from '@/lib/table-bookings/alert-timeout'
 
 // Flood limits (BK-108). Both count across every server copy through Upstash, falling back to a
 // per-copy count. The anonymous one is per IP and only for callers without a valid key: every
@@ -106,7 +108,9 @@ const CreateTableBookingSchema = z.object({
   first_name: z.string().trim().min(1).max(100).optional(),
   last_name: z.string().trim().max(100).optional(),
   email: z.string().trim().email().max(320).optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  // A real calendar date: the shape alone let 2026-02-30 through to the booking function, which
+  // threw and answered 500 (the load and periods routes already refuse it).
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidIsoDate, { message: 'Date must be a real calendar date' }),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/),
   // A typo guard only. The limit is the setting create_table_booking_public_v06 reads (D30, BK-146):
   // a bigger party comes back blocked as too_large_party, not a number kept here as well.
@@ -954,6 +958,24 @@ export async function POST(request: NextRequest) {
               tableBookingId: bookingResult.table_booking_id,
             },
           })
+          // Tell the manager too, by booking reference only: the kitchen will not see this guest's
+          // allergy unless a person adds it. Nothing the guest typed goes in the alert, and it
+          // never changes the answer the guest gets.
+          const reference = bookingResult.booking_reference || bookingResult.table_booking_id
+          await raceRequestAlert(
+            alertMoneyNeedsAPerson(supabase, {
+              domain: 'table_bookings',
+              bookingId: bookingResult.table_booking_id,
+              kind: 'allergies_not_saved',
+              subjectTag: 'BOOKING ACTION NEEDED',
+              title: 'A booking was saved but its allergy or dietary details did not',
+              summary:
+                'A guest booked online and told us about an allergy or dietary need, but it did not save to the booking. The booking itself went through. Ring the guest, ask again and record it on the booking before the kitchen is briefed. No message has been sent to the guest about this.',
+              context: { 'Booking reference': reference },
+            }),
+            'table-bookings allergy save',
+            { tableBookingId: bookingResult.table_booking_id },
+          )
         }
       }
 
@@ -1142,7 +1164,10 @@ export async function POST(request: NextRequest) {
             normalizedPhone,
             bookingResult,
             nextStepUrl,
-            skipCustomerSms: payload.skip_customer_sms === true && bookingResult.state === 'pending_payment'
+            skipCustomerSms: payload.skip_customer_sms === true && bookingResult.state === 'pending_payment',
+            // A confirmed booking whose confirmation did not go is told to the manager, who rings
+            // the guest. Never retried: a second send could reach a guest twice.
+            alertManagerIfNotDelivered: true,
           }),
         ])
 
@@ -1161,6 +1186,28 @@ export async function POST(request: NextRequest) {
             }
           })
           smsMeta = { success: false, code: 'unexpected_exception', logFailure: false }
+          // The send task itself blew up before it could say whether anything went. For a
+          // confirmed booking the guest may have heard nothing, so the manager is told (once per
+          // booking, reference only).
+          if (bookingResult.state === 'confirmed' && bookingResult.table_booking_id) {
+            await raceRequestAlert(
+              alertMoneyNeedsAPerson(supabase, {
+                domain: 'table_bookings',
+                bookingId: bookingResult.table_booking_id,
+                kind: 'confirmation_not_delivered',
+                subjectTag: 'BOOKING ACTION NEEDED',
+                title: 'A confirmed booking could not be told to the guest',
+                summary:
+                  'A guest booked online and the booking is confirmed, but the confirmation could not be sent to them. The system has not tried again. Open the booking and ring the guest to give them their booking details.',
+                context: {
+                  'Booking reference': bookingResult.booking_reference ?? 'unknown',
+                  Reason: 'send_task_rejected',
+                },
+              }),
+              'table-bookings confirmation',
+              { tableBookingId: bookingResult.table_booking_id },
+            )
+          }
         }
 
         if (

@@ -86,6 +86,9 @@ export function MessageGuestsModal({ open, onClose, bookingDate }: MessageGuests
         }
         setPreview(res.data ?? null)
       })
+      .catch(() => {
+        if (!cancelled) setPreviewError('Could not load the guest preview. Close this and try again.')
+      })
       .finally(() => {
         if (!cancelled) setLoadingPreview(false)
       })

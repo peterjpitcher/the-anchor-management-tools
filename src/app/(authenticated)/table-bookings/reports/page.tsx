@@ -1,7 +1,6 @@
 import { redirect } from 'next/navigation'
 import {
   Alert,
-  BarChart,
   Card,
   CardBody,
   CardHeader,
@@ -18,6 +17,7 @@ import {
   TableHeader,
   TableRow
 } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import { checkUserPermission, getUserPermissions } from '@/app/actions/rbac'
 import {
   loadTableBookingReportsSnapshot,

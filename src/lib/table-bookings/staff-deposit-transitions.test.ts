@@ -40,7 +40,7 @@ vi.mock('@/lib/table-bookings/bookings', () => ({
   createTablePaymentToken: (...args: unknown[]) => createTablePaymentToken(...(args as [unknown, { holdExpiresAt: string }])),
 }))
 
-const { applyPartySizeDepositTransition, PARTY_SIZE_DEPOSIT_COLUMNS } = await import('./staff-deposit-transitions')
+const { applyPartySizeDepositTransition, checkPartySizeDepositCanProceed, PARTY_SIZE_DEPOSIT_COLUMNS } = await import('./staff-deposit-transitions')
 
 type UpdateCall = Record<string, unknown>
 
@@ -582,5 +582,51 @@ describe('a party that grows past the deposit rule while seated owes no deposit'
 
     expect(result).toMatchObject({ state: 'deposit_required', depositAmount: 80, stillConfirmed: false })
     expect(updates[0]).not.toHaveProperty('deposit_waived')
+  })
+})
+
+/**
+ * checkPartySizeDepositCanProceed is asked before a party-size change is saved. It copies the one
+ * branch of applyPartySizeDepositTransition that asks a confirmed booking for a new deposit, so
+ * these pin the two together: whatever the check lets through, the step does; whatever the step
+ * would throw on, the check refuses first (review of 12 December 2026).
+ */
+describe('the pre-save deposit check agrees with the deposit step', () => {
+  const ask = (bookingRow: Record<string, unknown>, sendSms = true) =>
+    checkPartySizeDepositCanProceed(fakeSupabase([]).client, {
+      booking: bookingRow as never,
+      previousPartySize: 5,
+      newPartySize: 8,
+      sendSms,
+    })
+
+  it('refuses a booking with no customer, which the step throws on', async () => {
+    const row = booking({ customer_id: null })
+    expect(await ask(row)).toMatchObject({ ok: false })
+    await expect(change(fakeSupabase([]), row, 5, 8)).rejects.toThrow(/no customer/)
+  })
+
+  it('refuses a booking that has started, which the step throws on', async () => {
+    const row = booking({ start_datetime: '2026-10-31T19:00:00.000Z' })
+    expect(await ask(row)).toMatchObject({ ok: false })
+    await expect(change(fakeSupabase([]), row, 5, 8)).rejects.toThrow(/already started/)
+  })
+
+  it('lets through what the step carries out, with or without a message when the booking is not held', async () => {
+    expect(await ask(booking())).toEqual({ ok: true })
+    expect(await change(fakeSupabase([]), booking(), 5, 8)).toMatchObject({ state: 'deposit_required' })
+    // Not messaged and further than 24 hours away: the step would hold the booking, so it is refused.
+    expect(await ask(booking(), false)).toMatchObject({ ok: false })
+    // Inside 24 hours the booking stays confirmed, so no message is no problem.
+    const soon = booking({ start_datetime: '2026-11-01T18:00:00.000Z' })
+    expect(await ask(soon, false)).toEqual({ ok: true })
+    expect(await change(fakeSupabase([]), soon, 5, 8)).toMatchObject({ state: 'deposit_required', stillConfirmed: true })
+  })
+
+  it('stays out of the way of everything else', async () => {
+    expect(await ask(booking({ deposit_waived: true }))).toEqual({ ok: true })
+    expect(await ask(booking({ status: 'pending_payment', payment_status: 'pending' }))).toEqual({ ok: true })
+    expect(await ask(booking({ payment_status: 'completed' }))).toEqual({ ok: true })
+    expect(await ask(booking({ customer_id: null, deposit_waived: true }))).toEqual({ ok: true })
   })
 })

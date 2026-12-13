@@ -31,13 +31,17 @@ export function RecruitmentOfferPanel({ applicationId, candidateName, canSendNow
   const [payDetails, setPayDetails] = useState('')
 
   const load = useCallback(async (): Promise<void> => {
-    const result = await getSigningDocumentsForSubject('recruitment_application', applicationId)
-    if (result.error) {
-      setLoadError(result.error)
-      return
+    try {
+      const result = await getSigningDocumentsForSubject('recruitment_application', applicationId)
+      if (result.error) {
+        setLoadError(result.error)
+        return
+      }
+      setLoadError(null)
+      setDocuments(result.data ?? [])
+    } catch {
+      setLoadError('Could not load the offer documents. Refresh the page to try again.')
     }
-    setLoadError(null)
-    setDocuments(result.data ?? [])
   }, [applicationId])
 
   useEffect(() => {

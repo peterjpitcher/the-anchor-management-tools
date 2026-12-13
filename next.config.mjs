@@ -2,6 +2,8 @@ import { withSentryConfig } from '@sentry/nextjs/config'
 
 const appOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://management.orangejelly.co.uk'
 const isDevelopment = process.env.NODE_ENV !== 'production'
+// Vercel sets VERCEL=1 in its build environment; it is unset locally and in GitHub CI.
+const isVercelBuild = process.env.VERCEL === '1'
 
 const scriptSources = [
   "'self'",
@@ -71,6 +73,14 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // On Vercel only, `next build` skips its own lint and type-check. They took about 2 minutes of a
+  // 6 to 7 minute build and the type-check was the build's biggest memory peak (about 6 GB of the
+  // 8 GB machine). The required GitHub check `build-and-lint` already runs `npm run lint` and
+  // `npx tsc --noEmit` before anything can merge to main, so nothing reaches Vercel unchecked.
+  // Local and CI builds (VERCEL unset) still lint and type-check. See
+  // tasks/discovery-2026-12-12-app-weight.md.
+  eslint: { ignoreDuringBuilds: isVercelBuild },
+  typescript: { ignoreBuildErrors: isVercelBuild },
   // The recruitment PDFs read the logo off disk and inline it, rather than fetching
   // it over HTTP from inside the function. Next does not trace public/ files on its
   // own, so name it here or the serverless bundle ships without it.
@@ -171,7 +181,8 @@ const nextConfig = {
     'puppeteer',
     'puppeteer-core',
     '@tootallnate/quickjs-emscripten',
-    'googleapis',
+    '@googleapis/calendar',
+    'googleapis-common',
     'microsoft-graph-client',
     'officeparser',
     'pdf-lib',
@@ -220,7 +231,9 @@ const sentryWrappedConfig = withSentryConfig(nextConfig, {
   widenClientFileUpload: true,
   // Source maps are generated and uploaded only when SENTRY_UPLOAD_SOURCEMAPS is 'true' as well as the
   // token being set. With the token alone the SDK makes full server and browser maps, and the build
-  // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy.
+  // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy. It has
+  // fitted since PRs 484 and 486 and is on in Production from 13 December 2026; if a build is SIGKILLed,
+  // remove SENTRY_UPLOAD_SOURCEMAPS in Vercel first.
   sourcemaps: { upload: process.env.SENTRY_UPLOAD_SOURCEMAPS === 'true', delete: true },
   // Drops the SDK's own debug logging from the bundle (the old `disableLogger`).
   bundleSizeOptimizations: { excludeDebugStatements: true },

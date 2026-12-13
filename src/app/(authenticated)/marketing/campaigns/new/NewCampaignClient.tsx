@@ -105,7 +105,16 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
     setPreviewLoading(true)
 
     const timer = setTimeout(async () => {
-      const result = await previewMarketingAudience({ includeTags, excludeTags })
+      let result: Awaited<ReturnType<typeof previewMarketingAudience>>
+      try {
+        result = await previewMarketingAudience({ includeTags, excludeTags })
+      } catch {
+        if (cancelled) return
+        setPreviewLoading(false)
+        setPreview(null)
+        setPreviewError('Could not work out who this would reach. Refresh the page to try again.')
+        return
+      }
       if (cancelled) return
 
       setPreviewLoading(false)

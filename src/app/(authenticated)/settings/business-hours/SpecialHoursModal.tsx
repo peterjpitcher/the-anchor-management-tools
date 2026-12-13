@@ -198,32 +198,37 @@ export function SpecialHoursModal({
 
   const fetchDefaults = async (dateObj: Date) => {
     setFetchingDefaults(true)
-    const dayOfWeek = dateObj.getDay()
-    const result = await getBusinessHoursByDay(dayOfWeek)
+    try {
+      const dayOfWeek = dateObj.getDay()
+      const result = await getBusinessHoursByDay(dayOfWeek)
     
-    if (result.data) {
-      const regular = result.data
-      // Only pre-fill if we are not explicitly closed
-      if (!regular.is_closed) {
-        setOpens(regular.opens || '')
-        setCloses(regular.closes || '')
-        setKitchenOpens(regular.kitchen_opens || '')
-        setKitchenCloses(regular.kitchen_closes || '')
-        // Retained: pre-fills with regular day's schedule_config so save doesn't overwrite seeded data
-        setScheduleConfig(regular.schedule_config || [])
-        setIsKitchenClosed(regular.is_kitchen_closed || false)
+      if (result.data) {
+        const regular = result.data
+        // Only pre-fill if we are not explicitly closed
+        if (!regular.is_closed) {
+          setOpens(regular.opens || '')
+          setCloses(regular.closes || '')
+          setKitchenOpens(regular.kitchen_opens || '')
+          setKitchenCloses(regular.kitchen_closes || '')
+          // Retained: pre-fills with regular day's schedule_config so save doesn't overwrite seeded data
+          setScheduleConfig(regular.schedule_config || [])
+          setIsKitchenClosed(regular.is_kitchen_closed || false)
         
-        const lunch = regular.schedule_config?.find(c => c.booking_type === 'sunday_lunch')
-        if (lunch) {
-            setSundayLunchOpens(lunch.starts_at)
-            setSundayLunchCloses(lunch.ends_at)
-            setIsLunchClosed(false)
-        } else {
-            setIsLunchClosed(true)
+          const lunch = regular.schedule_config?.find(c => c.booking_type === 'sunday_lunch')
+          if (lunch) {
+              setSundayLunchOpens(lunch.starts_at)
+              setSundayLunchCloses(lunch.ends_at)
+              setIsLunchClosed(false)
+          } else {
+              setIsLunchClosed(true)
+          }
         }
       }
+    } catch {
+      // Pre-filling from the regular hours is a convenience; the times can still be typed in.
+    } finally {
+      setFetchingDefaults(false)
     }
-    setFetchingDefaults(false)
   }
 
   const handleLunchTimeChange = (field: 'start' | 'end', value: string) => {

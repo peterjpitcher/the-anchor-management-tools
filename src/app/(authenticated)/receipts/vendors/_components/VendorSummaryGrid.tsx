@@ -21,7 +21,6 @@ import {
 import {
   Alert,
   Badge,
-  BarChart,
   Button,
   Card,
   CardBody,
@@ -44,6 +43,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import {
   RECEIPT_FLOW_TONE,
   RECEIPT_STATUS_LABEL,

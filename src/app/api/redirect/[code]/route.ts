@@ -4,6 +4,8 @@ import { logger } from '@/lib/logger'
 import { isDistributedRateLimitExhausted, recordDistributedRateLimitHit } from '@/lib/distributed-rate-limit'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getGuestAppUrl } from '@/lib/env'
+import { GUEST_CONTACT } from '@/lib/guest-contact'
+import { GUEST } from '@/lib/brand/palette'
 import { createTablePaymentToken, getTablePaymentPreviewByRawToken } from '@/lib/table-bookings/bookings'
 import { parseTablePaymentLinkFromUrl } from '@/lib/table-bookings/payment-link'
 import { clipShortLinkClickRow } from '@/lib/short-links/click-row'
@@ -15,8 +17,6 @@ import {
   parseQueryParams,
   parseUserAgent,
 } from '@/lib/user-agent-parser'
-
-const FALLBACK_REDIRECT_URL = 'https://www.the-anchor.pub'
 
 /**
  * Wrong guesses allowed per address (BK-203, customer bookings review of 24 October 2026). Guest
@@ -31,9 +31,63 @@ const SHORT_LINK_MISS_LIMIT = {
   max: 30,
 }
 
+/**
+ * What a guest sees when a short link does not work. This used to redirect to the pub homepage
+ * with no word, so a guest who tapped "Are you still coming?" saw a website, thought nothing had
+ * happened and rang. The route answers with a small page itself: vercel.json rewrites every path
+ * on the link host to this route, so there is no separate page path to send them to.
+ *
+ * Self-contained on purpose (no app shell, no script): it renders instantly on a phone.
+ */
+function badLinkPage(status: 404 | 503): NextResponse {
+  const phone = GUEST_CONTACT.phoneDisplay
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>This link did not work - The Anchor</title>
+<style>
+ body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:3rem 1.5rem;color:${GUEST.text}}
+ main{max-width:32rem;margin:0 auto}
+ h1{font-size:1.5rem;margin:0 0 1rem;color:${GUEST.green}}
+ p{margin:0 0 1rem}
+ a{color:${GUEST.green};font-weight:600}
+</style></head>
+<body><main>
+<h1>Sorry, this link did not work</h1>
+<p>It may have run out, or it may not have been copied in full. If you were trying to confirm or change a booking, please call us on <a href="${GUEST_CONTACT.telHref}">${phone}</a> and we will sort it out.</p>
+<p>You can also visit <a href="${GUEST_CONTACT.website}">our website</a>.</p>
+</main></body></html>`
+  return new NextResponse(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex',
+    },
+  })
+}
+
 async function redirectForMiss(request: NextRequest): Promise<NextResponse> {
   await recordDistributedRateLimitHit(request, SHORT_LINK_MISS_LIMIT)
-  return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+  return badLinkPage(404)
+}
+
+/**
+ * A path that can never be a code: browsers and crawlers ask the link host for /favicon.ico,
+ * /robots.txt and the like. Codes are letters, digits and hyphens, so anything with a dot is not
+ * one. These get a bare 404 and are not counted, so a normal browser opening a real link cannot
+ * spend its own miss allowance on its favicon request.
+ */
+function isNotACodePath(rawCode: string | undefined | null): boolean {
+  if (!rawCode) return false
+  let decoded = rawCode
+  try {
+    decoded = decodeURIComponent(rawCode)
+  } catch {
+    // An undecodable path is handled as a miss further on.
+  }
+  return decoded.includes('.')
 }
 
 function tooManyMisses(): NextResponse {
@@ -82,7 +136,7 @@ function logMissingAliasTableOnce() {
   }
 
   hasLoggedMissingAliasTable = true
-  console.warn('Short link alias table missing. Apply latest Supabase migrations to enable aliases.')
+  logger.error('Short link alias table missing. Apply latest Supabase migrations to enable aliases.')
 }
 
 function normalizeShortCode(raw: string | undefined | null): string | null {
@@ -357,6 +411,13 @@ export async function GET(
       return tooManyMisses()
     }
 
+    if (isNotACodePath(rawCode)) {
+      return new NextResponse('Not found', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+      })
+    }
+
     const shortCode = normalizeShortCode(rawCode)
 
     if (!shortCode) {
@@ -372,8 +433,11 @@ export async function GET(
       .maybeSingle()
 
     if (error) {
-      console.error('Short link lookup error:', shortCode, error)
-      return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+      logger.error('Short link lookup failed', {
+        error: error instanceof Error ? error : new Error(String((error as { message?: unknown }).message ?? 'lookup error')),
+        metadata: { short_code: shortCode, code: (error as { code?: string }).code ?? null },
+      })
+      return badLinkPage(503)
     }
 
     let resolvedLink = (link || null) as ShortLinkRow | null
@@ -389,10 +453,13 @@ export async function GET(
       if (aliasError) {
         if (isMissingRelationError(aliasError)) {
           logMissingAliasTableOnce()
-          return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+          return badLinkPage(503)
         }
-        console.error('Short link alias lookup error:', shortCode, aliasError)
-        return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+        logger.error('Short link alias lookup failed', {
+          error: new Error(String((aliasError as { message?: unknown }).message ?? 'alias lookup error')),
+          metadata: { short_code: shortCode, code: (aliasError as { code?: string }).code ?? null },
+        })
+        return badLinkPage(503)
       }
 
       if (!alias) {
@@ -406,8 +473,11 @@ export async function GET(
         .maybeSingle()
 
       if (targetError) {
-        console.error('Short link alias target lookup error:', shortCode, targetError)
-        return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+        logger.error('Short link alias target lookup failed', {
+          error: new Error(String((targetError as { message?: unknown }).message ?? 'alias target lookup error')),
+          metadata: { short_code: shortCode, code: (targetError as { code?: string }).code ?? null },
+        })
+        return badLinkPage(503)
       }
 
       if (!targetLink) {
@@ -419,7 +489,7 @@ export async function GET(
     }
 
     if (resolvedLink.expires_at && new Date(resolvedLink.expires_at) < new Date()) {
-      return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+      return badLinkPage(404)
     }
 
     let redirectDestinationUrl = resolvedLink.destination_url
@@ -570,7 +640,9 @@ export async function GET(
 
     return response
   } catch (error) {
-    console.error('Redirect error:', error)
-    return NextResponse.redirect(FALLBACK_REDIRECT_URL)
+    logger.error('Short link redirect failed', {
+      error: error instanceof Error ? error : new Error(String(error)),
+    })
+    return badLinkPage(503)
   }
 }

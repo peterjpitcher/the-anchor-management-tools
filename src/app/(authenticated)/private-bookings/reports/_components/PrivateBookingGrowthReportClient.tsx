@@ -3,12 +3,10 @@
 import { useMemo, useState } from 'react'
 import {
   Badge,
-  BarChart,
   Button,
   Card,
   CardBody,
   CardHeader,
-  ComboChart,
   Empty,
   Segmented,
   Select,
@@ -21,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/ds'
+import { BarChart, ComboChart } from '@/ds/composites/Chart'
 import { growthRecordSourceTone } from '../../_shared/status-ui'
 import type { PrivateBookingGrowthSnapshot } from '@/lib/analytics/private-booking-growth'
 import {

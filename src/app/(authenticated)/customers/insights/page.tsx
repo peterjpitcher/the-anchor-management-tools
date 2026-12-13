@@ -7,7 +7,8 @@ import {
   type CustomerInsightsWindow
 } from '@/lib/analytics/customer-insights'
 import { PageLayout, Icon } from '@/ds'
-import { Alert, Badge, BarChart, Card, CardBody, CardHeader, Empty, Section, Stat, StatGrid, SubHeading } from '@/ds'
+import { Alert, Badge, Card, CardBody, CardHeader, Empty, Section, Stat, StatGrid, SubHeading } from '@/ds'
+import { BarChart } from '@/ds/composites/Chart'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ds'
 import { WinBackCampaign } from '@/components/features/customers/WinBackCampaign'
 import { CUSTOMERS_NAV } from '../_shared/nav'
