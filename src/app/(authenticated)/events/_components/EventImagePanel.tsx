@@ -117,13 +117,17 @@ export function EventImagePanel({ eventId, ref, onQueueChange, onSquareChange }:
     // to skeletons, which is what a refresh after branding needs: the tiles are
     // already correct and only the saved placement has moved on.
     if (!options?.quiet) setStatus('loading')
-    const result = await getEventImageVariants(id)
-    if (result.error || !result.data) {
+    try {
+      const result = await getEventImageVariants(id)
+      if (result.error || !result.data) {
+        if (!options?.quiet) setStatus('failed')
+        return
+      }
+      setVariants(result.data)
+      setStatus('ready')
+    } catch {
       if (!options?.quiet) setStatus('failed')
-      return
     }
-    setVariants(result.data)
-    setStatus('ready')
   }, [])
 
   useEffect(() => {

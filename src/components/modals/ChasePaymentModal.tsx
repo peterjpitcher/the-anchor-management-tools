@@ -69,17 +69,21 @@ export function ChasePaymentModal({ invoice, greetingName, bookingEventDate, isO
     if (!isOpen) return
     
     async function checkLogs() {
-      const result = await getInvoiceEmailLogs(invoice.id)
-      if (result.logs && result.logs.length > 0) {
-        const lastLog = result.logs[0]
-        setLastChaseDate(lastLog.created_at)
-        
-        // Check if less than 48 hours
-        const lastDate = new Date(lastLog.created_at)
-        const diffHours = (new Date().getTime() - lastDate.getTime()) / (1000 * 60 * 60)
-        if (diffHours < 48) {
-          setRecentChaseWarning(true)
+      try {
+        const result = await getInvoiceEmailLogs(invoice.id)
+        if (result.logs && result.logs.length > 0) {
+          const lastLog = result.logs[0]
+          setLastChaseDate(lastLog.created_at)
+
+          // Check if less than 48 hours
+          const lastDate = new Date(lastLog.created_at)
+          const diffHours = (new Date().getTime() - lastDate.getTime()) / (1000 * 60 * 60)
+          if (diffHours < 48) {
+            setRecentChaseWarning(true)
+          }
         }
+      } catch {
+        // The warning about a recent chase is a courtesy; without it the modal still works.
       }
     }
     checkLogs()

@@ -401,6 +401,9 @@ export default function EventDetailClient({
           setCancelRefundAmount(res.data.maxRefundable.toFixed(2))
         }
       })
+      .catch(() => {
+        // Refund info is optional here; without it the refund option simply stays off.
+      })
       .finally(() => {
         if (!cancelled) setCancelRefundLoading(false)
       })

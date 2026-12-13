@@ -37,7 +37,15 @@ export function BookingSigningPanel({ bookingId, refreshKey }: BookingSigningPan
   const [recording, setRecording] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
-    const result = await getBookingSigningState(bookingId)
+    let result: Awaited<ReturnType<typeof getBookingSigningState>>
+    try {
+      result = await getBookingSigningState(bookingId)
+    } catch {
+      // A dropped connection, or the call outliving the page (Next.js then posts it to the next
+      // page, which cannot answer it). Say so here rather than leave an unhandled rejection.
+      setLoadError('Refresh the page to try again.')
+      return
+    }
     if (result.error || !result.data) {
       setLoadError(result.error ?? 'The signing records could not be loaded.')
       return

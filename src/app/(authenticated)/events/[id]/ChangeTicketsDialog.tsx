@@ -76,6 +76,9 @@ export function ChangeTicketsDialog({ booking, onClose, onDone }: ChangeTicketsD
         setToTypeId(result.data.ticketTypes.find((type) => type.id !== onBooking?.id)?.id ?? '')
         setSettlement(result.data.paymentMode === 'prepaid' ? 'cash' : 'none')
       })
+      .catch(() => {
+        if (!cancelled) setLoadError('Could not load the ticket options. Close this and try again.')
+      })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })

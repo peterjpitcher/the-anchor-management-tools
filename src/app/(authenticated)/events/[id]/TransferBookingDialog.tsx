@@ -64,6 +64,9 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
         setPreview(result.data)
         setAnswers(result.data.prefill)
       })
+      .catch(() => {
+        if (!cancelled) setLoadError('Could not load the transfer details. Close this and try again.')
+      })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })

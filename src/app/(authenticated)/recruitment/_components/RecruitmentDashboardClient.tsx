@@ -989,6 +989,8 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
     getRecruitmentCandidateTrailAction(selectedCandidateId).then(result => {
       if (cancelled) return
       if (result.success && result.data) setCandidateTrail(result.data)
+    }).catch(() => {
+      // Background read for the drawer's history; the empty trail already shown is the fallback.
     })
     return () => { cancelled = true }
   }, [detailDrawerOpen, selectedCandidateId, addNoteState])

@@ -102,23 +102,27 @@ export default function EventsClient({
   const fetchEvents = useCallback(
     (page: number, currentFilters: EventFilters) => {
       startTransition(async () => {
-        const result = await getEvents({
-          status: currentFilters.status === 'all' ? 'all' : currentFilters.status as 'scheduled' | 'cancelled' | 'postponed' | 'rescheduled' | 'sold_out',
-          searchTerm: currentFilters.searchTerm || undefined,
-          dateFrom: currentFilters.dateFrom || undefined,
-          dateTo: currentFilters.dateTo || undefined,
-          categoryId: currentFilters.category === 'all' ? undefined : currentFilters.category,
-          page,
-          pageSize: 25,
-        })
-        if (result.data) {
-          setEvents(result.data)
-          setListError(null)
-        } else if (result.error) {
-          setListError(result.error)
-        }
-        if (result.pagination) {
-          setPagination(result.pagination)
+        try {
+          const result = await getEvents({
+            status: currentFilters.status === 'all' ? 'all' : currentFilters.status as 'scheduled' | 'cancelled' | 'postponed' | 'rescheduled' | 'sold_out',
+            searchTerm: currentFilters.searchTerm || undefined,
+            dateFrom: currentFilters.dateFrom || undefined,
+            dateTo: currentFilters.dateTo || undefined,
+            categoryId: currentFilters.category === 'all' ? undefined : currentFilters.category,
+            page,
+            pageSize: 25,
+          })
+          if (result.data) {
+            setEvents(result.data)
+            setListError(null)
+          } else if (result.error) {
+            setListError(result.error)
+          }
+          if (result.pagination) {
+            setPagination(result.pagination)
+          }
+        } catch {
+          setListError('Could not load events. Refresh the page to try again.')
         }
       })
     },
@@ -129,17 +133,21 @@ export default function EventsClient({
 
   const fetchBoardEvents = useCallback(() => {
     startTransition(async () => {
-      const result = await getEvents({
-        status: 'all',
-        page: 1,
-        pageSize: 200,
-      })
-      if (result.data) {
-        setBoardEvents(result.data)
-        setBoardError(null)
-        setBoardLoaded(true)
-      } else if (result.error) {
-        setBoardError(result.error)
+      try {
+        const result = await getEvents({
+          status: 'all',
+          page: 1,
+          pageSize: 200,
+        })
+        if (result.data) {
+          setBoardEvents(result.data)
+          setBoardError(null)
+          setBoardLoaded(true)
+        } else if (result.error) {
+          setBoardError(result.error)
+        }
+      } catch {
+        setBoardError('Could not load the board. Refresh the page to try again.')
       }
     })
   }, [])

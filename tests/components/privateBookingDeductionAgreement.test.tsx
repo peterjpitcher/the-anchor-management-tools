@@ -269,3 +269,15 @@ describe('where the request for agreement has got to', () => {
     expect(screen.getByRole('button', { name: 'Record Discussion' })).toBeInTheDocument()
   })
 })
+
+describe('when loading the deductions fails outright', () => {
+  it('shows the failure without a toast, which would follow the user to the next page', async () => {
+    mocks.listDeductions.mockRejectedValue(new Error('An unexpected response was received from the server.'))
+    mocks.getAgreements.mockResolvedValue({ success: true, data: { agreements: [], canSend: true } })
+    render(<DeductionsPanel bookingId={BOOKING} canManage refreshKey={0} />)
+    expect(
+      await screen.findByText('Deductions could not be loaded: please refresh the page to try again.'),
+    ).toBeInTheDocument()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+})

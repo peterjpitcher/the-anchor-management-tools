@@ -135,7 +135,18 @@ export default function BulkMessagesClient({
       page: requestedPage,
       pageSize: RECIPIENT_PAGE_SIZE,
     }
-    const result = await fetchBulkRecipients(filters)
+    let result: Awaited<ReturnType<typeof fetchBulkRecipients>>
+    try {
+      result = await fetchBulkRecipients(filters)
+    } catch {
+      if (currentRequest !== requestCounterRef.current) return
+      setError('Could not load recipients. Refresh the page to try again.')
+      setLoadFailed(true)
+      setRecipients([])
+      setRecipientTotal(0)
+      setLoading(false)
+      return
+    }
 
     // Only update state if this is still the latest request
     if (currentRequest !== requestCounterRef.current) return
