@@ -231,7 +231,9 @@ const sentryWrappedConfig = withSentryConfig(nextConfig, {
   widenClientFileUpload: true,
   // Source maps are generated and uploaded only when SENTRY_UPLOAD_SOURCEMAPS is 'true' as well as the
   // token being set. With the token alone the SDK makes full server and browser maps, and the build
-  // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy.
+  // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy. It has
+  // fitted since PRs 484 and 486 and is on in Production from 13 December 2026; if a build is SIGKILLed,
+  // remove SENTRY_UPLOAD_SOURCEMAPS in Vercel first.
   sourcemaps: { upload: process.env.SENTRY_UPLOAD_SOURCEMAPS === 'true', delete: true },
   // Drops the SDK's own debug logging from the bundle (the old `disableLogger`).
   bundleSizeOptimizations: { excludeDebugStatements: true },
