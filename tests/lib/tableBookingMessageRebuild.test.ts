@@ -405,8 +405,8 @@ describe('each email-first table booking message is rebuilt as the text its send
 
   it('table_booking_confirm_reminder: the same question with the same confirm short link', async () => {
     state.flags = { table_confirm_reminder_email_first: true }
-    // Friday 23 October 2026, 11:00 BST: the sweep asks everyone booked for tomorrow.
-    vi.setSystemTime(new Date('2026-10-23T10:00:00.000Z'))
+    // Friday 23 October 2026, 10:00 BST: the sweep asks everyone booked for tomorrow.
+    vi.setSystemTime(new Date('2026-10-23T09:00:00.000Z'))
     seedDb({
       table_bookings: [{ ...bookingRow(), customers: GUEST }],
       customers: [GUEST],

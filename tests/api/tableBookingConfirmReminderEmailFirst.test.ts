@@ -99,9 +99,9 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // Friday 11 September 2026, 11:00 BST, when the sweep runs; the bookings are for tomorrow.
+  // Friday 11 September 2026, 10:00 BST, when the sweep acts; the bookings are for tomorrow.
   vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-09-11T10:00:00Z'))
+  vi.setSystemTime(new Date('2026-09-11T09:00:00Z'))
   // Every messaging flag reads off, and the message still goes email first: since BK-129 no flag
   // gates it (table_confirm_reminder_email_first is gone).
   vi.mocked(isMessagingFlagOn).mockResolvedValue(false)

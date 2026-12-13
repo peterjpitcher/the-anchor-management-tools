@@ -13,6 +13,11 @@
 
 import { getSmartFirstName, isPlaceholderName } from '@/lib/sms/name-utils'
 
+/** The template key of the 10:00 email and of its text fallback. */
+export const CONFIRM_REMINDER_TEMPLATE_KEY = 'table_booking_confirm_reminder'
+/** The template key of the 14:00 text. Its own key, so its idempotency never touches the reminder's. */
+export const CONFIRM_NUDGE_TEMPLATE_KEY = 'table_booking_confirm_nudge'
+
 /**
  * Only a CONFIRMED booking is chased, as an allow-list rather than a list of dead
  * statuses. The failure modes point opposite ways: miss a status from a deny-list and a
@@ -130,6 +135,69 @@ export function decideConfirmReminder(
     return { send: false, reason: 'not_tomorrow' }
   }
 
+  return { send: true }
+}
+
+/**
+ * Who gets the 14:00 text nudge (R2). A guest was emailed the "are you still coming?" question at
+ * 10:00 and has not answered; if the email was never opened, a text is the second try.
+ *
+ * Pure, like decideConfirmReminder, so the whole matrix is testable without a database. Every
+ * `false` below is a reason NOT to text. The booking must still be confirmed and unanswered, the
+ * 10:00 reminder must have been claimed today, and the guest must be able to be texted.
+ */
+export type ConfirmNudgeCandidate = {
+  status: string
+  /** The booking's London date, YYYY-MM-DD. */
+  bookingDate: string
+  guestConfirmedAt: string | null
+  /** The ledger row exists and was claimed on today's London date. */
+  reminderClaimedToday: boolean
+  /** This run's catch-up has just emailed them. A minutes-old email has had no time to be opened. */
+  reminderSentThisRun: boolean
+  /** Any reminder email for this booking has been opened or clicked. */
+  emailOpened: boolean
+  /** The reminder already reached the guest as a text (the 10:00 fallback or a bounce fallback). */
+  reminderWentBySms: boolean
+  /** A nudge text has already been logged for this booking. */
+  alreadyNudged: boolean
+  customer: {
+    phone: string | null
+    /** sms_status is active and sms_opt_in is not false. */
+    smsActive: boolean
+  } | null
+}
+
+export type ConfirmNudgeSkipReason =
+  | 'status_not_confirmable'
+  | 'already_answered'
+  | 'not_reminded_today'
+  | 'reminded_this_run'
+  | 'not_tomorrow'
+  | 'email_opened'
+  | 'reminder_went_by_sms'
+  | 'already_nudged'
+  | 'no_customer'
+  | 'no_mobile'
+  | 'sms_not_active'
+
+export function decideConfirmNudge(
+  candidate: ConfirmNudgeCandidate,
+  todayIsoDate: string
+): { send: true } | { send: false; reason: ConfirmNudgeSkipReason } {
+  if (!CONFIRMABLE_BOOKING_STATUSES.includes(candidate.status as 'confirmed')) {
+    return { send: false, reason: 'status_not_confirmable' }
+  }
+  if (candidate.guestConfirmedAt) return { send: false, reason: 'already_answered' }
+  if (!candidate.reminderClaimedToday) return { send: false, reason: 'not_reminded_today' }
+  if (candidate.reminderSentThisRun) return { send: false, reason: 'reminded_this_run' }
+  if (!isTomorrow(candidate.bookingDate, todayIsoDate)) return { send: false, reason: 'not_tomorrow' }
+  if (candidate.emailOpened) return { send: false, reason: 'email_opened' }
+  if (candidate.reminderWentBySms) return { send: false, reason: 'reminder_went_by_sms' }
+  if (candidate.alreadyNudged) return { send: false, reason: 'already_nudged' }
+  if (!candidate.customer) return { send: false, reason: 'no_customer' }
+  if (!candidate.customer.phone) return { send: false, reason: 'no_mobile' }
+  if (!candidate.customer.smsActive) return { send: false, reason: 'sms_not_active' }
   return { send: true }
 }
 

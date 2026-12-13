@@ -588,3 +588,75 @@ describe('messages that no longer apply', () => {
     expect(listed.rows).toEqual([])
   })
 })
+
+describe('confirm reminder fallback and the 14:00 nudge text', () => {
+  const NUDGE = 'table_booking_confirm_nudge'
+
+  function confirmSeed(messages: Array<Record<string, unknown>>, templateKey = 'table_booking_confirm_reminder'): FakeSupabase {
+    return createFakeSupabase({
+      notification_deliveries: [
+        delivery({
+          template_key: templateKey,
+          metadata: { table_booking_id: 'tb-1', booking_facts: {} },
+        }),
+      ],
+      notification_attempts: [],
+      messages,
+    })
+  }
+
+  function tableRender(): DelayedFallbackRender {
+    return {
+      kind: 'ready',
+      booking: { type: 'table_booking', id: 'tb-1', status: 'confirmed', startsAt: '2026-09-21T18:30:00.000Z', facts: {} },
+      sms: {
+        to: '+447700900123',
+        body: 'The Anchor: Alex, your table for 4 is Monday 21 September at 7:30pm. Still coming? Tap to confirm or cancel: https://l.the-anchor.pub/x',
+        customerId: 'customer-1',
+        metadata: { table_booking_id: 'tb-1' },
+      },
+    } as DelayedFallbackRender
+  }
+
+  function confirmRenderer(): DelayedFallbackRenderer {
+    return { matches: (key) => key.startsWith('table_booking_'), render: vi.fn(async () => tableRender()) }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    state.flagOn = true
+    mockedSendSMS.mockResolvedValue({ success: true, sid: 'SM-fallback-1' })
+  })
+
+  it('a bounce after the nudge went sends no second text and records why', async () => {
+    state.db = confirmSeed([{ id: 'm1', table_booking_id: 'tb-1', template_key: NUDGE, status: 'sent' }])
+
+    const outcome = await runDelayedFallbackJob({ deliveryId: 'delivery-1' }, { renderers: [confirmRenderer()], now: () => NOW })
+
+    expect(outcome).toEqual({ outcome: 'skipped', reason: 'nudge_text_already_sent', deliveryId: 'delivery-1' })
+    expect(mockedSendSMS).not.toHaveBeenCalled()
+    expect(state.db.tables.notification_deliveries[0].delayed_fallback_sent_at).toBe(NOW.toISOString())
+  })
+
+  it('a bounce with no nudge, or only a failed one, still texts the fallback', async () => {
+    state.db = confirmSeed([{ id: 'm1', table_booking_id: 'tb-1', template_key: NUDGE, status: 'failed' }])
+
+    const outcome = await runDelayedFallbackJob({ deliveryId: 'delivery-1' }, { renderers: [confirmRenderer()], now: () => NOW })
+
+    expect(outcome.outcome).toBe('sent')
+    expect(mockedSendSMS).toHaveBeenCalledTimes(1)
+  })
+
+  it('a nudge for another booking does not stop the fallback', async () => {
+    state.db = confirmSeed([{ id: 'm1', table_booking_id: 'tb-2', template_key: NUDGE, status: 'sent' }])
+    const outcome = await runDelayedFallbackJob({ deliveryId: 'delivery-1' }, { renderers: [confirmRenderer()], now: () => NOW })
+    expect(outcome.outcome).toBe('sent')
+  })
+
+  it('other comm types are unchanged, even with a nudge logged for the same booking', async () => {
+    state.db = confirmSeed([{ id: 'm1', table_booking_id: 'tb-1', template_key: NUDGE, status: 'sent' }], 'table_booking_cancelled')
+    const outcome = await runDelayedFallbackJob({ deliveryId: 'delivery-1' }, { renderers: [confirmRenderer()], now: () => NOW })
+    expect(outcome.outcome).toBe('sent')
+    expect(mockedSendSMS).toHaveBeenCalledTimes(1)
+  })
+})
