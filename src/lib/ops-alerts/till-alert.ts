@@ -17,6 +17,7 @@ export const TILL_ALERT_CHECKS = [
   'sync_trading_days',
   'voucher_undo_waiting',
   'report_email_failed',
+  'online_refund_needed',
 ] as const
 
 export type TillAlertCheck = (typeof TILL_ALERT_CHECKS)[number]
@@ -93,6 +94,12 @@ const WORDING: Record<TillAlertCheck, Wording> = {
   report_email_failed: {
     raised: `Till alert: a till report email could not be sent. ${OWNER_DUTY} First: open the till's Sync status page and press Retry, or check the management app's email log.`,
     cleared: 'Till alert cleared: till report emails are sending again.',
+  },
+  // Raised by the till when a phone payment taken through till bill payments could not go on the bill
+  // and the till is refunding it (L24). Email only.
+  online_refund_needed: {
+    raised: `Till alert: a phone payment was taken but could not go on the bill and is being refunded. ${OWNER_DUTY} First: check the till.`,
+    cleared: 'Till alert cleared: the phone payment refunds have gone back to the customers.',
   },
 }
 

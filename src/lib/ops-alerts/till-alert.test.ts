@@ -24,7 +24,7 @@ function fixtureDate(check: (typeof TILL_ALERT_CHECKS)[number]): string | null {
 
 describe('the till alert text', () => {
   it('covers every check and state', () => {
-    expect(combinations).toHaveLength(16)
+    expect(combinations).toHaveLength(18)
     expect(TILL_ALERT_SCOPE).toBe('write:till_alerts')
   })
 
@@ -90,6 +90,18 @@ describe('the till alert text', () => {
     )
     expect(buildTillAlertText('report_email_failed', 'cleared', 0, null)).toBe(
       'Till alert cleared: till report emails are sending again.'
+    )
+  })
+
+  it('online_refund_needed is email only, undated, with plain wording', () => {
+    expect(TILL_ALERT_CHECKS).toContain('online_refund_needed')
+    expect(TEXTED_CHECKS).not.toContain('online_refund_needed')
+    expect(DATED_CHECKS).not.toContain('online_refund_needed')
+    expect(buildTillAlertText('online_refund_needed', 'raised', 0, null)).toBe(
+      'Till alert: a phone payment was taken but could not go on the bill and is being refunded. Owner: duty manager. First: check the till.'
+    )
+    expect(buildTillAlertText('online_refund_needed', 'cleared', 0, null)).toBe(
+      'Till alert cleared: the phone payment refunds have gone back to the customers.'
     )
   })
 
