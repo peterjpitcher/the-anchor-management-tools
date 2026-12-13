@@ -57,6 +57,12 @@ export function WeeklyScheduleClient({
           setRows(result.data ?? [])
         }
       })
+      .catch(() => {
+        // The call can reject if the user navigates away or the network drops.
+        if (!live) return
+        setLoadError('Could not load these hours. Refresh the page to try again.')
+        setRows([])
+      })
       .finally(() => {
         if (live) setLoading(false)
       })

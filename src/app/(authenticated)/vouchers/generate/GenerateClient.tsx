@@ -68,7 +68,15 @@ export function GenerateClient({ types, initialBatchId }: GenerateClientProps) {
   const pollBatch = useCallback(async (id: string) => {
     if (stopped.current) return
     pollCount.current += 1
-    const result = await getVoucherBatchProgress(id)
+    let result: Awaited<ReturnType<typeof getVoucherBatchProgress>>
+    try {
+      result = await getVoucherBatchProgress(id)
+    } catch {
+      if (stopped.current) return
+      setError('Could not check the batch status. Refresh the page to try again.')
+      setPhase('failed')
+      return
+    }
     if (stopped.current) return
     if (result.error || !result.data) {
       setError(result.error ?? 'Could not check the batch status.')

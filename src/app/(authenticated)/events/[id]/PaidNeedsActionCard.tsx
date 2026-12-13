@@ -33,13 +33,17 @@ export function PaidNeedsActionCard({ eventId, canManage, onResolved }: PaidNeed
   const [pending, setPending] = useState<PendingDecision | null>(null)
 
   const load = useCallback(async () => {
-    const result = await listEventPaymentExceptions({ eventId })
-    if (result.error) {
-      setLoadError(result.error)
-      return
+    try {
+      const result = await listEventPaymentExceptions({ eventId })
+      if (result.error) {
+        setLoadError(result.error)
+        return
+      }
+      setLoadError(null)
+      setRows(result.data ?? [])
+    } catch {
+      setLoadError('Could not load the payments that need action. Refresh the page to try again.')
     }
-    setLoadError(null)
-    setRows(result.data ?? [])
   }, [eventId])
 
   useEffect(() => {

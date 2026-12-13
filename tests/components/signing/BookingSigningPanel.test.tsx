@@ -297,3 +297,13 @@ describe('a contract the booking has moved on from', () => {
     expect(screen.queryByText('Contract Accepted')).not.toBeInTheDocument()
   })
 })
+
+describe('when loading the signing records fails outright', () => {
+  it('says so instead of leaving an unhandled rejection', async () => {
+    // A dropped connection, or Next.js posting the call to the next page after the user has left.
+    mocks.getState.mockRejectedValue(new Error('An unexpected response was received from the server.'))
+    render(<BookingSigningPanel bookingId={BOOKING} />)
+    expect(await screen.findByText('The signing records could not be loaded')).toBeInTheDocument()
+    expect(screen.getByText('Refresh the page to try again.')).toBeInTheDocument()
+  })
+})

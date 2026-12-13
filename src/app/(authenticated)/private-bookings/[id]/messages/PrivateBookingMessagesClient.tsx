@@ -158,21 +158,25 @@ export default function PrivateBookingMessagesClient({
 
   const loadBooking = useCallback(async (id: string) => {
     setLoading(true)
-    const result = await getPrivateBooking(id, 'messages')
+    try {
+      const result = await getPrivateBooking(id, 'messages')
 
-    if ('error' in result && result.error) {
-      toast.error(result.error)
+      if ('error' in result && result.error) {
+        toast.error(result.error)
+        return
+      }
+
+      if (result.data) {
+        const normalized = normalizeBooking(result.data)
+        setBooking(normalized)
+        setSentMessages(normalized.sms_queue?.filter((msg) => msg.status === 'sent') ?? [])
+      }
+    } catch {
+      // Keeps whatever is on screen; with no booking loaded the not-found view below is shown.
+      // No toast: it would fire after the user has left the page.
+    } finally {
       setLoading(false)
-      return
     }
-
-    if (result.data) {
-      const normalized = normalizeBooking(result.data)
-      setBooking(normalized)
-      setSentMessages(normalized.sms_queue?.filter((msg) => msg.status === 'sent') ?? [])
-    }
-
-    setLoading(false)
   }, [])
 
   const refreshBooking = useCallback(() => {

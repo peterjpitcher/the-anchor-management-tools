@@ -73,8 +73,13 @@ export function TripForm({
   const fetchCachedDistance = useCallback(
     async (fromDestId: string, toDestId: string): Promise<number | null> => {
       if (!fromDestId || !toDestId || fromDestId === toDestId) return null
-      const result = await getDistanceCache(fromDestId, toDestId)
-      return result.data?.miles ?? null
+      try {
+        const result = await getDistanceCache(fromDestId, toDestId)
+        return result.data?.miles ?? null
+      } catch {
+        // A cached distance is only a convenience; without it the miles are typed by hand.
+        return null
+      }
     },
     []
   )
@@ -115,6 +120,8 @@ export function TripForm({
     }).then((result) => {
       if (cancelled || result.error || !result.data) return
       setPreviewCumulativeMiles(result.data.cumulativeMilesBefore)
+    }).catch(() => {
+      // The rate preview is advisory; the server works out the real rate on save.
     })
 
     return () => {

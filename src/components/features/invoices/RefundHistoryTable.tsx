@@ -80,15 +80,20 @@ export function RefundHistoryTable({ sourceType, sourceId, variant = 'card' }: R
     async function load() {
       setLoading(true)
       setError(null)
-      const result = await getRefundHistory(sourceType, sourceId)
-      if (cancelled) return
+      try {
+        const result = await getRefundHistory(sourceType, sourceId)
+        if (cancelled) return
 
-      if (result.error) {
-        setError(result.error)
-      } else {
-        setRefunds((result.data ?? []) as RefundRow[])
+        if (result.error) {
+          setError(result.error)
+        } else {
+          setRefunds((result.data ?? []) as RefundRow[])
+        }
+      } catch {
+        if (!cancelled) setError('Could not load the refund history. Refresh the page to try again.')
+      } finally {
+        if (!cancelled) setLoading(false)
       }
-      setLoading(false)
     }
 
     void load()

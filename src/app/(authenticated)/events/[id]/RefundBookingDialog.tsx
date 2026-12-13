@@ -95,6 +95,11 @@ export function RefundBookingDialog({ booking, refundRequest, onClose, onDone }:
         const start = refundRequest ? Math.min(refundRequest.amount, limit) : limit
         setAmount(start > 0 ? start.toFixed(2) : '')
       })
+      .catch(() => {
+        // Same fallback as an error result: no refund info, so the amount is typed by hand.
+        if (cancelled) return
+        setAmount(Math.max(0, Number(refundRequest?.amount ?? booking.paid_amount ?? 0)).toFixed(2))
+      })
       .finally(() => {
         if (!cancelled) setInfoLoading(false)
       })

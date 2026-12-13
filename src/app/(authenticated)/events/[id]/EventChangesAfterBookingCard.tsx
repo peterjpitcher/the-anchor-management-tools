@@ -20,6 +20,8 @@ export function EventChangesAfterBookingCard({ eventId }: { eventId: string }) {
       if (!live) return
       if (result.error) { setFailed(true); return }
       setChanges(result.data ?? [])
+    }).catch(() => {
+      if (live) setFailed(true)
     })
     return () => { live = false }
   }, [eventId])

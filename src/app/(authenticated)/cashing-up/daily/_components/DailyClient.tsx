@@ -350,6 +350,17 @@ export function DailyClient({
     }
   }, [autoNotes, cardNum, cashCountedTotal, cashExpectedNum, cashValues, countIncludesFloat, drinksSalesNum, foodSalesNum, notes, otherSalesNum, sessionDate, siteId, stripeNum, takenOver])
 
+  // The missing-days list beside the form. A failed refresh keeps the list already shown.
+  const refreshMissingDates = useCallback(() => {
+    getMissingCashupDatesAction(siteId)
+      .then(r => {
+        if (r.success && r.dates) setMissingDates(r.dates)
+      })
+      .catch(() => {
+        // Nothing to show: the list is rebuilt on the next page load.
+      })
+  }, [siteId])
+
   const handleSave = useCallback(async () => {
     setSaving(true)
     try {
@@ -360,9 +371,7 @@ export function DailyClient({
         setEditMode(true)
         setLastSaved(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))
         toast.success('Session saved')
-        getMissingCashupDatesAction(siteId).then(r => {
-          if (r.success && r.dates) setMissingDates(r.dates)
-        })
+        refreshMissingDates()
         router.refresh()
       } else {
         toast.error(res.error || 'Failed to save')
@@ -372,7 +381,7 @@ export function DailyClient({
     } finally {
       setSaving(false)
     }
-  }, [buildSessionDTO, router, sessionId, siteId])
+  }, [buildSessionDTO, refreshMissingDates, router, sessionId])
 
   const handleSubmit = useCallback(async () => {
     if (gapNoteMissing && salesGap !== null) {
@@ -389,10 +398,10 @@ export function DailyClient({
         setCurrentStatus(res.data?.status ?? 'submitted')
         setEditMode(false)
         if (res.data?.id) setSessionId(res.data.id)
-        getMissingCashupDatesAction(siteId).then(r => {
-          if (r.success && r.dates) setMissingDates(r.dates)
-        })
         if (shouldStayOnCurrentDate) {
+          // Only refreshed when staying: started just before leaving, Next.js would post the call
+          // to the next page, which cannot answer it (Sentry JAVASCRIPT-NEXTJS-3, 13 December 2026).
+          refreshMissingDates()
           router.replace(`/cashing-up/daily?date=${sessionDate}&siteId=${siteId}`)
           router.refresh()
         } else {
@@ -412,7 +421,7 @@ export function DailyClient({
     } finally {
       setSaving(false)
     }
-  }, [buildSessionDTO, clearFormFields, currentStatus, editMode, gapNoteMissing, missingDates, router, salesGap, sessionDate, sessionId, siteId])
+  }, [buildSessionDTO, clearFormFields, currentStatus, editMode, gapNoteMissing, missingDates, refreshMissingDates, router, salesGap, sessionDate, sessionId, siteId])
 
   const handleOpenForEditing = useCallback(() => {
     if (isLockedStatus) {

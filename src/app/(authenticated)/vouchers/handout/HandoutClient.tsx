@@ -139,21 +139,27 @@ export function HandoutClient({ context, prefillNumber }: HandoutClientProps) {
       return
     }
     setSearching(true)
-    const result = await getVoucherLedger({
-      status: ['generated'],
-      batchReady: true,
-      q: normalised,
-      page: 1,
-      pageSize: 10,
-    })
-    setSearching(false)
-    if (result.data) {
-      setMatches(
-        result.data.rows.map((row) => ({
-          voucherNumber: row.voucher.voucherNumber,
-          typeTitle: row.typeTitle,
-        }))
-      )
+    try {
+      const result = await getVoucherLedger({
+        status: ['generated'],
+        batchReady: true,
+        q: normalised,
+        page: 1,
+        pageSize: 10,
+      })
+      if (result.data) {
+        setMatches(
+          result.data.rows.map((row) => ({
+            voucherNumber: row.voucher.voucherNumber,
+            typeTitle: row.typeTitle,
+          }))
+        )
+      }
+    } catch {
+      // A failed lookup shows no suggestions; the number can still be typed in full.
+      setMatches([])
+    } finally {
+      setSearching(false)
     }
   }, [])
 
@@ -192,6 +198,8 @@ export function HandoutClient({ context, prefillNumber }: HandoutClientProps) {
     let live = true
     void getEventBookers(eventId).then((result) => {
       if (live && result.data) setBookers(result.data)
+    }).catch(() => {
+      // The booker list is a convenience; without it staff pick a customer by search instead.
     })
     return () => {
       live = false
@@ -207,6 +215,8 @@ export function HandoutClient({ context, prefillNumber }: HandoutClientProps) {
     customerTimer.current = setTimeout(() => {
       void searchCustomersForVoucher(customerQuery).then((result) => {
         if (result.data) setCustomerHits(result.data)
+      }).catch(() => {
+        // A failed search shows no hits; the next keystroke searches again.
       })
     }, 300)
     return () => {

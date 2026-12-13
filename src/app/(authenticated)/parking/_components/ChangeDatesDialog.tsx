@@ -102,7 +102,17 @@ export function ChangeDatesDialog({ open, booking, onClose, onChanged }: ChangeD
     let cancelled = false
     setPreviewing(true)
     const timer = setTimeout(async () => {
-      const result = await previewParkingDateChange(booking.id, { start_at: startIso, end_at: endIso })
+      let result: Awaited<ReturnType<typeof previewParkingDateChange>>
+      try {
+        result = await previewParkingDateChange(booking.id, { start_at: startIso, end_at: endIso })
+      } catch {
+        // A dropped connection or a page change must not leave an unhandled rejection.
+        if (cancelled) return
+        setPreviewing(false)
+        setPreview(null)
+        setPreviewError('Could not work out the price change. Close this and try again.')
+        return
+      }
       if (cancelled) return
       setPreviewing(false)
       if ('error' in result) {

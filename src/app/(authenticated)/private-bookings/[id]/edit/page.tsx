@@ -149,7 +149,11 @@ export default function EditPrivateBookingPage({
       }
       setLoading(false)
     }
-    loadBooking()
+    loadBooking().catch(() => {
+      // A dropped connection or server fault: show it rather than a form stuck loading.
+      setError('The booking could not be loaded. Refresh the page to try again.')
+      setLoading(false)
+    })
   }, [id])
 
   const handleCustomerSelect = (customer: Customer | null) => {

@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Role, Permission } from '@/types/rbac';
 import { getRolePermissions, assignPermissionsToRole } from '@/app/actions/rbac';
 import { useRouter } from 'next/navigation';
-import { Button, Card, CardBody, CardHeader, Checkbox, Modal, PageLoading, toast } from '@/ds';
+import { Alert, Button, Card, CardBody, CardHeader, Checkbox, Modal, PageLoading, toast } from '@/ds';
 
 interface RolePermissionsModalProps {
   isOpen: boolean
@@ -40,16 +40,24 @@ export default function RolePermissionsModal({
   const [selectedPermissions, setSelectedPermissions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const router = useRouter();
 
   const loadRolePermissions = useCallback(async () => {
     setLoading(true);
-    const result = await getRolePermissions(role.id);
-    if (result.success && result.data) {
-      const permissionIds = result.data.map((rp: { permission_id: string }) => rp.permission_id);
-      setSelectedPermissions(new Set(permissionIds));
+    setLoadError(null);
+    try {
+      const result = await getRolePermissions(role.id);
+      if (result.success && result.data) {
+        const permissionIds = result.data.map((rp: { permission_id: string }) => rp.permission_id);
+        setSelectedPermissions(new Set(permissionIds));
+      }
+    } catch {
+      // Saving from an empty, unloaded list would wipe the role, so the save button is disabled.
+      setLoadError('Could not load the permissions. Close this and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [role.id]);
 
   useEffect(() => {
@@ -138,7 +146,7 @@ export default function RolePermissionsModal({
           <Button
             onClick={handleSave}
             variant="primary"
-            disabled={saving || loading || role.is_system || !canManage}
+            disabled={saving || loading || !!loadError || role.is_system || !canManage}
             loading={saving}
           >
             Save Changes
@@ -148,6 +156,10 @@ export default function RolePermissionsModal({
     >
       {loading ? (
         <PageLoading inline label="Loading permissions" />
+      ) : loadError ? (
+        <Alert tone="danger" title="Unable to load permissions">
+          {loadError}
+        </Alert>
       ) : (
         <div className="space-y-4">
           {Object.entries(groupedPermissions).map(([module, permissions]) => (
