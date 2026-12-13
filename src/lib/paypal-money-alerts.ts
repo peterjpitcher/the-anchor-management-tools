@@ -34,7 +34,6 @@ const DOMAIN_LABEL: Record<PayPalDomain, string> = {
   table_bookings: 'a table booking deposit',
   parking: 'a parking payment',
   event_bookings: 'an event ticket booking',
-  till_bill_payments: 'a payment taken on a phone for a till bill',
 }
 
 const REASON_TEXT: Record<string, string> = {

@@ -313,6 +313,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/alerts/route': () => import('@/app/api/till/alerts/route'),
   'api/till/bill-payments/route': () => import('@/app/api/till/bill-payments/route'),
   'api/till/bill-payments/[online_payment_id]/route': () => import('@/app/api/till/bill-payments/[online_payment_id]/route'),
+  'api/till/bill-payments/[online_payment_id]/cancel/route': () => import('@/app/api/till/bill-payments/[online_payment_id]/cancel/route'),
   'api/till/bill-payments/[online_payment_id]/capture/route': () => import('@/app/api/till/bill-payments/[online_payment_id]/capture/route'),
   'api/till/bill-payments/[online_payment_id]/refund/route': () => import('@/app/api/till/bill-payments/[online_payment_id]/refund/route'),
   'api/till/cashups/[session_date]/route': () => import('@/app/api/till/cashups/[session_date]/route'),

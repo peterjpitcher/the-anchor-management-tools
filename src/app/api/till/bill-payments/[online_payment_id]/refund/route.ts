@@ -11,9 +11,9 @@ export const dynamic = 'force-dynamic'
 
 // POST /api/till/bill-payments/{online_payment_id}/refund
 //
-// Refunds all or part of a captured payment through PayPal. Scope `write:till_bill_payments`, held
-// by name. Body `{ amountPence, requestId }`; idempotent on `requestId` (also sent to PayPal as its
-// PayPal-Request-Id), so a retry never refunds twice.
+// Refunds all or part of a captured payment through Stripe. Scope `write:till_bill_payments`, held
+// by name. Body `{ amountPence, requestId }`; idempotent on `requestId` (also sent to Stripe as its
+// Idempotency-Key), so a retry never refunds twice.
 
 const ROUTE = '/api/till/bill-payments/{online_payment_id}/refund'
 

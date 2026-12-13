@@ -11,9 +11,9 @@ export const dynamic = 'force-dynamic'
 
 // POST /api/till/bill-payments
 //
-// The till (OJ-EPOS, slice L24) asks for a PayPal order for a customer's phone payment of part of a
+// The till (OJ-EPOS, slice L24) asks for a Stripe PaymentIntent for a customer's phone payment of part of a
 // bill. Scope `write:till_bill_payments`, held by name on the till's own key; the '*' wildcard does
-// not open it. Body `{ onlinePaymentId, amountPence, label }`; answer `{ paypalOrderId, clientId }`.
+// not open it. Body `{ onlinePaymentId, amountPence, label }`; answer `{ paymentIntentId, clientSecret, publishableKey }`.
 // Idempotent on `onlinePaymentId`. The money is kept in till_bill_payments, never in `payments`, so
 // this app's online income never counts it: the till records the sale once.
 

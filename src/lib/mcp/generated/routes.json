@@ -1266,6 +1266,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/bill-payments/[online_payment_id]/cancel",
+  "module": "api/till/bill-payments/[online_payment_id]/cancel/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/bill-payments/[online_payment_id]/capture",
   "module": "api/till/bill-payments/[online_payment_id]/capture/route",
   "methods": [

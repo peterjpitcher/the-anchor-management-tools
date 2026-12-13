@@ -9,8 +9,8 @@ export const dynamic = 'force-dynamic'
 
 // GET /api/till/bill-payments/{online_payment_id}
 //
-// What this app holds for a hold, checked against PayPal when the capture is not settled here: the
-// till's way to find out about a capture whose answer it never received. Scope
+// What this app holds for a hold, checked against Stripe now: the till's way to find out about a capture
+// whose answer it never received. Answer `{ state, captureId?, amountPence, stripeStatus }`. Scope
 // `write:till_bill_payments`, held by name.
 
 const ROUTE = '/api/till/bill-payments/{online_payment_id}'

@@ -1,7 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { INVOICE_PAYMENT_CUSTOM_ID_PREFIX } from '@/lib/invoices/paypal-custom-id'
 import { readCaptureIdFromRefundResource } from '@/lib/paypal-refund-resource'
-import { TILL_BILL_CUSTOM_ID_PREFIX } from '@/lib/till/bill-payments'
 
 /**
  * Decides which part of the business owns a PayPal event.
@@ -26,7 +25,6 @@ export type PayPalDomain =
   | 'table_bookings'
   | 'parking'
   | 'event_bookings'
-  | 'till_bill_payments'
 
 export type PayPalRouteDecision =
   | { domain: PayPalDomain; key: string; via: 'custom_id_prefix' | 'custom_id_lookup' | 'order_id' | 'refund_lookup' }
@@ -88,15 +86,6 @@ async function routeCapture(
     return bookingId
       ? { domain: 'private_bookings', key: bookingId, via: 'custom_id_prefix' }
       : { domain: null, key: null, via: 'unrouted', reason: 'private booking custom_id carried no id' }
-  }
-
-  // A customer paying part of a till bill on their phone (A18). Never unrouted: the till's own record
-  // of the money is the one that counts, and this one only keeps the capture and its fee.
-  if (customId.startsWith(TILL_BILL_CUSTOM_ID_PREFIX)) {
-    const holdId = customId.slice(TILL_BILL_CUSTOM_ID_PREFIX.length)
-    return holdId
-      ? { domain: 'till_bill_payments', key: holdId, via: 'custom_id_prefix' }
-      : { domain: null, key: null, via: 'unrouted', reason: 'till bill custom_id carried no id' }
   }
 
   if (customId.startsWith(EVENT_BOOKING_PREFIX)) {
@@ -189,17 +178,6 @@ async function routeRefund(
       if (domain) return { domain, key: existing.source_id, via: 'refund_lookup' }
     }
 
-    // A refund this app sent for a till bill payment is in its own ledger, keyed by PayPal's refund id.
-    const { data: tillRefund, error: tillRefundError } = await supabase
-      .from('till_bill_payment_refunds')
-      .select('bill_payment_id')
-      .eq('paypal_refund_id', refundId)
-      .maybeSingle()
-    if (tillRefundError) throw new Error(`Routing lookup failed on till_bill_payment_refunds: ${tillRefundError.message}`)
-    if (tillRefund?.bill_payment_id) {
-      return { domain: 'till_bill_payments', key: tillRefund.bill_payment_id, via: 'refund_lookup' }
-    }
-
     // Event ticket refunds are not in payment_refunds at all: they are `payments` rows with
     // charge_type 'refund' carrying the PayPal refund id in metadata.
     const { data: eventRefund, error: eventRefundError } = await supabase
@@ -223,7 +201,6 @@ async function routeRefund(
       { table: 'private_bookings', column: 'paypal_deposit_capture_id', domain: 'private_bookings' },
       { table: 'table_bookings', column: 'paypal_deposit_capture_id', domain: 'table_bookings' },
       { table: 'parking_booking_payments', column: 'transaction_id', domain: 'parking' },
-      { table: 'till_bill_payments', column: 'capture_id', domain: 'till_bill_payments' },
     ]
 
     for (const owner of owners) {

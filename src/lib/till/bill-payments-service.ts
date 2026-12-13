@@ -1,46 +1,48 @@
 import type { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import {
-  PayPalApiError,
-  capturePayPalPayment,
-  createTillBillCardOrder,
-  getPayPalOrder,
-  getPayPalPublicClientId,
-  isPayPalCardDeclinedError,
-  isPayPalOrderAlreadyCapturedError,
-  refundPayPalPayment,
-} from '@/lib/paypal'
+  StripeApiError,
+  cancelStripePaymentIntent,
+  captureStripePaymentIntent,
+  createStripeRefund,
+  createStripeTillBillPaymentIntent,
+  getStripePublishableKey,
+  isStripeConfigured,
+  retrieveStripePaymentIntent,
+  type StripePaymentIntent,
+} from '@/lib/payments/stripe'
 import { errorFields } from '@/lib/till/staff'
 import {
   BILL_PAYMENT_COLUMNS,
   captureMatchesHold,
-  customIdFor,
-  orderMatchesHold,
+  intentMatchesHold,
   paymentAnswer,
-  poundsTextToPence,
-  readOrderFacts,
+  readIntentFacts,
   refundStatusOf,
   refundedPenceOf,
   type BillPaymentRow,
   type CreateBillPaymentBody,
-  type OrderFacts,
+  type IntentFacts,
   type RefundBillPaymentBody,
 } from '@/lib/till/bill-payments'
 
 /**
- * What the four /api/till/bill-payments routes do (OJ-EPOS slice L24, A18). The routes only check
- * the key and the body; everything else is here so it can be tested with a fake database and a
- * mocked PayPal.
+ * What the /api/till/bill-payments routes do (OJ-EPOS slice L24, A18). The routes only check the key
+ * and the body; everything else is here so it can be tested with a fake database and a mocked Stripe.
  *
  * The rules, in the order that matters for the customer's money:
- *  - A capture is attempted only after the PayPal order has been read and matches the hold (custom_id,
- *    amount, pounds) and the customer's card has confirmed it, so a mismatch never takes money.
- *  - "declined" is answered only when PayPal positively refuses the card, or reports the capture itself
- *    as declined. A timeout, a 5xx, a pending capture or an order not yet confirmed is an error or a
- *    `pending` answer, never `declined`: the till frees the customer's hold on `declined`.
- *  - Every write that moves a state is conditional on the state it read, so the webhook and the capture
- *    route cannot undo each other, and a state never moves backwards.
- *  - Nothing the customer typed reaches this app: card details go from PayPal's own fields to PayPal.
+ *  - The PaymentIntent is made with manual capture, so the phone only authorises; nothing is taken
+ *    until the till asks for the capture.
+ *  - A capture is attempted only after the intent has been read and matches the hold (metadata hold
+ *    id, amount, currency) and is authorised (`requires_capture`), so a mismatch never takes money.
+ *  - "declined" is answered only when Stripe says the intent has no usable card (`requires_payment_method`)
+ *    or is cancelled. A timeout, a 5xx, a 429, a Stripe 4xx or an intent still being processed is an
+ *    error or a `pending` answer, never `declined`: the till frees the customer's hold on `declined`.
+ *  - Every write that moves a state is conditional on the state it read, so the routes cannot undo
+ *    each other, and a state never moves backwards (a cancelled or declined row only ever stays or
+ *    becomes cancelled, a completed row never changes except to refunded).
+ *  - Nothing the customer typed reaches this app: card details go from Stripe's own Payment Element to Stripe.
+ *  - No customer, email or name is sent to Stripe; the description is "Order 123".
  */
 
 type Db = ReturnType<typeof createAdminClient>
@@ -58,8 +60,10 @@ const refuse = (status: number, code: string, message: string, details?: Record<
   ...(details ? { details } : {}),
 })
 
-const PAYPAL_UNAVAILABLE = (): Outcome =>
-  refuse(502, 'PAYPAL_UNAVAILABLE', 'PayPal could not be reached or did not answer. Nothing has been changed; try again.')
+const STRIPE_UNAVAILABLE = (): Outcome =>
+  refuse(502, 'STRIPE_UNAVAILABLE', 'Stripe could not be reached or did not answer. Nothing has been changed; try again.')
+const STRIPE_REFUSED = (): Outcome =>
+  refuse(502, 'STRIPE_REQUEST_REFUSED', 'Stripe refused the request. Nothing has been changed.')
 const INTERNAL = (): Outcome => refuse(500, 'INTERNAL_ERROR', 'Could not process the bill payment')
 
 class DbFailure extends Error {
@@ -113,20 +117,48 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Stripe calls, with their failures turned into answers
+// ---------------------------------------------------------------------------------------------
+
+/** A Stripe failure as an answer: an outage, a timeout or a 5xx is 502 unavailable, a 4xx is 502 refused. Never `declined`. */
+function stripeFailure(message: string, error: unknown, metadata: Record<string, unknown> = {}): Outcome {
+  logFailure(message, error, {
+    status: error instanceof StripeApiError ? error.status : undefined,
+    code: error instanceof StripeApiError ? error.code : undefined,
+    ...metadata,
+  })
+  if (error instanceof StripeApiError && !error.isOutage) return STRIPE_REFUSED()
+  return STRIPE_UNAVAILABLE()
+}
+
+type IntentRead = { ok: true; intent: StripePaymentIntent; facts: IntentFacts } | { ok: false; outcome: Outcome }
+
+async function readIntent(intentId: string, what: string): Promise<IntentRead> {
+  try {
+    const intent = await retrieveStripePaymentIntent(intentId)
+    return { ok: true, intent, facts: readIntentFacts(intent) }
+  } catch (error) {
+    return { ok: false, outcome: stripeFailure(`Could not read the Stripe payment intent ${what}`, error) }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // POST /api/till/bill-payments
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Creates (or finds again) the PayPal order for a hold. Idempotent on `onlinePaymentId`: the same
- * hold gives back the same order, and the same hold with a different amount is refused.
+ * Creates (or finds again) the PaymentIntent for a hold. Idempotent on `onlinePaymentId`: the same
+ * hold gives back the same intent (with its client secret read fresh from Stripe, never stored), and
+ * the same hold with a different amount is refused.
  */
 export async function createBillPayment(db: Db, body: CreateBillPaymentBody): Promise<Outcome> {
-  let clientId: string
+  let publishableKey: string
   try {
-    clientId = getPayPalPublicClientId()
+    if (!isStripeConfigured()) throw new Error('STRIPE_SECRET_KEY is not configured')
+    publishableKey = getStripePublishableKey()
   } catch (error) {
-    logFailure('PayPal is not configured for till bill payments', error)
-    return refuse(503, 'PAYPAL_NOT_CONFIGURED', 'Card payments are not set up on the management app.')
+    logFailure('Stripe is not configured for till bill payments', error)
+    return refuse(503, 'STRIPE_NOT_CONFIGURED', 'Card payments are not set up on the management app.')
   }
 
   try {
@@ -155,38 +187,38 @@ export async function createBillPayment(db: Db, body: CreateBillPaymentBody): Pr
     if (row.state !== 'created') {
       return refuse(409, 'PAYMENT_NOT_OPEN', 'This payment has already finished.', { state: row.state })
     }
-    if (row.paypal_order_id) {
-      return ok({ paypalOrderId: row.paypal_order_id, clientId })
+
+    let intent: StripePaymentIntent
+    if (row.stripe_payment_intent_id) {
+      const found = await readIntent(row.stripe_payment_intent_id, 'for a repeated create')
+      if (!found.ok) return found.outcome
+      if (found.facts.status === 'canceled' || found.facts.status === 'succeeded') {
+        return refuse(409, 'PAYMENT_NOT_OPEN', 'This payment has already finished.', { stripeStatus: found.facts.status })
+      }
+      intent = found.intent
+    } else {
+      try {
+        // The stored amount and label are sent, never the request's: Stripe refuses one key with different
+        // parameters, and the key is fixed per hold so a retry gives back the same intent.
+        intent = await createStripeTillBillPaymentIntent({
+          onlinePaymentId: row.till_online_payment_id,
+          amountMinor: row.amount_pence,
+          description: row.label,
+        })
+      } catch (error) {
+        return stripeFailure('Stripe payment intent creation failed for a till bill payment', error)
+      }
+      const { error: saveError } = await db
+        .from('till_bill_payments')
+        .update({ stripe_payment_intent_id: intent.id, updated_at: new Date().toISOString() })
+        .eq('id', row.id)
+        .is('stripe_payment_intent_id', null)
+      if (saveError) throw new DbFailure('save the Stripe payment intent id', saveError)
+      // If a parallel request saved first it got the same intent id (same Idempotency-Key).
     }
 
-    let orderId: string
-    try {
-      // The request id is fixed per hold, so PayPal gives back the same order if this is a retry.
-      const created = await createTillBillCardOrder({
-        customId: customIdFor(row.till_online_payment_id),
-        description: body.label,
-        amountPence: row.amount_pence,
-        requestId: `till-bill-${row.till_online_payment_id}`,
-      })
-      orderId = created.orderId
-    } catch (error) {
-      logFailure('PayPal order creation failed for a till bill payment', error, {
-        status: error instanceof PayPalApiError ? error.status : undefined,
-      })
-      return PAYPAL_UNAVAILABLE()
-    }
-    if (!orderId) return PAYPAL_UNAVAILABLE()
-
-    const { error: saveError } = await db
-      .from('till_bill_payments')
-      .update({ paypal_order_id: orderId, updated_at: new Date().toISOString() })
-      .eq('id', row.id)
-      .is('paypal_order_id', null)
-    if (saveError) throw new DbFailure('save the PayPal order id', saveError)
-
-    // If a parallel request saved first it got the same order id (same PayPal-Request-Id).
-    const saved = await readByHold(db, body.onlinePaymentId)
-    return ok({ paypalOrderId: saved?.paypal_order_id ?? orderId, clientId })
+    if (!intent.client_secret) return STRIPE_UNAVAILABLE()
+    return ok({ paymentIntentId: intent.id, clientSecret: intent.client_secret, publishableKey })
   } catch (error) {
     logFailure('Failed to create a till bill payment', error)
     return INTERNAL()
@@ -194,63 +226,94 @@ export async function createBillPayment(db: Db, body: CreateBillPaymentBody): Pr
 }
 
 // ---------------------------------------------------------------------------------------------
-// Settling a row from what PayPal says
+// Settling a row from what Stripe says
 // ---------------------------------------------------------------------------------------------
 
 /**
- * A capture PayPal reports for this order, checked against the hold and recorded. A clean one
- * completes the row; one that does not match the hold keeps its capture id and a `problem`, so the
- * till can refund it, and the row is never completed.
+ * A captured intent (status `succeeded`), checked against the hold and recorded. A clean one completes
+ * the row; one that does not match the hold keeps its charge id and a `problem`, so the till can
+ * refund it, and the row is never completed. The fee is recorded when Stripe gives it and never
+ * needed.
  */
-async function settleCompletedCapture(
+async function settleSucceeded(
   db: Db,
   row: BillPaymentRow,
-  facts: OrderFacts,
+  facts: IntentFacts,
 ): Promise<{ row: BillPaymentRow; mismatch: boolean }> {
-  if (!facts.captureId || !captureMatchesHold(facts, row)) {
+  if (!facts.chargeId || !captureMatchesHold(facts, row)) {
     const { row: updated } = await updateFrom(db, row, 'created', {
-      capture_id: row.capture_id ?? facts.captureId,
+      stripe_charge_id: row.stripe_charge_id ?? facts.chargeId,
       problem: 'capture_mismatch',
     })
     return { row: updated, mismatch: true }
   }
   const { row: updated, changed } = await updateFrom(db, row, 'created', {
     state: 'completed',
-    capture_id: facts.captureId,
+    stripe_charge_id: facts.chargeId,
+    fee_pence: facts.feePence,
     completed_at: new Date().toISOString(),
     problem: null,
   })
   // Ids and pence only, never a card or a name.
   if (changed) {
     logger.info('A till bill payment was captured', {
-      metadata: { onlinePaymentId: updated.till_online_payment_id, captureId: facts.captureId, amountPence: updated.amount_pence },
+      metadata: { onlinePaymentId: updated.till_online_payment_id, chargeId: facts.chargeId, amountPence: updated.amount_pence },
     })
   }
   return { row: updated, mismatch: false }
 }
 
-function mismatchOutcome(row: BillPaymentRow, facts: OrderFacts): Outcome {
-  logger.error('PayPal took a till bill payment that does not match the hold', {
+function mismatchOutcome(row: BillPaymentRow, facts: IntentFacts | null): Outcome {
+  logger.error('Stripe took a till bill payment that does not match the hold', {
     metadata: {
       onlinePaymentId: row.till_online_payment_id,
-      captureId: row.capture_id ?? facts.captureId,
+      chargeId: row.stripe_charge_id ?? facts?.chargeId ?? null,
       heldPence: row.amount_pence,
-      capturedPence: facts.captureAmountPence,
+      receivedPence: facts?.amountReceivedPence ?? null,
     },
   })
-  return refuse(409, 'CAPTURE_MISMATCH', 'PayPal took a payment that does not match this bill payment. Refund it.', {
-    captureId: row.capture_id ?? facts.captureId,
+  return refuse(409, 'CAPTURE_MISMATCH', 'Stripe took a payment that does not match this bill payment. Refund it.', {
+    captureId: row.stripe_charge_id ?? facts?.chargeId ?? null,
     amountPence: row.amount_pence,
-    capturedPence: facts.captureAmountPence,
+    capturedPence: facts?.amountReceivedPence ?? null,
   })
 }
 
-/** What a settled row answers. A row still `created` after a clean read is a pending capture. */
-function settledOutcome(row: BillPaymentRow, orderStatus: string | null, captureStatus: string | null): Outcome {
-  if (row.state === 'created') {
-    return ok(paymentAnswer(row, { state: 'pending', paypalOrderStatus: orderStatus, paypalCaptureStatus: captureStatus }))
+async function settledOutcome(db: Db, row: BillPaymentRow, facts: IntentFacts): Promise<Outcome> {
+  const { row: updated, mismatch } = await settleSucceeded(db, row, facts)
+  return mismatch ? mismatchOutcome(updated, facts) : ok(paymentAnswer(updated))
+}
+
+/** `declined`: the card was refused or the intent is cancelled. Moves a created row on, never backwards. */
+async function declinedOutcome(db: Db, row: BillPaymentRow, facts: IntentFacts): Promise<Outcome> {
+  const { row: declined } = await updateFrom(db, row, 'created', {
+    state: 'declined',
+    declined_at: new Date().toISOString(),
+  })
+  return ok(paymentAnswer(declined, { stripeStatus: facts.status }))
+}
+
+/** What a created row answers for an intent that is not (yet) authorised and not refused: still going. */
+function pendingOutcome(row: BillPaymentRow, facts: IntentFacts): Outcome {
+  return ok(paymentAnswer(row, { state: 'pending', stripeStatus: facts.status }))
+}
+
+/**
+ * The answer for an intent that has no capture left to make: captured (succeeded), refused or cancelled
+ * (declined), or still going (pending). `requires_capture` is handled by the caller, which captures it.
+ */
+async function answerFromIntent(db: Db, row: BillPaymentRow, facts: IntentFacts): Promise<Outcome> {
+  switch (facts.status) {
+    case 'succeeded':
+      return settledOutcome(db, row, facts)
+    case 'requires_payment_method':
+    case 'canceled':
+      return declinedOutcome(db, row, facts)
+    default:
+      // processing, requires_action, requires_confirmation, or a status this app does not know:
+      // never declined and never completed. The till asks again, or reads GET.
+      return pendingOutcome(row, facts)
   }
-  return ok(paymentAnswer(row))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -262,107 +325,117 @@ export async function captureBillPayment(db: Db, onlinePaymentId: string): Promi
     const row = await readByHold(db, onlinePaymentId)
     if (!row) return refuse(404, 'PAYMENT_NOT_FOUND', 'No bill payment was started with this id.')
 
-    // A second call answers what the first did.
+    // A second call answers what the first did. A row this app cancelled took no money: to a caller
+    // asking for a capture that is a declined payment, and the till frees the hold on it.
+    if (row.state === 'cancelled') return ok(paymentAnswer(row, { state: 'declined' }))
     if (row.state !== 'created') return ok(paymentAnswer(row))
-    if (row.problem === 'capture_mismatch') return mismatchOutcome(row, readOrderFacts(null))
-    if (!row.paypal_order_id) {
-      return refuse(409, 'ORDER_NOT_CREATED', 'No PayPal order has been made for this payment yet.')
+    if (row.problem === 'capture_mismatch') return mismatchOutcome(row, null)
+    if (!row.stripe_payment_intent_id) {
+      return refuse(409, 'INTENT_NOT_CREATED', 'No Stripe payment has been made for this payment yet.')
     }
 
-    // Read the order first: nothing is captured unless it is this hold's order and the card has confirmed it.
-    let facts: OrderFacts
+    // Read the intent first: nothing is captured unless it is this hold's intent and the phone has authorised it.
+    const found = await readIntent(row.stripe_payment_intent_id, 'before a till bill capture')
+    if (!found.ok) return found.outcome
+    const { facts } = found
+
+    if (!intentMatchesHold(facts, row)) {
+      logger.error('A Stripe payment intent does not match its till bill hold; nothing was captured', {
+        metadata: { onlinePaymentId, stripeStatus: facts.status },
+      })
+      return refuse(409, 'INTENT_MISMATCH', 'The Stripe payment does not match this bill payment. Nothing was taken.')
+    }
+
+    if (facts.status !== 'requires_capture') return answerFromIntent(db, row, facts)
+
+    // Authorised. Only this hold's exact amount may be captured.
+    if (facts.amountCapturablePence !== row.amount_pence) {
+      logger.error('A Stripe authorisation does not match its till bill hold; nothing was captured', {
+        metadata: { onlinePaymentId, heldPence: row.amount_pence, capturablePence: facts.amountCapturablePence },
+      })
+      return refuse(409, 'INTENT_MISMATCH', 'The Stripe payment does not match this bill payment. Nothing was taken.')
+    }
+
     try {
-      facts = readOrderFacts(await getPayPalOrder(row.paypal_order_id))
+      const captured = await captureStripePaymentIntent(row.stripe_payment_intent_id, `till-bill-capture-${row.till_online_payment_id}`)
+      const capturedFacts = readIntentFacts(captured)
+      // A capture Stripe answers for some other intent or amount is never recorded as this hold's.
+      if (!intentMatchesHold(capturedFacts, row)) return refuse(409, 'INTENT_MISMATCH', 'The Stripe payment does not match this bill payment.')
+      return answerFromIntent(db, row, capturedFacts)
     } catch (error) {
-      logFailure('Could not read the PayPal order before a till bill capture', error)
-      return PAYPAL_UNAVAILABLE()
-    }
-
-    if (!orderMatchesHold(facts, row)) {
-      logger.error('A PayPal order does not match its till bill hold; nothing was captured', {
-        metadata: { onlinePaymentId, orderStatus: facts.status },
-      })
-      return refuse(409, 'ORDER_MISMATCH', 'The PayPal order does not match this bill payment. Nothing was taken.')
-    }
-
-    if (facts.status === 'COMPLETED') {
-      // Captured already (this route twice, or the webhook): settle from the order.
-      return (await settle(db, row, facts)).outcome
-    }
-    if (facts.status !== 'APPROVED') {
-      return refuse(409, 'ORDER_NOT_APPROVED', 'The card has not been confirmed on this payment yet.', {
-        paypalOrderStatus: facts.status,
-      })
-    }
-
-    let captured: Awaited<ReturnType<typeof capturePayPalPayment>>
-    try {
-      captured = await capturePayPalPayment(row.paypal_order_id)
-    } catch (error) {
-      if (isPayPalOrderAlreadyCapturedError(error)) {
-        try {
-          return (await settle(db, row, readOrderFacts(await getPayPalOrder(row.paypal_order_id)))).outcome
-        } catch (readError) {
-          logFailure('Could not read the PayPal order after an already captured answer', readError)
-          return PAYPAL_UNAVAILABLE()
-        }
+      // A 5xx, a timeout or a network failure: Stripe may or may not have captured. Nothing changes here;
+      // the till asks again (the capture key is fixed, so Stripe will not capture twice) or reads GET.
+      if (!(error instanceof StripeApiError) || error.isOutage) {
+        return stripeFailure('Stripe capture failed for a till bill payment', error)
       }
-      if (isPayPalCardDeclinedError(error)) {
-        const { row: declined } = await updateFrom(db, row, 'created', {
-          state: 'declined',
-          declined_at: new Date().toISOString(),
-        })
-        return ok(paymentAnswer(declined))
-      }
-      logFailure('PayPal capture failed for a till bill payment', error, {
-        status: error instanceof PayPalApiError ? error.status : undefined,
-      })
-      return PAYPAL_UNAVAILABLE()
+      // A 4xx, for example the intent moved state between the read and the capture: read it again and answer from that.
+      logFailure('Stripe refused a till bill capture; reading the intent again', error, { status: error.status, code: error.code })
+      const again = await readIntent(row.stripe_payment_intent_id, 'after a refused till bill capture')
+      if (!again.ok) return again.outcome
+      if (!intentMatchesHold(again.facts, row) || again.facts.status === 'requires_capture') return STRIPE_REFUSED()
+      return answerFromIntent(db, row, again.facts)
     }
-
-    const captureFacts: OrderFacts = {
-      ...facts,
-      customId: captured.customId ?? facts.customId,
-      captureId: captured.transactionId ?? null,
-      captureStatus: captured.captureStatus,
-      captureAmountPence: readPounds(captured.amount),
-      captureCurrency: captured.currency,
-    }
-    return (await settle(db, row, captureFacts)).outcome
   } catch (error) {
     logFailure('Failed to capture a till bill payment', error)
     return INTERNAL()
   }
 }
 
-/** A capture amount PayPal sends as pounds text, as whole pence. */
-function readPounds(value: unknown): number | null {
-  return poundsTextToPence(value)
-}
+// ---------------------------------------------------------------------------------------------
+// POST /api/till/bill-payments/{onlinePaymentId}/cancel
+// ---------------------------------------------------------------------------------------------
 
-async function settle(
-  db: Db,
-  row: BillPaymentRow,
-  facts: OrderFacts,
-): Promise<{ row: BillPaymentRow; outcome: Outcome }> {
-  const status = facts.captureStatus
-  if (status === 'COMPLETED') {
-    const { row: updated, mismatch } = await settleCompletedCapture(db, row, facts)
-    return { row: updated, outcome: mismatch ? mismatchOutcome(updated, facts) : ok(paymentAnswer(updated)) }
+/**
+ * Releases an uncaptured payment: cancels the intent at Stripe (which releases the authorisation, so the
+ * customer is never charged) and marks the row cancelled. Idempotent. Refused (409) once captured. A
+ * declined row still reaches Stripe, because an authorisation may still be live.
+ */
+export async function cancelBillPayment(db: Db, onlinePaymentId: string): Promise<Outcome> {
+  try {
+    const row = await readByHold(db, onlinePaymentId)
+    if (!row) return refuse(404, 'PAYMENT_NOT_FOUND', 'No bill payment was started with this id.')
+
+    if (row.state === 'cancelled') return ok(paymentAnswer(row))
+    if (row.state === 'completed' || row.state === 'refunded' || row.stripe_charge_id) {
+      return refuse(409, 'ALREADY_CAPTURED', 'Money has already been taken on this payment. Refund it instead.', { state: row.state })
+    }
+
+    // No intent was ever made: nothing at Stripe to release.
+    if (!row.stripe_payment_intent_id) {
+      const { row: cancelled } = await updateFrom(db, row, row.state, { state: 'cancelled' })
+      return ok(paymentAnswer(cancelled))
+    }
+
+    let released = false
+    try {
+      const intent = await cancelStripePaymentIntent(row.stripe_payment_intent_id, `till-bill-cancel-${row.till_online_payment_id}`)
+      released = readIntentFacts(intent).status === 'canceled'
+    } catch (error) {
+      if (!(error instanceof StripeApiError) || error.isOutage) {
+        return stripeFailure('Stripe cancel failed for a till bill payment', error)
+      }
+      // A 4xx (usually "already cancelled" or "already captured"): the intent's own status decides.
+      logFailure('Stripe refused a till bill cancel; reading the intent again', error, { status: error.status, code: error.code })
+    }
+    if (!released) {
+      const again = await readIntent(row.stripe_payment_intent_id, 'after a refused till bill cancel')
+      if (!again.ok) return again.outcome
+      if (again.facts.status === 'succeeded' && intentMatchesHold(again.facts, row)) {
+        // The money was taken and the capture's answer was lost: record it, and refuse the cancel.
+        const { row: settled, mismatch } = await settleSucceeded(db, row, again.facts)
+        if (mismatch) logger.error('A till bill payment captured before its cancel does not match the hold', { metadata: { onlinePaymentId } })
+        return refuse(409, 'ALREADY_CAPTURED', 'Money has already been taken on this payment. Refund it instead.', { state: settled.state })
+      }
+      if (again.facts.status !== 'canceled') return STRIPE_REFUSED()
+    }
+
+    const { row: cancelled } = await updateFrom(db, row, row.state, { state: 'cancelled' })
+    logger.info('A till bill payment was cancelled', { metadata: { onlinePaymentId } })
+    return ok(paymentAnswer(cancelled))
+  } catch (error) {
+    logFailure('Failed to cancel a till bill payment', error)
+    return INTERNAL()
   }
-  if (status === 'DECLINED' || status === 'FAILED') {
-    const { row: updated } = await updateFrom(db, row, 'created', {
-      state: 'declined',
-      declined_at: new Date().toISOString(),
-    })
-    return { row: updated, outcome: ok(paymentAnswer(updated)) }
-  }
-  // No capture yet, or one PayPal is holding (PENDING): the webhook finishes it, and the till can ask again.
-  let current = row
-  if (facts.captureId && !row.capture_id) {
-    current = (await updateFrom(db, row, 'created', { capture_id: facts.captureId })).row
-  }
-  return { row: current, outcome: settledOutcome(current, facts.status, status) }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -370,27 +443,41 @@ async function settle(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * What this app holds, checked against what PayPal says now when the capture is not settled here.
- * This is how the till finds out about a capture whose answer it never received.
+ * What this app holds, checked against what Stripe says now. This is how the till finds out about a
+ * capture whose answer it never received (Stripe `succeeded` settles a created row to completed). It
+ * never captures and never records a decline: only the capture route does that.
  */
 export async function readBillPayment(db: Db, onlinePaymentId: string): Promise<Outcome> {
   try {
     const row = await readByHold(db, onlinePaymentId)
     if (!row) return refuse(404, 'PAYMENT_NOT_FOUND', 'No bill payment was started with this id.')
-    if (row.state !== 'created' || !row.paypal_order_id) return ok(paymentAnswer(row, { paypalOrderStatus: null }))
+    if (!row.stripe_payment_intent_id) return ok(paymentAnswer(row, { stripeStatus: null }))
 
-    let facts: OrderFacts
-    try {
-      facts = readOrderFacts(await getPayPalOrder(row.paypal_order_id))
-    } catch (error) {
-      logFailure('Could not read the PayPal order for a till bill payment status', error)
-      return PAYPAL_UNAVAILABLE()
+    const found = await readIntent(row.stripe_payment_intent_id, 'for a till bill payment status')
+    if (!found.ok) {
+      // A finished row is answered from what is held; an open one needs Stripe's word.
+      return row.state === 'created' ? found.outcome : ok(paymentAnswer(row, { stripeStatus: null }))
     }
-    if (!orderMatchesHold(facts, row)) {
-      return refuse(409, 'ORDER_MISMATCH', 'The PayPal order does not match this bill payment.')
+    const { facts } = found
+    if (!intentMatchesHold(facts, row)) {
+      return refuse(409, 'INTENT_MISMATCH', 'The Stripe payment does not match this bill payment.')
     }
-    if (facts.captureStatus) return (await settle(db, row, facts)).outcome
-    return ok(paymentAnswer(row, { paypalOrderStatus: facts.status, paypalCaptureStatus: null }))
+
+    if (row.state === 'created') {
+      if (facts.status === 'succeeded') return settledOutcome(db, row, facts)
+      return ok(paymentAnswer(row, { stripeStatus: facts.status }))
+    }
+
+    // A completed row whose fee was not ready at capture: fill it in now. Best effort, never an error.
+    if (row.state === 'completed' && row.fee_pence === null && facts.feePence !== null) {
+      const { error: feeError } = await db
+        .from('till_bill_payments')
+        .update({ fee_pence: facts.feePence, updated_at: new Date().toISOString() })
+        .eq('id', row.id)
+        .is('fee_pence', null)
+      if (feeError) logFailure('Could not fill in the Stripe fee on a till bill payment', new DbFailure('fill in the fee', feeError))
+    }
+    return ok(paymentAnswer(row, { stripeStatus: facts.status }))
   } catch (error) {
     logFailure('Failed to read a till bill payment', error)
     return INTERNAL()
@@ -406,17 +493,17 @@ interface RefundRow {
   bill_payment_id: string
   request_id: string
   amount_pence: number
-  paypal_refund_id: string | null
+  stripe_refund_id: string | null
   status: string
 }
 
-const REFUND_COLUMNS = 'id, bill_payment_id, request_id, amount_pence, paypal_refund_id, status'
+const REFUND_COLUMNS = 'id, bill_payment_id, request_id, amount_pence, stripe_refund_id, status'
 
 export async function refundBillPayment(db: Db, onlinePaymentId: string, body: RefundBillPaymentBody): Promise<Outcome> {
   try {
     const row = await readByHold(db, onlinePaymentId)
     if (!row) return refuse(404, 'PAYMENT_NOT_FOUND', 'No bill payment was started with this id.')
-    if (!row.capture_id) return refuse(409, 'NOT_CAPTURED', 'No money has been taken on this payment, so there is nothing to refund.')
+    if (!row.stripe_charge_id || !row.stripe_payment_intent_id) return refuse(409, 'NOT_CAPTURED', 'No money has been taken on this payment, so there is nothing to refund.')
 
     const { data: existingData, error: existingError } = await db
       .from('till_bill_payment_refunds')
@@ -430,9 +517,9 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
       if (refund.bill_payment_id !== row.id || refund.amount_pence !== body.amountPence) {
         return refuse(409, 'REQUEST_ID_REUSED', 'This request id was used for a different refund.')
       }
-      // Settled already: a second call answers what the first did. A pending one with no PayPal
-      // refund id is a call that died before PayPal answered: send it again with the same request id.
-      if (refund.paypal_refund_id) return ok(refundAnswer(row, refund))
+      // Settled already: a second call answers what the first did. A pending one with no Stripe
+      // refund id is a call that died before Stripe answered: send it again with the same request id.
+      if (refund.stripe_refund_id) return ok(refundAnswer(row, refund))
     } else {
       const { data: others, error: othersError } = await db
         .from('till_bill_payment_refunds')
@@ -464,28 +551,33 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
       refund = inserted as RefundRow
     }
 
-    let paypal: Awaited<ReturnType<typeof refundPayPalPayment>>
+    let stripeRefund: Awaited<ReturnType<typeof createStripeRefund>>
     try {
-      // The request id goes to PayPal as PayPal-Request-Id, so a retry never refunds twice there either.
-      paypal = await refundPayPalPayment(row.capture_id, body.amountPence / 100, body.requestId, row.currency)
+      // The request id goes to Stripe as the Idempotency-Key, so a retry never refunds twice there either.
+      stripeRefund = await createStripeRefund({
+        paymentIntentId: row.stripe_payment_intent_id as string,
+        amountMinor: body.amountPence,
+        idempotencyKey: body.requestId,
+        metadata: { till_online_payment_id: row.till_online_payment_id },
+      })
     } catch (error) {
-      // Left pending on purpose: PayPal may have processed it, and a retry with the same request id is safe.
-      logFailure('PayPal refund failed for a till bill payment', error, { requestId: body.requestId })
-      return refuse(502, 'PAYPAL_REFUND_FAILED', 'PayPal did not confirm the refund. Try again with the same request id.')
+      // Left pending on purpose: Stripe may have processed it, and a retry with the same request id is safe.
+      logFailure('Stripe refund failed for a till bill payment', error, { requestId: body.requestId })
+      return refuse(502, 'STRIPE_REFUND_FAILED', 'Stripe did not confirm the refund. Try again with the same request id.')
     }
 
-    const status = refundStatusOf(paypal.status) ?? 'pending'
+    const status = refundStatusOf(stripeRefund.status) ?? 'pending'
     const { data: savedData, error: saveError } = await db
       .from('till_bill_payment_refunds')
-      .update({ paypal_refund_id: paypal.refundId, status, updated_at: new Date().toISOString() })
+      .update({ stripe_refund_id: stripeRefund.id, status, updated_at: new Date().toISOString() })
       .eq('id', refund.id)
       .select(REFUND_COLUMNS)
       .maybeSingle()
     if (saveError) throw new DbFailure('save the refund', saveError)
-    const saved = (savedData as RefundRow | null) ?? { ...refund, paypal_refund_id: paypal.refundId, status }
+    const saved = (savedData as RefundRow | null) ?? { ...refund, stripe_refund_id: stripeRefund.id, status }
 
     const updatedRow = await recomputeRefunded(db, row)
-    logger.info('A till bill payment refund was sent to PayPal', {
+    logger.info('A till bill payment refund was sent to Stripe', {
       metadata: { onlinePaymentId, requestId: body.requestId, amountPence: body.amountPence, status },
     })
     return ok(refundAnswer(updatedRow, saved))
@@ -498,7 +590,7 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
 function refundAnswer(row: BillPaymentRow, refund: RefundRow) {
   return {
     state: refund.status,
-    refundId: refund.paypal_refund_id,
+    refundId: refund.stripe_refund_id,
     amountPence: refund.amount_pence,
     refundedPence: row.refunded_pence,
     paymentState: row.state,
@@ -508,9 +600,8 @@ function refundAnswer(row: BillPaymentRow, refund: RefundRow) {
 /**
  * Brings `refunded_pence` and the row's state in line with its refunds (pending and completed
  * count). Fully refunded means `refunded`; a refund that later fails puts it back to `completed`.
- * Shared with the webhook handler.
  */
-export async function recomputeRefunded(db: Db, row: BillPaymentRow): Promise<BillPaymentRow> {
+async function recomputeRefunded(db: Db, row: BillPaymentRow): Promise<BillPaymentRow> {
   const { data, error } = await db
     .from('till_bill_payment_refunds')
     .select('amount_pence, status')

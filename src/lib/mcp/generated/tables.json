@@ -19504,16 +19504,16 @@
     "type": "string"
    },
    {
-    "name": "paypal_refund_id",
-    "type": "string | null"
-   },
-   {
     "name": "request_id",
     "type": "string"
    },
    {
     "name": "status",
     "type": "string"
+   },
+   {
+    "name": "stripe_refund_id",
+    "type": "string | null"
    },
    {
     "name": "updated_at",
@@ -19528,10 +19528,6 @@
    {
     "name": "amount_pence",
     "type": "number"
-   },
-   {
-    "name": "capture_id",
-    "type": "string | null"
    },
    {
     "name": "completed_at",
@@ -19562,10 +19558,6 @@
     "type": "string"
    },
    {
-    "name": "paypal_order_id",
-    "type": "string | null"
-   },
-   {
     "name": "problem",
     "type": "string | null"
    },
@@ -19580,6 +19572,14 @@
    {
     "name": "state",
     "type": "string"
+   },
+   {
+    "name": "stripe_charge_id",
+    "type": "string | null"
+   },
+   {
+    "name": "stripe_payment_intent_id",
+    "type": "string | null"
    },
    {
     "name": "till_online_payment_id",

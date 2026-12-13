@@ -518,3 +518,210 @@ export async function createStripeRefund(input: CreateStripeRefundInput): Promis
     payment_intent: typeof payload.payment_intent === 'string' ? payload.payment_intent : null
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Till bill payments (OJ-EPOS slices L24 and A18): a customer pays part of a bill on their phone.
+// The PaymentIntent is made here with manual capture, the phone authorises it with Stripe.js, and
+// the capture is a separate call, so nothing is taken until the till has locked the order.
+// ---------------------------------------------------------------------------------------------
+
+/** What this app reads from a Stripe PaymentIntent for a till bill payment (unknown fields are ignored). */
+export type StripePaymentIntent = {
+  id: string
+  status: string | null
+  amount: number | null
+  amount_received: number | null
+  amount_capturable: number | null
+  currency: string | null
+  client_secret: string | null
+  metadata: Record<string, string>
+  latest_charge: StripeCharge | null
+}
+
+type StripeCharge = {
+  id: string
+  amount: number | null
+  currency: string | null
+  /** The Stripe fee in the balance transaction's currency's minor unit, when Stripe has made one. */
+  fee: number | null
+  feeCurrency: string | null
+}
+
+/**
+ * A failed Stripe call. `status` is the HTTP status (0 when nothing answered: a timeout or a network
+ * failure), so callers can tell Stripe refusing a request (4xx) from Stripe or the network failing
+ * (5xx, 429, 0). Only the former can ever be a statement about the customer's card.
+ */
+export class StripeApiError extends Error {
+  readonly status: number
+  readonly code: string | null
+  readonly declineCode: string | null
+
+  constructor(action: string, status: number, code: string | null, message: string, declineCode: string | null = null) {
+    super(`Stripe ${action} failed (${status}${code ? ` ${code}` : ''}): ${message}`)
+    this.name = 'StripeApiError'
+    this.status = status
+    this.code = code
+    this.declineCode = declineCode
+  }
+
+  /** True when Stripe could not be reached or did not answer properly: never a verdict on the card. */
+  get isOutage(): boolean {
+    return this.status === 0 || this.status === 429 || this.status >= 500
+  }
+}
+
+/** The publishable key (public, shown to the browser). Throws when unset or not a publishable key. */
+export function getStripePublishableKey(): string {
+  const key = process.env.STRIPE_PUBLISHABLE_KEY?.trim()
+  if (!key) throw new Error('STRIPE_PUBLISHABLE_KEY is not configured')
+  // A secret key here would be handed to a browser: refuse anything that is not a publishable key.
+  if (!key.startsWith('pk_')) throw new Error('STRIPE_PUBLISHABLE_KEY is not a publishable key')
+  return key
+}
+
+const STRIPE_REQUEST_TIMEOUT_MS = 20_000
+
+function readCharge(value: unknown): StripeCharge | null {
+  if (!value || typeof value !== 'object') return null
+  const charge = value as Record<string, any> // any: Stripe's charge body is untyped here, as everywhere in this file
+  if (typeof charge.id !== 'string') return null
+  const balance = charge.balance_transaction && typeof charge.balance_transaction === 'object' ? charge.balance_transaction : null
+  return {
+    id: charge.id,
+    amount: typeof charge.amount === 'number' ? charge.amount : null,
+    currency: typeof charge.currency === 'string' ? charge.currency : null,
+    fee: balance && typeof balance.fee === 'number' ? balance.fee : null,
+    feeCurrency: balance && typeof balance.currency === 'string' ? balance.currency : null,
+  }
+}
+
+function readPaymentIntent(payload: unknown): StripePaymentIntent {
+  const body = (payload ?? {}) as Record<string, any> // any: Stripe's body is untyped here
+  if (typeof body.id !== 'string' || !body.id) throw new Error('Stripe payment intent response missing id')
+  const metadata: Record<string, string> = {}
+  if (body.metadata && typeof body.metadata === 'object') {
+    for (const [key, value] of Object.entries(body.metadata)) if (typeof value === 'string') metadata[key] = value
+  }
+  const num = (value: unknown): number | null => (typeof value === 'number' ? value : null)
+  return {
+    id: body.id,
+    status: typeof body.status === 'string' ? body.status : null,
+    amount: num(body.amount),
+    amount_received: num(body.amount_received),
+    amount_capturable: num(body.amount_capturable),
+    currency: typeof body.currency === 'string' ? body.currency : null,
+    client_secret: typeof body.client_secret === 'string' ? body.client_secret : null,
+    metadata,
+    latest_charge: readCharge(body.latest_charge),
+  }
+}
+
+async function stripePaymentIntentRequest(
+  action: string,
+  path: string,
+  method: 'GET' | 'POST',
+  params: URLSearchParams | null,
+  idempotencyKey?: string,
+): Promise<StripePaymentIntent> {
+  const secretKey = getStripeSecretKey()
+  const query = method === 'GET' && params ? `?${params.toString()}` : ''
+  let response: Response
+  try {
+    response = await fetch(`${STRIPE_API_BASE_URL}${path}${query}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      ...(method === 'POST' ? { body: params ? params.toString() : '' } : {}),
+      signal: AbortSignal.timeout(STRIPE_REQUEST_TIMEOUT_MS),
+    })
+  } catch (error) {
+    // A timeout or a network failure: nobody answered, so this says nothing about the card.
+    throw new StripeApiError(action, 0, null, error instanceof Error ? error.message : String(error))
+  }
+
+  const rawText = await response.text()
+  let payload: any = null // any: Stripe's body is untyped here
+  try {
+    payload = rawText ? JSON.parse(rawText) : null
+  } catch {
+    payload = null
+  }
+
+  if (!response.ok) {
+    const stripeError = payload?.error
+    throw new StripeApiError(
+      action,
+      response.status,
+      typeof stripeError?.code === 'string' ? stripeError.code : null,
+      typeof stripeError?.message === 'string' ? stripeError.message : `API error (${response.status})`,
+      typeof stripeError?.decline_code === 'string' ? stripeError.decline_code : null,
+    )
+  }
+  return readPaymentIntent(payload)
+}
+
+/** The charge and its balance transaction come back with the intent, so the fee needs no second call. */
+function expandCharge(params: URLSearchParams): URLSearchParams {
+  params.append('expand[]', 'latest_charge.balance_transaction')
+  return params
+}
+
+/**
+ * Creates the PaymentIntent for a till bill payment: GBP, manual capture, cards and wallets with no
+ * redirects. The Idempotency-Key is fixed per hold, so asking twice gives back the same intent.
+ * `description` is "Order 123", never a name; no customer, email or receipt_email is ever sent.
+ */
+export async function createStripeTillBillPaymentIntent(input: {
+  onlinePaymentId: string
+  amountMinor: number
+  description: string
+}): Promise<StripePaymentIntent> {
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new Error('A till bill payment intent needs a whole, positive number of pence')
+  }
+  const params = new URLSearchParams()
+  params.set('amount', String(input.amountMinor))
+  params.set('currency', 'gbp')
+  params.set('capture_method', 'manual')
+  params.set('automatic_payment_methods[enabled]', 'true')
+  params.set('automatic_payment_methods[allow_redirects]', 'never')
+  params.set('metadata[till_online_payment_id]', input.onlinePaymentId)
+  params.set('description', input.description)
+  return stripePaymentIntentRequest('payment intent creation', '/payment_intents', 'POST', params, `till-bill-${input.onlinePaymentId}`)
+}
+
+/** Reads a PaymentIntent now, with its latest charge and that charge's balance transaction (the fee). */
+export async function retrieveStripePaymentIntent(paymentIntentId: string): Promise<StripePaymentIntent> {
+  return stripePaymentIntentRequest(
+    'payment intent read',
+    `/payment_intents/${encodeURIComponent(paymentIntentId)}`,
+    'GET',
+    expandCharge(new URLSearchParams()),
+  )
+}
+
+/** Captures an authorised PaymentIntent in full. The key is fixed per intent, so a retry never captures twice. */
+export async function captureStripePaymentIntent(paymentIntentId: string, idempotencyKey: string): Promise<StripePaymentIntent> {
+  return stripePaymentIntentRequest(
+    'payment intent capture',
+    `/payment_intents/${encodeURIComponent(paymentIntentId)}/capture`,
+    'POST',
+    expandCharge(new URLSearchParams()),
+    idempotencyKey,
+  )
+}
+
+/** Cancels an uncaptured PaymentIntent, which releases any authorisation on the customer's card. */
+export async function cancelStripePaymentIntent(paymentIntentId: string, idempotencyKey: string): Promise<StripePaymentIntent> {
+  return stripePaymentIntentRequest(
+    'payment intent cancel',
+    `/payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`,
+    'POST',
+    new URLSearchParams(),
+    idempotencyKey,
+  )
+}

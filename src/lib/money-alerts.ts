@@ -30,7 +30,7 @@ import { logger } from '@/lib/logger'
 
 export const MANAGER_ALERT_RECIPIENT = 'manager@the-anchor.pub'
 
-export type MoneyAlertDomain = 'event_bookings' | 'table_bookings' | 'private_bookings' | 'invoices' | 'parking' | 'till_bill_payments'
+export type MoneyAlertDomain = 'event_bookings' | 'table_bookings' | 'private_bookings' | 'invoices' | 'parking'
 
 export type MoneyAlertInput = {
   domain: MoneyAlertDomain

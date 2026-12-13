@@ -20414,9 +20414,9 @@ export type Database = {
           bill_payment_id: string
           created_at: string
           id: string
-          paypal_refund_id: string | null
           request_id: string
           status: string
+          stripe_refund_id: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -20425,9 +20425,9 @@ export type Database = {
           bill_payment_id: string
           created_at?: string
           id?: string
-          paypal_refund_id?: string | null
           request_id: string
           status?: string
+          stripe_refund_id?: string | null
           updated_at?: string
         }
         Update: {
@@ -20435,9 +20435,9 @@ export type Database = {
           bill_payment_id?: string
           created_at?: string
           id?: string
-          paypal_refund_id?: string | null
           request_id?: string
           status?: string
+          stripe_refund_id?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -20453,7 +20453,6 @@ export type Database = {
       till_bill_payments: {
         Row: {
           amount_pence: number
-          capture_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -20461,18 +20460,18 @@ export type Database = {
           fee_pence: number | null
           id: string
           label: string
-          paypal_order_id: string | null
           problem: string | null
           refunded_at: string | null
           refunded_pence: number
           state: string
+          stripe_charge_id: string | null
+          stripe_payment_intent_id: string | null
           till_online_payment_id: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
           amount_pence: number
-          capture_id?: string | null
           completed_at?: string | null
           created_at?: string
           currency?: string
@@ -20480,17 +20479,17 @@ export type Database = {
           fee_pence?: number | null
           id?: string
           label: string
-          paypal_order_id?: string | null
           problem?: string | null
           refunded_at?: string | null
           refunded_pence?: number
           state?: string
+          stripe_charge_id?: string | null
+          stripe_payment_intent_id?: string | null
           till_online_payment_id: string
           updated_at?: string
         }
         Update: {
           amount_pence?: number
-          capture_id?: string | null
           completed_at?: string | null
           created_at?: string
           currency?: string
@@ -20498,11 +20497,12 @@ export type Database = {
           fee_pence?: number | null
           id?: string
           label?: string
-          paypal_order_id?: string | null
           problem?: string | null
           refunded_at?: string | null
           refunded_pence?: number
           state?: string
+          stripe_charge_id?: string | null
+          stripe_payment_intent_id?: string | null
           till_online_payment_id?: string
           updated_at?: string
         }

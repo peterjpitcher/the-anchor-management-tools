@@ -3,7 +3,7 @@
 
 Shows: the two tables are made with RLS on and nothing granted to anon or authenticated (service role
 only); a run twice is harmless (additive and idempotent); the constraints that keep a till capture
-honest hold (one row per till hold, one capture id, one order id, one refund per request id, the state
+honest hold (one row per till hold, one charge id, one PaymentIntent id, one refund per request id, the state
 list, positive whole pence, GBP only, refunded never above the amount, a refund must belong to a
 payment); and nothing here touches `payments` or the online income view (the tables stand alone).
 """
@@ -53,7 +53,7 @@ def main():
             return f'BEGIN; SET LOCAL ROLE {role}; {statement}; ROLLBACK;'
 
         def insert(hold=HOLD, order=None):
-            columns = 'till_online_payment_id, amount_pence, label' + (', paypal_order_id' if order else '')
+            columns = 'till_online_payment_id, amount_pence, label' + (', stripe_payment_intent_id' if order else '')
             values = f"'{hold}', 1250, 'Order 7'" + (f", '{order}'" if order else '')
             return f'INSERT INTO public.till_bill_payments({columns}) VALUES ({values})'
 
@@ -77,10 +77,13 @@ def main():
             sql(insert())
             expect(sql("SELECT state||':'||currency||':'||refunded_pence FROM public.till_bill_payments"), 'created:GBP:0', 'a new row starts created, in GBP, nothing refunded')
             refused(insert(), 'duplicate key', 'one row per till hold')
-            sql(insert(HOLD2, 'ORDER-1'))
-            sql("UPDATE public.till_bill_payments SET capture_id = 'CAP-1' WHERE till_online_payment_id = '" + HOLD + "'")
-            refused("UPDATE public.till_bill_payments SET capture_id = 'CAP-1' WHERE till_online_payment_id = '" + HOLD2 + "'", 'duplicate key', 'one row per capture id')
-            refused("UPDATE public.till_bill_payments SET paypal_order_id = 'ORDER-1' WHERE till_online_payment_id = '" + HOLD + "'", 'duplicate key', 'one row per PayPal order id')
+            sql(insert(HOLD2, 'pi_1'))
+            sql("UPDATE public.till_bill_payments SET stripe_charge_id = 'ch_1' WHERE till_online_payment_id = '" + HOLD + "'")
+            refused("UPDATE public.till_bill_payments SET stripe_charge_id = 'ch_1' WHERE till_online_payment_id = '" + HOLD2 + "'", 'duplicate key', 'one row per charge id')
+            refused("UPDATE public.till_bill_payments SET stripe_payment_intent_id = 'pi_1' WHERE till_online_payment_id = '" + HOLD + "'", 'duplicate key', 'one row per PaymentIntent id')
+            sql("UPDATE public.till_bill_payments SET state = 'cancelled' WHERE till_online_payment_id = '" + HOLD2 + "'")
+            expect(sql("SELECT state FROM public.till_bill_payments WHERE till_online_payment_id = '" + HOLD2 + "'"), 'cancelled', 'a payment can be cancelled')
+            sql("UPDATE public.till_bill_payments SET state = 'created' WHERE till_online_payment_id = '" + HOLD2 + "'")
             refused("UPDATE public.till_bill_payments SET state = 'maybe'", 'check constraint', 'the state list is closed')
             refused("UPDATE public.till_bill_payments SET amount_pence = 0", 'check constraint', 'the amount is positive pence')
             refused("UPDATE public.till_bill_payments SET currency = 'USD'", 'check constraint', 'pounds only')
@@ -92,6 +95,10 @@ def main():
             pay = sql("SELECT id FROM public.till_bill_payments WHERE till_online_payment_id = '" + HOLD + "'")
             sql(f"INSERT INTO public.till_bill_payment_refunds(bill_payment_id, request_id, amount_pence) VALUES ('{pay}', 'req-1', 500)")
             refused(f"INSERT INTO public.till_bill_payment_refunds(bill_payment_id, request_id, amount_pence) VALUES ('{pay}', 'req-1', 500)", 'duplicate key', 'one refund per request id')
+            sql(f"UPDATE public.till_bill_payment_refunds SET stripe_refund_id = 're_1' WHERE request_id = 'req-1'")
+            sql(f"INSERT INTO public.till_bill_payment_refunds(bill_payment_id, request_id, amount_pence) VALUES ('{pay}', 'req-9', 5)")
+            refused("UPDATE public.till_bill_payment_refunds SET stripe_refund_id = 're_1' WHERE request_id = 'req-9'", 'duplicate key', 'one row per Stripe refund id')
+            sql("DELETE FROM public.till_bill_payment_refunds WHERE request_id = 'req-9'")
             refused(f"INSERT INTO public.till_bill_payment_refunds(bill_payment_id, request_id, amount_pence) VALUES ('{pay}', 'req-2', 0)", 'check constraint', 'a refund is positive pence')
             refused("INSERT INTO public.till_bill_payment_refunds(bill_payment_id, request_id, amount_pence) VALUES (gen_random_uuid(), 'req-3', 5)", 'foreign key', 'a refund must belong to a payment')
             refused(f"DELETE FROM public.till_bill_payments WHERE id = '{pay}'", 'foreign key', 'a payment with refunds cannot be deleted')

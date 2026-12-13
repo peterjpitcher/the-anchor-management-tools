@@ -2,14 +2,12 @@ import { z } from 'zod'
 
 /**
  * The till's phone payments of part of a bill (OJ-EPOS slices L24 and A18): the request bodies,
- * the custom_id, the pence and pounds conversions and the answers. No I/O: the service passes in
- * what it has read.
+ * what is read from a Stripe PaymentIntent, the checks against the hold and the answers. No I/O: the
+ * service passes in what it has read.
  *
- * Money is whole pence in and out of every route. PayPal speaks pounds as text ("12.50"), so the
- * conversions here are integer maths, never a float divided and rounded.
+ * Money is whole pence in and out of every route, and Stripe also speaks whole pence, so no
+ * conversion is ever needed.
  */
-
-export const TILL_BILL_CUSTOM_ID_PREFIX = 'till_bill:'
 
 /** Largest single phone payment, in pence (10,000 pounds). A guard against a typo, not a limit on a bill. */
 const MAX_BILL_PAYMENT_PENCE = 1_000_000
@@ -23,7 +21,7 @@ export function isUuid(value: string): boolean {
 export const createBillPaymentBodySchema = z.object({
   onlinePaymentId: z.string().regex(UUID_PATTERN, 'not a valid id'),
   amountPence: z.number().int().min(1).max(MAX_BILL_PAYMENT_PENCE),
-  // "Order 123": never a name. Shown to PayPal as the order's description.
+  // "Order 123": never a name. Sent to Stripe as the intent's description.
   label: z.string().trim().min(1).max(127),
 })
 export type CreateBillPaymentBody = z.infer<typeof createBillPaymentBodySchema>
@@ -35,43 +33,15 @@ export const refundBillPaymentBodySchema = z.object({
 })
 export type RefundBillPaymentBody = z.infer<typeof refundBillPaymentBodySchema>
 
-/** The `custom_id` (and `reference_id`) on the PayPal order: `till_bill:{onlinePaymentId}`. */
-export function customIdFor(onlinePaymentId: string): string {
-  return `${TILL_BILL_CUSTOM_ID_PREFIX}${onlinePaymentId}`
-}
-
-/** The hold id in a `till_bill:` custom_id, or null when it is not one. */
-export function onlinePaymentIdFromCustomId(customId: string | null | undefined): string | null {
-  if (typeof customId !== 'string') return null
-  const trimmed = customId.trim()
-  if (!trimmed.startsWith(TILL_BILL_CUSTOM_ID_PREFIX)) return null
-  const id = trimmed.slice(TILL_BILL_CUSTOM_ID_PREFIX.length)
-  return id.length > 0 ? id : null
-}
-
-/** PayPal's amount text ("12.5", "12.50", "12") as whole pence, or null when it is not an exact amount. */
-export function poundsTextToPence(value: unknown): number | null {
-  if (typeof value !== 'string' && typeof value !== 'number') return null
-  const raw = String(value).trim()
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw)
-  if (!match) return null
-  const pence = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0') || '0')
-  return Number.isSafeInteger(pence) ? pence : null
-}
-
-/** Whole pence as PayPal's amount text with two decimals, by integer maths. */
-export function penceToPayPalValue(pence: number): string {
-  return `${Math.trunc(pence / 100)}.${String(pence % 100).padStart(2, '0')}`
-}
-
-type BillPaymentState = 'created' | 'completed' | 'declined' | 'refunded'
+type BillPaymentState = 'created' | 'completed' | 'declined' | 'cancelled' | 'refunded'
 
 /** What this app holds about one till bill payment (the columns the routes read). */
 export interface BillPaymentRow {
   id: string
   till_online_payment_id: string
-  paypal_order_id: string | null
-  capture_id: string | null
+  label: string
+  stripe_payment_intent_id: string | null
+  stripe_charge_id: string | null
   amount_pence: number
   currency: string
   state: BillPaymentState
@@ -81,65 +51,87 @@ export interface BillPaymentRow {
 }
 
 export const BILL_PAYMENT_COLUMNS =
-  'id, till_online_payment_id, paypal_order_id, capture_id, amount_pence, currency, state, refunded_pence, fee_pence, problem'
+  'id, till_online_payment_id, label, stripe_payment_intent_id, stripe_charge_id, amount_pence, currency, state, refunded_pence, fee_pence, problem'
 
-/** The facts about a PayPal order the routes check, read from the order PayPal sends back. */
-export interface OrderFacts {
+/** The facts about a Stripe PaymentIntent the routes check, read from what Stripe sent back. */
+export interface IntentFacts {
   status: string | null
-  customId: string | null
+  /** metadata.till_online_payment_id: which hold this intent belongs to. */
+  onlinePaymentId: string | null
   currency: string | null
   amountPence: number | null
-  captureId: string | null
-  captureStatus: string | null
-  captureAmountPence: number | null
-  captureCurrency: string | null
+  amountCapturablePence: number | null
+  amountReceivedPence: number | null
+  chargeId: string | null
+  chargeAmountPence: number | null
+  chargeCurrency: string | null
+  /** Stripe's fee in pence, only when it is in pounds (GBP) and Stripe has made the balance transaction. */
+  feePence: number | null
 }
 
-function text(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null
+/** The shape of a PaymentIntent that `readIntentFacts` needs (the Stripe helper's own type fits it). */
+interface IntentLike {
+  status: string | null
+  amount: number | null
+  amount_received: number | null
+  amount_capturable: number | null
+  currency: string | null
+  metadata: Record<string, string>
+  latest_charge: { id: string; amount: number | null; currency: string | null; fee: number | null; feeCurrency: string | null } | null
 }
 
-/** The order's facts from `GET /v2/checkout/orders/{id}`. Never throws on a shape it does not know. */
-export function readOrderFacts(order: unknown): OrderFacts {
-  // PayPal's order body is untyped here, as it is everywhere else in this app.
-  const body = (order ?? {}) as Record<string, any> // any: PayPal's order body is untyped
-  const unit = Array.isArray(body.purchase_units) ? body.purchase_units[0] : undefined
-  const capture = Array.isArray(unit?.payments?.captures) ? unit.payments.captures[0] : undefined
-  const upper = (value: unknown): string | null => {
-    const found = text(value)
-    return found ? found.toUpperCase() : null
-  }
+function lower(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim().toLowerCase() : null
+}
+
+function pence(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
+}
+
+/** The intent's facts. Stripe answers currency in lower case ("gbp"); they are upper-cased here to match the row. */
+export function readIntentFacts(intent: IntentLike): IntentFacts {
+  const charge = intent.latest_charge
+  const currency = lower(intent.currency)
+  const chargeCurrency = lower(charge?.currency)
+  // A fee in any other currency is not pence of ours; leave it empty rather than record a wrong number.
+  const feePence = charge && lower(charge.feeCurrency) === 'gbp' && pence(charge.fee) !== null && (charge.fee as number) >= 0 ? (charge.fee as number) : null
   return {
-    status: upper(body.status),
-    customId: text(unit?.custom_id),
-    currency: upper(unit?.amount?.currency_code),
-    amountPence: poundsTextToPence(unit?.amount?.value),
-    captureId: text(capture?.id),
-    captureStatus: upper(capture?.status),
-    captureAmountPence: poundsTextToPence(capture?.amount?.value),
-    captureCurrency: upper(capture?.amount?.currency_code),
+    status: lower(intent.status),
+    onlinePaymentId: intent.metadata?.till_online_payment_id?.trim() || null,
+    currency: currency ? currency.toUpperCase() : null,
+    amountPence: pence(intent.amount),
+    amountCapturablePence: pence(intent.amount_capturable),
+    amountReceivedPence: pence(intent.amount_received),
+    chargeId: charge?.id ?? null,
+    chargeAmountPence: pence(charge?.amount),
+    chargeCurrency: chargeCurrency ? chargeCurrency.toUpperCase() : null,
+    feePence,
   }
 }
 
-/** True when a PayPal order is the one this hold made: same custom_id, pounds, and amount. */
-export function orderMatchesHold(facts: OrderFacts, row: Pick<BillPaymentRow, 'till_online_payment_id' | 'amount_pence' | 'currency'>): boolean {
+/** True when a PaymentIntent is the one this hold made: same metadata hold id, currency and amount. */
+export function intentMatchesHold(facts: IntentFacts, row: Pick<BillPaymentRow, 'till_online_payment_id' | 'amount_pence' | 'currency'>): boolean {
   return (
-    facts.customId === customIdFor(row.till_online_payment_id) &&
-    facts.currency === row.currency &&
+    facts.onlinePaymentId === row.till_online_payment_id &&
+    facts.currency === row.currency.toUpperCase() &&
     facts.amountPence === row.amount_pence
   )
 }
 
-/** True when the capture on the order is for exactly this hold's amount and currency. */
-export function captureMatchesHold(facts: OrderFacts, row: Pick<BillPaymentRow, 'amount_pence' | 'currency'>): boolean {
-  return facts.captureAmountPence === row.amount_pence && facts.captureCurrency === row.currency
+/** True when the money actually taken is exactly this hold's amount and currency. */
+export function captureMatchesHold(facts: IntentFacts, row: Pick<BillPaymentRow, 'amount_pence' | 'currency'>): boolean {
+  return (
+    facts.amountReceivedPence === row.amount_pence &&
+    facts.chargeAmountPence === row.amount_pence &&
+    facts.chargeCurrency === row.currency.toUpperCase()
+  )
 }
 
-/** The answer of the capture and status routes for one row. */
+/** The answer of the capture, cancel and status routes for one row. */
 export function paymentAnswer(row: BillPaymentRow, extra: Record<string, unknown> = {}) {
   return {
     state: row.state,
-    captureId: row.capture_id,
+    captureId: row.stripe_charge_id,
     amountPence: row.amount_pence,
     refundedPence: row.refunded_pence,
     ...extra,
@@ -148,17 +140,19 @@ export function paymentAnswer(row: BillPaymentRow, extra: Record<string, unknown
 
 export type RefundStatus = 'pending' | 'completed' | 'failed' | 'cancelled'
 
-/** A PayPal refund status as one this app stores, or null when PayPal sent one we do not know. */
+/** A Stripe refund status as one this app stores, or null when Stripe sent one we do not know. */
 export function refundStatusOf(value: unknown): RefundStatus | null {
-  const upper = text(value)?.toUpperCase()
-  switch (upper) {
-    case 'COMPLETED':
+  const lowered = typeof value === 'string' ? value.trim().toLowerCase() : null
+  switch (lowered) {
+    case 'succeeded':
       return 'completed'
-    case 'PENDING':
+    // requires_action is a refund waiting on the customer's bank: still on its way, so it counts as pending.
+    case 'pending':
+    case 'requires_action':
       return 'pending'
-    case 'FAILED':
+    case 'failed':
       return 'failed'
-    case 'CANCELLED':
+    case 'canceled':
       return 'cancelled'
     default:
       return null
