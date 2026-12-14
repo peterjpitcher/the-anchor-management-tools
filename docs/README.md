@@ -19,8 +19,9 @@ Use this index to find the canonical documentation for The Anchor Management Too
 - [Main menu items](./reports/main-menu-items.md) – generated active menu item copy.
 
 ## Playbooks
-- [Event to-dos](./playbooks/event-to-dos.md): who does each task on the events to-do list, how Claude does the details check, Facebook event, Google post and event email, and how tasks are ticked off.
-- [Menu item changes](./playbooks/menu-item-changes.md): how to add a menu item (app, website, print, till, Google) and how to take one off without losing its history.
+Playbooks live in Peter's second brain, in the `Playbooks` folder of the vault (moved 14 December 2026). Find one with `brain.py find --as claude playbook <words>`, then `brain.py show`. The files below are pointers only.
+- [Event to-dos](./playbooks/event-to-dos.md): "Event to-dos playbook (The Anchor)" in the brain.
+- [Menu item changes](./playbooks/menu-item-changes.md): "Menu item changes playbook (The Anchor)" in the brain.
 
 ## Development Workflow
 - [Contributing](./CONTRIBUTING.md) – project structure, coding standards, branch strategy, and PR expectations.
