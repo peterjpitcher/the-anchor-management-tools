@@ -22,7 +22,14 @@ import { normaliseVoucherNumberInput, isFullVoucherNumber } from '@/lib/vouchers
 import { quickAddVoucherCustomer, QuickAddCustomerError } from '@/lib/vouchers/customer-quick-add'
 import { completedLondonDaysSince, ageBucket, humaniseAge } from '@/lib/vouchers/age'
 import { MAX_DISCOUNT_GIVEN_PENCE } from '@/lib/vouchers/discount'
-import { TILL_PRODUCT_LIST_UNREADABLE, rulesInWords, tillRulesInputSchema, type RuleNames } from '@/lib/vouchers/till-rules'
+import {
+  TILL_PRODUCT_LIST_UNREADABLE,
+  offerColumns,
+  offerInputSchema,
+  rulesInWords,
+  tillRulesInputSchema,
+  type RuleNames,
+} from '@/lib/vouchers/till-rules'
 import { getTillCatalogue } from '@/lib/till/catalogue'
 import {
   mapVoucherRow,
@@ -924,6 +931,12 @@ export async function listVoucherTypes(): Promise<{ success?: boolean; error?: s
 const updateTillRulesSchema = z.object({
   typeId: z.string().trim().min(1).max(100),
   rules: tillRulesInputSchema,
+  // What the voucher takes off. Absent: the stored offer is left exactly as it is, so a caller that
+  // only knows about rules (the shape before L15 part C) cannot clear an offer by accident.
+  // null: the value as printed (clears the offer). An object: sets it.
+  offer: offerInputSchema.nullable().optional(),
+  // Absent: the stored setting is left as it is. Otherwise whether the card and the email print the rules words.
+  rulesPrinted: z.boolean().optional(),
 })
 
 /**
@@ -931,6 +944,10 @@ const updateTillRulesSchema = z.object({
  * off, and when. The words the card prints are written here from the till's own names, never taken
  * from the browser. Fails closed: with the till's product list unreadable, nothing is saved. An
  * empty set of rules clears them (the printed terms only).
+ *
+ * The offer (what the voucher takes off) and `rulesPrinted` are optional. Left out, the stored
+ * value is unchanged; `offer: null` clears the offer. Every write of an offer sets all five offer
+ * columns together.
  */
 export async function updateVoucherTypeTillRules(
   input: unknown
@@ -940,7 +957,7 @@ export async function updateVoucherTypeTillRules(
 
   const parsed = updateTillRulesSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the rules and try again.' }
-  const { typeId, rules } = parsed.data
+  const { typeId, rules, offer, rulesPrinted } = parsed.data
 
   const feed = await getTillCatalogue()
   if (!feed.ok) return { error: TILL_PRODUCT_LIST_UNREADABLE }
@@ -957,8 +974,24 @@ export async function updateVoucherTypeTillRules(
     return { error: 'A category you chose is not in the till\'s product list. Refresh and choose again.' }
   }
 
+  // A free offer with no products or categories would make anything on the bill free.
+  if (offer?.kind === 'free' && rules.productIds.length === 0 && rules.categoryCodes.length === 0) {
+    return { error: 'Choose the products or categories this voucher makes free.' }
+  }
+
+  if (offer?.extra) {
+    if (offer.extra.productIds.some((id) => !(id in productNames))) {
+      return { error: 'A mixer you chose is not in the till\'s product list. Refresh and choose again.' }
+    }
+    if (offer.extra.withCategoryCodes.some((code) => !(code in categoryNames))) {
+      return { error: 'A category the mixer goes with is not in the till\'s product list. Refresh and choose again.' }
+    }
+  }
+
   const names: RuleNames = { products: productNames, categories: categoryNames }
   const text = rulesInWords(rules, names)
+  const offerChange = offer === undefined ? {} : offerColumns(offer)
+  const printedChange = rulesPrinted === undefined ? {} : { till_rules_printed: rulesPrinted }
 
   const admin = createAdminClient()
   const { data, error } = await admin
@@ -970,6 +1003,8 @@ export async function updateVoucherTypeTillRules(
       till_time_from: rules.timeFrom,
       till_time_to: rules.timeTo,
       till_rules_text: text,
+      ...offerChange,
+      ...printedChange,
     })
     .eq('id', typeId)
     .select('id')
@@ -985,6 +1020,9 @@ export async function updateVoucherTypeTillRules(
     time_from: rules.timeFrom,
     time_to: rules.timeTo,
     text,
+    // Left out of an update that did not send them, so the log shows what this save changed.
+    ...(offer === undefined ? {} : { offer }),
+    ...(rulesPrinted === undefined ? {} : { rules_printed: rulesPrinted }),
   })
   revalidatePath('/vouchers/types')
   return { success: true, data: { text } }

@@ -21820,7 +21820,13 @@ export type Database = {
           requires_booking: boolean
           sort_order: number
           till_category_codes: string[]
+          till_extra_product_ids: string[]
+          till_extra_with_category_codes: string[]
+          till_offer_kind: string | null
+          till_offer_max_items: number | null
+          till_offer_percent: number | null
           till_product_ids: string[]
+          till_rules_printed: boolean
           till_rules_text: string | null
           till_time_from: string | null
           till_time_to: string | null
@@ -21845,7 +21851,13 @@ export type Database = {
           requires_booking: boolean
           sort_order: number
           till_category_codes?: string[]
+          till_extra_product_ids?: string[]
+          till_extra_with_category_codes?: string[]
+          till_offer_kind?: string | null
+          till_offer_max_items?: number | null
+          till_offer_percent?: number | null
           till_product_ids?: string[]
+          till_rules_printed?: boolean
           till_rules_text?: string | null
           till_time_from?: string | null
           till_time_to?: string | null
@@ -21869,7 +21881,13 @@ export type Database = {
           requires_booking?: boolean
           sort_order?: number
           till_category_codes?: string[]
+          till_extra_product_ids?: string[]
+          till_extra_with_category_codes?: string[]
+          till_offer_kind?: string | null
+          till_offer_max_items?: number | null
+          till_offer_percent?: number | null
           till_product_ids?: string[]
+          till_rules_printed?: boolean
           till_rules_text?: string | null
           till_time_from?: string | null
           till_time_to?: string | null

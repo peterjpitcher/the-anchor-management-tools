@@ -3,6 +3,7 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { getTermsVersions, listVoucherTypes } from '@/app/actions/vouchers'
 import { PageLayout, Card, CardBody, CardHeader, Badge, Alert, Empty, LinkButton, Section } from '@/ds'
 import { formatDateInLondon } from '@/lib/dateUtils'
+import { offerInWords } from '@/lib/vouchers/till-rules'
 import { formatPence } from '../_shared/voucher-ui'
 import { VOUCHERS_NAV } from '../_shared/nav'
 
@@ -80,6 +81,13 @@ export default async function VoucherTypesPage() {
                       {type.tillRules
                         ? type.tillRules.text ?? 'Set, but the words are missing. Open the rules and save them again.'
                         : 'None. Only the printed terms apply.'}
+                    </p>
+                    <p className="text-sm text-text" data-testid={`till-offer-${type.id}`}>
+                      <span className="font-medium">What it takes off: </span>
+                      {offerInWords(type.tillOffer) ?? 'Its value, as printed.'}
+                      {type.tillRules && !type.tillRulesPrinted && (
+                        <span className="text-text-muted"> The rules are not printed on the card or in the email.</span>
+                      )}
                     </p>
                     <LinkButton href={`/vouchers/types/${encodeURIComponent(type.id)}/rules`} variant="secondary" size="sm">
                       Till rules

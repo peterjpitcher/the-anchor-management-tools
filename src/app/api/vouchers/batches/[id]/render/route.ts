@@ -11,6 +11,7 @@ import { generatePDFFromHTML } from '@/lib/pdf-generator'
 import { buildVoucherBatchHtml } from '@/lib/voucher-card-template'
 import { PDF_PAGES_PER_CARD } from '@/lib/vouchers/constants'
 import { cardQrDataUri } from '@/lib/vouchers/qr'
+import { printedRulesByType } from '@/lib/vouchers/till-rules'
 import type {
   TermsClause,
   VoucherBatchRow,
@@ -163,18 +164,16 @@ export async function POST(
 type AdminClient = Extract<PermissionCheckResult, { ok: true }>['supabase']
 
 // What the card template needs beyond the batch snapshot: each voucher's own QR as a data URI, and
-// the till rules in words, read live from the voucher type so a rule set after the batch was
+// the till rules in words (unless the type is set not to print them), read live from the voucher type so a rule set after the batch was
 // generated still prints. Throws on a failed read: a card must never print without its rules.
 async function cardInputs(supabase: AdminClient, vouchers: BatchVoucherRecord[]) {
   const typeIds = Array.from(new Set(vouchers.map(voucher => voucher.type_id)))
-  const { data, error } = await supabase.from('voucher_types').select('id, till_rules_text').in('id', typeIds)
+  const { data, error } = await supabase.from('voucher_types').select('id, till_rules_text, till_rules_printed').in('id', typeIds)
   if (error) {
     throw new Error(`Failed to read voucher type rules: ${error.message}`)
   }
-  const tillRulesText: Record<string, string | null> = {}
-  for (const row of (data ?? []) as Array<{ id: string; till_rules_text: string | null }>) {
-    tillRulesText[row.id] = row.till_rules_text
-  }
+  // A type set not to print its rules prints none; the card's own entitlement already says it.
+  const tillRulesText = printedRulesByType((data ?? []) as Array<{ id: string; till_rules_text: string | null; till_rules_printed?: boolean | null }>)
   const cards = await Promise.all(
     vouchers.map(async voucher => ({
       voucherNumber: voucher.voucher_number,

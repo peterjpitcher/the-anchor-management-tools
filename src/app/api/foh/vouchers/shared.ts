@@ -5,7 +5,14 @@ import { NextResponse } from 'next/server'
 import type { createAdminClient } from '@/lib/supabase/admin'
 import { getLondonDateIso } from '@/lib/foh/api-auth'
 import { completedLondonDaysSince, humaniseAge } from '@/lib/vouchers/age'
-import { rulesFromRow, type VoucherTillRules, type VoucherTypeRulesRow } from '@/lib/vouchers/till-rules'
+import {
+  offerFromRow,
+  rulesFromRow,
+  type VoucherOffer,
+  type VoucherTillRules,
+  type VoucherTypeOfferRow,
+  type VoucherTypeRulesRow,
+} from '@/lib/vouchers/till-rules'
 import { mapVoucherRow } from '@/types/vouchers'
 import type { VoucherErrorCode, VoucherRow, VoucherStatus } from '@/types/vouchers'
 import { UNDO_WINDOW_SECONDS } from '@/lib/vouchers/constants'
@@ -187,17 +194,17 @@ export type LookupRow = {
   replaced_by_id: string | null
   customer: { id: string; first_name: string | null; last_name: string | null } | null
   batch: { pdf_status: string; digital: boolean; type_definitions: Record<string, TypeInfo> | null } | null
-  voucher_type: (TypeInfo & VoucherTypeRulesRow) | null
+  voucher_type: (TypeInfo & VoucherTypeRulesRow & VoucherTypeOfferRow) | null
 }
 
 // The columns both lookups select. The rules come from the live voucher type, not the batch
-// snapshot, so a rule changed in AMS applies to vouchers that were printed earlier.
+// snapshot, so a rule or offer changed in AMS applies to vouchers that were printed earlier.
 export const LOOKUP_SELECT = `id, voucher_number, type_id, status, value_pence,
        issued_at, issued_by_name, won_at_label, expiry_date,
        redeemed_at, redeemed_by_name, cancelled_at, cancelled_reason, replaced_by_id,
        customer:customers!vouchers_customer_id_fkey(id, first_name, last_name),
        batch:voucher_batches!vouchers_batch_id_fkey(pdf_status, digital, type_definitions),
-       voucher_type:voucher_types!vouchers_type_id_fkey(display_title, entitlement_html, alcohol, requires_booking, value_pence, discount_kind, percent_off, till_product_ids, till_category_codes, till_weekdays, till_time_from, till_time_to, till_rules_text)`
+       voucher_type:voucher_types!vouchers_type_id_fkey(display_title, entitlement_html, alcohol, requires_booking, value_pence, discount_kind, percent_off, till_product_ids, till_category_codes, till_weekdays, till_time_from, till_time_to, till_rules_text, till_offer_kind, till_offer_percent, till_offer_max_items, till_extra_with_category_codes, till_extra_product_ids)`
 
 export interface LookupItem {
   number: string
@@ -228,6 +235,8 @@ export interface LookupItem {
   digital: boolean
   /** The till's rules for this voucher type, or null when it has none. */
   rules: VoucherTillRules | null
+  /** What it takes off, from the live voucher type (never the batch snapshot). Null: its value, as printed. */
+  offer: VoucherOffer | null
 }
 
 export function toLookupItem(
@@ -285,6 +294,7 @@ export function toLookupItem(
     percentOff: typeInfo.discount_kind === 'percent' ? typeInfo.percent_off ?? null : null,
     digital: row.batch?.digital ?? false,
     rules: rulesFromRow(row.voucher_type),
+    offer: offerFromRow(row.voucher_type),
   }
 }
 

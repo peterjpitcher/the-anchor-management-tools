@@ -71,6 +71,7 @@ interface FakeState {
   /** What the voucher read gives back for its QR code, and its type's till rules in words. */
   qrCode: string | null
   rulesText: string | null
+  rulesPrinted?: boolean
   issueResult: Record<string, unknown>
   calls: Call[]
 }
@@ -125,7 +126,7 @@ function fakeDb(state: FakeState) {
             voucher_number: 'AN-2611-0007',
             status: state.voucherStatus,
             qr_code: state.qrCode,
-            voucher_type: { till_rules_text: state.rulesText },
+            voucher_type: { till_rules_text: state.rulesText, ...(state.rulesPrinted === undefined ? {} : { till_rules_printed: state.rulesPrinted }) },
           },
           error: null,
         }
@@ -297,6 +298,21 @@ describe('marketing cron, return-visit campaigns', () => {
     expect(sent.html).not.toContain('Voucher QR code')
     expect(sent.html).not.toContain('Show this at the bar')
     expect(sent.html).toContain('Only on: Mains. Monday to Friday, 12:00 to 15:00.')
+  })
+
+  it('sends the voucher without the rules words when the type is set not to print them (till_rules_printed false), still with its QR', async () => {
+    qrSwitch.on = true
+    vi.mocked(sendEmail).mockResolvedValue({ success: true, emailMessageId: 'em-1', messageId: 'pm-1' } as never)
+    state.rulesPrinted = false
+
+    await GET(new NextRequest('http://localhost/api/cron/marketing-campaigns'))
+
+    const sent = vi.mocked(sendEmail).mock.calls[0][0]
+    expect(sent.html).toContain('AN-2611-0007')
+    expect(sent.html).toContain('/api/vouchers/qr/0123456789abcdef0123456789abcdef')
+    expect(sent.html).not.toContain('Only on: Mains')
+    expect(sent.html).not.toContain('Where and when')
+    expect(sent.text).not.toContain('Where and when')
   })
 
   it('still sends the voucher, without a QR, when the voucher has no code or the type has no rules', async () => {
