@@ -113,6 +113,9 @@ const PASSTHROUGH_TRACKING_PARAMS = [
   // Feedback-funnel provenance: lets review SMS carry ?src= through
   // l.the-anchor.pub/feedback to the landing page and into submissions.
   'src',
+  // The review link's own token, so private feedback can be tied to the booking
+  // it is about (src/lib/feedback/visit.ts).
+  'v',
   // Return-visit emails open the booking form on the guest's usual party size. A destination
   // that already names one keeps it (see below).
   'party_size',

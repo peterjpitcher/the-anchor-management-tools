@@ -1,4 +1,5 @@
 import { formatDateInLondon } from '@/lib/dateUtils'
+import { describeFeedbackVisit, type FeedbackVisit } from '@/lib/feedback/visit-format'
 
 function escapeHtml(value: string): string {
   return value
@@ -17,6 +18,8 @@ export interface ManagerFeedbackEmailInput {
   customerPhone?: string | null
   contactConsent: boolean
   submittedAt?: Date
+  /** The visit the feedback is about, when the guest came from their own review link. */
+  visit?: FeedbackVisit | null
 }
 
 export function buildManagerFeedbackEmail(input: ManagerFeedbackEmailInput): {
@@ -35,7 +38,10 @@ export function buildManagerFeedbackEmail(input: ManagerFeedbackEmailInput): {
 
   const comments = input.comments?.trim()
 
+  const visit = input.visit ? describeFeedbackVisit(input.visit) : null
+
   const details = [
+    `<li><strong>Visit:</strong> ${visit ? escapeHtml(`${visit.when} (${visit.detail})`) : 'Not known'}</li>`,
     `<li><strong>Rating:</strong> ${escapeHtml(String(input.rating))} / 5</li>`,
     `<li><strong>Comments:</strong> ${comments ? escapeHtml(comments) : 'Not provided'}</li>`,
     `<li><strong>Submitted:</strong> ${escapeHtml(submittedLabel)}</li>`

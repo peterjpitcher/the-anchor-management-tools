@@ -418,8 +418,8 @@ async function readSubjectRows(
       idColumn: 'customer_id',
       phoneColumns: ['phone_number'],
     }, ids),
-    // review_feedback has no customer_id at all, so name, email and phone are
-    // the only way in.
+    // review_feedback has no customer_id at all, so email and phone are the way in here; rows
+    // tied to one of their bookings are added below, once the booking ids are known.
     fetchRowsByIdentity(adminClient, 'review_feedback', identity, {
       emailColumns: ['customer_email'],
       phoneColumns: ['customer_phone'],
@@ -437,7 +437,10 @@ async function readSubjectRows(
   const tableBookingIds = rowIds(tableBookings)
   const privateBookingIds = rowIds(privateBookings)
 
-  const [bookingReminders, privateBookingSms, tableBookingItems, preorderCovers, eventBookingItems] = await Promise.all([
+  const [
+    bookingReminders, privateBookingSms, tableBookingItems, preorderCovers, eventBookingItems,
+    tableFeedback, eventFeedback, privateFeedback,
+  ] = await Promise.all([
     fetchRowsByIdentity(adminClient, 'booking_reminders', identity, {
       idColumn: 'booking_id',
       ids: eventBookingIds,
@@ -461,6 +464,19 @@ async function readSubjectRows(
       idColumn: 'booking_id',
       ids: eventBookingIds,
     }, ids),
+    // Feedback left through a booking's own review link, with or without contact details.
+    fetchRowsByIdentity(adminClient, 'review_feedback', identity, {
+      idColumn: 'table_booking_id',
+      ids: tableBookingIds,
+    }, ids),
+    fetchRowsByIdentity(adminClient, 'review_feedback', identity, {
+      idColumn: 'event_booking_id',
+      ids: eventBookingIds,
+    }, ids),
+    fetchRowsByIdentity(adminClient, 'review_feedback', identity, {
+      idColumn: 'private_booking_id',
+      ids: privateBookingIds,
+    }, ids),
   ])
 
   return {
@@ -479,7 +495,7 @@ async function readSubjectRows(
     parkingBookings,
     pendingBookings,
     smsPromoContext,
-    reviewFeedback,
+    reviewFeedback: mergeRowsById([reviewFeedback, tableFeedback, eventFeedback, privateFeedback]),
     tableBookingLeads,
   }
 }
@@ -1261,6 +1277,10 @@ export class GdprService {
         customer_name: null,
         customer_email: null,
         customer_phone: null,
+        table_booking_id: null,
+        event_booking_id: null,
+        private_booking_id: null,
+        booking_match: null,
       }, 'id', rowIds(reviewRows))
 
       await scrub('unmatchedCommunications', 'unmatched_communications', {
