@@ -49,6 +49,20 @@ describe('/feedback asks everyone the same way', () => {
     expect(screen.queryByText(/instead/i)).not.toBeInTheDocument()
   })
 
+  it('carries the review link token to the form, and nowhere a guest would read it', async () => {
+    const token = 'abcDEF_123-abcDEF_123-abcDEF_123-abcDEF_123'
+    const { container } = render(
+      await FeedbackLandingPage({ searchParams: Promise.resolve({ src: 'review-ask', v: token }) }),
+    )
+
+    expect(screen.getByRole('link', { name: 'Send us private feedback' })).toHaveAttribute(
+      'href',
+      `/feedback/tell-us?src=review-ask&v=${token}`,
+    )
+    expect(screen.getByRole('link', { name: 'Leave a Google review' })).toHaveAttribute('href', EXPECTED_GOOGLE_REVIEW_URL)
+    expect(container.textContent).not.toContain(token)
+  })
+
   it('gives both choices the same size and visual weight', async () => {
     render(await FeedbackLandingPage({ searchParams: Promise.resolve({}) }))
 

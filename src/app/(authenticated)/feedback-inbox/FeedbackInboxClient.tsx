@@ -29,6 +29,7 @@ import {
   type ReviewFeedbackItem,
 } from '@/app/actions/feedback'
 import { formatDateInLondon } from '@/lib/dateUtils'
+import { describeFeedbackVisit } from '@/lib/feedback/visit-format'
 import {
   FEEDBACK_STATUS_LABEL,
   FEEDBACK_STATUS_OPTIONS,
@@ -54,6 +55,19 @@ function RatingDisplay({ rating }: { rating: number }): React.JSX.Element {
       <StarRating value={clamped} tone="staff" />
       <span aria-hidden="true" className="font-mono text-xs text-text-muted">{clamped}/5</span>
     </span>
+  )
+}
+
+/** When the guest visited, how many and where they sat, so feedback reaches the right shift. */
+function VisitCell({ item }: { item: ReviewFeedbackItem }): React.JSX.Element {
+  if (!item.visit) return <span className="text-xs text-text-soft">Not known</span>
+  const { when, detail } = describeFeedbackVisit(item.visit)
+  return (
+    <div className="flex flex-col gap-0.5 text-xs">
+      <span className="font-medium text-text">{when}</span>
+      <span className="text-text-muted">{detail}</span>
+      {!item.visit.certain && <span className="text-text-soft">Likely booking, matched by time</span>}
+    </div>
   )
 }
 
@@ -198,6 +212,9 @@ function FeedbackRow({ item, canManage, onUpdated }: RowProps) {
       <TableCell className="py-2 align-top whitespace-nowrap">
         <RatingDisplay rating={item.rating} />
       </TableCell>
+      <TableCell className="py-2 align-top whitespace-normal">
+        <VisitCell item={item} />
+      </TableCell>
       <TableCell className="max-w-xs py-2 align-top whitespace-normal break-words text-text">
         {item.comments ? (
           <span className="text-ui [overflow-wrap:anywhere]">{item.comments}</span>
@@ -230,6 +247,10 @@ function FeedbackCard({ item, canManage, onUpdated }: RowProps) {
       ) : (
         <p className="text-xs text-text-soft">No comment</p>
       )}
+      <div>
+        <p className="mb-1 text-meta font-medium uppercase tracking-wider text-text-muted">Visit</p>
+        <VisitCell item={item} />
+      </div>
       <div>
         <p className="mb-1 text-meta font-medium uppercase tracking-wider text-text-muted">Contact</p>
         <ContactCell item={item} />
@@ -361,17 +382,18 @@ export function FeedbackInboxClient({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[10%]">Date</TableHead>
-                  <TableHead className="w-[14%]">Rating</TableHead>
-                  <TableHead className="w-[30%]">Comments</TableHead>
-                  <TableHead className="w-[18%]">Contact</TableHead>
-                  <TableHead className="w-[28%]">Status</TableHead>
+                  <TableHead className="w-[9%]">Received</TableHead>
+                  <TableHead className="w-[12%]">Rating</TableHead>
+                  <TableHead className="w-[17%]">Visit</TableHead>
+                  <TableHead className="w-[24%]">Comments</TableHead>
+                  <TableHead className="w-[14%]">Contact</TableHead>
+                  <TableHead className="w-[24%]">Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="whitespace-normal">
+                    <TableCell colSpan={6} className="whitespace-normal">
                       {emptyState}
                     </TableCell>
                   </TableRow>

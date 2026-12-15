@@ -5,6 +5,7 @@ import { getGoogleReviewLink } from '@/lib/events/review-link'
 import { logger } from '@/lib/logger'
 import { recordAnalyticsEvent } from '@/lib/analytics/events'
 import { checkGuestTokenThrottle } from '@/lib/guest/token-throttle'
+import { withVisitToken } from '@/lib/feedback/visit'
 
 type RouteContext = {
   params: Promise<{ token: string }>
@@ -42,6 +43,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.redirect(fallbackTarget, { status: 302 })
   }
 
+  // Once the token is known to name a booking, it goes on to the feedback page so that private
+  // feedback can be tied to the visit (src/lib/feedback/visit.ts).
+  let target = fallbackTarget
+
   try {
     const hashedToken = hashGuestToken(token)
     const nowIso = new Date().toISOString()
@@ -57,8 +62,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
       return NextResponse.redirect(fallbackTarget, { status: 302 })
     }
 
+    target = withVisitToken(fallbackTarget, token)
+
     if (guestToken.expires_at && Date.parse(guestToken.expires_at) <= Date.now()) {
-      return NextResponse.redirect(fallbackTarget, { status: 302 })
+      return NextResponse.redirect(target, { status: 302 })
     }
 
     if (guestToken.event_booking_id) {
@@ -187,5 +194,5 @@ export async function GET(request: NextRequest, context: RouteContext) {
     })
   }
 
-  return NextResponse.redirect(fallbackTarget, { status: 302 })
+  return NextResponse.redirect(target, { status: 302 })
 }

@@ -6,6 +6,12 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getErrorMessage } from '@/lib/errors';
 import { formatDateInLondon } from '@/lib/dateUtils';
+import { FEEDBACK_VISIT_SELECT } from '@/lib/feedback/visit';
+import {
+  mapFeedbackVisit,
+  type FeedbackVisit,
+  type FeedbackVisitRow,
+} from '@/lib/feedback/visit-format';
 import { checkUserPermission } from './rbac';
 import { logAuditEvent } from './audit';
 
@@ -23,10 +29,12 @@ export interface ReviewFeedbackItem {
   staffNotes: string | null;
   createdAt: string;
   handledAt: string | null;
+  /** The visit the feedback is about, when known. Never the guest's name. */
+  visit: FeedbackVisit | null;
 }
 
 // Shape of the raw DB row we select (snake_case). Narrowed to the columns we read.
-interface ReviewFeedbackRow {
+interface ReviewFeedbackRow extends FeedbackVisitRow {
   id: string;
   rating: number;
   comments: string | null;
@@ -87,6 +95,7 @@ function mapRow(row: ReviewFeedbackRow): ReviewFeedbackItem {
     staffNotes: row.staff_notes,
     createdAt: row.created_at,
     handledAt: row.handled_at,
+    visit: mapFeedbackVisit(row),
   };
 }
 
@@ -108,7 +117,7 @@ export async function getReviewFeedbackList(options?: {
     let query = admin
       .from('review_feedback')
       .select(
-        'id, rating, comments, customer_name, customer_email, customer_phone, contact_consent, status, staff_notes, created_at, handled_at'
+        `id, rating, comments, customer_name, customer_email, customer_phone, contact_consent, status, staff_notes, created_at, handled_at, ${FEEDBACK_VISIT_SELECT}`
       )
       .order('created_at', { ascending: false })
       // Fetch one extra row beyond the page size to detect whether more exist.
@@ -129,7 +138,7 @@ export async function getReviewFeedbackList(options?: {
     if (listResult.error) throw listResult.error;
     if (countResult.error) throw countResult.error;
 
-    const rows = (listResult.data ?? []) as ReviewFeedbackRow[];
+    const rows = (listResult.data ?? []) as unknown as ReviewFeedbackRow[];
     const hasMore = rows.length > FEEDBACK_PAGE_SIZE;
     const pageRows = hasMore ? rows.slice(0, FEEDBACK_PAGE_SIZE) : rows;
 

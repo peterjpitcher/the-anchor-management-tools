@@ -150,6 +150,17 @@ describe('redirect click tracking with over-length values', () => {
     }
   })
 
+  it('passes the review link token on, so feedback can be tied to its booking', async () => {
+    const stub = buildSupabaseStub('https://management.orangejelly.co.uk/feedback?src=review-ask')
+    vi.mocked(createClient).mockReturnValue(stub.client as any)
+
+    const response = await callRoute('?v=visit-token')
+
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.searchParams.get('v')).toBe('visit-token')
+    expect(location.searchParams.get('src')).toBe('review-ask')
+  })
+
   it('keeps the click when the destination carries a Facebook ad name longer than the column', async () => {
     expect(FACEBOOK_AD_CONTENT.length).toBeGreaterThan(100)
     const destination = `https://www.the-anchor.pub/lunch-and-dinner?utm_source=facebook&utm_medium=paid_social&utm_campaign=weekday_dinner_a_pizza&utm_content=${FACEBOOK_AD_CONTENT}`

@@ -152,7 +152,7 @@ describe('TellUsClient', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('fetch', fetchMock)
 
-    render(<TellUsClient src="sms" />)
+    render(<TellUsClient src="sms" visitToken="visit-token" />)
 
     await user.click(screen.getByRole('button', { name: '5 stars' }))
     await user.type(screen.getByLabelText('Tell us what happened'), 'The wait was long.')
@@ -167,6 +167,7 @@ describe('TellUsClient', () => {
       comments: 'The wait was long.',
       contactConsent: false,
       src: 'sms',
+      v: 'visit-token',
     })
 
     vi.unstubAllGlobals()

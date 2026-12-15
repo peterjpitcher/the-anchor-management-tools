@@ -337,4 +337,84 @@ describe('POST /api/feedback', () => {
       expect(insert).not.toHaveBeenCalled()
     })
   })
+
+  describe('the booking behind a review link', () => {
+    const TOKEN = 'abcDEF_123-abcDEF_123-abcDEF_123-abcDEF_123'
+    const VISIT_ROW = {
+      booking_match: 'link',
+      table_booking: {
+        booking_date: '2026-12-13',
+        booking_time: '17:30:00',
+        party_size: 8,
+        assignments: [{ table: { name: 'Dining Room 4a', table_number: '4a' } }]
+      }
+    }
+
+    function useClient(tokenResult: unknown, insertResults: unknown[]) {
+      const single = vi.fn()
+      for (const result of insertResults) single.mockResolvedValueOnce(result)
+      const insert = vi.fn(() => ({ select: () => ({ single }) }))
+      const from = vi.fn((table: string) => {
+        const builder: any = { insert }
+        builder.select = vi.fn(() => builder)
+        builder.eq = vi.fn(() => builder)
+        builder.maybeSingle = vi.fn().mockResolvedValue(
+          table === 'guest_tokens' ? tokenResult : { data: VISIT_ROW, error: null }
+        )
+        return builder
+      })
+      vi.mocked(createAdminClient).mockReturnValue({ from } as unknown as ReturnType<typeof createAdminClient>)
+      return insert
+    }
+
+    const saved = { data: { id: 'test-id' }, error: null }
+    const tokenFound = {
+      data: { table_booking_id: 'tb-1', event_booking_id: null, private_booking_id: null },
+      error: null
+    }
+
+    it('saves the booking and tells the manager the visit, with no contact details added', async () => {
+      const insert = useClient(tokenFound, [saved])
+      const res = await POST(buildRequest({ rating: 1, comments: 'Cold food', v: TOKEN }))
+
+      expect(res.status).toBe(201)
+      expect(insert).toHaveBeenCalledWith(
+        expect.objectContaining({ table_booking_id: 'tb-1', booking_match: 'link', customer_name: null })
+      )
+      const html = vi.mocked(sendEmail).mock.calls[0][0].html as string
+      expect(html).toContain('Sun, 13 Dec 2026, 17:30 (Party of 8, Dining Room 4a)')
+      expect(html).toContain('Guest did not leave contact details.')
+      expect(await res.text()).not.toContain('tb-1')
+    })
+
+    it('ignores a booking id sent by the browser', async () => {
+      const insert = useClient({ data: null, error: null }, [saved])
+      await POST(buildRequest({ rating: 1, table_booking_id: 'tb-9', booking_match: 'link' }))
+
+      expect(insert).toHaveBeenCalledTimes(1)
+      expect(insert).toHaveBeenCalledWith(expect.not.objectContaining({ table_booking_id: expect.anything() }))
+    })
+
+    it('still saves the feedback when the booking lookup fails', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const insert = useClient({ data: null, error: new Error('down') }, [saved])
+      const res = await POST(buildRequest({ rating: 2, v: TOKEN }))
+
+      expect(res.status).toBe(201)
+      expect(insert).toHaveBeenCalledTimes(1)
+      errorSpy.mockRestore()
+    })
+
+    it('saves without the booking when the link is refused, and still errors if that fails too', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const refused = { data: null, error: { message: 'foreign key' } }
+      const insert = useClient(tokenFound, [refused, saved])
+      expect((await POST(buildRequest({ rating: 2, v: TOKEN }))).status).toBe(201)
+      expect(insert).toHaveBeenLastCalledWith(expect.not.objectContaining({ table_booking_id: 'tb-1' }))
+
+      useClient(tokenFound, [refused, refused])
+      expect((await POST(buildRequest({ rating: 2, v: TOKEN }))).status).toBe(500)
+      errorSpy.mockRestore()
+    })
+  })
 })

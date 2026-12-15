@@ -42,7 +42,7 @@ const SUB_LABEL_CLASS = 'font-anchor-body text-guest-body text-guest-text-strong
 const UL_CLASS = 'flex list-disc flex-col gap-guest-2xs pl-5 font-anchor-body text-guest-lead text-guest-text'
 
 export default function PrivacyPolicy() {
-  const lastUpdated = new Date('2026-11-03').toLocaleDateString('en-GB', {
+  const lastUpdated = new Date('2026-12-15').toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -141,6 +141,9 @@ export default function PrivacyPolicy() {
         </ul>
         <p className={P_CLASS}>
           If you choose to leave your name, email or phone number with feedback, we&apos;ll only use it to contact you about that feedback.
+        </p>
+        <p className={P_CLASS}>
+          If you send us feedback from a link in one of our messages, we may match it to your booking so we can see which visit it was about and put things right. We won&apos;t use that to contact you unless you ask us to.
         </p>
       </GuestSection>
 

@@ -4756,15 +4756,15 @@
     "type": "string | null"
    },
    {
-    "name": "invited_at",
-    "type": "string | null"
-   },
-   {
     "name": "guardian_email",
     "type": "string | null"
    },
    {
     "name": "guardian_name",
+    "type": "string | null"
+   },
+   {
+    "name": "invited_at",
     "type": "string | null"
    },
    {
@@ -16274,6 +16274,10 @@
   "kind": "table",
   "columns": [
    {
+    "name": "booking_match",
+    "type": "string | null"
+   },
+   {
     "name": "comments",
     "type": "string | null"
    },
@@ -16298,6 +16302,10 @@
     "type": "string | null"
    },
    {
+    "name": "event_booking_id",
+    "type": "string | null"
+   },
+   {
     "name": "handled_at",
     "type": "string | null"
    },
@@ -16308,6 +16316,10 @@
    {
     "name": "id",
     "type": "string"
+   },
+   {
+    "name": "private_booking_id",
+    "type": "string | null"
    },
    {
     "name": "rating",
@@ -16327,6 +16339,10 @@
    },
    {
     "name": "submitted_ip",
+    "type": "string | null"
+   },
+   {
+    "name": "table_booking_id",
     "type": "string | null"
    },
    {

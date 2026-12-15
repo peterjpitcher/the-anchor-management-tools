@@ -15,6 +15,16 @@ import { retry } from '@/lib/retry'
 import { formatPhoneForStorage } from '@/lib/utils'
 import { feedbackSubmissionSchema } from '@/lib/feedback/schema'
 import { buildManagerFeedbackEmail } from '@/lib/feedback/manager-email'
+import {
+  FEEDBACK_VISIT_PARAM,
+  FEEDBACK_VISIT_SELECT,
+  findFeedbackVisitLink
+} from '@/lib/feedback/visit'
+import {
+  mapFeedbackVisit,
+  type FeedbackVisit,
+  type FeedbackVisitRow
+} from '@/lib/feedback/visit-format'
 import { DEFAULT_FEEDBACK_SOURCE, sanitizeFeedbackSource } from './source'
 
 const MANAGER_EMAIL = process.env.MANAGER_EMAIL || 'manager@the-anchor.pub'
@@ -114,22 +124,40 @@ export async function POST(request: NextRequest) {
   const source =
     sanitizeFeedbackSource((body as Record<string, unknown>).src) ?? DEFAULT_FEEDBACK_SOURCE
 
+  // The booking whose review link brought the guest here, when there is one.
+  const visitLink = await findFeedbackVisitLink(
+    supabase,
+    (body as Record<string, unknown>)[FEEDBACK_VISIT_PARAM]
+  )
+
   // 9. Insert the row
-  const { data: inserted, error: insertError } = await supabase
+  const row = {
+    rating: parsed.rating,
+    comments: parsed.comments?.trim() || null,
+    customer_name: customerName,
+    customer_email: customerEmail,
+    customer_phone: customerPhone,
+    contact_consent: hasConsent,
+    source,
+    submitted_ip: getClientIp(request),
+    user_agent: request.headers.get('user-agent')
+  }
+  let { data: inserted, error: insertError } = await supabase
     .from('review_feedback')
-    .insert({
-      rating: parsed.rating,
-      comments: parsed.comments?.trim() || null,
-      customer_name: customerName,
-      customer_email: customerEmail,
-      customer_phone: customerPhone,
-      contact_consent: hasConsent,
-      source,
-      submitted_ip: getClientIp(request),
-      user_agent: request.headers.get('user-agent')
-    })
+    .insert(visitLink ? { ...row, ...visitLink, booking_match: 'link' } : row)
     .select('id')
     .single()
+
+  // The booking is a bonus and must never cost us the feedback (it could have
+  // been deleted a moment ago, say), so a refused link is saved without one.
+  if (insertError && visitLink) {
+    console.error('[Feedback] Could not save feedback with its booking; saving without', {
+      error: insertError.message
+    })
+    const retried = await supabase.from('review_feedback').insert(row).select('id').single()
+    inserted = retried.data
+    insertError = retried.error
+  }
 
   if (insertError || !inserted) {
     await releaseIdempotencyClaim(supabase, key, requestHash)
@@ -137,6 +165,7 @@ export async function POST(request: NextRequest) {
   }
 
   const id = inserted.id
+  const visit = visitLink ? await loadVisit(supabase, id) : null
 
   // 10. Best-effort manager email — retried on transient failure, but must
   // NOT fail the request (the submission is already saved to the inbox).
@@ -151,7 +180,8 @@ export async function POST(request: NextRequest) {
             customerName,
             customerEmail,
             customerPhone,
-            contactConsent: hasConsent
+            contactConsent: hasConsent,
+            visit
           })
         })
         if (!emailResult.success) {
@@ -177,6 +207,27 @@ export async function POST(request: NextRequest) {
 
   // 12. Success — pass the method so the 201 is sent with no-store
   return createApiResponse({ ok: true }, 201, {}, 'POST')
+}
+
+/** The visit for the manager's email. Best effort: the email goes without it if this fails. */
+async function loadVisit(
+  supabase: ReturnType<typeof createAdminClient>,
+  id: string
+): Promise<FeedbackVisit | null> {
+  try {
+    const { data, error } = await supabase
+      .from('review_feedback')
+      .select(FEEDBACK_VISIT_SELECT)
+      .eq('id', id)
+      .maybeSingle()
+    if (error) throw error
+    return data ? mapFeedbackVisit(data as unknown as FeedbackVisitRow) : null
+  } catch (visitError) {
+    console.error('[Feedback] Could not load the visit for the manager email', {
+      error: visitError instanceof Error ? visitError.message : String(visitError)
+    })
+    return null
+  }
 }
 
 export async function OPTIONS() {

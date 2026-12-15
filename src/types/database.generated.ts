@@ -4803,9 +4803,9 @@ export type Database = {
           employment_start_date: string | null
           first_name: string | null
           first_shift_date: string | null
-          invited_at: string | null
           guardian_email: string | null
           guardian_name: string | null
+          invited_at: string | null
           job_title: string | null
           keyholder_status: boolean | null
           last_name: string | null
@@ -4834,9 +4834,9 @@ export type Database = {
           employment_start_date?: string | null
           first_name?: string | null
           first_shift_date?: string | null
-          invited_at?: string | null
           guardian_email?: string | null
           guardian_name?: string | null
+          invited_at?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null
@@ -4864,9 +4864,9 @@ export type Database = {
           employment_start_date?: string | null
           first_name?: string | null
           first_shift_date?: string | null
-          invited_at?: string | null
           guardian_email?: string | null
           guardian_name?: string | null
+          invited_at?: string | null
           job_title?: string | null
           keyholder_status?: boolean | null
           last_name?: string | null
@@ -17056,66 +17056,134 @@ export type Database = {
       }
       review_feedback: {
         Row: {
+          booking_match: string | null
           comments: string | null
           contact_consent: boolean
           created_at: string
           customer_email: string | null
           customer_name: string | null
           customer_phone: string | null
+          event_booking_id: string | null
           handled_at: string | null
           handled_by: string | null
           id: string
+          private_booking_id: string | null
           rating: number
           source: string
           staff_notes: string | null
           status: string
           submitted_ip: string | null
+          table_booking_id: string | null
           updated_at: string
           user_agent: string | null
         }
         ComputedFields: never
         Insert: {
+          booking_match?: string | null
           comments?: string | null
           contact_consent?: boolean
           created_at?: string
           customer_email?: string | null
           customer_name?: string | null
           customer_phone?: string | null
+          event_booking_id?: string | null
           handled_at?: string | null
           handled_by?: string | null
           id?: string
+          private_booking_id?: string | null
           rating: number
           source?: string
           staff_notes?: string | null
           status?: string
           submitted_ip?: string | null
+          table_booking_id?: string | null
           updated_at?: string
           user_agent?: string | null
         }
         Update: {
+          booking_match?: string | null
           comments?: string | null
           contact_consent?: boolean
           created_at?: string
           customer_email?: string | null
           customer_name?: string | null
           customer_phone?: string | null
+          event_booking_id?: string | null
           handled_at?: string | null
           handled_by?: string | null
           id?: string
+          private_booking_id?: string | null
           rating?: number
           source?: string
           staff_notes?: string | null
           status?: string
           submitted_ip?: string | null
+          table_booking_id?: string | null
           updated_at?: string
           user_agent?: string | null
         }
         Relationships: [
           {
+            foreignKeyName: "review_feedback_event_booking_id_fkey"
+            columns: ["event_booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_event_booking_id_fkey"
+            columns: ["event_booking_id"]
+            isOneToOne: false
+            referencedRelation: "reminder_timing_debug"
+            referencedColumns: ["booking_id"]
+          },
+          {
             foreignKeyName: "review_feedback_handled_by_fkey"
             columns: ["handled_by"]
             isOneToOne: false
             referencedRelation: "admin_users_view"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_private_booking_id_fkey"
+            columns: ["private_booking_id"]
+            isOneToOne: false
+            referencedRelation: "private_booking_sms_reminders"
+            referencedColumns: ["booking_id"]
+          },
+          {
+            foreignKeyName: "review_feedback_private_booking_id_fkey"
+            columns: ["private_booking_id"]
+            isOneToOne: false
+            referencedRelation: "private_booking_summary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_private_booking_id_fkey"
+            columns: ["private_booking_id"]
+            isOneToOne: false
+            referencedRelation: "private_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_private_booking_id_fkey"
+            columns: ["private_booking_id"]
+            isOneToOne: false
+            referencedRelation: "private_bookings_with_details"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_table_booking_id_fkey"
+            columns: ["table_booking_id"]
+            isOneToOne: false
+            referencedRelation: "table_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_feedback_table_booking_id_fkey"
+            columns: ["table_booking_id"]
+            isOneToOne: false
+            referencedRelation: "table_bookings_awaiting_confirmation"
             referencedColumns: ["id"]
           },
         ]
