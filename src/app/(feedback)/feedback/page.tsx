@@ -1,21 +1,24 @@
 import { GuestButton, GuestIntro, GuestShell } from '@/components/features/guest'
 import { sanitizeFeedbackSource } from '@/app/api/feedback/source'
 import { GOOGLE_REVIEW_URL } from '@/lib/feedback/google-review-url'
+import { FEEDBACK_VISIT_PARAM, sanitizeVisitToken } from '@/lib/feedback/visit'
 
 export const metadata = {
   title: 'How was your visit? - The Anchor',
 }
 
 interface FeedbackLandingPageProps {
-  searchParams: Promise<{ src?: string }>
+  searchParams: Promise<{ src?: string; v?: string }>
 }
 
 export default async function FeedbackLandingPage({ searchParams }: FeedbackLandingPageProps) {
   const params = await searchParams
   const src = sanitizeFeedbackSource(params.src)
-  const tellUsHref = src
-    ? `/feedback/tell-us?src=${encodeURIComponent(src)}`
-    : '/feedback/tell-us'
+  const visitToken = sanitizeVisitToken(params.v)
+  const query = new URLSearchParams()
+  if (src) query.set('src', src)
+  if (visitToken) query.set(FEEDBACK_VISIT_PARAM, visitToken)
+  const tellUsHref = query.size > 0 ? `/feedback/tell-us?${query}` : '/feedback/tell-us'
   return (
     <GuestShell centred>
       {/* The locality line is the one decorative flourish in the guest system,

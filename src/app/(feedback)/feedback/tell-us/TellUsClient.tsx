@@ -17,9 +17,11 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 interface TellUsClientProps {
   src?: string | null
+  /** From the guest's own review link; the server turns it into their booking. */
+  visitToken?: string | null
 }
 
-export function TellUsClient({ src }: TellUsClientProps) {
+export function TellUsClient({ src, visitToken }: TellUsClientProps) {
   const router = useRouter()
   const [idempotencyKey] = useState(() => crypto.randomUUID())
 
@@ -65,6 +67,7 @@ export function TellUsClient({ src }: TellUsClientProps) {
     if (email.trim()) payload.customerEmail = email.trim()
     if (phone.trim()) payload.customerPhone = phone.trim()
     if (src) payload.src = src
+    if (visitToken) payload.v = visitToken
 
     setSubmitting(true)
     try {

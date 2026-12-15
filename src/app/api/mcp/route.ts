@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { createErrorResponse, withMcpAuth } from '@/lib/api/auth'
 import { runAsMcpActor } from '@/lib/mcp/acting-context'
 import { createActingClient } from '@/lib/mcp/acting-session'
 import { buildMcpServer } from '@/lib/mcp/server'
+import { mcpMethodNotAllowed, serveMcpRequest } from '@/lib/mcp/transport'
 import { usageLabel } from '@/lib/mcp/usage-label'
 
 /**
@@ -46,31 +46,15 @@ export async function POST(request: Request): Promise<Response> {
 
     return runAsMcpActor({ userId, keyName: key.name, getClient }, async () => {
       const server = buildMcpServer({ keyName: key.name, userId, origin: new URL(request.url).origin })
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      })
-      await server.connect(transport)
-      try {
-        return await transport.handleRequest(request, { parsedBody: body })
-      } finally {
-        await server.close()
-      }
+      return serveMcpRequest(server, request, body)
     })
   })
 }
 
-function methodNotAllowed(): Response {
-  return new Response(JSON.stringify({ error: 'Use POST' }), {
-    status: 405,
-    headers: { 'content-type': 'application/json', allow: 'POST' },
-  })
-}
-
 export function GET(): Response {
-  return methodNotAllowed()
+  return mcpMethodNotAllowed()
 }
 
 export function DELETE(): Response {
-  return methodNotAllowed()
+  return mcpMethodNotAllowed()
 }

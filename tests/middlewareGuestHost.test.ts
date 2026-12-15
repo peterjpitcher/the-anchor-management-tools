@@ -83,6 +83,7 @@ describe('middleware on the guest host', () => {
     '/private-bookings/abc',
     '/api/table-bookings',
     '/api/mcp',
+    '/api/mcp/takings',
     '/api/cron/anything',
     '/api/webhooks/twilio',
     '/api/foo.json',
