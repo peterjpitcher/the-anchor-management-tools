@@ -295,22 +295,29 @@ export function decideCustomerPayment(
   return recentInvoices.length ? review('no_exact_fit', [], []) : { kind: 'none' }
 }
 
+/** The customer a bank payment was placed with, and the dates of the recorded payments that did it. */
+export type EvidenceMatch = { customerId: string; paymentDates: string[] }
+
 /**
  * The customer a bank payment belongs to, found from the payments already recorded on invoices
  * rather than from the payer's name. Only when the evidence is solid: exactly one recorded payment
  * of the same amount dated within `EVIDENCE_WINDOW_DAYS`, or exactly one set of two or more
  * payments of one customer, on one day, that add up to it, and nothing else that fits. Anything
  * else (nothing fits, or several things fit) names nobody and the payment is left as it is.
+ * A same-day group too big to search is ruled out only when its total is below the amount: when it
+ * could hold a fit, nobody is named.
  *
  * It only names the customer: whether to link, or ask a person, is still decided by
  * `decideCustomerPayment` against that customer's own invoices and payments.
  */
-export function customerFromEntries(payment: CustomerBankPayment, entries: EvidenceEntry[]): string | null {
+export function evidenceForPayment(payment: CustomerBankPayment, entries: EvidenceEntry[]): EvidenceMatch | null {
   if (!(payment.amount > 0)) return null
   const target = pence(payment.amount)
   const near = entries.filter((entry) => within(daysBetween(payment.date, entry.paymentDate), EVIDENCE_WINDOW_DAYS, EVIDENCE_WINDOW_DAYS))
 
-  const options: string[] = near.filter((entry) => pence(entry.amount) === target).map((entry) => entry.customerId)
+  const options: EvidenceMatch[] = near
+    .filter((entry) => pence(entry.amount) === target)
+    .map((entry) => ({ customerId: entry.customerId, paymentDates: [entry.paymentDate] }))
 
   // One bank payment entered as several, one per invoice, on the same day, for one customer.
   const byCustomerDay = new Map<string, EvidenceEntry[]>()
@@ -319,9 +326,22 @@ export function customerFromEntries(payment: CustomerBankPayment, entries: Evide
     byCustomerDay.set(key, [...(byCustomerDay.get(key) ?? []), entry])
   }
   for (const group of byCustomerDay.values()) {
-    if (group.length < 2 || group.length > MAX_SET_SEARCH_ITEMS) continue
-    for (const set of setsAddingUpTo(group, (entry) => pence(entry.amount), target, 2)) options.push(set[0].customerId)
+    if (group.length < 2) continue
+    if (group.length > MAX_SET_SEARCH_ITEMS) {
+      // Not searched, so a fit cannot be ruled out unless the whole group is worth less than the line.
+      const total = group.reduce((sum, entry) => sum + pence(entry.amount), 0)
+      if (total >= target) return null
+      continue
+    }
+    for (const set of setsAddingUpTo(group, (entry) => pence(entry.amount), target, 2)) {
+      options.push({ customerId: set[0].customerId, paymentDates: [set[0].paymentDate] })
+    }
   }
 
   return options.length === 1 ? options[0] : null
+}
+
+/** The customer alone: see `evidenceForPayment`. */
+export function customerFromEntries(payment: CustomerBankPayment, entries: EvidenceEntry[]): string | null {
+  return evidenceForPayment(payment, entries)?.customerId ?? null
 }

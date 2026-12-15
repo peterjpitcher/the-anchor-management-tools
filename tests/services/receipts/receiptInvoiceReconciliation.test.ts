@@ -720,6 +720,52 @@ describe('reconciliation: a customer payment whose payer leads to no customer (1
     expect(matchCalls(calls)).toHaveLength(0)
   })
 
+  it('names nobody for a line when another unmatched bank line of the amount is dated near the recorded payment', async () => {
+    const { calls } = arrange({
+      // 5 October and 9 October: both fit the one recorded payment of 5 October, so neither is linked.
+      payments: [unlinkedPayment('tx-5', DHL, 890, '2026-10-05'), unlinkedPayment('tx-9', DHL.replace('3502', '3501'), 890, '2026-10-09')],
+      invoices: [paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29')],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05')],
+    })
+
+    const summary = await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-5'], initiatedBy: USER })
+
+    // tx-9 is not in this run's transactions: it is found in the table.
+    expect(summary).toMatchObject({ referenceFreeReviewed: 0, referenceFreeLinked: 0, referenceFreeForReview: 0 })
+    expect(matchCalls(calls)).toHaveLength(0)
+    expect(ledgerCalls(calls)).toHaveLength(0)
+  })
+
+  it('still links when the other line of the amount is already matched', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-5', DHL, 890, '2026-10-05'), unlinkedPayment('tx-9', DHL.replace('3502', '3501'), 890, '2026-10-09')],
+      invoices: [paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29')],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05')],
+      matches: [{ id: 'm-9', receipt_transaction_id: 'tx-9', invoice_id: null, invoice_number: 'INV-OTHER', match_status: 'matched' }],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-5'], initiatedBy: USER })
+
+    expect(matchCalls(calls).map((call) => call.args.p_invoice_payment_id)).toEqual(['pay-a'])
+  })
+
+  it('never names a customer for a line a rule closed as no receipt required, even when a recorded payment fits exactly', async () => {
+    const { db, calls } = arrange({
+      payments: [
+        unlinkedPayment('tx-rule', 'STRIPE PAYOUT', 890, '2026-10-05', { status: 'no_receipt_required', rule_applied_id: 'rule-1', vendor_source: 'rule' }),
+      ],
+      invoices: [paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29')],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05')],
+    })
+
+    const summary = await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-rule'], initiatedBy: USER })
+
+    expect(summary).toMatchObject({ referenceFreeReviewed: 0, referenceFreeLinked: 0, referenceFreeForReview: 0 })
+    expect(matchCalls(calls)).toHaveLength(0)
+    expect(ledgerCalls(calls)).toHaveLength(0)
+    expectNoDirectWrites(db)
+  })
+
   it('does not look for evidence for a payer already linked to a customer, and never changes an invoice', async () => {
     const { db, calls } = arrange({
       payments: [inwardPayment('tx-free', { details: 'CLIENT CLIENT', vendor_id: RECEIPT_VENDOR, vendor_name: 'Client Ltd', vendor_source: 'rule' })],

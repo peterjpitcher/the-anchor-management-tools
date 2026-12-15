@@ -13,8 +13,9 @@ import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { shiftIsoDate } from '@/lib/dateUtils'
 import { enqueueMissingInvoiceAttachments } from './receiptInvoiceFiles'
 import {
-  customerFromEntries,
   decideCustomerPayment,
+  ENTRY_WINDOW_DAYS,
+  evidenceForPayment,
   EVIDENCE_WINDOW_DAYS,
   LOOSE_ENTRY_DAYS_AFTER,
   LOOSE_ENTRY_DAYS_BEFORE,
@@ -873,13 +874,46 @@ async function resolveCustomersFromRecordedPayments(
   })
 
   for (const transaction of transactions) {
-    const customer = customerFromEntries(
+    const match = evidenceForPayment(
       { id: transaction.id, date: transaction.transaction_date, amount: receiptTransactionAmount(transaction) },
       evidence
     )
-    if (customer) found.set(transaction.id, customer)
+    if (!match) continue
+    // Another bank line of this amount close to the recorded payment, still unmatched, could be its
+    // money just as well. The customer's own book cannot see it (no customer yet), so look for it here,
+    // in the whole table: it may be from an earlier import.
+    if (await hasCompetingBankLine(supabase, transaction, match.paymentDates)) continue
+    found.set(transaction.id, match.customerId)
   }
   return found
+}
+
+/** Whether another unmatched money-in line of the same amount is dated near one of these recorded payments. */
+async function hasCompetingBankLine(
+  supabase: AdminClient,
+  transaction: ReceiptTransaction,
+  paymentDates: string[]
+): Promise<boolean> {
+  const amount = receiptTransactionAmount(transaction)
+  const sorted = [...paymentDates].sort()
+  const from = shiftIsoDate(sorted[0], -ENTRY_WINDOW_DAYS) ?? sorted[0]
+  const to = shiftIsoDate(sorted[sorted.length - 1], ENTRY_WINDOW_DAYS) ?? sorted[sorted.length - 1]
+  const lines = await fetchAllRows<{ id: string }>(
+    (rangeFrom, rangeTo) =>
+      supabase
+        .from('receipt_transactions')
+        .select('id')
+        .eq('amount_in', amount)
+        .neq('id', transaction.id)
+        .gte('transaction_date', from)
+        .lte('transaction_date', to)
+        .order('id', { ascending: true })
+        .range(rangeFrom, rangeTo),
+    { label: 'other bank payments of the same amount' }
+  )
+  if (!lines.length) return false
+  const matched = await loadMatchedTransactionIds(supabase, lines.map((line) => line.id))
+  return lines.some((line) => !matched.has(line.id))
 }
 
 type ReviewDecision = Extract<CustomerPaymentDecision, { kind: 'review' }>
@@ -1080,9 +1114,16 @@ async function runReferenceFreePass(
   const customerByTransaction = await resolveInvoiceVendorIds(supabase, open)
   // A payer whose name leads to no customer (a managing agent, a trading name the invoice does not
   // use, a vendor not yet linked) is placed by the one recorded payment that is exactly its money.
+  // Never a line a rule or a person closed as "no receipt required" (card payouts, cash deposits,
+  // refunds): linking it would overwrite the rule's vendor and give it an invoice copy.
   const fromEvidence = await resolveCustomersFromRecordedPayments(
     supabase,
-    open.filter((transaction) => !customerByTransaction.has(transaction.id))
+    open.filter(
+      (transaction) =>
+        !customerByTransaction.has(transaction.id) &&
+        transaction.status !== 'no_receipt_required' &&
+        !transaction.rule_applied_id
+    )
   )
   for (const [transactionId, customer] of fromEvidence) customerByTransaction.set(transactionId, customer)
   const byCustomer = new Map<string, ReceiptTransaction[]>()

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_SET_SEARCH_ITEMS,
   customerFromEntries,
+  evidenceForPayment,
   decideCustomerPayment,
   outstandingOf,
   type CustomerBankPayment,
@@ -339,6 +340,26 @@ describe('customerFromEntries', () => {
     ]
 
     expect(customerFromEntries(payment('2026-10-05', 1000), entries)).toBeNull()
+  })
+
+  it('names nobody when a same-day group too big to search could hold a fit', () => {
+    // One 1,300.00 payment for A, and thirteen 100.00 payments for B on the same day.
+    const thirteen = Array.from({ length: 13 }, (_, index) => evidence({ id: `b-${index}`, amount: 100, customerId: 'b' }))
+    const entries = [evidence({ id: 'a', amount: 1300, customerId: 'a' }), ...thirteen]
+
+    expect(MAX_SET_SEARCH_ITEMS).toBeLessThan(13)
+    expect(customerFromEntries(payment('2026-10-05', 1300), entries)).toBeNull()
+  })
+
+  it('still ignores a too-big group whose total is below the amount', () => {
+    const thirteen = Array.from({ length: 13 }, (_, index) => evidence({ id: `b-${index}`, amount: 10, customerId: 'b' }))
+    const entries = [evidence({ id: 'a', amount: 1300, customerId: 'a' }), ...thirteen]
+
+    expect(customerFromEntries(payment('2026-10-05', 1300), entries)).toBe('a')
+  })
+
+  it('says which dates the evidence was recorded on', () => {
+    expect(evidenceForPayment(payment('2026-10-06', 890), [evidence()])).toEqual({ customerId: 'susan-herd', paymentDates: ['2026-10-05'] })
   })
 
   it('names nobody when nothing fits, and for money going out', () => {
