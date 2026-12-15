@@ -2,20 +2,21 @@
 -- OJ-EPOS tasks/build-specs/L26-A19-voucher-slips.md sections 5, 9 and 10; Peter, 15 December 2026).
 --
 -- One transaction. Nothing is dropped and no existing function is replaced. Schema changes are additive;
--- the data changes are the slip lines and the guarded wording in step 1b.
+-- the data changes are the slip lines, the guarded wording in step 1b and the guarded till rules in step 1c.
 -- * voucher_types.slip_text: the short line printed under the prize, filled for the 11 types.
 -- * voucher_types.entitlement_html: four item vouchers say they always take the cheapest (guarded).
+-- * voucher_types till rules: the free drink covers bottled beer, both roast vouchers any day (guarded).
 -- * voucher_batches.slip: a batch made on demand for receipt-printer vouchers (never digital).
 -- * vouchers.create_key and approved_by_*: one voucher per key, and who approved it, for the
---   daily limit of 20 per approver per London day.
+--   daily limit of 20 per approver per London day, at the till and in AMS together.
 -- * terms_versions v2.1: v2.0 with clauses 16 and 17 (positions 15 and 16) reworded. New A4
 --   batches take it because batch generation picks the newest by effective_from, created_at.
 -- * voucher_print_requests: AMS asking the till to print (waiting, taken, printed, not_printed).
 -- * voucher_create_issued: makes one issued voucher in one step, service_role only.
 --
 -- Safe to run twice: columns and indexes are added if missing, checks are dropped and added again,
--- slip_text is filled only where it is still null (a later edit in AMS is never overwritten), step 1b
--- changes a type's words only while they are exactly as read live on 15 December 2026, the
+-- slip_text is filled only where it is still null (a later edit in AMS is never overwritten), steps 1b
+-- and 1c change a type's words or rules only while they are exactly as read live on 15 December 2026, the
 -- terms row is inserted only if absent, and the function is created or replaced with its grants.
 
 begin;
@@ -47,8 +48,8 @@ update public.voucher_types t
    and t.slip_text is null;
 
 -- 1b. What each item voucher gives, on the terms page: it always takes the cheapest (Peter, 15 December
---     2026: "It's always the cheapest item"), the free drink covers a bottle of beer, and the 20% off roasts
---     works on any day. Each type is changed only while its words are exactly as read live on 15 December
+--     2026: "It's always the cheapest item"), the free drink covers a bottle of beer, and both roast
+--     vouchers work on any day. Each type is changed only while its words are exactly as read live on 15 December
 --     2026, so an edit made in AMS since is never overwritten; a type that does not match is left and named.
 do $$
 declare
@@ -58,7 +59,7 @@ begin
     select * from (values
       ('free-drink', $w$<p>This voucher may be exchanged for one of the following:</p><ul><li>One pint of any available draught product</li><li>One standard glass of house wine</li><li>One single standard spirit with a standard mixer</li><li>One regular soft drink</li></ul><p>Doubles, cocktails, premium spirits, bottles of wine, pitchers, sharers and packaged drinks are excluded unless expressly approved by a manager.</p>$w$, $w$<p>This voucher may be exchanged for one of the following:</p><ul><li>One pint of any available draught product</li><li>One bottle of beer</li><li>One standard glass of house wine</li><li>One single standard spirit with a standard mixer</li><li>One regular soft drink</li></ul><p>Where more than one of these is on the bill, the cheapest is the one that is free.</p><p>Doubles, cocktails, premium spirits, bottles of wine, pitchers, sharers and other packaged drinks are excluded unless expressly approved by a manager.</p>$w$),
       ('house-wine', $w$<p>This voucher may be exchanged for one 750ml bottle of available house red, white or rosé still wine. It does not include sparkling wine, Champagne or premium bottled wine.</p><p>Alcohol may only be supplied to someone aged 18 or over, and valid photographic identification may be required.</p>$w$, $w$<p>This voucher may be exchanged for one 750ml bottle of available house red, white or rosé still wine. It does not include sparkling wine, Champagne or premium bottled wine.</p><p>Where more than one bottle of house wine is on the bill, the cheapest is the one that is free.</p><p>Alcohol may only be supplied to someone aged 18 or over, and valid photographic identification may be required.</p>$w$),
-      ('roast-two', $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$, $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu. Where more than two roasts are on the bill, the two cheapest are the ones that are free.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$),
+      ('roast-two', $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$, $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu. Where more than two roasts are on the bill, the two cheapest are the ones that are free.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service, on any day, and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$),
       ('roast-20-six', $w$<p>This voucher provides 20% off Sunday roasts ordered from The Anchor’s available Sunday roast menu, for up to six roasts in one transaction.</p><p>The discount applies to the roasts themselves only. All other food and all drinks are excluded, including starters, desserts, additional sides, upgrades and supplements. A seventh roast and beyond is charged in full.</p><p>It is valid on an ordinary Sunday during advertised Sunday roast service. It is not valid against the Christmas menu or any special occasion menu, such as Mother’s Day, Father’s Day or Easter.</p><p>Advance booking is required and availability is not guaranteed. The voucher may be used once only and must be redeemed in a single transaction.</p>$w$, $w$<p>This voucher provides 20% off Sunday roasts ordered from The Anchor’s available Sunday roast menu, for up to six roasts in one transaction. Where more than six roasts are on the bill, the discount applies to the six cheapest.</p><p>The discount applies to the roasts themselves only. All other food and all drinks are excluded, including starters, desserts, additional sides, upgrades and supplements. A seventh roast and beyond is charged in full.</p><p>It is valid during advertised Sunday roast service, on any day. It is not valid against the Christmas menu or any special occasion menu, such as Mother’s Day, Father’s Day or Easter.</p><p>Advance booking is required and availability is not guaranteed. The voucher may be used once only and must be redeemed in a single transaction.</p>$w$)
     ) as v(id, was, now_reads)
   loop
@@ -72,6 +73,40 @@ begin
       raise notice 'voucher type % has other words than expected; its entitlement was left as it is', v_row.id;
     end if;
   end loop;
+end;
+$$;
+
+-- 1c. The till rules Peter approved on 15 December 2026: the free drink also covers bottled beer, and both
+--     roast vouchers work on any day ("As long as it's a Sunday roast, it can be a Sunday roast for two on
+--     any day"; the 20% off roasts the same). Guarded like 1b: a type changes only while its rules and their
+--     words are exactly as read live on 15 December 2026; one that does not match is left and named. The
+--     new till_rules_text is what AMS itself writes for these rules (rulesInWords in
+--     src/lib/vouchers/till-rules.ts, with the till's product and category names).
+do $$
+begin
+  update public.voucher_types
+     set till_category_codes = '{beer_cider_draught,beer_cider_shandy,beer_cider_bottled_beer,softs_draught,softs_cocktails_soft_drinks,softs_cocktails_mixers}',
+         till_rules_text = $w$Only on: Draught, Shandy, Bottled Beer, Draught Softs, Soft Drinks, Bottled Mixers, Bacardi (Single) and 56 more items. Any day, any time.$w$
+   where id = 'free-drink'
+     and till_category_codes = '{beer_cider_draught,beer_cider_shandy,softs_draught,softs_cocktails_soft_drinks,softs_cocktails_mixers}'
+     and till_rules_text = $w$Only on: Draught, Shandy, Draught Softs, Soft Drinks, Bottled Mixers, Bacardi (Single), Bacardi Carta Negra (Single) and 55 more items. Any day, any time.$w$;
+  if not found and not exists (
+    select 1 from public.voucher_types where id = 'free-drink' and 'beer_cider_bottled_beer' = any(till_category_codes)
+  ) then
+    raise notice 'voucher type free-drink has other till rules than expected; they were left as they are';
+  end if;
+
+  update public.voucher_types
+     set till_weekdays = '{}',
+         till_rules_text = $w$Only on: Roast Beef, Kids Roast Pork, Chicken & Wild Mushroom Pie Roast, Beetroot & Butternut Squash Wellington and 4 more items. Any day, any time.$w$
+   where id in ('roast-two', 'roast-20-six')
+     and till_weekdays = '{0}'
+     and till_rules_text = $w$Only on: Roast Beef, Kids Roast Pork, Chicken & Wild Mushroom Pie Roast, Beetroot & Butternut Squash Wellington and 4 more items. Sunday, any time.$w$;
+  if exists (
+    select 1 from public.voucher_types where id in ('roast-two', 'roast-20-six') and till_weekdays <> '{}'
+  ) then
+    raise notice 'a roast voucher type has other till rules than expected; it was left as it is';
+  end if;
 end;
 $$;
 
@@ -208,6 +243,8 @@ declare
   v_approver employees%rowtype;
   v_approver_name text;
   v_approver_lock text;
+  v_approver_emp uuid;
+  v_approver_user uuid;
   v_count integer;
   v_day_start timestamptz;
   v_day_end timestamptz;
@@ -306,31 +343,35 @@ begin
       nullif(btrim(coalesce(p_approver_name, '')), ''),
       nullif(btrim(coalesce(v_approver.first_name, '') || ' ' || coalesce(v_approver.last_name, '')), ''),
       'Manager');
-    v_approver_lock := 'e:' || p_approver_employee_id::text;
   else
     if p_approver_user_id is null then
       return jsonb_build_object('success', false, 'error_code', 'VALIDATION_ERROR', 'current_status', null,
         'message', 'approver_user_id is required');
     end if;
     v_approver_name := coalesce(nullif(btrim(coalesce(p_approver_name, '')), ''), v_actor_name);
-    v_approver_lock := 'u:' || p_approver_user_id::text;
   end if;
 
-  -- e. The daily limit: every voucher this approver approved on the London day, whatever its
-  --    status now. The lock makes two sessions for one approver count one after the other.
+  -- e. The daily limit: every voucher this person approved on the London day, at the till and in AMS
+  --    together (spec decision 2), whatever its status now. A till manager and an AMS user are one
+  --    person when employees.auth_user_id links them. The lock is on the person (their AMS user when
+  --    they have one), so two sessions for one approver, from either place, count one after the other.
+  if p_source = 'foh' then
+    v_approver_emp := p_approver_employee_id;
+    select e.auth_user_id into v_approver_user from employees e where e.employee_id = p_approver_employee_id;
+  else
+    v_approver_user := p_approver_user_id;
+  end if;
+  v_approver_lock := coalesce('u:' || v_approver_user::text, 'e:' || v_approver_emp::text);
   perform pg_advisory_xact_lock(hashtext('voucher-approver:' || v_approver_lock));
 
   v_day_start := p_london_today::timestamp at time zone 'Europe/London';
   v_day_end := (p_london_today + 1)::timestamp at time zone 'Europe/London';
-  if p_source = 'foh' then
-    select count(*) into v_count from vouchers
-     where approved_by_employee_id = p_approver_employee_id
-       and created_at >= v_day_start and created_at < v_day_end;
-  else
-    select count(*) into v_count from vouchers
-     where approved_by_user_id = p_approver_user_id
-       and created_at >= v_day_start and created_at < v_day_end;
-  end if;
+  select count(*) into v_count from vouchers v
+   where v.created_at >= v_day_start and v.created_at < v_day_end
+     and ((v_approver_emp is not null and v.approved_by_employee_id = v_approver_emp)
+       or (v_approver_user is not null and v.approved_by_user_id = v_approver_user)
+       or (v_approver_user is not null and v.approved_by_employee_id in
+             (select e.employee_id from employees e where e.auth_user_id = v_approver_user)));
   if v_count >= p_daily_limit then
     return jsonb_build_object('success', false, 'error_code', 'DAILY_LIMIT', 'current_status', null,
       'message', format('That manager has approved %s vouchers today, the most allowed. Ask another manager.', p_daily_limit));
