@@ -29,6 +29,7 @@
 | `call_app_route` | Call one as Peter; JSON as data, PDFs, CSVs and images as files (10 MB max). Marked destructive |
 | `describe_data` | Tables and views, or one table's columns |
 | `query_records` | Read rows from any table or view (row level security applies), up to 1,000 a call |
+| `get_takings` | The till's takings against target: today, week, month, last 30 days. Also the only tool at `/api/mcp/takings` (below) |
 
 There is no raw table write on purpose: every change the app can make is an action or a staff route.
 
@@ -73,6 +74,15 @@ A claude.ai custom connector with a request header (Anthropic's "Request headers
 6. The key does not expire on its own: the API keys screen cannot set an expiry.
 
 An OAuth sign-in for claude.ai (expiring tokens and a PIN at connect time) is specified and parked in `tasks/spec-2026-11-10-mcp-oauth.md`; it is built only if Peter asks.
+
+## Takings only: the iPhone widget
+
+`POST /api/mcp/takings` is a second, much smaller MCP server with one read-only tool, `get_takings` (Peter, 15 December 2026). It feeds the takings widget in the Claude app on his iPhone through a claude.ai custom connector.
+
+- The key needs the scope `read:takings`, ticked by name; `*` does not grant it, `mcp:full` does not open this route, and `read:takings` does not open `/api/mcp`. It never acts as Peter's account and does not need `MCP_ACTING_USER_ID`.
+- The figures come from the till's performance feed (`src/lib/till/performance.ts`), in pence. A fault is an error result, never zeros. `rehearsal` is true until the till goes live.
+- Connecting: create a key on Settings, API keys with only **Takings: Read Sales Totals Only (iPhone widget)** ticked; then claude.ai, Customize, Connectors, Add custom connector. Name `Anchor takings` (the widget finds it by this exact name), server URL `https://management.orangejelly.co.uk/api/mcp/takings`, authentication **No sign-in**, request header `x-api-key` with the key as its value.
+- To stop it, switch that key off on Settings, API keys.
 
 ## Rollback
 
