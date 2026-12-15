@@ -59,7 +59,7 @@ export function GuestDialog({
         // A tap on the dimmed page lands on the <dialog> itself, outside the card.
         if (event.target === event.currentTarget) onClose()
       }}
-      className="w-full max-w-md bg-transparent px-4 backdrop:bg-overlay"
+      className="m-auto w-full max-w-md bg-transparent px-4 backdrop:bg-overlay"
     >
       <div
         onClickCapture={(event) => {
