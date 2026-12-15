@@ -1,3 +1,14 @@
+# Takings-only connection for the iPhone widget, 15 December 2026
+
+Owner approved on 15 December 2026 ("Yes, all of it"): build it, put it live, a key that opens takings
+only, and one read of the takings to build the widget. No migration.
+
+- [x] Scope `read:takings`, guard, `POST /api/mcp/takings` with one read-only tool, same tool on `/api/mcp`.
+- [x] Tests: key guard, separation from `mcp:full` both ways, figures, three feed faults.
+- [ ] Gates, PR, CI, merge, deploy verified; systems map updated.
+- [ ] Owner makes the key and adds the claude.ai connector `Anchor takings`.
+- [ ] Widget (claude.ai artifact, not in this repository) switched from demo to real figures and seen on his phone.
+
 # Repeating event details, 27 November 2026
 
 Owner approved all six on 27 November 2026 ("Yes to all six"): give a repeating event the same

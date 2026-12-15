@@ -33,7 +33,7 @@ Turnstile-checked endpoints: `recruitment/applications` (keyless callers only), 
 
 External API auth: `src/lib/api/auth.ts` hashes keys (SHA-256) and looks them up in `api_keys` (permissions, `rate_limit`, `is_active`, `expires_at`); `checkRateLimit()` is per key.
 
-Agent bridge: `mcp` (`POST /api/mcp`), an MCP server for Peter's agents that runs the server actions and staff routes as his account; key scope `mcp:full` (never granted by `*`), acting account `MCP_ACTING_USER_ID`. See `docs/agent-mcp.md`.
+Agent bridge: `mcp` (`POST /api/mcp`), an MCP server for Peter's agents that runs the server actions and staff routes as his account; key scope `mcp:full` (never granted by `*`), acting account `MCP_ACTING_USER_ID`. See `docs/agent-mcp.md`. Beside it `mcp/takings` (`POST /api/mcp/takings`) has one read-only tool, the till's takings against target, for the owner's iPhone widget; key scope `read:takings`, by name, which opens nothing else.
 
 ## 2. Scheduled jobs inventory (2026-09-18)
 

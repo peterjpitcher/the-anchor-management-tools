@@ -160,7 +160,7 @@ describe('/api/mcp key guard', () => {
 })
 
 describe('/api/mcp tools', () => {
-  it('initialises and lists the nine tools', async () => {
+  it('initialises and lists the ten tools', async () => {
     const init = await post(rpc('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
@@ -173,7 +173,7 @@ describe('/api/mcp tools', () => {
     const tools = (await list.json()).result.tools as Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }>
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'call_app_route', 'describe_action', 'describe_data', 'find_actions', 'find_app_routes',
-      'get_status', 'query_records', 'run_action', 'run_read_action',
+      'get_status', 'get_takings', 'query_records', 'run_action', 'run_read_action',
     ])
     expect(tools.find((tool) => tool.name === 'run_action')?.annotations?.destructiveHint).toBe(true)
     expect(tools.find((tool) => tool.name === 'run_read_action')?.annotations?.readOnlyHint).toBe(true)

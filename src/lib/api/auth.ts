@@ -579,6 +579,19 @@ export async function withMcpAuth(
   return withNamedScopeAuth(request, label, MCP_SCOPE, 'This key does not have agent access', handler);
 }
 
+/**
+ * The guard for /api/mcp/takings, the takings widget's way in. Same answers as withMcpAuth, and the
+ * '*' wildcard does not open it: the pub's sales figures go only to a key that holds `read:takings`
+ * by name. That key opens nothing else (owner decision, 15 December 2026).
+ */
+export async function withTakingsAuth(
+  request: Request,
+  label: string,
+  handler: (apiKey: ApiKey) => Promise<Response>
+): Promise<Response> {
+  return withNamedScopeAuth(request, label, 'read:takings', 'This key does not have takings access', handler);
+}
+
 /** The one scope that opens /api/till/foh/*. See src/lib/api/scopes.ts. */
 export const TILL_FOH_SCOPE: ApiKeyScope = 'till:foh';
 

@@ -6,7 +6,7 @@ interface JsonRpcMessage {
 }
 
 /** Names a call for the usage log: the tool, plus the action, route or table it touched. */
-export function usageLabel(body: unknown): string {
+export function usageLabel(body: unknown, base = '/api/mcp'): string {
   const messages = (Array.isArray(body) ? body : [body]) as JsonRpcMessage[]
   const parts = messages.map((message) => {
     if (!message || typeof message !== 'object') return 'invalid'
@@ -20,5 +20,5 @@ export function usageLabel(body: unknown): string {
             : ''
     return target ? `${tool}:${target}` : tool
   })
-  return `/api/mcp/${parts.join(',')}`.slice(0, MAX_LABEL_CHARS)
+  return `${base}/${parts.join(',')}`.slice(0, MAX_LABEL_CHARS)
 }
