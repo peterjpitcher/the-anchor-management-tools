@@ -13,6 +13,7 @@ import {
   runAction,
   textResult,
 } from '@/lib/mcp/bridge'
+import { registerTakingsTool } from '@/lib/mcp/takings'
 import { FILTER_OPERATORS, MAX_QUERY_ROWS, TABLES, describeData, queryRecords } from '@/lib/mcp/records'
 
 /**
@@ -31,6 +32,7 @@ How to work:
 Rules:
 - Dates and times are Europe/London. Work out a weekday from a date with care, and say the date beside it.
 - Sending a message, taking or refunding money and deleting are real and immediate for real customers and staff. Follow Peter's approval rules for the agent you are running as before you do any of them.
+- get_takings reads the till's takings against target (today, week, month, 30 days).
 - get_status says which comms kill switches are on.`
 
 const argsSchema = z.array(z.unknown()).optional().describe('Arguments in parameter order, as a JSON array.')
@@ -191,6 +193,8 @@ export function buildMcpServer(options: { keyName: string; userId: string; origi
       }
     },
   )
+
+  registerTakingsTool(server)
 
   return server
 }
