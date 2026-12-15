@@ -62,11 +62,29 @@ function RatingDisplay({ rating }: { rating: number }): React.JSX.Element {
 function VisitCell({ item }: { item: ReviewFeedbackItem }): React.JSX.Element {
   if (!item.visit) return <span className="text-xs text-text-soft">Not known</span>
   const { when, detail } = describeFeedbackVisit(item.visit)
+  const booker = item.booker
   return (
     <div className="flex flex-col gap-0.5 text-xs">
       <span className="font-medium text-text">{when}</span>
       <span className="text-text-muted">{detail}</span>
       {!item.visit.certain && <span className="text-text-soft">Likely booking, matched by time</span>}
+      {booker && (
+        <div className="mt-1 flex flex-col gap-0.5">
+          <span className="text-text-muted">
+            Booked by <span className="font-medium text-text">{booker.name ?? 'name not recorded'}</span>
+          </span>
+          {booker.mobile && (
+            <a href={`tel:${booker.mobile}`} className={`text-text-muted hover:text-text ${LINK_FOCUS}`}>
+              {booker.mobile}
+            </a>
+          )}
+          {booker.email && (
+            <a href={`mailto:${booker.email}`} className={`break-all text-primary hover:underline ${LINK_FOCUS}`}>
+              {booker.email}
+            </a>
+          )}
+        </div>
+      )}
     </div>
   )
 }

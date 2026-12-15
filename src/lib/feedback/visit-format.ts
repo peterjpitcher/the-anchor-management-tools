@@ -123,3 +123,36 @@ export function describeFeedbackVisit(visit: FeedbackVisit): { when: string; det
 
   return { when: visit.time ? `${day}, ${visit.time}` : day, detail }
 }
+
+type BookerCustomer = Embedded<{
+  first_name: string | null
+  last_name: string | null
+  mobile_number: string | null
+  email: string | null
+}>
+
+export interface FeedbackBookerRow {
+  booker_table?: Embedded<{ customer: BookerCustomer }>
+  booker_event?: Embedded<{ customer: BookerCustomer }>
+  booker_private?: Embedded<{ customer: BookerCustomer }>
+}
+
+/** The guest who made the booking. Staff inbox only (see `FEEDBACK_BOOKER_SELECT`). */
+export interface FeedbackBooker {
+  name: string | null
+  mobile: string | null
+  email: string | null
+}
+
+export function mapFeedbackBooker(row: FeedbackBookerRow): FeedbackBooker | null {
+  const holder = one(row.booker_table) ?? one(row.booker_event) ?? one(row.booker_private)
+  const customer = holder ? one(holder.customer) : null
+  if (!customer) return null
+  const name = [customer.first_name, customer.last_name].map((part) => part?.trim()).filter(Boolean).join(' ')
+  const booker = {
+    name: name || null,
+    mobile: customer.mobile_number?.trim() || null,
+    email: customer.email?.trim() || null,
+  }
+  return booker.name || booker.mobile || booker.email ? booker : null
+}
