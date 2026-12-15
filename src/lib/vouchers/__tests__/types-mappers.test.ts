@@ -39,6 +39,9 @@ describe('voucher row mappers', () => {
       replaces_id: null,
       marketing_recipient_id: 'mcr-1',
       redeemed_value_pence: 450,
+      approved_by_employee_id: null,
+      approved_by_user_id: 'user-9',
+      approved_by_name: 'Sam Manager',
       created_at: '2026-06-30T10:00:00.000Z',
       updated_at: '2026-07-20T20:00:00.000Z',
     }
@@ -72,6 +75,9 @@ describe('voucher row mappers', () => {
       replacesId: null,
       marketingRecipientId: 'mcr-1',
       redeemedValuePence: 450,
+      approvedByEmployeeId: null,
+      approvedByUserId: 'user-9',
+      approvedByName: 'Sam Manager',
       createdAt: '2026-06-30T10:00:00.000Z',
       updatedAt: '2026-07-20T20:00:00.000Z',
     })
@@ -142,6 +148,7 @@ describe('voucher row mappers', () => {
         till_extra_with_category_codes: [],
         till_extra_product_ids: [],
         till_rules_printed: true,
+        slip_text: '£10 towards food from our menu. Not for drinks.',
         created_at: '2026-07-30T00:00:00.000Z',
         updated_at: '2026-07-30T00:00:00.000Z',
       }).displayTitle
@@ -175,6 +182,7 @@ describe('voucher row mappers', () => {
         till_extra_with_category_codes: [],
         till_extra_product_ids: [],
         till_rules_printed: true,
+        slip_text: '£10 towards food from our menu. Not for drinks.',
         created_at: '2026-11-02T00:00:00.000Z',
         updated_at: '2026-11-02T00:00:00.000Z',
       })
@@ -207,6 +215,7 @@ describe('voucher row mappers', () => {
         render_attempts: 1,
         render_error: null,
         digital: false,
+        slip: false,
         marketing_campaign_id: null,
         updated_at: '2026-07-30T00:05:00.000Z',
       }).pdfStatus
@@ -249,6 +258,7 @@ describe('voucher row mappers', () => {
       till_time_from: null,
       till_time_to: null,
       till_rules_text: null,
+      slip_text: null,
       created_at: '2026-12-15T00:00:00.000Z',
       updated_at: '2026-12-15T00:00:00.000Z',
     }

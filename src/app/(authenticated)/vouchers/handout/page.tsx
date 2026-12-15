@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getHandoutContext } from '@/app/actions/vouchers'
 import { PageLayout, Alert } from '@/ds'
-import { VOUCHERS_NAV } from '../_shared/nav'
+import { getVouchersNav } from '../_shared/nav-server'
 import { HandoutClient } from './HandoutClient'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +22,7 @@ export default async function HandoutModePage({
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'Hand-Out Mode: set the context once, then log each card as you hand it over',
-    navItems: VOUCHERS_NAV,
+    navItems: await getVouchersNav(),
     containerSize: 'md' as const,
   }
 

@@ -21671,6 +21671,7 @@ export type Database = {
           pdf_status: string
           render_attempts: number
           render_error: string | null
+          slip: boolean
           terms_version: string
           total_count: number
           type_definitions: NonNullable<Json>
@@ -21691,6 +21692,7 @@ export type Database = {
           pdf_status?: string
           render_attempts?: number
           render_error?: string | null
+          slip?: boolean
           terms_version: string
           total_count: number
           type_definitions: NonNullable<Json>
@@ -21710,6 +21712,7 @@ export type Database = {
           pdf_status?: string
           render_attempts?: number
           render_error?: string | null
+          slip?: boolean
           terms_version?: string
           total_count?: number
           type_definitions?: NonNullable<Json>
@@ -21792,6 +21795,54 @@ export type Database = {
           month_key?: string
         }
         Relationships: []
+      }
+      voucher_print_requests: {
+        Row: {
+          asked_at: string
+          asked_by_name: string
+          asked_by_user_id: string | null
+          finished_at: string | null
+          id: string
+          kind: string
+          reason: string | null
+          state: string
+          taken_at: string | null
+          voucher_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          asked_at?: string
+          asked_by_name: string
+          asked_by_user_id?: string | null
+          finished_at?: string | null
+          id?: string
+          kind: string
+          reason?: string | null
+          state?: string
+          taken_at?: string | null
+          voucher_id: string
+        }
+        Update: {
+          asked_at?: string
+          asked_by_name?: string
+          asked_by_user_id?: string | null
+          finished_at?: string | null
+          id?: string
+          kind?: string
+          reason?: string | null
+          state?: string
+          taken_at?: string | null
+          voucher_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voucher_print_requests_voucher_id_fkey"
+            columns: ["voucher_id"]
+            isOneToOne: false
+            referencedRelation: "vouchers"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       voucher_reminders: {
         Row: {
@@ -21886,6 +21937,7 @@ export type Database = {
           id: string
           percent_off: number | null
           requires_booking: boolean
+          slip_text: string | null
           sort_order: number
           till_category_codes: string[]
           till_extra_product_ids: string[]
@@ -21917,6 +21969,7 @@ export type Database = {
           id: string
           percent_off?: number | null
           requires_booking: boolean
+          slip_text?: string | null
           sort_order: number
           till_category_codes?: string[]
           till_extra_product_ids?: string[]
@@ -21947,6 +22000,7 @@ export type Database = {
           id?: string
           percent_off?: number | null
           requires_booking?: boolean
+          slip_text?: string | null
           sort_order?: number
           till_category_codes?: string[]
           till_extra_product_ids?: string[]
@@ -21967,10 +22021,14 @@ export type Database = {
       }
       vouchers: {
         Row: {
+          approved_by_employee_id: string | null
+          approved_by_name: string | null
+          approved_by_user_id: string | null
           batch_id: string
           booking_ref: string | null
           cancelled_at: string | null
           cancelled_reason: string | null
+          create_key: string | null
           created_at: string
           customer_id: string | null
           event_id: string | null
@@ -22000,10 +22058,14 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          approved_by_employee_id?: string | null
+          approved_by_name?: string | null
+          approved_by_user_id?: string | null
           batch_id: string
           booking_ref?: string | null
           cancelled_at?: string | null
           cancelled_reason?: string | null
+          create_key?: string | null
           created_at?: string
           customer_id?: string | null
           event_id?: string | null
@@ -22032,10 +22094,14 @@ export type Database = {
           won_at_label?: string | null
         }
         Update: {
+          approved_by_employee_id?: string | null
+          approved_by_name?: string | null
+          approved_by_user_id?: string | null
           batch_id?: string
           booking_ref?: string | null
           cancelled_at?: string | null
           cancelled_reason?: string | null
+          create_key?: string | null
           created_at?: string
           customer_id?: string | null
           event_id?: string | null
@@ -22064,6 +22130,13 @@ export type Database = {
           won_at_label?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "vouchers_approved_by_employee_id_fkey"
+            columns: ["approved_by_employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["employee_id"]
+          },
           {
             foreignKeyName: "vouchers_batch_id_fkey"
             columns: ["batch_id"]
@@ -26696,6 +26769,26 @@ export type Database = {
           p_source: string
           p_user_id: string
           p_voucher_number: string
+        }
+        Returns: Json
+      }
+      voucher_create_issued: {
+        Args: {
+          p_actor_employee_id: string
+          p_actor_name: string
+          p_actor_user_id: string
+          p_approver_employee_id: string
+          p_approver_name: string
+          p_approver_user_id: string
+          p_create_key: string
+          p_customer_id: string
+          p_daily_limit?: number
+          p_event_id: string
+          p_expiry_date: string
+          p_london_today: string
+          p_source: string
+          p_type_id: string
+          p_won_at_label: string
         }
         Returns: Json
       }

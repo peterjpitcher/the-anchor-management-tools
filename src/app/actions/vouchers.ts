@@ -31,6 +31,7 @@ import {
   type RuleNames,
 } from '@/lib/vouchers/till-rules'
 import { getTillCatalogue } from '@/lib/till/catalogue'
+import { computeVoucherResults, type VoucherResults } from '@/lib/vouchers/results'
 import {
   mapVoucherRow,
   mapVoucherBatchRow,
@@ -109,6 +110,8 @@ export interface VoucherSummary {
   todayIso: string
   monthStartIso: string
   notPrintable: VoucherNotPrintableBatch[]
+  // How the vouchers handed out in the last 12 months have been used (A19).
+  results: VoucherResults
 }
 
 export interface VoucherLedgerFilters {
@@ -138,6 +141,8 @@ export interface VoucherLedgerRow {
   batchReady: boolean
   // Issued by a return-visit email: no printed card, so never reprinted.
   digital: boolean
+  // Made on demand and printed on the receipt printer: no A4 card either.
+  slip: boolean
   ageDays: number | null
   ageLabel: string | null
 }
@@ -161,6 +166,8 @@ export interface VoucherDetail {
   batchCreatedAt: string | null
   // Issued by a return-visit email: no printed card to reprint or replace.
   batchDigital: boolean
+  // Printed on the receipt printer: no A4 card to reprint.
+  batchSlip: boolean
   marketingCampaign: { id: string; name: string } | null
   events: VoucherEvent[]
   reminders: VoucherReminder[]
@@ -274,6 +281,21 @@ async function requireVouchersManage(): Promise<ActorContext | null> {
   const { user } = await getCurrentUser()
   if (!user) return null
   const allowed = await checkUserPermission('vouchers', 'manage', user.id)
+  if (!allowed) return null
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>
+  const fullName = typeof meta.full_name === 'string' && meta.full_name.trim().length > 0
+    ? meta.full_name.trim()
+    : null
+  return { userId: user.id, actorName: fullName ?? user.email ?? 'Manager' }
+}
+
+// The customer search and quick add are shared by Hand-Out Mode (manage) and the Create screen (create).
+async function requireVouchersCreateOrManage(): Promise<ActorContext | null> {
+  const manager = await requireVouchersManage()
+  if (manager) return manager
+  const { user } = await getCurrentUser()
+  if (!user) return null
+  const allowed = await checkUserPermission('vouchers', 'create', user.id)
   if (!allowed) return null
   const meta = (user.user_metadata ?? {}) as Record<string, unknown>
   const fullName = typeof meta.full_name === 'string' && meta.full_name.trim().length > 0
@@ -1057,7 +1079,7 @@ type SummaryTypeRow = Pick<VoucherTypeRow, 'id' | 'display_title' | 'value_pence
 /** The batch fields the overview reads; the type definitions snapshot can be large and is not used. */
 type SummaryBatchRow = Pick<
   VoucherBatchRow,
-  'id' | 'created_at' | 'created_by_name' | 'note' | 'total_count' | 'pdf_status' | 'render_error'
+  'id' | 'created_at' | 'created_by_name' | 'note' | 'total_count' | 'pdf_status' | 'render_error' | 'slip' | 'digital'
 >
 
 export async function getVoucherSummary(): Promise<{
@@ -1079,7 +1101,7 @@ export async function getVoucherSummary(): Promise<{
       .order('sort_order', { ascending: true }),
     admin
       .from('voucher_batches')
-      .select('id, created_at, created_by_name, note, total_count, pdf_status, render_error')
+      .select('id, created_at, created_by_name, note, total_count, pdf_status, render_error, slip, digital')
       .order('created_at', { ascending: false }),
   ])
   if (typesResult.error) return { error: 'Could not load voucher types.' }
@@ -1099,8 +1121,13 @@ export async function getVoucherSummary(): Promise<{
     totalCount: row.total_count,
     pdfStatus: row.pdf_status,
     renderError: row.render_error,
+    slip: row.slip ?? false,
+    digital: row.digital ?? false,
   }))
-  const readyBatchIds = new Set(batches.filter((b) => b.pdfStatus === 'ready').map((b) => b.id))
+  // A slip batch is made ready on the spot and holds vouchers that are never in stock, so it is
+  // never counted as stock and never listed as "not yet printable".
+  const readyBatchIds = new Set(batches.filter((b) => b.pdfStatus === 'ready' && !b.slip).map((b) => b.id))
+  const batchInfo = new Map(batches.map((b) => [b.id, { slip: b.slip, digital: b.digital }]))
 
   // Every voucher, read in pages. Without a fixed order Postgres may hand back the rows of one
   // page again on the next and skip others, so once the table passed 1,000 rows the totals could
@@ -1192,7 +1219,7 @@ export async function getVoucherSummary(): Promise<{
   )
 
   const notPrintable: VoucherNotPrintableBatch[] = batches
-    .filter((batch) => batch.pdfStatus !== 'ready')
+    .filter((batch) => batch.pdfStatus !== 'ready' && !batch.slip)
     .map((batch) => ({
       batchId: batch.id,
       createdAt: batch.createdAt,
@@ -1222,6 +1249,7 @@ export async function getVoucherSummary(): Promise<{
       todayIso,
       monthStartIso,
       notPrintable,
+      results: computeVoucherResults(vouchers, batchInfo, types, todayIso),
     },
   }
 }
@@ -1230,7 +1258,7 @@ interface LedgerJoinRow extends VoucherRow {
   type: { display_title: string } | null
   customer: { id: string; first_name: string | null; last_name: string | null } | null
   event: { id: string; name: string | null } | null
-  batch: { pdf_status: BatchPdfStatus; digital: boolean } | null
+  batch: { pdf_status: BatchPdfStatus; digital: boolean; slip: boolean } | null
 }
 
 export async function getVoucherLedger(
@@ -1244,8 +1272,8 @@ export async function getVoucherLedger(
 
   const admin = createAdminClient()
   const batchEmbed = filters.batchReady
-    ? 'batch:voucher_batches!inner(pdf_status, digital)'
-    : 'batch:voucher_batches(pdf_status, digital)'
+    ? 'batch:voucher_batches!inner(pdf_status, digital, slip)'
+    : 'batch:voucher_batches(pdf_status, digital, slip)'
   let query = admin
     .from('vouchers')
     .select(
@@ -1307,6 +1335,7 @@ export async function getVoucherLedger(
       eventName: row.event?.name ?? null,
       batchReady: row.batch?.pdf_status === 'ready',
       digital: row.batch?.digital ?? false,
+      slip: row.batch?.slip ?? false,
       ageDays,
       ageLabel,
     }
@@ -1322,6 +1351,7 @@ interface DetailJoinRow extends VoucherRow {
     pdf_status: BatchPdfStatus
     created_at: string
     digital: boolean
+    slip: boolean
     type_definitions: Record<string, unknown> | null
   } | null
   customer: {
@@ -1347,7 +1377,7 @@ export async function getVoucherDetail(
   const { data, error } = await admin
     .from('vouchers')
     .select(
-      '*, type:voucher_types(*), batch:voucher_batches(id, pdf_status, created_at, digital, type_definitions), customer:customers(id, first_name, last_name, mobile_number, mobile_e164), event:events(id, name)'
+      '*, type:voucher_types(*), batch:voucher_batches(id, pdf_status, created_at, digital, slip, type_definitions), customer:customers(id, first_name, last_name, mobile_number, mobile_e164), event:events(id, name)'
     )
     .eq('voucher_number', numberCheck.number)
     .maybeSingle()
@@ -1427,6 +1457,7 @@ export async function getVoucherDetail(
       batchPdfStatus: row.batch?.pdf_status ?? null,
       batchCreatedAt: row.batch?.created_at ?? null,
       batchDigital: row.batch?.digital ?? false,
+      batchSlip: row.batch?.slip ?? false,
       marketingCampaign,
       events: ((eventsResult.data ?? []) as VoucherEventRow[]).map(mapVoucherEventRow),
       reminders: ((remindersResult.data ?? []) as VoucherReminderRow[]).map(mapVoucherReminderRow),
@@ -1638,7 +1669,7 @@ export async function quickAddCustomerForVoucher(input: {
   mobile: string
   email?: string
 }): Promise<{ success?: boolean; error?: string; data?: { id: string; name: string; existing: boolean } }> {
-  const ctx = await requireVouchersManage()
+  const ctx = await requireVouchersCreateOrManage()
   if (!ctx) return { error: 'You do not have permission to add a customer.' }
 
   const parsed = QuickAddCustomerSchema.safeParse(input)
@@ -1660,7 +1691,7 @@ export async function quickAddCustomerForVoucher(input: {
 export async function searchCustomersForVoucher(
   rawQuery: string
 ): Promise<{ success?: boolean; error?: string; data?: VoucherCustomerHit[] }> {
-  const ctx = await requireVouchersManage()
+  const ctx = await requireVouchersCreateOrManage()
   if (!ctx) return { error: 'You do not have permission to search customers.' }
 
   const q = rawQuery.trim()

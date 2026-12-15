@@ -10,7 +10,13 @@ import type { HeaderNavItem } from '@/ds'
 export const VOUCHERS_NAV: HeaderNavItem[] = [
   { label: 'Overview', href: '/vouchers' },
   { label: 'Hand-Out Mode', href: '/vouchers/handout' },
+  { label: 'Create', href: '/vouchers/create' },
   { label: 'All Vouchers', href: '/vouchers/all' },
   { label: 'Generate', href: '/vouchers/generate' },
   { label: 'Types & Terms', href: '/vouchers/types' },
 ]
+
+/** The tab row for a user: Create is shown only to users who hold vouchers:create. */
+export function vouchersNavFor(canCreate: boolean): HeaderNavItem[] {
+  return canCreate ? VOUCHERS_NAV : VOUCHERS_NAV.filter((item) => item.href !== '/vouchers/create')
+}

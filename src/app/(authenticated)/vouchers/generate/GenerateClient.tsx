@@ -383,10 +383,18 @@ export function GenerateClient({ types, initialBatchId }: GenerateClientProps) {
   const batch = progress?.batch
   // A digital batch belongs to a return-visit email: ready from the start, with no PDF.
   const digital = batch?.digital ?? false
+  // A slip batch holds vouchers made on demand and printed on the receipt printer: no PDF either.
+  const slip = batch?.slip ?? false
+  const noPdf = digital || slip
 
   return (
     <>
-      {digital ? (
+      {slip ? (
+        <Alert tone="info" title="Printed on the receipt printer">
+          These vouchers were made on demand and printed on the bar receipt printer. There is no PDF and nothing to
+          print here.
+        </Alert>
+      ) : digital ? (
         <Alert tone="info" title="Sent by email">
           These vouchers were issued by a return-visit email. There is no PDF and nothing to print.
         </Alert>
@@ -427,11 +435,12 @@ export function GenerateClient({ types, initialBatchId }: GenerateClientProps) {
             <span className="font-mono font-medium text-text">
               {progress?.lastNumber ?? '?'}
             </span>
-            {batch && !digital ? `, ${batch.totalCount} cards, ${batch.totalCount * PDF_PAGES_PER_CARD} PDF pages` : ''}
+            {batch && !noPdf ? `, ${batch.totalCount} cards, ${batch.totalCount * PDF_PAGES_PER_CARD} PDF pages` : ''}
             {batch && digital ? `, ${batch.totalCount} sent by email` : ''}
+            {batch && slip ? `, ${batch.totalCount} printed on the receipt printer` : ''}
           </div>
           <div className="flex flex-wrap gap-2 pt-2">
-            {!digital && (
+            {!noPdf && (
               <Button variant="primary" onClick={() => void handleDownload()}>
                 Download PDF
               </Button>
@@ -452,7 +461,7 @@ export function GenerateClient({ types, initialBatchId }: GenerateClientProps) {
         </CardBody>
       </Card>
 
-      {!digital && (
+      {!noPdf && (
         <Card>
           <CardHeader title="Print Instructions" />
           <CardBody>

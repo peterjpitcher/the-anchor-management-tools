@@ -45,7 +45,12 @@ const ERROR_MESSAGES: Partial<Record<VoucherErrorCode, string>> = {
   TRANSACTION_MISMATCH: 'This voucher was used on a different order, so the till cannot put it back',
   BATCH_NOT_READY: 'This batch is not ready to hand out yet - ask a manager',
   VALIDATION_ERROR: 'Invalid request',
-  FORBIDDEN: 'You do not have permission to do that'
+  FORBIDDEN: 'You do not have permission to do that',
+  // Vouchers printed on the receipt printer: the wording the till shows (spec L26-A19 section 9).
+  DAILY_LIMIT: 'That manager has approved 20 vouchers today, the most allowed. Ask another manager.',
+  NOT_MANAGER: 'Only a manager can approve this.',
+  NEEDS_CUSTOMER: 'Find the customer first.',
+  TYPE_NOT_PRINTABLE: 'This voucher type cannot be printed on the till yet.'
 }
 
 function httpStatusForErrorCode(code: VoucherErrorCode | undefined): number {
@@ -53,6 +58,7 @@ function httpStatusForErrorCode(code: VoucherErrorCode | undefined): number {
     case 'VALIDATION_ERROR':
       return 400
     case 'FORBIDDEN':
+    case 'NOT_MANAGER':
       return 403
     case 'NOT_FOUND':
       return 404
@@ -88,6 +94,29 @@ export function rpcResultResponse(raw: unknown): NextResponse {
       currentStatus: result.current_status ?? null,
       message
     },
+    { status: httpStatusForErrorCode(errorCode) }
+  )
+}
+
+// The same failure answer as rpcResultResponse, for the slip routes. `detail` is the RPC's own message,
+// used only where the fixed wording would mislead (a missing customer is not "No voucher found", and a
+// validation message says which field).
+export function failureMessage(errorCode: VoucherErrorCode, detail?: string | null): string {
+  return (
+    ((errorCode === 'VALIDATION_ERROR' || errorCode === 'NOT_FOUND') && detail) ||
+    ERROR_MESSAGES[errorCode] ||
+    'This action is not allowed for this voucher'
+  )
+}
+
+export function failureResponse(
+  errorCode: VoucherErrorCode,
+  currentStatus: VoucherStatus | null,
+  detail?: string | null
+): NextResponse {
+  const message = failureMessage(errorCode, detail)
+  return NextResponse.json(
+    { success: false, errorCode, currentStatus, message },
     { status: httpStatusForErrorCode(errorCode) }
   )
 }

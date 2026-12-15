@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getVoucherSummary, listVoucherTypes } from '@/app/actions/vouchers'
 import { PageLayout, Alert } from '@/ds'
-import { VOUCHERS_NAV } from '../_shared/nav'
+import { getVouchersNav } from '../_shared/nav-server'
 import { GenerateClient } from './GenerateClient'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +22,7 @@ export default async function GenerateVouchersPage({
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'Generate: a print batch of physical voucher cards',
-    navItems: VOUCHERS_NAV,
+    navItems: await getVouchersNav(),
     containerSize: 'md' as const,
   }
 

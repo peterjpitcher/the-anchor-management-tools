@@ -40,10 +40,10 @@ describe('voucher reminder email', () => {
     expect(email.text).toContain('Give us a ring on 01753 682707 to book')
     expect(email.text).toContain('availability is not guaranteed without one')
     expect(email.text).toContain('on or before 18 July')
-    expect(email.text).not.toContain('show the card at the bar')
+    expect(email.text).not.toContain('show your voucher at the bar')
   })
 
-  it('still tells a walk-up holder to show the card', () => {
+  it('still tells a walk-up holder to show their voucher, whether card or slip', () => {
     const email = buildVoucherReminderEmail({
       ...BASE,
       ...BST_EXPIRY,
@@ -52,7 +52,9 @@ describe('voucher reminder email', () => {
     })
 
     assertCleanRender(email)
-    expect(email.text).toContain('Just show the card at the bar and we will sort you out.')
+    expect(email.text).toContain('Just show your voucher at the bar and we will sort you out.')
+    expect(email.text).not.toContain('show the card at the bar')
+    for (const bad of ['undefined', 'Invalid Date', 'NaN']) expect(email.text).not.toContain(bad)
     expect(email.text).not.toContain('to book')
   })
 

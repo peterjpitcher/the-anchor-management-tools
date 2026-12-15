@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getVoucherDetail, getHandoutContext } from '@/app/actions/vouchers'
+import { getVoucherPrintState } from '@/app/actions/voucher-slips'
 import { PageLayout, Alert } from '@/ds'
 import { VoucherDetailClient, type VoucherDetailLayout } from './VoucherDetailClient'
 
@@ -16,9 +17,10 @@ export default async function VoucherDetailPage({
 
   const { number } = await params
   const voucherNumber = decodeURIComponent(number)
-  const [detailResult, contextResult] = await Promise.all([
+  const [detailResult, contextResult, printResult] = await Promise.all([
     getVoucherDetail(voucherNumber),
     getHandoutContext(),
+    getVoucherPrintState(voucherNumber),
   ])
 
   // The voucher number is the title whether or not it loaded. A child page: no tab row, and
@@ -45,6 +47,7 @@ export default async function VoucherDetailPage({
       layout={layoutProps}
       detail={detailResult.data}
       staff={contextResult.data?.staff ?? []}
+      printState={printResult.data ?? null}
     />
   )
 }

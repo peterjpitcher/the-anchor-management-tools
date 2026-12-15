@@ -28,6 +28,8 @@ import {
   undoVoucherRedeem,
   cancelVoucher,
   getVoucherSummary,
+  searchCustomersForVoucher,
+  quickAddCustomerForVoucher,
 } from '@/app/actions/vouchers'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -396,7 +398,7 @@ describe('getVoucherSummary (spec 5.4)', () => {
   }
 
   /** Answers each table's read; the vouchers read is served in pages from `rows`, honouring range. */
-  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { failPage?: number } = {}) {
+  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { failPage?: number; batches?: Record<string, unknown>[] } = {}) {
     const queries: Array<{ table: string; calls: Call[] }> = []
     const from = vi.fn((table: string) => {
       const calls: Call[] = []
@@ -420,7 +422,7 @@ describe('getVoucherSummary (spec 5.4)', () => {
           }
         } else if (table === 'voucher_batches') {
           result = {
-            data: [
+            data: opts.batches ?? [
               { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null },
               { id: 'b-pending', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Sam', note: 'New', total_count: 5, pdf_status: 'pending', render_error: null },
             ],
@@ -489,7 +491,58 @@ describe('getVoucherSummary (spec 5.4)', () => {
 
     const selectOf = (table: string) => queries.find((query) => query.table === table)!.calls.find((call) => call.method === 'select')!.args[0]
     expect(selectOf('voucher_types')).toBe('id, display_title, value_pence, digital_only')
-    expect(selectOf('voucher_batches')).toBe('id, created_at, created_by_name, note, total_count, pdf_status, render_error')
+    expect(selectOf('voucher_batches')).toBe('id, created_at, created_by_name, note, total_count, pdf_status, render_error, slip, digital')
+  })
+
+  it('never counts a slip batch as stock or lists it as not yet printable', async () => {
+    // A slip batch is born ready and its vouchers are never 'generated'; even one oddly left pending is not listed.
+    setSummaryAdmin(
+      [
+        voucher(1, { status: 'generated', batch_id: 'b-slip' }),
+        voucher(2, { status: 'issued', batch_id: 'b-slip' }),
+        voucher(3, { status: 'generated', batch_id: 'b-ready' }),
+      ],
+      {
+        batches: [
+          { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null, slip: false, digital: false },
+          { id: 'b-slip', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Receipt printer slips', note: null, total_count: 2, pdf_status: 'pending', render_error: null, slip: true, digital: false },
+        ],
+      }
+    )
+
+    const result = await getVoucherSummary()
+
+    expect(result.data!.totals.inStock).toBe(1)
+    expect(result.data!.notPrintable).toEqual([])
+  })
+
+  it('reports how vouchers handed out in the last 12 months were used, by type and by how they were made', async () => {
+    setSummaryAdmin(
+      [
+        voucher(1, { status: 'redeemed', redeemed_at: '2026-08-12T10:00:00.000Z', batch_id: 'b-slip' }),
+        voucher(2, { status: 'expired', batch_id: 'b-slip' }),
+        voucher(3, { status: 'issued', batch_id: 'b-slip' }),
+        voucher(4, { status: 'cancelled' }),
+        voucher(5, { status: 'redeemed', redeemed_at: '2026-08-12T10:00:00.000Z', type_id: 't-2', batch_id: 'b-mail' }),
+        // Handed out before the 12 month window: left out.
+        voucher(6, { status: 'redeemed', issued_at: '2025-01-01T10:00:00.000Z', redeemed_at: '2025-01-02T10:00:00.000Z' }),
+      ],
+      {
+        batches: [
+          { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null, slip: false, digital: false },
+          { id: 'b-slip', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Receipt printer slips', note: null, total_count: 3, pdf_status: 'ready', render_error: null, slip: true, digital: false },
+          { id: 'b-mail', created_at: '2026-08-03T00:00:00Z', created_by_name: 'Email', note: null, total_count: 1, pdf_status: 'ready', render_error: null, slip: false, digital: true },
+        ],
+      }
+    )
+
+    const { results } = (await getVoucherSummary()).data!
+
+    const byMethod = Object.fromEntries(results.byMethod.map((row) => [row.key, row]))
+    expect(byMethod.printed_slip).toMatchObject({ handedOut: 3, used: 1, expired: 1, stillOut: 1, usedPercent: 50 })
+    expect(byMethod.emailed).toMatchObject({ handedOut: 1, used: 1, usedPercent: 100 })
+    expect(byMethod.a4_card).toMatchObject({ handedOut: 1, cancelled: 1, usedPercent: null })
+    expect(results.total.handedOut).toBe(5)
   })
 
   it('returns an error rather than partial totals when a page cannot be read', async () => {
@@ -508,5 +561,29 @@ describe('getVoucherSummary (spec 5.4)', () => {
 
     expect(result).toEqual({ error: 'You do not have permission to view vouchers.', forbidden: true })
     expect(mockedAdmin).not.toHaveBeenCalled()
+  })
+})
+
+describe('customer search and quick add are open to vouchers:create as well as vouchers:manage (A19 Create tab)', () => {
+  const allow = (granted: string[]) =>
+    mockedPermission.mockImplementation(async (_module: string, action: string) => granted.includes(action))
+
+  it('lets a create-only user search and add a customer', async () => {
+    allow(['create'])
+    // A short query returns early with no database read, which is enough to show the gate let them in.
+    expect(await searchCustomersForVoucher('a')).toEqual({ success: true, data: [] })
+    const added = await quickAddCustomerForVoucher({ name: '', mobile: '1' })
+    expect(added.error).not.toMatch(/permission/i)
+  })
+
+  it('still lets a manage-only user in', async () => {
+    allow(['manage'])
+    expect(await searchCustomersForVoucher('a')).toEqual({ success: true, data: [] })
+  })
+
+  it('refuses a user with neither permission', async () => {
+    allow([])
+    expect((await searchCustomersForVoucher('a')).error).toMatch(/permission/i)
+    expect((await quickAddCustomerForVoucher({ name: 'Sam Jones', mobile: '07700900123' })).error).toMatch(/permission/i)
   })
 })

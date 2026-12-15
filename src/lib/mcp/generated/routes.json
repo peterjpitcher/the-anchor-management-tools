@@ -1542,6 +1542,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/create",
+  "module": "api/till/foh/vouchers/create/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/customer",
   "module": "api/till/foh/vouchers/customer/route",
   "methods": [
@@ -1566,6 +1574,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/find",
+  "module": "api/till/foh/vouchers/find/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/issue",
   "module": "api/till/foh/vouchers/issue/route",
   "methods": [
@@ -1582,8 +1598,32 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/print-requests/result",
+  "module": "api/till/foh/vouchers/print-requests/result/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/print-requests/take",
+  "module": "api/till/foh/vouchers/print-requests/take/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/redeem",
   "module": "api/till/foh/vouchers/redeem/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/slip",
+  "module": "api/till/foh/vouchers/slip/route",
   "methods": [
    "POST"
   ],
@@ -1610,6 +1650,14 @@
   "module": "api/till/foh/vouchers/till-worth/route",
   "methods": [
    "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/vouchers/types",
+  "module": "api/till/foh/vouchers/types/route",
+  "methods": [
+   "GET"
   ],
   "auth": "other"
  },

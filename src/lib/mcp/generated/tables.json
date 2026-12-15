@@ -20696,6 +20696,10 @@
     "type": "string | null"
    },
    {
+    "name": "slip",
+    "type": "boolean"
+   },
+   {
     "name": "terms_version",
     "type": "string"
    },
@@ -20765,6 +20769,52 @@
    },
    {
     "name": "month_key",
+    "type": "string"
+   }
+  ]
+ },
+ {
+  "name": "voucher_print_requests",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "asked_at",
+    "type": "string"
+   },
+   {
+    "name": "asked_by_name",
+    "type": "string"
+   },
+   {
+    "name": "asked_by_user_id",
+    "type": "string | null"
+   },
+   {
+    "name": "finished_at",
+    "type": "string | null"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "kind",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string | null"
+   },
+   {
+    "name": "state",
+    "type": "string"
+   },
+   {
+    "name": "taken_at",
+    "type": "string | null"
+   },
+   {
+    "name": "voucher_id",
     "type": "string"
    }
   ]
@@ -20884,6 +20934,10 @@
     "type": "boolean"
    },
    {
+    "name": "slip_text",
+    "type": "string | null"
+   },
+   {
     "name": "sort_order",
     "type": "number"
    },
@@ -20950,6 +21004,18 @@
   "kind": "table",
   "columns": [
    {
+    "name": "approved_by_employee_id",
+    "type": "string | null"
+   },
+   {
+    "name": "approved_by_name",
+    "type": "string | null"
+   },
+   {
+    "name": "approved_by_user_id",
+    "type": "string | null"
+   },
+   {
     "name": "batch_id",
     "type": "string"
    },
@@ -20963,6 +21029,10 @@
    },
    {
     "name": "cancelled_reason",
+    "type": "string | null"
+   },
+   {
+    "name": "create_key",
     "type": "string | null"
    },
    {
