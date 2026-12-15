@@ -1,7 +1,8 @@
 -- A19: vouchers made on demand and printed on the till's receipt printer (spec
 -- OJ-EPOS tasks/build-specs/L26-A19-voucher-slips.md sections 5, 9 and 10; Peter, 15 December 2026).
 --
--- Additive only, one transaction. Nothing is dropped and no existing function is replaced.
+-- One transaction. Nothing is dropped and no existing function is replaced. Schema changes are additive;
+-- the data changes are the slip lines and the guarded wording in step 1b.
 -- * voucher_types.slip_text: the short line printed under the prize, filled for the 11 types.
 -- * voucher_types.entitlement_html: four item vouchers say they always take the cheapest (guarded).
 -- * voucher_batches.slip: a batch made on demand for receipt-printer vouchers (never digital).
@@ -13,7 +14,8 @@
 -- * voucher_create_issued: makes one issued voucher in one step, service_role only.
 --
 -- Safe to run twice: columns and indexes are added if missing, checks are dropped and added again,
--- slip_text is filled only where it is still null (a later edit in AMS is never overwritten), the
+-- slip_text is filled only where it is still null (a later edit in AMS is never overwritten), step 1b
+-- changes a type's words only while they are exactly as read live on 15 December 2026, the
 -- terms row is inserted only if absent, and the function is created or replaced with its grants.
 
 begin;
