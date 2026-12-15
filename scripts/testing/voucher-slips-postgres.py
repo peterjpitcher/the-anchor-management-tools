@@ -263,7 +263,7 @@ def main() -> None:
             # Peter, 15 December 2026: the free drink names the optics and a spirit with its mixer; the roast for two
             # says kids roasts count and never says "any day".
             check("select slip_text from public.voucher_types where id = 'free-drink';",
-                  'Always the cheapest drink on the bill: draught pint, bottled beer, cider or ale, glass of house wine, optics single and mixer or soft drink.',
+                  'Always the cheapest drink on the bill: draught pint, bottled beer, cider or ale, glass of house wine, optics single with mixer, soft drink.',
                   'the free drink line names the optics')
             check("select slip_text from public.voucher_types where id = 'roast-two';",
                   'Two Sunday roasts, always the two cheapest on the bill, kids roasts too. Not starters, desserts, drinks, sides, upgrades or special menus.',
