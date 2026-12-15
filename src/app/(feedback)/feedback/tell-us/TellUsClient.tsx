@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { GoogleReviewPrompt } from '@/components/features/feedback/GoogleReviewPrompt'
 import { StarRating } from '@/components/features/feedback/StarRating'
 // Imported file by file rather than through the `guest` barrel, which would pull
 // the guest webfont module into this client bundle. GuestShell stays on the server page.
@@ -12,6 +13,12 @@ import { GuestChoice } from '@/components/features/guest/GuestChoice'
 import { GuestInput, GuestTextarea } from '@/components/features/guest/GuestControls'
 import { GuestField, guestFieldControlProps } from '@/components/features/guest/GuestField'
 import { GuestIntro } from '@/components/features/guest/GuestIntro'
+
+/**
+ * A rating at or above this opens the Google review pop-up (owner decision, 15 December 2026,
+ * made knowing Google's policy bars asking only happy guests for reviews).
+ */
+const GOOGLE_PROMPT_MIN_RATING = 4
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -26,6 +33,8 @@ export function TellUsClient({ src, visitToken }: TellUsClientProps) {
   const [idempotencyKey] = useState(() => crypto.randomUUID())
 
   const [rating, setRating] = useState(0)
+  const [googlePromptOpen, setGooglePromptOpen] = useState(false)
+  const [googlePromptShown, setGooglePromptShown] = useState(false)
   const [comments, setComments] = useState('')
   const [showContact, setShowContact] = useState(false)
   const [name, setName] = useState('')
@@ -36,6 +45,17 @@ export function TellUsClient({ src, visitToken }: TellUsClientProps) {
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+
+  function handleRatingChange(next: number): void {
+    setRating(next)
+    // Once per visit: a guest who closes it is not asked again if they change their stars.
+    if (next >= GOOGLE_PROMPT_MIN_RATING && !googlePromptShown) {
+      setGooglePromptShown(true)
+      setGooglePromptOpen(true)
+    }
+  }
+
+  const closeGooglePrompt = useCallback((): void => setGooglePromptOpen(false), [])
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -136,7 +156,7 @@ export function TellUsClient({ src, visitToken }: TellUsClientProps) {
             <p id="rating-label" className="font-anchor-body text-guest-lead font-semibold text-guest-text">
               How would you rate your visit?
             </p>
-            <StarRating value={rating} onChange={setRating} aria-labelledby="rating-label" />
+            <StarRating value={rating} onChange={handleRatingChange} aria-labelledby="rating-label" />
           </div>
 
           {/* Comments: the card says what this box is for, so its label is for screen readers. */}
@@ -231,6 +251,8 @@ export function TellUsClient({ src, visitToken }: TellUsClientProps) {
       >
         Send feedback
       </GuestButton>
+
+      <GoogleReviewPrompt open={googlePromptOpen} onClose={closeGooglePrompt} />
     </form>
   )
 }

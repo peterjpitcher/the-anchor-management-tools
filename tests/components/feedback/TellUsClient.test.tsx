@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TellUsClient } from '@/app/(feedback)/feedback/tell-us/TellUsClient'
 
 /**
@@ -8,6 +8,16 @@ import { TellUsClient } from '@/app/(feedback)/feedback/tell-us/TellUsClient'
  * surface rather than appearance: the honeypot, the disclosure wiring, the
  * validation rules and the alert role on inline errors.
  */
+// jsdom has the <dialog> element but not showModal() or close(), so stand in for them.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+})
+
 describe('TellUsClient', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -171,5 +181,80 @@ describe('TellUsClient', () => {
     })
 
     vi.unstubAllGlobals()
+  })
+
+  describe('Google review pop-up', () => {
+    it('opens for 4 and 5 stars, linking to Google in a new tab', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      await user.click(screen.getByRole('button', { name: '5 stars' }))
+
+      const dialog = screen.getByRole('dialog', { name: 'Thank you' })
+      expect(dialog).toHaveAccessibleDescription(
+        "If you've enjoyed your meal with us, please leave your review on Google."
+      )
+      const google = screen.getByRole('link', { name: 'Leave a Google review' })
+      expect(google).toHaveAttribute('href', expect.stringContaining('search.google.com/local/writereview'))
+      expect(google).toHaveAttribute('target', '_blank')
+      expect(google).toHaveFocus()
+    })
+
+    it('stays shut for 1 to 3 stars', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      for (const name of ['1 star', '2 stars', '3 stars']) {
+        await user.click(screen.getByRole('button', { name }))
+      }
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes with "Not now" or Escape, keeps the rating, and does not come back', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      await user.click(screen.getByRole('button', { name: '4 stars' }))
+      await user.click(screen.getByRole('button', { name: 'Not now, carry on here' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Send feedback' })).toBeEnabled()
+
+      await user.click(screen.getByRole('button', { name: '2 stars' }))
+      await user.click(screen.getByRole('button', { name: '5 stars' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes when the guest taps the dimmed page outside the card', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      await user.click(screen.getByRole('button', { name: '5 stars' }))
+      await user.click(screen.getByRole('dialog'))
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes just after the Google link is clicked', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      await user.click(screen.getByRole('button', { name: '5 stars' }))
+      fireEvent.click(screen.getByRole('link', { name: 'Leave a Google review' }))
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('closes on Escape', async () => {
+      const user = userEvent.setup()
+      renderForm()
+
+      await user.click(screen.getByRole('button', { name: '5 stars' }))
+      // The browser turns Escape into a cancel event on the open dialog; jsdom does not.
+      fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
   })
 })
