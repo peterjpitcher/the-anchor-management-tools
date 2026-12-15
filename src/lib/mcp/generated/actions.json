@@ -11237,7 +11237,7 @@
   "params": [
    {
     "name": "input",
-    "type": "{\n  transactionId: string\n  status: string\n  /** Why the transaction is complete without a receipt. Needed when it has no file. */\n  reason?: string | null\n}",
+    "type": "{\n  transactionId: string\n  status: string\n  /** Why there is no receipt. Kept for every status except pending. Required to complete a transaction that has no file. */\n  reason?: string | null\n}",
     "optional": false
    }
   ],

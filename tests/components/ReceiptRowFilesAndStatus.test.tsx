@@ -1,7 +1,7 @@
 // What one transaction in the list can do with its files and its status, on the table row and
 // on the phone card. The two share one hook, so every case here runs against both: they used
 // to carry their own copies of these handlers and had drifted.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within, cleanup } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'react-hot-toast'
 import { ReceiptTableRow } from '@/app/(authenticated)/receipts/_components/ui/ReceiptTableRow'
@@ -268,6 +268,21 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
 
     expect(screen.getByText('No receipt:')).toBeTruthy()
     expect(screen.getByText(/Parking meter/)).toBeTruthy()
+  })
+
+  it('shows the reason on a payment marked not required or not found, and not on a pending one', () => {
+    layout.render({ ...base, status: 'no_receipt_required', completed_reason: 'Card check' } as WorkspaceTransaction, vi.fn())
+    expect(screen.getByText('No receipt needed:')).toBeTruthy()
+    expect(screen.getByText(/Card check/)).toBeTruthy()
+    cleanup()
+
+    layout.render({ ...base, status: 'cant_find', completed_reason: 'Supplier closed' } as WorkspaceTransaction, vi.fn())
+    expect(screen.getByText("Can't find:")).toBeTruthy()
+    expect(screen.getByText(/Supplier closed/)).toBeTruthy()
+    cleanup()
+
+    layout.render({ ...base, status: 'pending', completed_reason: 'Stale' } as WorkspaceTransaction, vi.fn())
+    expect(screen.queryByText(/Stale/)).toBeNull()
   })
 
   it('lets someone who can only view change nothing', () => {
