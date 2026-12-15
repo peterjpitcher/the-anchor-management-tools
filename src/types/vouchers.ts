@@ -1,7 +1,7 @@
 // Voucher system domain types (spec: tasks/voucher-system-spec-2026-07-30.md, sections 2.1-2.7 and 4)
 // DB rows are snake_case, domain types are camelCase, mapped manually (no fromDb helper in this repo).
 
-import { rulesFromRow, type VoucherTillRules } from '@/lib/vouchers/till-rules'
+import { offerFromRow, rulesArePrinted, rulesFromRow, type VoucherOffer, type VoucherTillRules } from '@/lib/vouchers/till-rules'
 
 export type VoucherStatus =
   | 'generated'
@@ -98,6 +98,14 @@ export interface VoucherTypeRow {
   till_time_from: string | null
   till_time_to: string | null
   till_rules_text: string | null
+  // What the voucher takes off (L15 part C, migration 20261215120000). Kind null: its value, as printed.
+  till_offer_kind: 'free' | 'percent' | null
+  till_offer_percent: number | null
+  till_offer_max_items: number | null
+  till_extra_with_category_codes: string[]
+  till_extra_product_ids: string[]
+  // False: the card and the email do not print the rules words (the till and the types page still show them).
+  till_rules_printed: boolean
   created_at: string
   updated_at: string
 }
@@ -213,6 +221,10 @@ export interface VoucherType {
   digitalOnly: boolean
   // What the till enforces and the card prints; null when the type has no rules (the printed terms only).
   tillRules: VoucherTillRules | null
+  // What it takes off; null means its value, as printed.
+  tillOffer: VoucherOffer | null
+  // Whether the card and the email print the rules words.
+  tillRulesPrinted: boolean
   createdAt: string
   updatedAt: string
 }
@@ -328,6 +340,8 @@ export function mapVoucherTypeRow(row: VoucherTypeRow): VoucherType {
     percentOff: row.percent_off,
     digitalOnly: row.digital_only,
     tillRules: rulesFromRow(row),
+    tillOffer: offerFromRow(row),
+    tillRulesPrinted: rulesArePrinted(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

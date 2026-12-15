@@ -3,6 +3,12 @@ import { describe, it, expect } from 'vitest'
 import {
   TILL_RULES_TEXT_MAX,
   TILL_RULES_WORDS_MAX,
+  offerColumns,
+  offerFromRow,
+  offerInWords,
+  offerInputSchema,
+  printedRulesByType,
+  rulesArePrinted,
   rulesFromRow,
   rulesInWords,
   tillRulesInputSchema,
@@ -142,5 +148,163 @@ describe('rulesInWords', () => {
   it('never prints undefined, NaN or null', () => {
     const text = rulesInWords({ ...none, productIds: [P1], weekdays: [1], timeFrom: '12:00', timeTo: '15:00' }, names) as string
     expect(text).not.toMatch(/undefined|NaN|null|Invalid Date/)
+  })
+})
+
+const MIXER = '33333333-3333-4333-8333-333333333333'
+
+describe('offerFromRow', () => {
+  it('gives null for no row, no offer kind, and a row from before the migration', () => {
+    expect(offerFromRow(null)).toBeNull()
+    expect(offerFromRow(undefined)).toBeNull()
+    expect(offerFromRow({})).toBeNull()
+    expect(offerFromRow({ till_offer_kind: null })).toBeNull()
+    expect(offerFromRow({ till_offer_kind: 'mystery', till_offer_max_items: 1 })).toBeNull()
+  })
+
+  it('reads a free offer with a mixer, always with all four keys', () => {
+    expect(
+      offerFromRow({
+        till_offer_kind: 'free',
+        till_offer_percent: null,
+        till_offer_max_items: 1,
+        till_extra_with_category_codes: ['gin'],
+        till_extra_product_ids: [MIXER],
+      })
+    ).toStrictEqual({ kind: 'free', percent: null, maxItems: 1, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } })
+  })
+
+  it('reads a free offer with no mixer as extra null', () => {
+    expect(offerFromRow({ till_offer_kind: 'free', till_offer_max_items: 2, till_extra_with_category_codes: [], till_extra_product_ids: [] })).toStrictEqual({
+      kind: 'free',
+      percent: null,
+      maxItems: 2,
+      extra: null,
+    })
+  })
+
+  it('reads a percentage with and without a limit, and never carries extras', () => {
+    expect(offerFromRow({ till_offer_kind: 'percent', till_offer_percent: 20, till_offer_max_items: 6 })).toStrictEqual({
+      kind: 'percent',
+      percent: 20,
+      maxItems: 6,
+      extra: null,
+    })
+    expect(offerFromRow({ till_offer_kind: 'percent', till_offer_percent: 20, till_offer_max_items: null })).toStrictEqual({
+      kind: 'percent',
+      percent: 20,
+      maxItems: null,
+      extra: null,
+    })
+  })
+
+  it('gives null for a row that breaks the contract (free with no limit, percent with no percentage), so the till falls back to the printed value', () => {
+    expect(offerFromRow({ till_offer_kind: 'free', till_offer_max_items: null })).toBeNull()
+    expect(offerFromRow({ till_offer_kind: 'percent', till_offer_percent: null })).toBeNull()
+  })
+
+  it('does not change the row it reads', () => {
+    const codes = ['gin']
+    const row = { till_offer_kind: 'free', till_offer_max_items: 1, till_extra_with_category_codes: codes, till_extra_product_ids: [MIXER] }
+    const offer = offerFromRow(row)
+    offer?.extra?.withCategoryCodes.push('rum')
+    expect(codes).toEqual(['gin'])
+  })
+})
+
+describe('offerInWords', () => {
+  it.each([
+    [null, null],
+    [{ kind: 'free', percent: null, maxItems: 1, extra: null }, '1 item free'],
+    [{ kind: 'free', percent: null, maxItems: 1, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } }, '1 item free, with a mixer'],
+    [{ kind: 'free', percent: null, maxItems: 3, extra: null }, '3 items free'],
+    [{ kind: 'percent', percent: 20, maxItems: 6, extra: null }, '20% off up to 6 items'],
+    [{ kind: 'percent', percent: 10, maxItems: 1, extra: null }, '10% off up to 1 item'],
+    [{ kind: 'percent', percent: 50, maxItems: null, extra: null }, '50% off'],
+  ] as const)('%j reads %s', (offer, words) => {
+    expect(offerInWords(offer as Parameters<typeof offerInWords>[0])).toBe(words)
+  })
+})
+
+describe('rulesArePrinted and printedRulesByType', () => {
+  it('prints unless the flag is explicitly false (rows from before the migration have none)', () => {
+    expect(rulesArePrinted(null)).toBe(true)
+    expect(rulesArePrinted({})).toBe(true)
+    expect(rulesArePrinted({ till_rules_printed: null })).toBe(true)
+    expect(rulesArePrinted({ till_rules_printed: true })).toBe(true)
+    expect(rulesArePrinted({ till_rules_printed: false })).toBe(false)
+  })
+
+  it('gives no words for a type set not to print them, and the words for the rest', () => {
+    expect(
+      printedRulesByType([
+        { id: 'a', till_rules_text: 'Only on: Mains.', till_rules_printed: false },
+        { id: 'b', till_rules_text: 'Only on: Mains.', till_rules_printed: true },
+        { id: 'c', till_rules_text: 'Only on: Mains.' },
+        { id: 'd', till_rules_text: null, till_rules_printed: true },
+      ])
+    ).toEqual({ a: null, b: 'Only on: Mains.', c: 'Only on: Mains.', d: null })
+  })
+})
+
+describe('offerInputSchema', () => {
+  const free = { kind: 'free', percent: null, maxItems: 1, extra: null }
+  it('accepts a free offer, with and without a mixer, and a percentage with and without a limit', () => {
+    expect(offerInputSchema.safeParse(free).success).toBe(true)
+    expect(offerInputSchema.safeParse({ ...free, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } }).success).toBe(true)
+    expect(offerInputSchema.safeParse({ kind: 'percent', percent: 20, maxItems: 6, extra: null }).success).toBe(true)
+    expect(offerInputSchema.safeParse({ kind: 'percent', percent: 100, maxItems: null, extra: null }).success).toBe(true)
+  })
+
+  it.each([
+    ['free with no limit', { ...free, maxItems: null }],
+    ['free with 0 items', { ...free, maxItems: 0 }],
+    ['free with 51 items', { ...free, maxItems: 51 }],
+    ['free with a fraction', { ...free, maxItems: 1.5 }],
+    ['free with a percentage', { ...free, percent: 10 }],
+    ['free with a mixer and no categories', { ...free, extra: { withCategoryCodes: [], productIds: [MIXER] } }],
+    ['free with a mixer and no products', { ...free, extra: { withCategoryCodes: ['gin'], productIds: [] } }],
+    ['free with a mixer chosen twice', { ...free, extra: { withCategoryCodes: ['gin'], productIds: [MIXER, MIXER] } }],
+    ['percent with no percentage', { kind: 'percent', percent: null, maxItems: null, extra: null }],
+    ['percent of 0', { kind: 'percent', percent: 0, maxItems: null, extra: null }],
+    ['percent of 101', { kind: 'percent', percent: 101, maxItems: null, extra: null }],
+    ['percent with 51 items', { kind: 'percent', percent: 10, maxItems: 51, extra: null }],
+    ['percent with a mixer', { kind: 'percent', percent: 10, maxItems: null, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } }],
+    ['an unknown kind', { kind: 'bogof', percent: null, maxItems: 1, extra: null }],
+    ['a mixer that is not an id', { ...free, extra: { withCategoryCodes: ['gin'], productIds: ['nope'] } }],
+  ])('refuses %s', (_name, offer) => {
+    expect(offerInputSchema.safeParse(offer).success).toBe(false)
+  })
+})
+
+describe('offerColumns', () => {
+  it('clears all five columns for no offer', () => {
+    expect(offerColumns(null)).toEqual({
+      till_offer_kind: null,
+      till_offer_percent: null,
+      till_offer_max_items: null,
+      till_extra_with_category_codes: [],
+      till_extra_product_ids: [],
+    })
+  })
+
+  it('sets all five for a free offer with a mixer, and leaves no percentage', () => {
+    expect(offerColumns({ kind: 'free', percent: null, maxItems: 2, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } })).toEqual({
+      till_offer_kind: 'free',
+      till_offer_percent: null,
+      till_offer_max_items: 2,
+      till_extra_with_category_codes: ['gin'],
+      till_extra_product_ids: [MIXER],
+    })
+  })
+
+  it('sets all five for a percentage, empty extras and a null limit when there is none', () => {
+    expect(offerColumns({ kind: 'percent', percent: 20, maxItems: null, extra: null })).toEqual({
+      till_offer_kind: 'percent',
+      till_offer_percent: 20,
+      till_offer_max_items: null,
+      till_extra_with_category_codes: [],
+      till_extra_product_ids: [],
+    })
   })
 })

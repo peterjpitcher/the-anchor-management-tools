@@ -136,6 +136,12 @@ describe('voucher row mappers', () => {
         till_time_from: null,
         till_time_to: null,
         till_rules_text: null,
+        till_offer_kind: null,
+        till_offer_percent: null,
+        till_offer_max_items: null,
+        till_extra_with_category_codes: [],
+        till_extra_product_ids: [],
+        till_rules_printed: true,
         created_at: '2026-07-30T00:00:00.000Z',
         updated_at: '2026-07-30T00:00:00.000Z',
       }).displayTitle
@@ -163,6 +169,12 @@ describe('voucher row mappers', () => {
         till_time_from: null,
         till_time_to: null,
         till_rules_text: null,
+        till_offer_kind: null,
+        till_offer_percent: null,
+        till_offer_max_items: null,
+        till_extra_with_category_codes: [],
+        till_extra_product_ids: [],
+        till_rules_printed: true,
         created_at: '2026-11-02T00:00:00.000Z',
         updated_at: '2026-11-02T00:00:00.000Z',
       })
@@ -213,5 +225,52 @@ describe('voucher row mappers', () => {
         detail: { transaction_ref: 'T123' },
       }).actorName
     ).toBe('Riley Staff')
+  })
+
+  it('maps what a type takes off and whether it prints its rules, with safe defaults for a row from before the migration', () => {
+    const base = {
+      id: 'free-drink',
+      display_title: 'FREE DRINK',
+      cover_title: 'FREE DRINK',
+      value_pence: 600,
+      requires_booking: false,
+      alcohol: true,
+      entitlement_html: '<p>One drink</p>',
+      hero: null,
+      copy: null,
+      sort_order: 4,
+      active: true,
+      discount_kind: 'fixed' as const,
+      percent_off: null,
+      digital_only: false,
+      till_product_ids: [],
+      till_category_codes: [],
+      till_weekdays: [],
+      till_time_from: null,
+      till_time_to: null,
+      till_rules_text: null,
+      created_at: '2026-12-15T00:00:00.000Z',
+      updated_at: '2026-12-15T00:00:00.000Z',
+    }
+    const free = mapVoucherTypeRow({
+      ...base,
+      till_offer_kind: 'free',
+      till_offer_percent: null,
+      till_offer_max_items: 1,
+      till_extra_with_category_codes: ['gin'],
+      till_extra_product_ids: ['0c000000-0000-4000-8000-000000000002'],
+      till_rules_printed: false,
+    })
+    expect(free.tillOffer).toStrictEqual({
+      kind: 'free',
+      percent: null,
+      maxItems: 1,
+      extra: { withCategoryCodes: ['gin'], productIds: ['0c000000-0000-4000-8000-000000000002'] },
+    })
+    expect(free.tillRulesPrinted).toBe(false)
+
+    const old = mapVoucherTypeRow(base as unknown as Parameters<typeof mapVoucherTypeRow>[0])
+    expect(old.tillOffer).toBeNull()
+    expect(old.tillRulesPrinted).toBe(true)
   })
 })

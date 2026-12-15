@@ -15207,7 +15207,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "Sets the till's rules on one voucher type: which products and categories the voucher may come\noff, and when. The words the card prints are written here from the till's own names, never taken\nfrom the browser. Fails closed: with the till's product list unreadable, nothing is saved. An\nempty set of rules clears them (the printed terms only).",
+  "doc": "Sets the till's rules on one voucher type: which products and categories the voucher may come\noff, and when. The words the card prints are written here from the till's own names, never taken\nfrom the browser. Fails closed: with the till's product list unreadable, nothing is saved. An\nempty set of rules clears them (the printed terms only).\n\nThe offer (what the voucher takes off) and `rulesPrinted` are optional. Left out, the stored\nvalue is unchanged; `offer: null` clears the offer. Every write of an offer sets all five offer\ncolumns together.",
   "readOnly": false
  }
 ]
