@@ -4,9 +4,10 @@
 -- row had no note. The reason is now kept for every status except pending, and the history row
 -- carries it. Reopening a payment (pending) still clears it.
 --
--- Only the two places that depended on the status changed. Everything else is the Release 6
--- definition: same signature, same invoker rights (the function was never SECURITY DEFINER),
--- same search_path, and the reason_required rule for completed-without-file is unchanged.
+-- In mark_receipt_transaction only the two places that depended on the status changed. The
+-- rest is the Release 6 definition: same signature, same invoker rights (the function was
+-- never SECURITY DEFINER), same search_path, and the reason_required rule for
+-- completed-without-file is unchanged.
 -- The grants are restated: CREATE OR REPLACE keeps them, but the file says what they are.
 --
 -- Two other functions change a payment's status and would now leave a stale reason behind, so
