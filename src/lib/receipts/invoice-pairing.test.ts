@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_SET_SEARCH_ITEMS,
+  customerFromEntries,
   decideCustomerPayment,
   outstandingOf,
   type CustomerBankPayment,
   type CustomerInvoice,
   type EnteredPayment,
+  type EvidenceEntry,
 } from './invoice-pairing'
 
 function invoice(overrides: Partial<CustomerInvoice> = {}): CustomerInvoice {
@@ -279,5 +281,68 @@ describe('decideCustomerPayment for a payment that may still be the quoted invoi
     })
 
     expect(decision).toMatchObject({ kind: 'review', reason: 'quoted_invoice_written_off', entryOptions: [[elsewhere]], invoiceOptions: [] })
+  })
+})
+
+describe('customerFromEntries', () => {
+  const evidence = (overrides: Partial<EvidenceEntry> = {}): EvidenceEntry => ({
+    id: 'pay-1',
+    invoiceId: 'inv-1',
+    paymentDate: '2026-10-05',
+    amount: 890,
+    customerId: 'susan-herd',
+    ...overrides,
+  })
+
+  it('names the customer of the one recorded payment of exactly this amount (DHL paying for a customer)', () => {
+    const entries = [evidence({ id: 'deposit', amount: 250, paymentDate: '2026-08-12' }), evidence(), evidence({ id: 'other', amount: 2624, customerId: 'lisa-andrew' })]
+
+    expect(customerFromEntries(payment('2026-10-05', 890), entries)).toBe('susan-herd')
+    expect(customerFromEntries(payment('2026-10-05', 2624), entries)).toBe('lisa-andrew')
+  })
+
+  it('accepts a payment recorded a day or two either side of the bank date, and none further away', () => {
+    expect(customerFromEntries(payment('2026-10-07', 890), [evidence()])).toBe('susan-herd')
+    expect(customerFromEntries(payment('2026-10-03', 890), [evidence()])).toBe('susan-herd')
+    expect(customerFromEntries(payment('2026-10-09', 890), [evidence()])).toBeNull()
+  })
+
+  it('names the customer of the one same-day set of payments that adds up to the line (Kier, three invoices)', () => {
+    const kier = (id: string) => evidence({ id, amount: 2520, paymentDate: '2026-11-11', customerId: 'kier' })
+
+    expect(customerFromEntries(payment('2026-11-11', 7560), [kier('a'), kier('b'), kier('c')])).toBe('kier')
+  })
+
+  it('ignores a set spread over several customers or several days', () => {
+    const mixed = [
+      evidence({ id: 'a', amount: 2520, paymentDate: '2026-11-11', customerId: 'kier' }),
+      evidence({ id: 'b', amount: 2520, paymentDate: '2026-11-11', customerId: 'someone-else' }),
+      evidence({ id: 'c', amount: 2520, paymentDate: '2026-11-12', customerId: 'kier' }),
+    ]
+
+    expect(customerFromEntries(payment('2026-11-11', 5040), mixed)).toBeNull()
+  })
+
+  it('names nobody when two payments could be it, for one customer or for two', () => {
+    const twins = [evidence({ id: 'a', customerId: 'kier' }), evidence({ id: 'b', customerId: 'kier' })]
+    const rivals = [evidence({ id: 'a', customerId: 'kier' }), evidence({ id: 'b', customerId: 'other' })]
+
+    expect(customerFromEntries(payment('2026-10-05', 890), twins)).toBeNull()
+    expect(customerFromEntries(payment('2026-10-05', 890), rivals)).toBeNull()
+  })
+
+  it('names nobody when a single payment and a set both fit', () => {
+    const entries = [
+      evidence({ id: 'single', amount: 1000, customerId: 'a' }),
+      evidence({ id: 'x', amount: 400, customerId: 'b' }),
+      evidence({ id: 'y', amount: 600, customerId: 'b' }),
+    ]
+
+    expect(customerFromEntries(payment('2026-10-05', 1000), entries)).toBeNull()
+  })
+
+  it('names nobody when nothing fits, and for money going out', () => {
+    expect(customerFromEntries(payment('2026-10-05', 891), [evidence()])).toBeNull()
+    expect(customerFromEntries(payment('2026-10-05', -890), [evidence()])).toBeNull()
   })
 })

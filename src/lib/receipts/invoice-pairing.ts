@@ -23,11 +23,20 @@
  * 5. A payment quoting an invoice that may still be its money (paid around the same time, so this
  *    may be one part of it, or written off) is settled automatically only against that invoice.
  *
+ * A payer's bank name often says nothing about the customer ("DHL AG" paying for a private hire,
+ * "RESIDENTIAL SOLUTI" paying for Kier), so the customer cannot always be found from the line's
+ * vendor. `customerFromEntries` finds it from the money instead: the one recorded bank-transfer
+ * payment, or the one same-day set for one customer, that adds up to the line. Everything after
+ * that goes through the rules above, so nothing new is ever settled without them.
+ *
  * Pure: no database access. Money is compared in pence.
  */
 
 /** How far either side of the bank date a hand-entered payment can be dated and be linked to it. */
 export const ENTRY_WINDOW_DAYS = 7
+
+/** How far either side of the bank date a recorded payment can be dated and still name the customer of a line. */
+export const EVIDENCE_WINDOW_DAYS = 3
 
 /** An unlinked entry of the same amount this far before the bank date could still be this money. */
 export const LOOSE_ENTRY_DAYS_BEFORE = 30
@@ -66,6 +75,9 @@ export type EnteredPayment = {
   paymentDate: string
   amount: number
 }
+
+/** An entered payment together with the customer (invoice vendor) whose invoice it was entered on. */
+export type EvidenceEntry = EnteredPayment & { customerId: string }
 
 export type CustomerBankPayment = {
   id: string
@@ -281,4 +293,35 @@ export function decideCustomerPayment(
   if (options.length > 1) return review('several_invoices_fit', [], options)
 
   return recentInvoices.length ? review('no_exact_fit', [], []) : { kind: 'none' }
+}
+
+/**
+ * The customer a bank payment belongs to, found from the payments already recorded on invoices
+ * rather than from the payer's name. Only when the evidence is solid: exactly one recorded payment
+ * of the same amount dated within `EVIDENCE_WINDOW_DAYS`, or exactly one set of two or more
+ * payments of one customer, on one day, that add up to it, and nothing else that fits. Anything
+ * else (nothing fits, or several things fit) names nobody and the payment is left as it is.
+ *
+ * It only names the customer: whether to link, or ask a person, is still decided by
+ * `decideCustomerPayment` against that customer's own invoices and payments.
+ */
+export function customerFromEntries(payment: CustomerBankPayment, entries: EvidenceEntry[]): string | null {
+  if (!(payment.amount > 0)) return null
+  const target = pence(payment.amount)
+  const near = entries.filter((entry) => within(daysBetween(payment.date, entry.paymentDate), EVIDENCE_WINDOW_DAYS, EVIDENCE_WINDOW_DAYS))
+
+  const options: string[] = near.filter((entry) => pence(entry.amount) === target).map((entry) => entry.customerId)
+
+  // One bank payment entered as several, one per invoice, on the same day, for one customer.
+  const byCustomerDay = new Map<string, EvidenceEntry[]>()
+  for (const entry of near) {
+    const key = `${entry.customerId}|${entry.paymentDate}`
+    byCustomerDay.set(key, [...(byCustomerDay.get(key) ?? []), entry])
+  }
+  for (const group of byCustomerDay.values()) {
+    if (group.length < 2 || group.length > MAX_SET_SEARCH_ITEMS) continue
+    for (const set of setsAddingUpTo(group, (entry) => pence(entry.amount), target, 2)) options.push(set[0].customerId)
+  }
+
+  return options.length === 1 ? options[0] : null
 }

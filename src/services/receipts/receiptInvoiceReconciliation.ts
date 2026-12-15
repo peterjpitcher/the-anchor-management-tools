@@ -13,7 +13,9 @@ import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { shiftIsoDate } from '@/lib/dateUtils'
 import { enqueueMissingInvoiceAttachments } from './receiptInvoiceFiles'
 import {
+  customerFromEntries,
   decideCustomerPayment,
+  EVIDENCE_WINDOW_DAYS,
   LOOSE_ENTRY_DAYS_AFTER,
   LOOSE_ENTRY_DAYS_BEFORE,
   outstandingOf,
@@ -21,6 +23,7 @@ import {
   type CustomerInvoice,
   type CustomerPaymentDecision,
   type EnteredPayment,
+  type EvidenceEntry,
   type QuotedInvoiceCaution,
 } from '@/lib/receipts/invoice-pairing'
 import { loadReceiptSettings } from './receiptSettings'
@@ -793,6 +796,92 @@ async function loadCustomerBook(
   }
 }
 
+/**
+ * For bank payments whose payer's name leads to no customer, the customer found from the money:
+ * the invoice vendor whose recorded bank-transfer payment (or same-day set) is exactly this
+ * amount, dated within a few days. The payer's receipt vendor is never linked to it: one payer
+ * (DHL, a managing agent) can pay for several customers. A payment nothing fits, or several
+ * things fit, is left alone.
+ */
+async function resolveCustomersFromRecordedPayments(
+  supabase: AdminClient,
+  transactions: ReceiptTransaction[]
+): Promise<Map<string, string>> {
+  const found = new Map<string, string>()
+  if (!transactions.length) return found
+
+  const dates = transactions.map((transaction) => transaction.transaction_date).sort()
+  const windowStart = shiftIsoDate(dates[0], -EVIDENCE_WINDOW_DAYS) ?? dates[0]
+  const windowEnd = shiftIsoDate(dates[dates.length - 1], EVIDENCE_WINDOW_DAYS) ?? dates[dates.length - 1]
+
+  const recorded = await fetchAllRows<EnteredPaymentRow>(
+    (from, to) =>
+      supabase
+        .from('invoice_payments')
+        .select('id, invoice_id, payment_date, amount, payment_method, source_kind')
+        .gte('payment_date', windowStart)
+        .lte('payment_date', windowEnd)
+        .order('id', { ascending: true })
+        .range(from, to),
+    { label: 'recorded payments around these bank payments' }
+  )
+  // Only a bank transfer arrives as a bank payment from the customer.
+  const bankTransfers = recorded.filter(
+    (entry) => entry.source_kind !== 'paypal' && (!entry.payment_method || entry.payment_method === 'bank_transfer')
+  )
+  if (!bankTransfers.length) return found
+
+  // One an earlier bank payment already accounts for cannot be this one's evidence.
+  const linked = new Set<string>()
+  for (const chunk of chunkArray(bankTransfers.map((entry) => entry.id), 100)) {
+    const matches = await fetchAllRows<{ invoice_payment_id: string | null }>(
+      (from, to) =>
+        supabase
+          .from('receipt_invoice_matches')
+          .select('id, invoice_payment_id')
+          .in('invoice_payment_id', chunk)
+          .order('id', { ascending: true })
+          .range(from, to),
+      { label: 'recorded payments already linked to a bank payment' }
+    )
+    for (const match of matches) if (match.invoice_payment_id) linked.add(match.invoice_payment_id)
+  }
+  const open = bankTransfers.filter((entry) => !linked.has(entry.id))
+  if (!open.length) return found
+
+  const invoiceById = new Map<string, { vendor_id: string | null; status: string | null }>()
+  for (const chunk of chunkArray([...new Set(open.map((entry) => entry.invoice_id))], 100)) {
+    const rows = await fetchAllRows<{ id: string; vendor_id: string | null; status: string | null }>(
+      (from, to) =>
+        supabase
+          .from('invoices')
+          .select('id, vendor_id, status')
+          .in('id', chunk)
+          .is('deleted_at', null)
+          .order('id', { ascending: true })
+          .range(from, to),
+      { label: 'invoices of the recorded payments' }
+    )
+    for (const row of rows) invoiceById.set(row.id, row)
+  }
+
+  const evidence: EvidenceEntry[] = open.flatMap((entry): EvidenceEntry[] => {
+    const invoice = invoiceById.get(entry.invoice_id)
+    const status = (invoice?.status ?? '').toLowerCase()
+    if (!invoice?.vendor_id || ['void', 'written_off', 'draft'].includes(status)) return []
+    return [{ id: entry.id, invoiceId: entry.invoice_id, paymentDate: entry.payment_date, amount: moneyValue(entry.amount), customerId: invoice.vendor_id }]
+  })
+
+  for (const transaction of transactions) {
+    const customer = customerFromEntries(
+      { id: transaction.id, date: transaction.transaction_date, amount: receiptTransactionAmount(transaction) },
+      evidence
+    )
+    if (customer) found.set(transaction.id, customer)
+  }
+  return found
+}
+
 type ReviewDecision = Extract<CustomerPaymentDecision, { kind: 'review' }>
 
 /**
@@ -989,6 +1078,13 @@ async function runReferenceFreePass(
   if (!open.length) return
 
   const customerByTransaction = await resolveInvoiceVendorIds(supabase, open)
+  // A payer whose name leads to no customer (a managing agent, a trading name the invoice does not
+  // use, a vendor not yet linked) is placed by the one recorded payment that is exactly its money.
+  const fromEvidence = await resolveCustomersFromRecordedPayments(
+    supabase,
+    open.filter((transaction) => !customerByTransaction.has(transaction.id))
+  )
+  for (const [transactionId, customer] of fromEvidence) customerByTransaction.set(transactionId, customer)
   const byCustomer = new Map<string, ReceiptTransaction[]>()
   for (const transaction of open) {
     const customer = customerByTransaction.get(transaction.id)

@@ -550,6 +550,189 @@ describe('reconciliation: a customer payment with no invoice number', () => {
   })
 })
 
+describe('reconciliation: a customer payment whose payer leads to no customer (15 December 2026)', () => {
+  // The payer's receipt vendor is not linked to any invoice vendor, so the payer's name says
+  // nothing: DHL AG paying a private hire customer's balance, a Kier payment from "RESIDENTIAL SOLUTI".
+  const unlinkedPayment = (id: string, details: string, amount: number, date: string, overrides: Record<string, unknown> = {}) =>
+    inwardPayment(id, {
+      details,
+      amount_in: amount,
+      amount_total: amount,
+      transaction_date: date,
+      transaction_type: 'BACS Payment Received',
+      vendor_name: 'DHL AG',
+      ...overrides,
+    })
+  const paidInvoice = (id: string, number: string, vendorId: string, vendorName: string, total: number, date: string) =>
+    invoice(id, number, { vendor_id: vendorId, vendor: { id: vendorId, name: vendorName }, status: 'paid', total_amount: total, paid_amount: total, invoice_date: date })
+  const bankTransfer = (id: string, invoiceId: string, amount: number, date: string, overrides: Record<string, unknown> = {}) => ({
+    id,
+    invoice_id: invoiceId,
+    payment_date: date,
+    amount,
+    payment_method: 'bank_transfer',
+    source_kind: null,
+    ...overrides,
+  })
+  const DHL = 'DHL AG-231048-21847800 440267-DHL AG-&--&-APM200093203502 /O'
+  const KIER = 'RESIDENTIAL SOLUTI-600213-71687343 536895-RESIDENTIAL SOLUTI-&--&-'
+
+  it('links a part payment after a deposit to the one recorded payment of the amount, though the payer is not the customer', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-dhl', DHL, 890, '2026-10-05')],
+      invoices: [paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 1140, '2026-09-29')],
+      entered: [
+        bankTransfer('pay-deposit', 'inv-wt', 250, '2026-08-12', { payment_method: 'other', source_kind: 'booking_deposit' }),
+        bankTransfer('pay-balance', 'inv-wt', 890, '2026-10-05'),
+      ],
+    })
+
+    const summary = await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-dhl'], initiatedBy: USER })
+
+    expect(summary).toMatchObject({ referenceFreeLinked: 1, paymentsRecorded: 0, matched: 1 })
+    expect(ledgerCalls(calls)).toHaveLength(0)
+    expect(matchCalls(calls)).toHaveLength(1)
+    expect(matchCalls(calls)[0].args).toMatchObject({
+      p_transaction_id: 'tx-dhl',
+      p_invoice_id: 'inv-wt',
+      p_invoice_payment_id: 'pay-balance',
+      p_match_status: 'matched',
+      p_matched_amount: 890,
+    })
+  })
+
+  it('keeps two payments from one payer apart, each with the customer its own amount belongs to', async () => {
+    const { calls } = arrange({
+      payments: [
+        unlinkedPayment('tx-890', DHL, 890, '2026-10-05'),
+        unlinkedPayment('tx-2624', DHL.replace('3502', '3500'), 2624, '2026-10-05'),
+      ],
+      invoices: [
+        paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 1140, '2026-09-29'),
+        paidInvoice('inv-wn', 'INV-003WN', 'vendor-andrew', 'Lisa Andrew', 2874, '2026-09-07'),
+      ],
+      entered: [bankTransfer('pay-890', 'inv-wt', 890, '2026-10-05'), bankTransfer('pay-2624', 'inv-wn', 2624, '2026-10-05')],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-890', 'tx-2624'], initiatedBy: USER })
+
+    const linked = matchCalls(calls).map((call) => [call.args.p_transaction_id, call.args.p_invoice_id, call.args.p_invoice_payment_id])
+    expect(linked).toEqual(expect.arrayContaining([['tx-890', 'inv-wt', 'pay-890'], ['tx-2624', 'inv-wn', 'pay-2624']]))
+    expect(linked).toHaveLength(2)
+  })
+
+  it('links a payment recorded days after the bank date, with a trading name the invoice does not use (Serverfi)', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-serverfi', 'SERVERFI LTD SERVE Docks4u', 1200, '2026-12-03', { transaction_type: 'Inward Payment', vendor_name: 'SERVERFI LTD' })],
+      invoices: [paidInvoice('inv-x7', 'INV-003X7', 'vendor-serverfi', 'SERVERFI LTD (trading as Docks4u)', 1200, '2026-11-26')],
+      // Dated 3 December, but only recorded on 8 December: the payment date is what counts.
+      entered: [bankTransfer('pay-x7', 'inv-x7', 1200, '2026-12-03', { created_at: '2026-12-08T09:00:00Z' })],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-serverfi'], initiatedBy: USER })
+
+    expect(matchCalls(calls)).toHaveLength(1)
+    expect(matchCalls(calls)[0].args).toMatchObject({ p_invoice_id: 'inv-x7', p_invoice_payment_id: 'pay-x7', p_match_status: 'matched' })
+    expect(ledgerCalls(calls)).toHaveLength(0)
+  })
+
+  it('links a single Kier payment to its own invoice when the payer is not the Kier receipt vendor', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-kier', KIER, 2535.65, '2026-12-03', { vendor_name: 'Residential Solutions' })],
+      invoices: [paidInvoice('inv-wz', 'INV-003WZ', 'vendor-kier', 'Kier Services Maintenance South', 2535.65, '2026-10-05')],
+      entered: [bankTransfer('pay-wz', 'inv-wz', 2535.65, '2026-12-03')],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-kier'], initiatedBy: USER })
+
+    expect(matchCalls(calls)).toHaveLength(1)
+    expect(matchCalls(calls)[0].args).toMatchObject({ p_invoice_id: 'inv-wz', p_invoice_payment_id: 'pay-wz', p_match_status: 'matched' })
+  })
+
+  it('sends one payment settling three invoices to the payments to confirm, with every invoice, and attaches nothing', async () => {
+    const kierInvoice = (id: string, number: string, date: string) => paidInvoice(id, number, 'vendor-kier', 'Kier Services Maintenance South', 2520, date)
+    const { calls, db } = arrange({
+      payments: [unlinkedPayment('tx-kier', KIER, 7560, '2026-11-11', { vendor_name: 'Residential Solutions' })],
+      invoices: [kierInvoice('inv-wd', 'INV-003WD', '2026-09-01'), kierInvoice('inv-wv', 'INV-003WV', '2026-10-01'), kierInvoice('inv-x2', 'INV-003X2', '2026-11-02')],
+      entered: [
+        bankTransfer('pay-wd', 'inv-wd', 2520, '2026-11-11'),
+        bankTransfer('pay-wv', 'inv-wv', 2520, '2026-11-11'),
+        bankTransfer('pay-x2', 'inv-x2', 2520, '2026-11-11'),
+      ],
+    })
+
+    const summary = await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-kier'], initiatedBy: USER })
+
+    expect(summary).toMatchObject({ referenceFreeForReview: 1, referenceFreeLinked: 0, paymentsRecorded: 0 })
+    expect(ledgerCalls(calls)).toHaveLength(0)
+    expect(matchCalls(calls)).toHaveLength(1)
+    const [call] = matchCalls(calls)
+    expect(call.args).toMatchObject({ p_match_status: 'review_required', p_invoice_id: null, p_invoice_payment_id: null })
+    const payload = call.args.p_payload as { review_reason: string; options: Array<{ kind: string; entries: Array<{ invoice_number: string }> }> }
+    expect(payload.review_reason).toBe('entries_split_payment')
+    expect(payload.options).toHaveLength(1)
+    expect(payload.options[0].entries.map((entry) => entry.invoice_number).sort()).toEqual(['INV-003WD', 'INV-003WV', 'INV-003X2'])
+    expect(db.writes.filter((write) => write.table === 'invoice_payments')).toEqual([])
+  })
+
+  it('leaves a payment alone when two recorded payments of the amount could be it', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-dhl', DHL, 890, '2026-10-05')],
+      invoices: [
+        paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29'),
+        paidInvoice('inv-wn', 'INV-003WN', 'vendor-andrew', 'Lisa Andrew', 890, '2026-09-07'),
+      ],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05'), bankTransfer('pay-b', 'inv-wn', 890, '2026-10-05')],
+    })
+
+    const summary = await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-dhl'], initiatedBy: USER })
+
+    expect(summary).toMatchObject({ referenceFreeLinked: 0, referenceFreeForReview: 0 })
+    expect(matchCalls(calls)).toHaveLength(0)
+    expect(ledgerCalls(calls)).toHaveLength(0)
+  })
+
+  it('stores for a person, rather than linking, two bank payments of one amount that fit one recorded payment', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-1', DHL, 890, '2026-10-05'), unlinkedPayment('tx-2', DHL.replace('3502', '3501'), 890, '2026-10-06')],
+      invoices: [paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29')],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05')],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-1', 'tx-2'], initiatedBy: USER })
+
+    expect(matchCalls(calls).map((call) => call.args.p_match_status)).not.toContain('matched')
+  })
+
+  it('does not use a recorded payment already linked to another bank payment, or a card payment', async () => {
+    const { calls } = arrange({
+      payments: [unlinkedPayment('tx-dhl', DHL, 890, '2026-10-05')],
+      invoices: [
+        paidInvoice('inv-wt', 'INV-003WT', 'vendor-herd', 'Susan Herd', 890, '2026-09-29'),
+        paidInvoice('inv-wn', 'INV-003WN', 'vendor-andrew', 'Lisa Andrew', 890, '2026-09-07'),
+      ],
+      entered: [bankTransfer('pay-a', 'inv-wt', 890, '2026-10-05'), bankTransfer('pay-b', 'inv-wn', 890, '2026-10-05', { payment_method: 'card' })],
+      matches: [{ id: 'm-1', receipt_transaction_id: 'tx-earlier', invoice_id: 'inv-wt', invoice_number: 'INV-003WT', invoice_payment_id: 'pay-a', match_status: 'matched' }],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-dhl'], initiatedBy: USER })
+
+    expect(matchCalls(calls)).toHaveLength(0)
+  })
+
+  it('does not look for evidence for a payer already linked to a customer, and never changes an invoice', async () => {
+    const { db, calls } = arrange({
+      payments: [inwardPayment('tx-free', { details: 'CLIENT CLIENT', vendor_id: RECEIPT_VENDOR, vendor_name: 'Client Ltd', vendor_source: 'rule' })],
+      invoices: [invoice('inv-1', 'INV-A1')],
+    })
+
+    await performReconcileReceiptInvoicePayments({ transactionIds: ['tx-free'], initiatedBy: USER })
+
+    expect(ledgerCalls(calls)).toHaveLength(1)
+    expect(db.writes.filter((write) => write.table === 'invoices')).toEqual([])
+  })
+})
+
 describe('reconciliation: a payment quoting an invoice with nothing left to pay', () => {
   // ASE Associates' standing order quotes its May invoice every month, for the monthly amount.
   const standingOrder = (id: string, date: string, overrides: Record<string, unknown> = {}) =>
