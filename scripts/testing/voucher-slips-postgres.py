@@ -53,6 +53,7 @@ SLIPS_MIGRATION = MIGRATIONS / '20261215150000_voucher_slips.sql'
 
 USER = '22222222-2222-4222-8222-222222222222'
 USER_B = '22222222-2222-4222-8222-222222222223'
+USER_C = '22222222-2222-4222-8222-222222222224'
 CUSTOMER = '44444444-4444-4444-8444-444444444444'
 EVENT = '55555555-5555-4555-8555-555555555555'
 
@@ -71,7 +72,8 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin;
 create table public.employees (
-  employee_id uuid primary key, first_name text, last_name text, status text not null, employment_end_date date);
+  employee_id uuid primary key, first_name text, last_name text, status text not null, employment_end_date date,
+  auth_user_id uuid);
 create table public.till_staff_access (
   employee_id uuid primary key references public.employees(employee_id) on delete cascade,
   till_role text not null default 'staff' check (till_role in ('staff', 'supervisor', 'manager')),
@@ -256,7 +258,17 @@ def main() -> None:
             check("select slip_text from public.voucher_types where id = 'food-10';", '£10 towards food from our menu. Not for drinks.',
                   'the food-10 line is the approved wording, in plain UTF-8')
             check("select slip_text from public.voucher_types where id = 'house-wine';",
-                  'One 750ml bottle of house red, white or rosé still wine. Not sparkling or premium wine.', 'the house-wine line keeps its accent')
+                  'One 750ml bottle of house red, white or rosé still wine, always the cheapest on the bill. Not sparkling or premium wine.',
+                  'the house-wine line keeps its accent')
+            # Peter, 15 December 2026: the free drink names the optics and a spirit with its mixer; the roast for two
+            # says kids roasts count and never says "any day".
+            check("select slip_text from public.voucher_types where id = 'free-drink';",
+                  'Always the cheapest drink on the bill: draught pint, bottled beer, cider or ale, glass of house wine, optics single and mixer or soft drink.',
+                  'the free drink line names the optics')
+            check("select slip_text from public.voucher_types where id = 'roast-two';",
+                  'Two Sunday roasts, always the two cheapest on the bill, kids roasts too. Not starters, desserts, drinks, sides, upgrades or special menus.',
+                  'the roast for two line says kids roasts count')
+            check("select count(*) from public.voucher_types where slip_text ilike '%any day%';", '0', 'no slip line says any day')
             refuses("update public.voucher_types set slip_text = repeat('x', 141) where id = 'food-10';", 'voucher_types_slip_text_length',
                     'a 141 character short line is refused')
             refuses("update public.voucher_types set slip_text = '   ' where id = 'food-10';", 'voucher_types_slip_text_length',
@@ -346,6 +358,12 @@ def main() -> None:
             print('PASS an AMS voucher stores the approving user and no employee')
             refused(create(source='management', actor_employee=None, actor_user=USER, approver_employee=None, approver_user=None),
                     'VALIDATION_ERROR', 'an AMS voucher with no approving user is refused')
+            # A till manager who is also an AMS user has one limit across both places (spec decision 2).
+            sql(f"update public.employees set auth_user_id = '{USER_C}' where employee_id = '{MANAGER_3}';")
+            ok(create(source='management', actor_employee=None, actor_user=USER_C, approver_employee=None, approver_user=USER_C, approver_name='Third Manager', limit=2),
+               'a linked manager approves a second voucher in AMS after one at the till')
+            refused(create(approver_employee=MANAGER_3, limit=2), 'DAILY_LIMIT',
+                    'the same manager is then refused at the till: till and AMS approvals count together')
             # Two sessions for one approver at the limit make one voucher.
             race_a, race_b = fresh_key(), fresh_key()
             holder = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
