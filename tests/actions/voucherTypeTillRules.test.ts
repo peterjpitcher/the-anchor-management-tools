@@ -26,12 +26,20 @@ import { TILL_PRODUCT_LIST_UNREADABLE } from '@/lib/vouchers/till-rules'
 const PIE = '11111111-1111-4111-8111-111111111111'
 const OTHER = '99999999-9999-4999-8999-999999999999'
 
+const MIXER = '44444444-4444-4444-8444-444444444444'
+
 const feed = {
   ok: true as const,
   catalogue: {
     generated_at: '2026-12-05T10:00:00Z',
-    categories: [{ code: 'mains', name: 'Mains' }],
-    products: [{ id: PIE, name: 'Made-up Pie', category_code: 'mains', is_present: true }],
+    categories: [
+      { code: 'mains', name: 'Mains' },
+      { code: 'gin', name: 'Gin' },
+    ],
+    products: [
+      { id: PIE, name: 'Made-up Pie', category_code: 'mains', is_present: true },
+      { id: MIXER, name: 'Made-up Tonic', category_code: 'mains', is_present: true },
+    ],
   },
 }
 
@@ -124,6 +132,141 @@ describe('updateVoucherTypeTillRules', () => {
     updateResult = { data: null, error: { message: 'boom' } }
     const failed = await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules })
     expect(failed.error).toBe('Could not save the rules. Try again.')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('leaves the stored offer and the printed setting alone when the caller sends neither (the shape before L15 part C)', async () => {
+    await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules })
+    const written = update.mock.calls[0][0] as Record<string, unknown>
+    for (const column of [
+      'till_offer_kind',
+      'till_offer_percent',
+      'till_offer_max_items',
+      'till_extra_with_category_codes',
+      'till_extra_product_ids',
+      'till_rules_printed',
+    ]) {
+      expect(written, column).not.toHaveProperty(column)
+    }
+    const audit = (logAuditEvent as unknown as Mock).mock.calls[0][0]
+    expect(JSON.stringify(audit)).not.toContain('offer')
+  })
+
+  it('sets a free offer with a mixer: all five offer columns, checked against the till list, and audited', async () => {
+    const offer = { kind: 'free', percent: null, maxItems: 1, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } }
+    const result = await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules, offer, rulesPrinted: false })
+
+    expect(result.success).toBe(true)
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        till_offer_kind: 'free',
+        till_offer_percent: null,
+        till_offer_max_items: 1,
+        till_extra_with_category_codes: ['gin'],
+        till_extra_product_ids: [MIXER],
+        till_rules_printed: false,
+      })
+    )
+    expect(logAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation_type: 'update_till_rules',
+        additional_info: expect.objectContaining({ offer, rules_printed: false }),
+      })
+    )
+  })
+
+  it('switching a free offer to a percentage writes every offer column, so no stale extras stay behind', async () => {
+    await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: goodRules,
+      offer: { kind: 'percent', percent: 20, maxItems: 6, extra: null },
+    })
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        till_offer_kind: 'percent',
+        till_offer_percent: 20,
+        till_offer_max_items: 6,
+        till_extra_with_category_codes: [],
+        till_extra_product_ids: [],
+      })
+    )
+  })
+
+  it('clears the offer with offer null (its value, as printed)', async () => {
+    await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules, offer: null })
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        till_offer_kind: null,
+        till_offer_percent: null,
+        till_offer_max_items: null,
+        till_extra_with_category_codes: [],
+        till_extra_product_ids: [],
+      })
+    )
+  })
+
+  it('refuses an offer that breaks the contract, and saves nothing', async () => {
+    const bad = [
+      { kind: 'free', percent: null, maxItems: null, extra: null },
+      { kind: 'free', percent: null, maxItems: 51, extra: null },
+      { kind: 'percent', percent: 101, maxItems: null, extra: null },
+      { kind: 'percent', percent: 10, maxItems: null, extra: { withCategoryCodes: ['gin'], productIds: [MIXER] } },
+      { kind: 'free', percent: null, maxItems: 1, extra: { withCategoryCodes: ['gin'], productIds: [] } },
+    ]
+    for (const offer of bad) {
+      expect((await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules, offer })).error, JSON.stringify(offer)).toBeTruthy()
+    }
+    expect((await updateVoucherTypeTillRules({ typeId: 'test_type', rules: goodRules, rulesPrinted: 'yes' })).error).toBeTruthy()
+    expect(update).not.toHaveBeenCalled()
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses a free offer on a type with no products or categories, which would make anything free', async () => {
+    const result = await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: { ...goodRules, productIds: [], categoryCodes: [] },
+      offer: { kind: 'free', percent: null, maxItems: 1, extra: null },
+    })
+    expect(result.error).toMatch(/Choose the products or categories/)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('refuses a mixer product or a mixer category the till does not list', async () => {
+    const free = (extra: unknown) => ({ kind: 'free', percent: null, maxItems: 1, extra })
+    const product = await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: goodRules,
+      offer: free({ withCategoryCodes: ['gin'], productIds: [OTHER] }),
+    })
+    expect(product.error).toMatch(/mixer you chose/)
+    const category = await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: goodRules,
+      offer: free({ withCategoryCodes: ['nope'], productIds: [MIXER] }),
+    })
+    expect(category.error).toMatch(/category the mixer goes with/)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('fails closed with the till list unreadable, offer or not: nothing is saved', async () => {
+    ;(getTillCatalogue as unknown as Mock).mockResolvedValue({ ok: false, reason: 'unreachable' })
+    const result = await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: goodRules,
+      offer: { kind: 'free', percent: null, maxItems: 1, extra: null },
+    })
+    expect(result).toEqual({ error: TILL_PRODUCT_LIST_UNREADABLE })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('shows the user an error when the database fails saving an offer, and audits nothing', async () => {
+    updateResult = { data: null, error: { message: 'check constraint violated' } }
+    const result = await updateVoucherTypeTillRules({
+      typeId: 'test_type',
+      rules: goodRules,
+      offer: { kind: 'free', percent: null, maxItems: 1, extra: null },
+    })
+    expect(result).toEqual({ error: 'Could not save the rules. Try again.' })
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
 })

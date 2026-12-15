@@ -205,3 +205,156 @@ export function rulesInWords(
   const sentence = [items ?? 'Any item.', when].join(' ')
   return sentence.length <= TILL_RULES_WORDS_MAX ? sentence : sentence.slice(0, TILL_RULES_WORDS_MAX)
 }
+
+// ---------------------------------------------------------------------------
+// What a voucher takes off (L15 part C). Without an offer a voucher is its printed value in money.
+// With one, the till reads `offer` from the live voucher type and it decides the worth.
+// ---------------------------------------------------------------------------
+
+const MAX_OFFER_ITEMS = 50
+
+/** What the till reads on a voucher item as `offer`. `null` on the item means "its value, as printed". */
+export interface VoucherOffer {
+  kind: 'free' | 'percent'
+  /** percent only, a whole number 1 to 100; null for free. */
+  percent: number | null
+  /** The most units it covers, 1 to 50: required for free; null for percent means no limit. */
+  maxItems: number | null
+  /** free only: one extra unit (a mixer) of `productIds` comes free with each free unit whose category is in `withCategoryCodes`. */
+  extra: { withCategoryCodes: string[]; productIds: string[] } | null
+}
+
+/** The offer columns of `voucher_types`, as the database returns them. Rows from before the migration lack them. */
+export interface VoucherTypeOfferRow {
+  till_offer_kind?: string | null
+  till_offer_percent?: number | null
+  till_offer_max_items?: number | null
+  till_extra_with_category_codes?: string[] | null
+  till_extra_product_ids?: string[] | null
+  till_rules_printed?: boolean | null
+}
+
+/** The offer columns to select, for every query that reads them. */
+export const VOUCHER_TYPE_OFFER_COLUMNS =
+  'till_offer_kind, till_offer_percent, till_offer_max_items, till_extra_with_category_codes, till_extra_product_ids'
+
+/**
+ * The offer on a voucher type row, or null when it has none (the value as printed). A row without
+ * the columns (before the migration) or with a kind the code does not know, or one that breaks the
+ * contract, gives null: the till then treats the voucher exactly as it always did.
+ */
+export function offerFromRow(row: VoucherTypeOfferRow | null | undefined): VoucherOffer | null {
+  if (!row) return null
+  const kind = row.till_offer_kind
+  const maxItems = row.till_offer_max_items ?? null
+  const percent = row.till_offer_percent ?? null
+  const categories = [...(row.till_extra_with_category_codes ?? [])]
+  const products = [...(row.till_extra_product_ids ?? [])]
+  const hasExtra = categories.length > 0 && products.length > 0
+
+  if (kind === 'free') {
+    if (maxItems === null) return null
+    return {
+      kind: 'free',
+      percent: null,
+      maxItems,
+      extra: hasExtra ? { withCategoryCodes: categories, productIds: products } : null,
+    }
+  }
+  if (kind === 'percent') {
+    if (percent === null) return null
+    return { kind: 'percent', percent, maxItems, extra: null }
+  }
+  return null
+}
+
+/** Whether the card and the email print the rules words. Anything but an explicit false prints them. */
+export function rulesArePrinted(row: Pick<VoucherTypeOfferRow, 'till_rules_printed'> | null | undefined): boolean {
+  return row?.till_rules_printed !== false
+}
+
+/**
+ * The rules words the card prints, by voucher type id: the stored words, or none for a type set
+ * not to print its rules. The till and the types page read the words from the type itself.
+ */
+export function printedRulesByType(
+  rows: Array<{ id: string; till_rules_text: string | null; till_rules_printed?: boolean | null }>
+): Record<string, string | null> {
+  const printed: Record<string, string | null> = {}
+  for (const row of rows) printed[row.id] = rulesArePrinted(row) ? row.till_rules_text : null
+  return printed
+}
+
+function unitsInWords(count: number): string {
+  return count === 1 ? '1 item' : `${count} items`
+}
+
+/** The offer in plain words for the types page and the form, or null when the value is as printed. */
+export function offerInWords(offer: VoucherOffer | null): string | null {
+  if (!offer) return null
+  if (offer.kind === 'free') {
+    const base = `${unitsInWords(offer.maxItems ?? 1)} free`
+    return offer.extra ? `${base}, with a mixer` : base
+  }
+  const base = `${offer.percent ?? 0}% off`
+  return offer.maxItems === null ? base : `${base} up to ${unitsInWords(offer.maxItems)}`
+}
+
+/** What the Till rules form and the action send for an offer. */
+export const offerInputSchema = z
+  .object({
+    kind: z.enum(['free', 'percent']),
+    percent: z.number().int().min(1).max(100).nullable(),
+    maxItems: z.number().int().min(1).max(MAX_OFFER_ITEMS).nullable(),
+    extra: z
+      .object({
+        withCategoryCodes: z
+          .array(z.string().trim().min(1).max(80))
+          .min(1, 'Choose the categories the mixer goes with')
+          .max(MAX_CATEGORIES)
+          .refine(unique, 'A category is chosen twice'),
+        productIds: z
+          .array(z.string().uuid())
+          .min(1, 'Choose the mixer products')
+          .max(MAX_PRODUCTS)
+          .refine(unique, 'A product is chosen twice'),
+      })
+      .nullable(),
+  })
+  .superRefine((offer, ctx) => {
+    if (offer.kind === 'free') {
+      if (offer.maxItems === null) ctx.addIssue({ code: 'custom', message: 'Say how many items are free', path: ['maxItems'] })
+      if (offer.percent !== null) ctx.addIssue({ code: 'custom', message: 'Free items have no percentage', path: ['percent'] })
+    } else {
+      if (offer.percent === null) ctx.addIssue({ code: 'custom', message: 'Give the percentage', path: ['percent'] })
+      if (offer.extra !== null) ctx.addIssue({ code: 'custom', message: 'Only free items can have a free mixer', path: ['extra'] })
+    }
+  })
+
+export type OfferInput = z.infer<typeof offerInputSchema>
+
+/** All five offer columns for a write. Every write of the offer sets every column, so a switch from one kind to another cannot trip a check. */
+export function offerColumns(offer: OfferInput | null): {
+  till_offer_kind: 'free' | 'percent' | null
+  till_offer_percent: number | null
+  till_offer_max_items: number | null
+  till_extra_with_category_codes: string[]
+  till_extra_product_ids: string[]
+} {
+  if (!offer) {
+    return {
+      till_offer_kind: null,
+      till_offer_percent: null,
+      till_offer_max_items: null,
+      till_extra_with_category_codes: [],
+      till_extra_product_ids: [],
+    }
+  }
+  return {
+    till_offer_kind: offer.kind,
+    till_offer_percent: offer.kind === 'percent' ? offer.percent : null,
+    till_offer_max_items: offer.maxItems,
+    till_extra_with_category_codes: offer.kind === 'free' && offer.extra ? offer.extra.withCategoryCodes : [],
+    till_extra_product_ids: offer.kind === 'free' && offer.extra ? offer.extra.productIds : [],
+  }
+}

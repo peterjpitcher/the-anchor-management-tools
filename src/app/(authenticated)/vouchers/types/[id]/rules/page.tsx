@@ -39,7 +39,13 @@ export default async function VoucherTypeRulesPage({ params }: { params: Promise
   return (
     <PageLayout {...layoutProps}>
       <TillRulesForm
-        type={{ id: type.id, displayTitle: type.displayTitle, rules: type.tillRules }}
+        type={{
+          id: type.id,
+          displayTitle: type.displayTitle,
+          rules: type.tillRules,
+          offer: type.tillOffer,
+          rulesPrinted: type.tillRulesPrinted,
+        }}
         catalogue={feed.ok ? { categories: feed.catalogue.categories, products: feed.catalogue.products } : null}
       />
     </PageLayout>

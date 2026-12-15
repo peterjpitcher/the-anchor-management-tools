@@ -20892,8 +20892,32 @@
     "type": "string[]"
    },
    {
+    "name": "till_extra_product_ids",
+    "type": "string[]"
+   },
+   {
+    "name": "till_extra_with_category_codes",
+    "type": "string[]"
+   },
+   {
+    "name": "till_offer_kind",
+    "type": "string | null"
+   },
+   {
+    "name": "till_offer_max_items",
+    "type": "number | null"
+   },
+   {
+    "name": "till_offer_percent",
+    "type": "number | null"
+   },
+   {
     "name": "till_product_ids",
     "type": "string[]"
+   },
+   {
+    "name": "till_rules_printed",
+    "type": "boolean"
    },
    {
     "name": "till_rules_text",

@@ -1,0 +1,58 @@
+{
+  "success": true,
+  "data": [
+    {
+      "number": "AN-2612-0001",
+      "typeId": "test_type",
+      "typeTitle": "Test free drink",
+      "entitlementHtml": "<p>One test drink</p>",
+      "status": "issued",
+      "storedStatus": "issued",
+      "ageDays": 0,
+      "ageLabel": "today",
+      "issuedAt": "2026-12-01T12:00:00Z",
+      "issuedByName": "Test Person",
+      "wonAtLabel": "Test quiz",
+      "expiryDate": "2099-01-01",
+      "expiresInDays": 26000,
+      "expiringSoon": false,
+      "customer": null,
+      "alcohol": true,
+      "requiresBooking": false,
+      "valuePence": 600,
+      "redeemedAt": null,
+      "redeemedByName": null,
+      "cancelledAt": null,
+      "cancelledReason": null,
+      "replacementNumber": null,
+      "batchReady": true,
+      "percentOff": null,
+      "digital": false,
+      "rules": {
+        "productIds": [
+          "0c000000-0000-4000-8000-000000000001"
+        ],
+        "categoryCodes": [
+          "draught"
+        ],
+        "weekdays": [],
+        "timeFrom": null,
+        "timeTo": null,
+        "text": "Only on: Draught and Test Gin (Single). Any day, any time."
+      },
+      "offer": {
+        "kind": "free",
+        "percent": null,
+        "maxItems": 1,
+        "extra": {
+          "withCategoryCodes": [
+            "gin"
+          ],
+          "productIds": [
+            "0c000000-0000-4000-8000-000000000002"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildVoucherBatchHtml, buildTermsSheetHtml } from '../../voucher-card-template'
 import { VOUCHER_FONTS_SELF_HOSTED } from '../card-fonts'
 import type { TermsClause } from '@/types/vouchers'
+import { printedRulesByType } from '../till-rules'
 
 // Snapshot-shaped definition (snake_case, as stored in voucher_batches.type_definitions)
 const FOOD_TEN = {
@@ -335,6 +336,28 @@ describe('the voucher QR and the till rules on the card (A14)', () => {
   it('prints no rules line when the type has none', () => {
     const html = build({ withCode: true })
     expect(html).not.toContain('Where and when')
+  })
+
+  it('prints no rules line for a type set not to print its rules (till_rules_printed false), and still prints them for the others', () => {
+    const rules = printedRulesByType([
+      { id: 'food-10', till_rules_text: RULES, till_rules_printed: false },
+      { id: 'roast-two', till_rules_text: RULES, till_rules_printed: true },
+    ])
+    const html = build({ withCode: true, rules })
+    // Only the roast-two cards carry the words.
+    const roastCards = VOUCHERS.filter(voucher => voucher.typeId === 'roast-two').length
+    expect(roastCards).toBeGreaterThan(0)
+    expect(roastCards).toBeLessThan(VOUCHERS.length)
+    expect(countOccurrences(html, `<b>Where and when:</b> ${RULES}`)).toBe(roastCards)
+
+    const none = build({
+      withCode: true,
+      rules: printedRulesByType([
+        { id: 'food-10', till_rules_text: RULES, till_rules_printed: false },
+        { id: 'roast-two', till_rules_text: RULES, till_rules_printed: false },
+      ]),
+    })
+    expect(none).not.toContain('Where and when')
   })
 
   it('escapes the rules text', () => {

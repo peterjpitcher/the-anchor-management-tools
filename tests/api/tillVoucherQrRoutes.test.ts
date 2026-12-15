@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import answer from '../fixtures/voucher-offer-answer.json'
 
 /**
  * A14: the till's exact lookup of a voucher by its QR code, and the till's undo. The real key guard
@@ -251,6 +252,110 @@ describe('GET /api/till/foh/vouchers/by-qr', () => {
     const response = await GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})
     expect(response.status).toBe(403)
     expect(state.selects).toHaveLength(0)
+  })
+})
+
+const OFFER_TYPE_COLUMNS = {
+  till_offer_kind: 'free',
+  till_offer_percent: null,
+  till_offer_max_items: 1,
+  till_extra_with_category_codes: ['gin'],
+  till_extra_product_ids: ['0c000000-0000-4000-8000-000000000002'],
+}
+const FREE_OFFER = {
+  kind: 'free',
+  percent: null,
+  maxItems: 1,
+  extra: { withCategoryCodes: ['gin'], productIds: ['0c000000-0000-4000-8000-000000000002'] },
+}
+
+describe('what a voucher takes off (offer), on both lookups', () => {
+  const withOffer = (columns: Record<string, unknown>, snapshot: unknown = null) => {
+    const base = voucherRow()
+    return voucherRow({
+      voucher_type: { ...(base.voucher_type as Record<string, unknown>), ...columns },
+      batch: { pdf_status: 'ready', digital: false, type_definitions: snapshot },
+    })
+  }
+
+  it('sends the offer from the live voucher type on the QR lookup and the number lookup', async () => {
+    state.voucherRows = [withOffer(OFFER_TYPE_COLUMNS)]
+    const lookup = await import('@/app/api/foh/vouchers/lookup/route')
+    const byQr = await import('@/app/api/till/foh/vouchers/by-qr/route')
+
+    const fromQr = await (await byQr.GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})).json()
+    const fromNumber = await (await lookup.GET(get('/api/foh/vouchers/lookup?q=AN-2612-0001') as never)).json()
+
+    expect(fromQr.data[0].offer).toStrictEqual(FREE_OFFER)
+    expect(fromNumber.data[0].offer).toStrictEqual(FREE_OFFER)
+    for (const select of state.selects.filter((s) => s.table === 'vouchers')) {
+      expect(select.columns).toContain('till_offer_kind')
+      expect(select.columns).toContain('till_extra_product_ids')
+    }
+  })
+
+  it('sends offer null for a type with none, and for a row that has no offer columns at all', async () => {
+    const byQr = await import('@/app/api/till/foh/vouchers/by-qr/route')
+    for (const row of [withOffer({ till_offer_kind: null, till_extra_with_category_codes: [], till_extra_product_ids: [] }), voucherRow()]) {
+      state.voucherRows = [row]
+      const body = await (await byQr.GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})).json()
+      expect(body.data[0].offer).toBeNull()
+      expect('offer' in body.data[0]).toBe(true)
+    }
+  })
+
+  it('reads the offer from the live type, never the batch snapshot that was printed with the card', async () => {
+    const snapshot = { test_type: { display_title: 'Old', till_offer_kind: 'percent', till_offer_percent: 50, till_offer_max_items: null } }
+    const byQr = await import('@/app/api/till/foh/vouchers/by-qr/route')
+
+    state.voucherRows = [withOffer({ till_offer_kind: null }, snapshot)]
+    const none = await (await byQr.GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})).json()
+    expect(none.data[0].offer).toBeNull()
+
+    state.voucherRows = [withOffer(OFFER_TYPE_COLUMNS, snapshot)]
+    const live = await (await byQr.GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})).json()
+    expect(live.data[0].offer).toStrictEqual(FREE_OFFER)
+  })
+
+  it('builds exactly the shared answer file\'s offer and rules from a row made to match it (the till reads the same file)', async () => {
+    const item = answer.data[0]
+    state.voucherRows = [
+      voucherRow({
+        voucher_number: item.number,
+        type_id: item.typeId,
+        value_pence: item.valuePence,
+        issued_at: item.issuedAt,
+        issued_by_name: item.issuedByName,
+        won_at_label: item.wonAtLabel,
+        expiry_date: item.expiryDate,
+        batch: { pdf_status: 'ready', digital: false, type_definitions: null },
+        voucher_type: {
+          display_title: item.typeTitle,
+          entitlement_html: item.entitlementHtml,
+          alcohol: item.alcohol,
+          requires_booking: false,
+          value_pence: item.valuePence,
+          discount_kind: 'fixed',
+          percent_off: null,
+          till_product_ids: item.rules.productIds,
+          till_category_codes: item.rules.categoryCodes,
+          till_weekdays: [],
+          till_time_from: null,
+          till_time_to: null,
+          till_rules_text: item.rules.text,
+          ...OFFER_TYPE_COLUMNS,
+        },
+      }),
+    ]
+    const byQr = await import('@/app/api/till/foh/vouchers/by-qr/route')
+    const body = await (await byQr.GET(get(`/api/till/foh/vouchers/by-qr?code=ANV1-${CODE}`), {})).json()
+
+    expect(body.data[0].offer).toStrictEqual(item.offer)
+    expect(body.data[0].rules).toStrictEqual(item.rules)
+    // Every key the till reads is there; the age fields depend on today's date, so are left out.
+    const { ageDays: _ageDays, ageLabel: _ageLabel, expiresInDays: _expiresInDays, ...stable } = item
+    expect(body.data[0]).toMatchObject(stable)
+    expect(Object.keys(body.data[0]).sort()).toEqual(Object.keys(item).sort())
   })
 })
 

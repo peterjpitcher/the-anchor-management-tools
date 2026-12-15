@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadDayHours } from '@/lib/business-hours/day-hours'
 import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils'
 import { logger } from '@/lib/logger'
+import { rulesArePrinted } from '@/lib/vouchers/till-rules'
 
 import type { RecipientMergeFields } from './merge'
 
@@ -183,7 +184,7 @@ async function readVoucherExtras(
   try {
     const { data, error } = await db
       .from('vouchers')
-      .select('qr_code, voucher_type:voucher_types!vouchers_type_id_fkey(till_rules_text)')
+      .select('qr_code, voucher_type:voucher_types!vouchers_type_id_fkey(till_rules_text, till_rules_printed)')
       .eq('voucher_number', voucherNumber)
       .maybeSingle()
     if (error || !data) {
@@ -193,8 +194,10 @@ async function readVoucherExtras(
       })
       return { qrCode: null, rulesText: null }
     }
-    const row = data as { qr_code?: string | null; voucher_type?: { till_rules_text?: string | null } | null }
-    return { qrCode: row.qr_code ?? null, rulesText: row.voucher_type?.till_rules_text ?? null }
+    const row = data as { qr_code?: string | null; voucher_type?: { till_rules_text?: string | null; till_rules_printed?: boolean | null } | null }
+    // A type set not to print its rules sends the email without them.
+    const rulesText = rulesArePrinted(row.voucher_type) ? row.voucher_type?.till_rules_text ?? null : null
+    return { qrCode: row.qr_code ?? null, rulesText }
   } catch (error) {
     logger.error('Could not read a voucher\'s QR code for its email', {
       error: error instanceof Error ? error : new Error(String(error)),
