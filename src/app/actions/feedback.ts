@@ -6,9 +6,12 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getErrorMessage } from '@/lib/errors';
 import { formatDateInLondon } from '@/lib/dateUtils';
-import { FEEDBACK_VISIT_SELECT } from '@/lib/feedback/visit';
+import { FEEDBACK_BOOKER_SELECT, FEEDBACK_VISIT_SELECT } from '@/lib/feedback/visit';
 import {
+  mapFeedbackBooker,
   mapFeedbackVisit,
+  type FeedbackBooker,
+  type FeedbackBookerRow,
   type FeedbackVisit,
   type FeedbackVisitRow,
 } from '@/lib/feedback/visit-format';
@@ -31,10 +34,12 @@ export interface ReviewFeedbackItem {
   handledAt: string | null;
   /** The visit the feedback is about, when known. Never the guest's name. */
   visit: FeedbackVisit | null;
+  /** Who made that booking: name, mobile and email. Staff inbox only, never the manager email. */
+  booker: FeedbackBooker | null;
 }
 
 // Shape of the raw DB row we select (snake_case). Narrowed to the columns we read.
-interface ReviewFeedbackRow extends FeedbackVisitRow {
+interface ReviewFeedbackRow extends FeedbackVisitRow, FeedbackBookerRow {
   id: string;
   rating: number;
   comments: string | null;
@@ -96,6 +101,7 @@ function mapRow(row: ReviewFeedbackRow): ReviewFeedbackItem {
     createdAt: row.created_at,
     handledAt: row.handled_at,
     visit: mapFeedbackVisit(row),
+    booker: mapFeedbackBooker(row),
   };
 }
 
@@ -117,7 +123,7 @@ export async function getReviewFeedbackList(options?: {
     let query = admin
       .from('review_feedback')
       .select(
-        `id, rating, comments, customer_name, customer_email, customer_phone, contact_consent, status, staff_notes, created_at, handled_at, ${FEEDBACK_VISIT_SELECT}`
+        `id, rating, comments, customer_name, customer_email, customer_phone, contact_consent, status, staff_notes, created_at, handled_at, ${FEEDBACK_VISIT_SELECT}, ${FEEDBACK_BOOKER_SELECT}`
       )
       .order('created_at', { ascending: false })
       // Fetch one extra row beyond the page size to detect whether more exist.

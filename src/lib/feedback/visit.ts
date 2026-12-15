@@ -12,8 +12,11 @@ import { hashGuestToken } from '@/lib/guest/tokens'
  * the page would need the guest's consent, and one left over from an old link would tie later,
  * unrelated feedback to the wrong booking.
  *
- * Staff see the visit only (when, how many, which table), never the guest's name (owner decision,
- * 15 December 2026). Nothing here may read a name, email or phone number.
+ * The visit (when, how many, which table) goes in the manager email and the inbox. Who booked it
+ * (name, mobile, email) goes in the staff inbox only, behind the feedback permission (owner
+ * decision of 15 December 2026, the same day, reversing "visit only" so a complaint can be traced
+ * to the guest). `FEEDBACK_VISIT_SELECT` must stay free of contact details because the manager
+ * email is built from it; `FEEDBACK_BOOKER_SELECT` is the inbox's alone.
  */
 
 export const FEEDBACK_VISIT_PARAM = 'v'
@@ -92,3 +95,12 @@ export const FEEDBACK_VISIT_SELECT =
   + 'table:tables!booking_table_assignments_table_id_fkey(name, table_number))), '
   + 'event_booking:bookings!review_feedback_event_booking_id_fkey(seats, event:events(name, date, time)), '
   + 'private_booking:private_bookings!review_feedback_private_booking_id_fkey(event_date, start_time, guest_count)'
+
+/** Who made the booking behind the feedback. For the staff inbox only, never the manager email. */
+export const FEEDBACK_BOOKER_SELECT =
+  'booker_table:table_bookings!review_feedback_table_booking_id_fkey('
+  + 'customer:customers!table_bookings_customer_id_fkey(first_name, last_name, mobile_number, email)), '
+  + 'booker_event:bookings!review_feedback_event_booking_id_fkey('
+  + 'customer:customers!bookings_customer_id_fkey(first_name, last_name, mobile_number, email)), '
+  + 'booker_private:private_bookings!review_feedback_private_booking_id_fkey('
+  + 'customer:customers!private_bookings_customer_id_fkey(first_name, last_name, mobile_number, email))'

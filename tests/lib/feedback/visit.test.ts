@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hashGuestToken } from '@/lib/guest/tokens'
-import { FEEDBACK_VISIT_SELECT, findFeedbackVisitLink, sanitizeVisitToken, withVisitToken } from '@/lib/feedback/visit'
-import { describeFeedbackVisit, mapFeedbackVisit } from '@/lib/feedback/visit-format'
+import { FEEDBACK_BOOKER_SELECT, FEEDBACK_VISIT_SELECT, findFeedbackVisitLink, sanitizeVisitToken, withVisitToken } from '@/lib/feedback/visit'
+import { describeFeedbackVisit, mapFeedbackBooker, mapFeedbackVisit } from '@/lib/feedback/visit-format'
 
 const TOKEN = 'abcDEF_123-abcDEF_123-abcDEF_123-abcDEF_123'
 
@@ -47,7 +47,7 @@ describe('visit token', () => {
 })
 
 describe('the visit staff see', () => {
-  it('never selects who the guest is', () => {
+  it('keeps contact details out of the visit, which the manager email is built from', () => {
     expect(FEEDBACK_VISIT_SELECT).not.toMatch(/customer|first_name|last_name|email|phone|mobile|event_type/)
   })
 
@@ -91,3 +91,26 @@ describe('the visit staff see', () => {
     expect(mapFeedbackVisit({ booking_match: 'link', table_booking: null })).toBeNull()
   })
 })
+
+describe('who booked, for the staff inbox', () => {
+  it('reads the customer behind each kind of booking', () => {
+    expect(FEEDBACK_BOOKER_SELECT).toContain('table_bookings_customer_id_fkey')
+    expect(FEEDBACK_BOOKER_SELECT).toContain('bookings_customer_id_fkey')
+    expect(FEEDBACK_BOOKER_SELECT).toContain('private_bookings_customer_id_fkey')
+    expect(mapFeedbackBooker({
+      booker_table: { customer: { first_name: 'Pat', last_name: 'Taylor', mobile_number: '+447700900123', email: 'pat@example.com' } },
+    })).toEqual({ name: 'Pat Taylor', mobile: '+447700900123', email: 'pat@example.com' })
+    expect(mapFeedbackBooker({
+      booker_event: [{ customer: [{ first_name: 'Sam', last_name: null, mobile_number: null, email: ' ' }] }],
+    })).toEqual({ name: 'Sam', mobile: null, email: null })
+  })
+
+  it('is empty when there is no booking or nothing to show', () => {
+    expect(mapFeedbackBooker({})).toBeNull()
+    expect(mapFeedbackBooker({ booker_table: null })).toBeNull()
+    expect(mapFeedbackBooker({
+      booker_private: { customer: { first_name: ' ', last_name: null, mobile_number: null, email: null } },
+    })).toBeNull()
+  })
+})
+
