@@ -3,6 +3,7 @@
 --
 -- Additive only, one transaction. Nothing is dropped and no existing function is replaced.
 -- * voucher_types.slip_text: the short line printed under the prize, filled for the 11 types.
+-- * voucher_types.entitlement_html: four item vouchers say they always take the cheapest (guarded).
 -- * voucher_batches.slip: a batch made on demand for receipt-printer vouchers (never digital).
 -- * vouchers.create_key and approved_by_*: one voucher per key, and who approved it, for the
 --   daily limit of 20 per approver per London day.
@@ -28,20 +29,49 @@ alter table public.voucher_types add constraint voucher_types_slip_text_length
 update public.voucher_types t
    set slip_text = v.line
   from (values
-    ('free-drink', 'One pint of draught, one standard glass of house wine, one single standard spirit with a mixer, or one regular soft drink.'),
-    ('house-wine', 'One 750ml bottle of house red, white or rosé still wine. Not sparkling or premium wine.'),
+    ('free-drink', 'One drink, always the cheapest on the bill: a pint of draught, a bottled beer, a glass of house wine, a single and mixer, or a soft drink.'),
+    ('house-wine', 'One 750ml bottle of house red, white or rosé still wine, always the cheapest on the bill. Not sparkling or premium wine.'),
     ('food-10', '£10 towards food from our menu. Not for drinks.'),
     ('drinks-10', '£10 towards drinks. Not for food.'),
     ('food-drink-25', '£25 towards food and drink.'),
-    ('roast-two', 'Two standard Sunday roasts. Not starters, desserts, drinks, sides or upgrades. Not on special menus.'),
+    ('roast-two', 'Two standard Sunday roasts, always the two cheapest on the bill. Not starters, desserts, drinks, sides or upgrades. Not on special menus.'),
     ('quiz-four', 'Entry for up to four to one standard public Quiz Night, held on or before the use by date. Not food or drink.'),
     ('bingo-four', 'Entry for up to four to one standard public Music Bingo, held on or before the use by date. Not food or drink.'),
-    ('roast-20-six', '20% off up to six Sunday roasts on one bill. Roasts only. Not on the Christmas menu or special occasion menus.'),
+    ('roast-20-six', '20% off up to six Sunday roasts on one bill, always the cheapest. Roasts only. Not on the Christmas menu or special occasion menus.'),
     ('return-10', '10% off food for your booked table, in one visit. Not drinks, the Christmas menu or special occasion menus.'),
     ('return-25', '25% off food for your booked table, in one visit. Not drinks, the Christmas menu or special occasion menus.')
   ) as v(id, line)
  where t.id = v.id
    and t.slip_text is null;
+
+-- 1b. What each item voucher gives, on the terms page: it always takes the cheapest (Peter, 15 December
+--     2026: "It's always the cheapest item"), the free drink covers a bottle of beer, and the 20% off roasts
+--     works on any day. Each type is changed only while its words are exactly as read live on 15 December
+--     2026, so an edit made in AMS since is never overwritten; a type that does not match is left and named.
+do $$
+declare
+  v_row record;
+begin
+  for v_row in
+    select * from (values
+      ('free-drink', $w$<p>This voucher may be exchanged for one of the following:</p><ul><li>One pint of any available draught product</li><li>One standard glass of house wine</li><li>One single standard spirit with a standard mixer</li><li>One regular soft drink</li></ul><p>Doubles, cocktails, premium spirits, bottles of wine, pitchers, sharers and packaged drinks are excluded unless expressly approved by a manager.</p>$w$, $w$<p>This voucher may be exchanged for one of the following:</p><ul><li>One pint of any available draught product</li><li>One bottle of beer</li><li>One standard glass of house wine</li><li>One single standard spirit with a standard mixer</li><li>One regular soft drink</li></ul><p>Where more than one of these is on the bill, the cheapest is the one that is free.</p><p>Doubles, cocktails, premium spirits, bottles of wine, pitchers, sharers and other packaged drinks are excluded unless expressly approved by a manager.</p>$w$),
+      ('house-wine', $w$<p>This voucher may be exchanged for one 750ml bottle of available house red, white or rosé still wine. It does not include sparkling wine, Champagne or premium bottled wine.</p><p>Alcohol may only be supplied to someone aged 18 or over, and valid photographic identification may be required.</p>$w$, $w$<p>This voucher may be exchanged for one 750ml bottle of available house red, white or rosé still wine. It does not include sparkling wine, Champagne or premium bottled wine.</p><p>Where more than one bottle of house wine is on the bill, the cheapest is the one that is free.</p><p>Alcohol may only be supplied to someone aged 18 or over, and valid photographic identification may be required.</p>$w$),
+      ('roast-two', $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$, $w$<p>This voucher may be exchanged for two standard Sunday roasts from the available Sunday menu. Where more than two roasts are on the bill, the two cheapest are the ones that are free.</p><p>It excludes starters, desserts, drinks, additional sides, upgrades and supplements. It is valid during advertised Sunday roast service and is not valid against special menus, private events or separately ticketed occasions unless expressly stated.</p><p>Availability is not guaranteed without an advance booking.</p>$w$),
+      ('roast-20-six', $w$<p>This voucher provides 20% off Sunday roasts ordered from The Anchor’s available Sunday roast menu, for up to six roasts in one transaction.</p><p>The discount applies to the roasts themselves only. All other food and all drinks are excluded, including starters, desserts, additional sides, upgrades and supplements. A seventh roast and beyond is charged in full.</p><p>It is valid on an ordinary Sunday during advertised Sunday roast service. It is not valid against the Christmas menu or any special occasion menu, such as Mother’s Day, Father’s Day or Easter.</p><p>Advance booking is required and availability is not guaranteed. The voucher may be used once only and must be redeemed in a single transaction.</p>$w$, $w$<p>This voucher provides 20% off Sunday roasts ordered from The Anchor’s available Sunday roast menu, for up to six roasts in one transaction. Where more than six roasts are on the bill, the discount applies to the six cheapest.</p><p>The discount applies to the roasts themselves only. All other food and all drinks are excluded, including starters, desserts, additional sides, upgrades and supplements. A seventh roast and beyond is charged in full.</p><p>It is valid during advertised Sunday roast service, on any day. It is not valid against the Christmas menu or any special occasion menu, such as Mother’s Day, Father’s Day or Easter.</p><p>Advance booking is required and availability is not guaranteed. The voucher may be used once only and must be redeemed in a single transaction.</p>$w$)
+    ) as v(id, was, now_reads)
+  loop
+    update public.voucher_types
+       set entitlement_html = v_row.now_reads
+     where id = v_row.id
+       and entitlement_html = v_row.was;
+    if not found and not exists (
+      select 1 from public.voucher_types where id = v_row.id and entitlement_html = v_row.now_reads
+    ) then
+      raise notice 'voucher type % has other words than expected; its entitlement was left as it is', v_row.id;
+    end if;
+  end loop;
+end;
+$$;
 
 -- 2. A batch made on demand for receipt-printer vouchers. Never both slip and digital.
 alter table public.voucher_batches
