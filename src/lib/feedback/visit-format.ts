@@ -37,7 +37,6 @@ export interface FeedbackVisitRow {
     event_date: string | null
     start_time: string | null
     guest_count: number | null
-    event_type: string | null
   }>
 }
 
@@ -93,7 +92,8 @@ export function mapFeedbackVisit(row: FeedbackVisitRow): FeedbackVisit | null {
       time: clock(privateBooking.start_time),
       partySize: privateBooking.guest_count,
       tables: [],
-      eventName: privateBooking.event_type,
+      // Staff type the occasion by hand and it can name the guest ("Sam's 40th"), so it is left out.
+      eventName: null,
       certain,
     }
   }
@@ -112,7 +112,7 @@ export function describeFeedbackVisit(visit: FeedbackVisit): { when: string; det
       })
     : 'Date not recorded'
   const what = visit.kind === 'private'
-    ? ['Private booking', visit.eventName]
+    ? ['Private booking']
     : visit.kind === 'event'
       ? [visit.eventName ?? 'Event']
       : [visit.tables.length > 0 ? visit.tables.join(', ') : 'No table recorded']

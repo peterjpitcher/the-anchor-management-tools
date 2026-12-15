@@ -48,7 +48,7 @@ describe('visit token', () => {
 
 describe('the visit staff see', () => {
   it('never selects who the guest is', () => {
-    expect(FEEDBACK_VISIT_SELECT).not.toMatch(/customer|first_name|last_name|email|phone|mobile/)
+    expect(FEEDBACK_VISIT_SELECT).not.toMatch(/customer|first_name|last_name|email|phone|mobile|event_type/)
   })
 
   it('reads a table booking in London wall-clock time with its tables in order', () => {
@@ -81,7 +81,7 @@ describe('the visit staff see', () => {
 
     const party = mapFeedbackVisit({
       booking_match: 'link',
-      private_booking: { event_date: '2026-07-11', start_time: '18:00:00', guest_count: null, event_type: null },
+      private_booking: { event_date: '2026-07-11', start_time: '18:00:00', guest_count: null },
     })
     expect(describeFeedbackVisit(party!)).toEqual({ when: 'Sat, 11 Jul 2026, 18:00', detail: 'Private booking' })
   })

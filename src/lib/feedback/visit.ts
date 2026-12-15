@@ -91,4 +91,4 @@ export const FEEDBACK_VISIT_SELECT =
   + 'assignments:booking_table_assignments!booking_table_assignments_table_booking_id_fkey('
   + 'table:tables!booking_table_assignments_table_id_fkey(name, table_number))), '
   + 'event_booking:bookings!review_feedback_event_booking_id_fkey(seats, event:events(name, date, time)), '
-  + 'private_booking:private_bookings!review_feedback_private_booking_id_fkey(event_date, start_time, guest_count, event_type)'
+  + 'private_booking:private_bookings!review_feedback_private_booking_id_fkey(event_date, start_time, guest_count)'
