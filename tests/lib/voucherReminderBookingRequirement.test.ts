@@ -164,7 +164,7 @@ describe('voucher reminder booking requirement', () => {
     await run()
 
     expect(client.voucherSelectIn).not.toHaveBeenCalled()
-    expect(sentEmailText()).toContain('show the card at the bar')
+    expect(sentEmailText()).toContain('show your voucher at the bar')
   })
 
   it('resolves the flag itself when the claim query does not carry it', async () => {
@@ -183,7 +183,7 @@ describe('voucher reminder booking requirement', () => {
     await run()
 
     expect(client.voucherSelectIn).toHaveBeenCalledWith('id', ['voucher-1'])
-    expect(sentEmailText()).toContain('show the card at the bar')
+    expect(sentEmailText()).toContain('show your voucher at the bar')
   })
 
   it('lets the batch snapshot override the live type, as redemption does', async () => {

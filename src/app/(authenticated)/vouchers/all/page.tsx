@@ -4,7 +4,7 @@ import { getVoucherLedger, listVoucherTypes, listVoucherBatches } from '@/app/ac
 import type { VoucherLedgerFilters } from '@/app/actions/vouchers'
 import { PageLayout, Alert } from '@/ds'
 import type { VoucherStatus } from '@/types/vouchers'
-import { VOUCHERS_NAV } from '../_shared/nav'
+import { getVouchersNav } from '../_shared/nav-server'
 import { LedgerClient } from './LedgerClient'
 
 export const dynamic = 'force-dynamic'
@@ -80,7 +80,7 @@ export default async function AllVouchersPage({
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'All Vouchers: every voucher, with filters, bulk actions and CSV export',
-    navItems: VOUCHERS_NAV,
+    navItems: await getVouchersNav(),
   }
 
   if (ledgerResult.error || !ledgerResult.data) {

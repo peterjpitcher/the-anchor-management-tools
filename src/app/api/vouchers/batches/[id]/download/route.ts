@@ -27,9 +27,9 @@ export async function GET(
 
   const { data: batch, error: batchError } = await supabase
     .from('voucher_batches')
-    .select('id, pdf_status, pdf_path, digital')
+    .select('id, pdf_status, pdf_path, digital, slip')
     .eq('id', batchId)
-    .maybeSingle<Pick<VoucherBatchRow, 'id' | 'pdf_status' | 'pdf_path' | 'digital'>>()
+    .maybeSingle<Pick<VoucherBatchRow, 'id' | 'pdf_status' | 'pdf_path' | 'digital' | 'slip'>>()
 
   if (batchError) {
     console.error('Failed to load voucher batch for download:', batchError)
@@ -51,12 +51,19 @@ export async function GET(
       return NextResponse.json({ error: 'Failed to load batch info' }, { status: 500 })
     }
 
-    return NextResponse.json({ deadCount: count ?? 0, pdfStatus: batch.pdf_status, digital: batch.digital })
+    return NextResponse.json({ deadCount: count ?? 0, pdfStatus: batch.pdf_status, digital: batch.digital, slip: batch.slip })
   }
 
   if (batch.digital) {
     return NextResponse.json(
       { error: 'These vouchers were sent by email and have no PDF', code: 'DIGITAL_BATCH' },
+      { status: 409 }
+    )
+  }
+
+  if (batch.slip) {
+    return NextResponse.json(
+      { error: 'These vouchers were printed on the receipt printer and have no PDF', code: 'SLIP_BATCH' },
       { status: 409 }
     )
   }

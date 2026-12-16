@@ -62,6 +62,11 @@ export type VoucherErrorCode =
   | 'BATCH_NOT_READY'
   | 'REPLACEMENT_NOT_AVAILABLE'
   | 'NOT_PENDING'
+  // Vouchers printed on the receipt printer (A19, migration 20261215150000).
+  | 'DAILY_LIMIT'
+  | 'NOT_MANAGER'
+  | 'NEEDS_CUSTOMER'
+  | 'TYPE_NOT_PRINTABLE'
 
 // Age buckets, mutually exclusive, in completed London days (spec 2.6, F39)
 export type VoucherAgeBucket = '0-30' | '31-90' | '91-180' | '181+'
@@ -106,6 +111,8 @@ export interface VoucherTypeRow {
   till_extra_product_ids: string[]
   // False: the card and the email do not print the rules words (the till and the types page still show them).
   till_rules_printed: boolean
+  // The short line printed under the prize on a receipt-printer slip (A19). Null: it cannot be made as a slip.
+  slip_text: string | null
   created_at: string
   updated_at: string
 }
@@ -134,6 +141,8 @@ export interface VoucherBatchRow {
   render_attempts: number
   render_error: string | null
   digital: boolean
+  // A batch made on demand for receipt-printer vouchers (A19). Never both slip and digital.
+  slip: boolean
   marketing_campaign_id: string | null
   updated_at: string
 }
@@ -166,6 +175,10 @@ export interface VoucherRow {
   replaces_id: string | null
   marketing_recipient_id: string | null
   redeemed_value_pence: number | null
+  // Who approved it (A19): a till manager or a signed-in AMS user. Null on older vouchers.
+  approved_by_employee_id: string | null
+  approved_by_user_id: string | null
+  approved_by_name: string | null
   created_at: string
   updated_at: string
 }
@@ -225,6 +238,8 @@ export interface VoucherType {
   tillOffer: VoucherOffer | null
   // Whether the card and the email print the rules words.
   tillRulesPrinted: boolean
+  // The words on the printed slip; null means the type cannot be made at the till or printed on a slip.
+  slipText: string | null
   createdAt: string
   updatedAt: string
 }
@@ -254,6 +269,8 @@ export interface VoucherBatch {
   renderError: string | null
   // A digital batch is created ready with no PDF, by a return-visit email.
   digital: boolean
+  // A slip batch holds vouchers made on demand and printed on the receipt printer.
+  slip: boolean
   marketingCampaignId: string | null
   updatedAt: string
 }
@@ -287,6 +304,9 @@ export interface Voucher {
   marketingRecipientId: string | null
   // The discount actually given at redemption, when staff recorded it.
   redeemedValuePence: number | null
+  approvedByEmployeeId: string | null
+  approvedByUserId: string | null
+  approvedByName: string | null
   createdAt: string
   updatedAt: string
 }
@@ -342,6 +362,7 @@ export function mapVoucherTypeRow(row: VoucherTypeRow): VoucherType {
     tillRules: rulesFromRow(row),
     tillOffer: offerFromRow(row),
     tillRulesPrinted: rulesArePrinted(row),
+    slipText: row.slip_text ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -374,6 +395,7 @@ export function mapVoucherBatchRow(row: VoucherBatchRow): VoucherBatch {
     renderAttempts: row.render_attempts,
     renderError: row.render_error,
     digital: row.digital,
+    slip: row.slip ?? false,
     marketingCampaignId: row.marketing_campaign_id,
     updatedAt: row.updated_at,
   }
@@ -408,6 +430,9 @@ export function mapVoucherRow(row: VoucherRow): Voucher {
     replacesId: row.replaces_id,
     marketingRecipientId: row.marketing_recipient_id,
     redeemedValuePence: row.redeemed_value_pence,
+    approvedByEmployeeId: row.approved_by_employee_id ?? null,
+    approvedByUserId: row.approved_by_user_id ?? null,
+    approvedByName: row.approved_by_name ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

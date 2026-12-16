@@ -116,6 +116,13 @@ export async function POST(
       { status: 409 }
     )
   }
+  // Vouchers made on demand are printed on the receipt printer; there is no A4 card to render.
+  if (batch.slip) {
+    return NextResponse.json(
+      { error: 'These vouchers were printed on the receipt printer and have no A4 card', code: 'SLIP_BATCH' },
+      { status: 409 }
+    )
+  }
 
   const { data: voucherRows, error: vouchersError } = await supabase
     .from('vouchers')

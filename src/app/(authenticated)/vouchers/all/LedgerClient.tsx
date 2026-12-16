@@ -260,6 +260,10 @@ export function LedgerClient({ initialFilters, initialResult, types, batches }: 
       toast.error('Vouchers sent by email have no printed card. Untick them to reprint the rest.')
       return
     }
+    if (selectedRows.some((row) => row.slip)) {
+      toast.error('Vouchers printed on the receipt printer have no A4 card. Print them at the bar from the voucher page, or untick them to reprint the rest.')
+      return
+    }
     const hasIssued = selectedRows.some((row) => row.voucher.status === 'issued')
     if (hasIssued) {
       setReprintConfirmOpen(true)
@@ -531,6 +535,11 @@ export function LedgerClient({ initialFilters, initialResult, types, batches }: 
                     {row.digital && (
                       <span className="ml-2 align-middle">
                         <Badge tone="info">Digital</Badge>
+                      </span>
+                    )}
+                    {row.slip && (
+                      <span className="ml-2 align-middle">
+                        <Badge tone="info">Printed on the receipt printer</Badge>
                       </span>
                     )}
                   </TableCell>

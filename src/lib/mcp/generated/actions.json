@@ -14908,6 +14908,75 @@
   "readOnly": true
  },
  {
+  "name": "voucher-slips.createSlipVoucher",
+  "module": "voucher-slips",
+  "export": "createSlipVoucher",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  createKey: string\n  typeId: string\n  customerId: string\n  eventId?: string | null\n  wonAtLabel?: string | null\n  days: 30 | 60 | 90\n  printAtBar: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nMake a voucher\n---------------------------------------------------------------------------\nMakes one issued voucher for a customer and, when asked, queues a print at the bar. The signed-in user\nis the approver, so the voucher counts towards their 20 a day. The caller sends one create key per form and\nsends it again on every retry: the database function answers a repeated key with the voucher it already\nmade (a replay), so a retry never makes a second voucher. A replay queues no second print request and\nwrites no second audit row.\n\nIf the voucher is made but the print request cannot be saved, this still succeeds and says so in\n`printWarning`, because an error would invite a second, duplicate voucher.",
+  "readOnly": false
+ },
+ {
+  "name": "voucher-slips.getSlipCreateContext",
+  "module": "voucher-slips",
+  "export": "getSlipCreateContext",
+  "params": [],
+  "typeRefs": {},
+  "doc": "The prizes and today's events for the Create screen. Types that are inactive or email only are left out;\na type with no words for the slip is listed as not available, with the reason. Needs create or manage.",
+  "readOnly": true
+ },
+ {
+  "name": "voucher-slips.getVoucherPrintState",
+  "module": "voucher-slips",
+  "export": "getVoucherPrintState",
+  "params": [
+   {
+    "name": "rawNumber",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The latest print request for a voucher, as a state: null when none has ever been made.",
+  "readOnly": true
+ },
+ {
+  "name": "voucher-slips.requestVoucherPrint",
+  "module": "voucher-slips",
+  "export": "requestVoucherPrint",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  number: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Asks the till to print a voucher again at the bar. The voucher must be issued, in date (London), linked to\na customer and its type must have words for the slip. Refused while an earlier request is still waiting\nor being printed; one left over 15 minutes is closed first. The request is a `first` print when the voucher was\nmade here and has never printed, otherwise a `reprint`, and only a reprint logs a `reprinted` event.",
+  "readOnly": false
+ },
+ {
+  "name": "voucher-slips.updateVoucherTypeSlipText",
+  "module": "voucher-slips",
+  "export": "updateVoucherTypeSlipText",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  typeId: string\n  slipText: string | null\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nThe words on the slip\n---------------------------------------------------------------------------\nSets the words a type prints on its slip (1 to 140 characters), or clears them when empty. Needs manage.",
+  "readOnly": false
+ },
+ {
   "name": "vouchers.assignVoucherCustomer",
   "module": "vouchers",
   "export": "assignVoucherCustomer",

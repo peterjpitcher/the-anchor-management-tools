@@ -127,7 +127,7 @@ interface ReminderCopyInput {
    * and four music bingo tickets. Their own terms say so ("Availability is not guaranteed
    * without an advance booking", "Advance booking is required and remains subject to event
    * capacity"), and the reminder told every holder to "just show the card at the bar and we
-   * will sort you out". Somebody could have turned up on a full Sunday holding a voucher we
+   * will sort you out" (it now says "show your voucher", as some are printed slips). Somebody could have turned up on a full Sunday holding a voucher we
    * could not honour.
    */
   requiresBooking: boolean
@@ -261,7 +261,7 @@ export function buildVoucherReminderEmail(input: ReminderCopyInput): VoucherRemi
     ? `Book a table on ${GUEST_CONTACT.phoneDisplay} or at ${GUEST_CONTACT.website.replace(/^https:\/\//, '')} for a visit on or before ${expiry}, then show this email at the bar when you pay.`
     : input.requiresBooking
       ? `Give us a ring on ${GUEST_CONTACT.phoneDisplay} to book, because availability is not guaranteed without one, and your visit needs to be on or before ${expiry}.`
-      : 'Just show the card at the bar and we will sort you out.'
+      : 'Just show your voucher at the bar and we will sort you out.'
 
   const bodyLines = [`Hi ${firstName},`, opening, `${deadline} ${howToUse}`]
   if (digitalNumber) bodyLines.push(`Your voucher number is ${digitalNumber}.`)

@@ -54,6 +54,8 @@ import {
   newIdempotencyKey,
 } from '../_shared/voucher-ui'
 import { parseDiscountGiven } from '@/lib/vouchers/discount'
+import type { VoucherPrintState } from '@/lib/vouchers/slip-print-state'
+import { PrintAtBarCard } from './PrintAtBarCard'
 
 /** The page chrome from page.tsx, shared with its error state so both show the same header. */
 export interface VoucherDetailLayout {
@@ -66,6 +68,8 @@ interface VoucherDetailClientProps {
   layout: VoucherDetailLayout
   detail: VoucherDetail
   staff: HandoutStaffOption[]
+  /** The latest "Print at the bar" request, worked out at the time the page loaded; null when none. */
+  printState?: VoucherPrintState | null
 }
 
 type DialogKind =
@@ -78,7 +82,7 @@ type DialogKind =
   | 'assign'
   | null
 
-export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClientProps) {
+export function VoucherDetailClient({ layout, detail, staff, printState = null }: VoucherDetailClientProps) {
   const router = useRouter()
   const { voucher, type } = detail
   const [dialog, setDialog] = useState<DialogKind>(null)
@@ -188,6 +192,15 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
   const canAttachCustomer = ['issued', 'redeemed', 'expired'].includes(status)
   // A voucher sent by a return-visit email has no card, so nothing to reprint or swap.
   const digital = detail.batchDigital
+  // Printed on the receipt printer: no A4 card either, so the A4 reprint does not apply.
+  const slip = detail.batchSlip
+  const hasA4Card = !digital && !slip
+  // "Print at the bar" needs an issued, in-date voucher with a customer and a type with words for the slip.
+  const printBlockedReason = !detail.customer
+    ? 'Add a customer first'
+    : !type?.slipText
+      ? 'This voucher type has no words for the printed slip yet'
+      : null
   // Percentage vouchers carry an estimate in value_pence; staff record the real discount.
   const isPercent = type?.discountKind === 'percent'
   const discount = isPercent ? parseDiscountGiven(discountGiven) : ({ ok: true, pence: null } as const)
@@ -229,7 +242,7 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
               Replace
             </DropdownItem>
           )}
-          {!digital && (
+          {hasA4Card && (
             <DropdownItem icon={<Icon name="printer" size={14} />} onClick={() => setReprintConfirmOpen(true)}>
               Reprint
             </DropdownItem>
@@ -263,9 +276,10 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
       <Card>
         <CardHeader title="Summary" action={<VoucherStatusBadge status={status} />} />
         <CardBody className="space-y-3">
-          {(type?.alcohol || type?.requiresBooking || voucher.valuePence !== null || digital) && (
+          {(type?.alcohol || type?.requiresBooking || voucher.valuePence !== null || digital || slip) && (
             <div className="flex flex-wrap gap-2">
               {digital && <Badge tone="info">Digital</Badge>}
+              {slip && <Badge tone="info">Printed on the receipt printer</Badge>}
               {type?.alcohol && <Badge tone="warning">18+ alcohol</Badge>}
               {type?.requiresBooking && <Badge tone="info">Booking required</Badge>}
               {isPercent && type?.percentOff !== null && type?.percentOff !== undefined ? (
@@ -388,7 +402,7 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
                 </div>
               )}
               <div>
-                <dt className="text-text-muted">{digital ? 'Expiry' : 'Expiry written on the card'}</dt>
+                <dt className="text-text-muted">{digital || slip ? 'Expiry' : 'Expiry written on the card'}</dt>
                 <dd className="text-text">
                   {voucher.expiryDate ? formatDateFull(voucher.expiryDate) : 'Missing'}
                 </dd>
@@ -396,6 +410,15 @@ export function VoucherDetailClient({ layout, detail, staff }: VoucherDetailClie
             </dl>
           </CardBody>
         </Card>
+      )}
+
+      {/* ------------------------------------------------ print at the bar */}
+      {status === 'issued' && (
+        <PrintAtBarCard
+          voucherNumber={voucher.voucherNumber}
+          blockedReason={printBlockedReason}
+          initialState={printState}
+        />
       )}
 
       {/* ------------------------------------------------ customer block */}

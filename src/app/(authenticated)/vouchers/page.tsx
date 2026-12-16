@@ -18,9 +18,10 @@ import {
   TableCell,
 } from '@/ds'
 import { getLocalIsoDateDaysAgo, formatDateInLondon } from '@/lib/dateUtils'
+import { formatUsedShare, type ResultsRow } from '@/lib/vouchers/results'
 import type { VoucherAgeBucket } from '@/types/vouchers'
 import { formatPence, ledgerHref, voucherExpiringSoonTone } from './_shared/voucher-ui'
-import { VOUCHERS_NAV } from './_shared/nav'
+import { getVouchersNav } from './_shared/nav-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,6 +58,44 @@ function ageBucketHref(bucket: VoucherAgeBucket): string {
   }
 }
 
+function ResultsTable({ title, rows, total }: { title: string; rows: ResultsRow[]; total?: ResultsRow }) {
+  const all = total ? [...rows, total] : rows
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{title}</TableHead>
+          <TableHead align="right">Handed out</TableHead>
+          <TableHead align="right">Used</TableHead>
+          <TableHead align="right">Expired</TableHead>
+          <TableHead align="right">Cancelled</TableHead>
+          <TableHead align="right">Still out</TableHead>
+          <TableHead align="right">Used, of those no longer out</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {all.map((row) => {
+          const isTotal = total !== undefined && row === total
+          const cell = isTotal ? 'font-semibold' : undefined
+          return (
+            <TableRow key={row.key}>
+              <TableCell>
+                <span className={isTotal ? 'font-semibold text-text' : 'font-medium text-text'}>{row.label}</span>
+              </TableCell>
+              <TableCell align="right"><span className={cell}>{row.handedOut}</span></TableCell>
+              <TableCell align="right"><span className={cell}>{row.used}</span></TableCell>
+              <TableCell align="right"><span className={cell}>{row.expired}</span></TableCell>
+              <TableCell align="right"><span className={cell}>{row.cancelled}</span></TableCell>
+              <TableCell align="right"><span className={cell}>{row.stillOut}</span></TableCell>
+              <TableCell align="right"><span className={cell}>{formatUsedShare(row.usedPercent)}</span></TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}
+
 export default async function VouchersOverviewPage() {
   // getVoucherSummary checks vouchers:manage itself, so the page relies on that one check rather
   // than asking the same question twice, and sends anyone it refuses to /unauthorized as before.
@@ -67,7 +106,7 @@ export default async function VouchersOverviewPage() {
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'Overview: prize voucher stock, hand-outs and redemptions',
-    navItems: VOUCHERS_NAV,
+    navItems: await getVouchersNav(),
   }
 
   if (summaryResult.error || !summaryResult.data) {
@@ -249,6 +288,26 @@ export default async function VouchersOverviewPage() {
           </TableBody>
         </Table>
       </Card>
+
+      <Section
+        title="How vouchers are used"
+        description={`Vouchers handed out since ${formatDateInLondon(summary.results.windowStartIso, {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })}, by type, then by how they were made. Used is shown as a share of the vouchers no longer out (used plus expired).`}
+      >
+        <Card>
+          <ResultsTable
+            title="Voucher type"
+            rows={summary.results.byType}
+            total={{ key: 'total', label: 'Total', ...summary.results.total }}
+          />
+        </Card>
+        <Card>
+          <ResultsTable title="How it was made" rows={summary.results.byMethod} />
+        </Card>
+      </Section>
 
       <Section
         title="Outstanding by Age"
