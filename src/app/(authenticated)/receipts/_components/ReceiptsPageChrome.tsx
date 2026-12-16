@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { PageLayout } from '@/ds'
-import { receiptsNav, type ReceiptsNavState } from '../_shared/nav'
+import { isReportsView, receiptsNav, type ReceiptsNavState } from '../_shared/nav'
+import { ReportsSwitch } from './ReportsSwitch'
 
 type ReceiptsPageChromeProps = {
   /** One short line saying what this tab is for. The title is always the section name. */
@@ -19,7 +20,8 @@ type ReceiptsPageChromeProps = {
 /**
  * The page chrome of every Receipts tab: PageLayout titled "Receipts" with the Receipts tab row.
  * It has no server-only code, so a server page can render it, and so can a client component that
- * needs stateful header actions (the bank balance range switch).
+ * needs stateful header actions (the bank balance range switch). The three Reports pages also get
+ * the Reports switch above their content.
  */
 export function ReceiptsPageChrome({
   subtitle,
@@ -35,6 +37,7 @@ export function ReceiptsPageChrome({
       navItems={receiptsNav(navState, { canManage })}
       headerActions={headerActions}
     >
+      {isReportsView(navState.view) ? <ReportsSwitch current={navState.view} /> : null}
       {children}
     </PageLayout>
   )

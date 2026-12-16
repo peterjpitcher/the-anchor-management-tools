@@ -17,12 +17,18 @@ import {
   Input,
   Section,
   Segmented,
-  Stat,
-  StatGrid,
   toast,
 } from '@/ds'
 import { ReceiptsPageChrome } from './ReceiptsPageChrome'
+import { ReceiptStatStrip, type ReceiptStatChipTone } from './ui/ReceiptStatStrip'
 import { PNL_HEALTH_TONE, pnlVarianceTone } from '../_shared/status-ui'
+
+/** A variance is green when favourable, red when not, plain when it is nil. */
+const PNL_VARIANCE_CHIP_TONE: Record<'success' | 'danger' | 'neutral', ReceiptStatChipTone> = {
+  success: 'success',
+  danger: 'danger',
+  neutral: 'default',
+}
 
 const TARGET_TIMEFRAME: PnlTimeframeKey = '12m'
 
@@ -337,21 +343,16 @@ export default function PnlClient({ initialData, canExport = false, canManage = 
         </Alert>
       )}
 
-      <StatGrid columns={4}>
-        {summaryCards.map((item) => (
-          <div key={item.label} className="space-y-2">
-            <Stat
-              label={item.label}
-              value={formatPnlMetricValue(item.value)}
-              hint={`${item.targetLabel}: ${formatPnlMetricValue(item.target)}`}
-            />
-            <div className="flex items-center justify-between gap-2 text-sm text-text">
-              <span>Variance</span>
-              <Badge tone={pnlVarianceTone(item.variance, item.invert)}>{formatPnlMetricValue(item.variance)}</Badge>
-            </div>
-          </div>
-        ))}
-      </StatGrid>
+      <ReceiptStatStrip
+        label="Business health summary"
+        chips={summaryCards.map((item) => ({
+          id: item.label,
+          label: item.label,
+          value: formatPnlMetricValue(item.value),
+          hint: `${item.targetLabel} ${formatPnlMetricValue(item.target)}, variance ${formatPnlMetricValue(item.variance)}`,
+          tone: PNL_VARIANCE_CHIP_TONE[pnlVarianceTone(item.variance, item.invert)],
+        }))}
+      />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <Section title="Sales Performance" description={`${timeframeLabel} against Greene King target`}>
@@ -359,15 +360,19 @@ export default function PnlClient({ initialData, canExport = false, canManage = 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {salesSection?.rows.map((row) => <MetricCard key={row.key} row={row} />)}
             </div>
-            <StatGrid columns={4}>
-              <Stat label="Sales days" value={selectedCashupSummary.sessionCount} />
-              <Stat
-                label="Latest sales day"
-                value={selectedCashupSummary.latestSessionDate ? formatDate(selectedCashupSummary.latestSessionDate) : 'None'}
-              />
-              <Stat label="Missing splits" value={selectedCashupSummary.missingSplitCount} />
-              <Stat label="Unallocated" value={formatPnlMetricValue(selectedCashupSummary.unallocatedSales)} />
-            </StatGrid>
+            <ReceiptStatStrip
+              label="Sales days summary"
+              chips={[
+                { id: 'sales-days', label: 'Sales days', value: selectedCashupSummary.sessionCount },
+                {
+                  id: 'latest-sales-day',
+                  label: 'Latest sales day',
+                  value: selectedCashupSummary.latestSessionDate ? formatDate(selectedCashupSummary.latestSessionDate) : 'None',
+                },
+                { id: 'missing-splits', label: 'Missing splits', value: selectedCashupSummary.missingSplitCount },
+                { id: 'unallocated', label: 'Unallocated', value: formatPnlMetricValue(selectedCashupSummary.unallocatedSales) },
+              ]}
+            />
           </div>
         </Section>
 
