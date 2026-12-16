@@ -12,8 +12,9 @@ vi.mock('@/contexts/PermissionContext', () => ({
 vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptUpload', () => ({
   ReceiptUpload: () => <div>Upload form</div>,
 }))
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptExport', () => ({
-  ReceiptExport: () => <div>Export form</div>,
+vi.mock('@/app/(authenticated)/receipts/_components/ui/AccountantPackDialog', () => ({
+  AccountantPackDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="Accountant pack">Pack dialog</div> : null,
 }))
 vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptReclassify', () => ({
   ReceiptMoreMenu: () => <button type="button">More</button>,
@@ -38,7 +39,7 @@ describe('ReceiptsHeaderActions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accountant pack' }))
 
     expect(await screen.findByRole('dialog', { name: 'Accountant pack' }, SLOW)).toBeTruthy()
-    expect(screen.getByText('Export form')).toBeTruthy()
+    expect(screen.getByText('Pack dialog')).toBeTruthy()
   })
 
   it('does not show Accountant pack to someone who may not export', () => {

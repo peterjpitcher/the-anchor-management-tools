@@ -1,6 +1,8 @@
 import ReceiptsClient from './_components/ReceiptsClient'
 import {
   getCustomerPaymentsToConfirm,
+  currentUserCanGovernReceiptRules,
+  getReceiptPackLateCount,
   getReceiptWorkspaceData,
   type ReceiptWorkspaceFilters,
 } from '@/app/actions/receipts'
@@ -117,10 +119,13 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
   }
 
   // None of the other reads depends on the workspace data, so all three run together.
-  const [firstData, paymentsToConfirm, canEditInvoices] = await Promise.all([
+  // The late-additions count and the super admin check only matter to someone who can take packs.
+  const [firstData, paymentsToConfirm, canEditInvoices, lateCount, isSuperAdmin] = await Promise.all([
     getReceiptWorkspaceData(filters),
     getCustomerPaymentsToConfirm(),
     checkUserPermission('invoices', 'edit'),
+    canExport ? getReceiptPackLateCount() : Promise.resolve({ count: null }),
+    canExport ? currentUserCanGovernReceiptRules() : Promise.resolve(false),
   ])
   let data = firstData
 
@@ -152,11 +157,14 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
       }
       navState={{ view: 'workspace' }}
       canManage={canManage}
-      headerActions={<ReceiptsHeaderActions canExport={canExport} lastImport={data.summary.lastImport ?? null} />}
+      headerActions={
+        <ReceiptsHeaderActions canExport={canExport} isSuperAdmin={isSuperAdmin} lastImport={data.summary.lastImport ?? null} />
+      }
     >
       <ReceiptsClient
         initialData={data}
         view={view}
+        newForAccountant={canExport ? lateCount.count : undefined}
         toConfirm={{
           items: paymentsToConfirm.items,
           loadError: paymentsToConfirm.error === LOAD_FAILED ? paymentsToConfirm.error : null,
