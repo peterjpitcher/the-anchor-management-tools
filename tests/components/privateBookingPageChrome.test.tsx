@@ -293,18 +293,20 @@ describe('private bookings list page chrome', () => {
     expect(screen.getAllByRole('tab').every((tab) => tab.tagName === 'A')).toBe(true)
     const statusFilter = screen.getByRole('radiogroup', { name: 'Status' })
     expect(within(statusFilter).getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
-      'All',
+      'Active',
       'Draft',
       'Confirmed',
       'Completed',
       'Cancelled',
+      'All',
     ])
     // No quick links repeating the Settings tab.
     for (const name of ['Manage Spaces', 'Catering Options', 'Preferred Vendors']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
     }
     expect(screen.getAllByRole('link', { name: 'New Booking' })[0]).toHaveAttribute('href', '/private-bookings/new')
-    expect(screen.getByText('No bookings match these filters')).toBeInTheDocument()
+    // The opening view is the active list, so an empty one says so.
+    expect(screen.getByText('No active bookings')).toBeInTheDocument()
   })
 
   it('hides the tabs a person cannot open', () => {
@@ -335,7 +337,7 @@ describe('private bookings list page chrome', () => {
     )
 
     expect(screen.getByText('Failed to load private bookings.')).toBeInTheDocument()
-    expect(screen.queryByText('No bookings match these filters')).not.toBeInTheDocument()
+    expect(screen.queryByText('No active bookings')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try Again' })).toBeInTheDocument()
   })
 })

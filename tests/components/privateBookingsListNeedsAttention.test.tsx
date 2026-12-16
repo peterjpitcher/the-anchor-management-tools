@@ -88,10 +88,12 @@ describe('the bookings list: needs attention', () => {
     expect(chip).toHaveAttribute('aria-pressed', 'false')
     // Two rows on screen, 45 bookings in the list, 37 needing attention.
     expect(screen.getByText('Bookings (45)')).toBeInTheDocument()
-    // The status filter keeps exactly its five options.
-    expect(within(screen.getByRole('radiogroup', { name: 'Status' })).getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
-      'All', 'Draft', 'Confirmed', 'Completed', 'Cancelled',
+    // The status filter opens on Active (draft and confirmed), with All last.
+    const statusRadios = within(screen.getByRole('radiogroup', { name: 'Status' })).getAllByRole('radio')
+    expect(statusRadios.map((radio) => radio.textContent)).toEqual([
+      'Active', 'Draft', 'Confirmed', 'Completed', 'Cancelled', 'All',
     ])
+    expect(statusRadios[0]).toBeChecked()
   })
 
   it('shows each live row\'s next step as one line, whoever it is waiting on', () => {
@@ -156,6 +158,55 @@ describe('the bookings list: needs attention', () => {
   it('an address that matches what was rendered fetches nothing', () => {
     renderList({ initialFilters: { ...DEFAULT_LIST_FILTERS, status: 'confirmed' } })
     expect(fetchPrivateBookings).not.toHaveBeenCalled()
+  })
+
+  it('choosing Completed shows completed bookings at any date, without touching the date filter', async () => {
+    const user = userEvent.setup()
+    renderList()
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Status' })).getByRole('radio', { name: 'Completed' }))
+    await waitFor(() => expect(fetchPrivateBookings).toHaveBeenCalled())
+    expect(fetchPrivateBookings).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'completed', dateFilter: 'all', page: 1 }))
+    expect(lastUrl()).toMatch(/\?status=completed$/)
+  })
+
+  it('a search looks across every status and date, so a cancelled booking is found from the opening view', async () => {
+    const user = userEvent.setup()
+    renderList()
+    await user.type(screen.getByPlaceholderText('Name, email, phone or event'), 'greg')
+    await waitFor(() => expect(fetchPrivateBookings).toHaveBeenCalled())
+    expect(fetchPrivateBookings).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'greg', status: 'all', dateFilter: 'all', needsAttention: false }))
+    expect(screen.getByText(/Searching every booking/)).toBeInTheDocument()
+    expect(lastUrl()).toMatch(/\?search=greg$/)
+  })
+
+  it('choosing a status during a search ends the search, and never fetches the old search again', async () => {
+    const user = userEvent.setup()
+    renderList()
+    await user.type(screen.getByPlaceholderText('Name, email, phone or event'), 'greg')
+    await waitFor(() => expect(fetchPrivateBookings).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'greg' })))
+    const callsBefore = fetchPrivateBookings.mock.calls.length
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Status' })).getByRole('radio', { name: 'Completed' }))
+    await waitFor(() => expect(fetchPrivateBookings.mock.calls.length).toBeGreaterThan(callsBefore))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const after = fetchPrivateBookings.mock.calls.slice(callsBefore).map((call) => call[0] as { search: string; status: string })
+    expect(after.every((options) => options.search === '')).toBe(true)
+    expect(after.at(-1)).toMatchObject({ status: 'completed', search: '' })
+    expect(lastUrl()).toMatch(/\?status=completed$/)
+  })
+
+  it('has no Hide button and clears the old browser-only hidden list', () => {
+    window.localStorage.setItem('pb_hidden_cancelled_ids', JSON.stringify(['b3']))
+    const cancelled = row('b3', 'Cass Cancelled', null, { status: 'cancelled' })
+    renderList({ initialBookings: [cancelled], initialTotalCount: 1 })
+    expect(screen.getAllByText('Cass Cancelled').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Hide' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Restore/ })).toBeNull()
+    expect(window.localStorage.getItem('pb_hidden_cancelled_ids')).toBeNull()
+  })
+
+  it('only offers Clear filters once a filter is on', () => {
+    renderList()
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
   it('says so when nothing needs attention, rather than "no bookings yet"', () => {

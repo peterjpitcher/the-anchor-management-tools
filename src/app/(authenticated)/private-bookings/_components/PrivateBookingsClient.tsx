@@ -21,7 +21,6 @@ import {
   fetchPrivateBookings,
   type PrivateBookingDashboardItem,
 } from '@/app/actions/private-bookings-dashboard'
-import type { BookingStatus } from '@/types/private-bookings'
 import { formatDistanceToNowStrict } from 'date-fns'
 import { usePermissions } from '@/contexts/PermissionContext'
 
@@ -37,7 +36,6 @@ import {
   Modal,
   Select,
   Field,
-  Input,
   Textarea,
   Empty,
 } from '@/ds/primitives'
@@ -66,22 +64,26 @@ import {
 } from '../_shared/status-ui'
 import { privateBookingsNav } from '../_shared/nav'
 import {
+  DATE_FILTER_OPTIONS,
   DEFAULT_LIST_FILTERS,
+  STATUS_FILTER_OPTIONS,
+  activeFilterCount as countActiveFilters,
+  listQueryOptions,
   parseListFilters,
   sameListFilters,
   serialiseListFilters,
+  type ListDateFilter,
   type ListFilters,
+  type ListStatusFilter,
 } from '../_shared/list-filters'
 
 /* ---------- Constants ---------- */
 
 const DEFAULT_PAGE_SIZE = 20
 
-const DATE_FILTER_OPTIONS = [
-  { value: 'all', label: 'All Dates' },
-  { value: 'upcoming', label: 'Upcoming' },
-  { value: 'past', label: 'Past' },
-]
+/** The browser-only "Hide" list this page used to keep. Retired 16 December 2026: cancelled
+ * bookings are now left out by the Active filter, for everyone, so nothing vanishes in one browser. */
+const RETIRED_HIDDEN_KEY = 'pb_hidden_cancelled_ids'
 
 /* ---------- Helpers ---------- */
 
@@ -234,9 +236,8 @@ export default function PrivateBookingsClient({
   const [loadError, setLoadError] = useState<string | null>(initialError ?? null)
 
   /* --- Filter state --- */
-  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>(initialFilters.status)
-  const [dateFilter, setDateFilter] = useState<'all' | 'upcoming' | 'past'>(initialFilters.dateFilter)
-  const [includeCancelled, setIncludeCancelled] = useState(initialFilters.includeCancelled)
+  const [statusFilter, setStatusFilter] = useState<ListStatusFilter>(initialFilters.status)
+  const [dateFilter, setDateFilter] = useState<ListDateFilter>(initialFilters.dateFilter)
   const [needsAttention, setNeedsAttention] = useState(initialFilters.needsAttention)
   const [searchTerm, setSearchTerm] = useState(initialFilters.search)
   const [searchDraft, setSearchDraft] = useState(initialFilters.search)
@@ -261,36 +262,17 @@ export default function PrivateBookingsClient({
   const [extendingHold, setExtendingHold] = useState(false)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
 
-  /* --- Hide bookings (localStorage) --- */
-  const HIDDEN_KEY = 'pb_hidden_cancelled_ids'
-  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => {
-    if (typeof window === 'undefined') return new Set()
-    try {
-      const stored = localStorage.getItem(HIDDEN_KEY)
-      return stored ? new Set(JSON.parse(stored)) : new Set()
-    } catch { return new Set() }
-  })
-
-  const hideBooking = (id: string) => {
-    setHiddenIds((prev) => {
-      const next = new Set(prev)
-      next.add(id)
-      try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next])) } catch { /* noop */ }
-      return next
-    })
-  }
-
-  const restoreHidden = () => {
-    setHiddenIds(new Set())
-    try { localStorage.removeItem(HIDDEN_KEY) } catch { /* noop */ }
-  }
+  /* --- The retired browser-only Hide list: clear it so nothing stays hidden in this browser --- */
+  useEffect(() => {
+    try { localStorage.removeItem(RETIRED_HIDDEN_KEY) } catch { /* storage unavailable: nothing to clear */ }
+  }, [])
 
   /* --- Derived --- */
   const effectivePageSize = pageSize || DEFAULT_PAGE_SIZE
   const totalPages = Math.max(1, Math.ceil(totalCount / effectivePageSize))
-  const visibleBookings = bookings.filter((b) => !hiddenIds.has(b.id))
-  const hiddenCount = bookings.filter((b) => hiddenIds.has(b.id)).length
-  const canToggleCancelled = dateFilter === 'upcoming' && statusFilter === 'all' && !needsAttention
+  const visibleBookings = bookings
+  // A typed search looks across every booking; the status, date and attention filters stand aside.
+  const searching = searchDraft.trim().length > 0
   const loading = isPending
   const debouncedSearch = useDebouncedValue(searchDraft, 300)
 
@@ -307,12 +289,7 @@ export default function PrivateBookingsClient({
 
       startTransition(async () => {
         const result = await fetchPrivateBookings({
-          status: params.status,
-          dateFilter: params.dateFilter,
-          includeCancelled: params.includeCancelled,
-          search: params.search,
-          needsAttention: params.needsAttention,
-          page: params.page,
+          ...listQueryOptions(params),
           pageSize: effectivePageSize,
         })
 
@@ -337,11 +314,10 @@ export default function PrivateBookingsClient({
         dateFilter: overrides.dateFilter ?? dateFilter,
         search: overrides.search ?? searchTerm,
         page: overrides.page ?? currentPage,
-        includeCancelled: overrides.includeCancelled ?? includeCancelled,
         needsAttention: overrides.needsAttention ?? needsAttention,
       })
     },
-    [statusFilter, dateFilter, searchTerm, currentPage, includeCancelled, needsAttention, runFetch],
+    [statusFilter, dateFilter, searchTerm, currentPage, needsAttention, runFetch],
   )
 
   /* --- Back from a booking: the address is the truth ---
@@ -355,7 +331,6 @@ export default function PrivateBookingsClient({
     if (sameListFilters(fromAddress, initialFilters)) return
     setStatusFilter(fromAddress.status)
     setDateFilter(fromAddress.dateFilter)
-    setIncludeCancelled(fromAddress.includeCancelled)
     setNeedsAttention(fromAddress.needsAttention)
     setSearchDraft(fromAddress.search)
     runFetch(fromAddress)
@@ -364,17 +339,22 @@ export default function PrivateBookingsClient({
 
   /* --- Debounced search effect --- */
   useEffect(() => {
+    // Act only once the debounce has caught up with the box. A filter click clears the search at
+    // once; acting on the stale debounced text would fetch the old search again for a moment.
+    if (debouncedSearch !== searchDraft) return
     const trimmed = debouncedSearch.trim()
     if (trimmed === searchTerm) return
     fetchWithState({ search: trimmed, page: 1 })
-  }, [debouncedSearch, searchTerm, fetchWithState])
+  }, [debouncedSearch, searchDraft, searchTerm, fetchWithState])
 
   /* --- Handlers --- */
+  // Choosing a filter while a search is typed ends the search: the filter is what was asked for.
   const handleStatusChange = (value: string) => {
-    const v = value as BookingStatus | 'all'
+    const v = value as ListStatusFilter
     setStatusFilter(v)
     setNeedsAttention(false)
-    fetchWithState({ status: v, page: 1, needsAttention: false })
+    setSearchDraft('')
+    fetchWithState({ status: v, page: 1, needsAttention: false, search: '' })
   }
 
   // Needs Attention is a view of its own beside the status filters: it shows what is waiting on
@@ -382,22 +362,23 @@ export default function PrivateBookingsClient({
   const handleNeedsAttentionToggle = () => {
     const next = !needsAttention
     setNeedsAttention(next)
-    fetchWithState({ needsAttention: next, page: 1 })
+    setSearchDraft('')
+    fetchWithState({ needsAttention: next, page: 1, search: '' })
   }
 
   const handleDateFilterChange = (value: string) => {
-    const v = value as 'all' | 'upcoming' | 'past'
+    const v = value as ListDateFilter
     setDateFilter(v)
-    fetchWithState({ dateFilter: v, page: 1 })
+    setSearchDraft('')
+    fetchWithState({ dateFilter: v, page: 1, search: '' })
   }
 
   const handleClearFilters = () => {
-    setStatusFilter('all')
-    setDateFilter('upcoming')
+    setStatusFilter(DEFAULT_LIST_FILTERS.status)
+    setDateFilter(DEFAULT_LIST_FILTERS.dateFilter)
     setSearchDraft('')
-    setIncludeCancelled(true)
     setNeedsAttention(false)
-    fetchWithState({ status: 'all', dateFilter: 'upcoming', includeCancelled: true, search: '', page: 1, needsAttention: false })
+    fetchWithState({ ...DEFAULT_LIST_FILTERS })
   }
 
   const handleDeleteBooking = async (bookingId: string) => {
@@ -479,20 +460,10 @@ export default function PrivateBookingsClient({
     }
   }
 
-  const handleToggleCancelledVisibility = () => {
-    const next = !includeCancelled
-    setIncludeCancelled(next)
-    fetchWithState({ includeCancelled: next, page: 1 })
-  }
 
   /* --- Status filter: a Segmented, because the section tab row is this page's one tab row --- */
-  const statusOptions = [
-    { id: 'all', label: 'All' },
-    { id: 'draft', label: 'Draft' },
-    { id: 'confirmed', label: 'Confirmed' },
-    { id: 'completed', label: 'Completed' },
-    { id: 'cancelled', label: 'Cancelled' },
-  ]
+  const statusOptions = STATUS_FILTER_OPTIONS.map((option) => ({ id: option.id, label: option.label }))
+  const dateOptions = DATE_FILTER_OPTIONS.map((option) => ({ value: option.value, label: option.label }))
 
   const extendHoldOptions = [
     { value: '7', label: '+7 days' },
@@ -523,7 +494,7 @@ export default function PrivateBookingsClient({
     />
   )
 
-  const activeFilterCount = [statusFilter !== 'all', dateFilter !== 'upcoming', Boolean(searchDraft), needsAttention].filter(Boolean).length
+  const activeFilterCount = countActiveFilters({ status: statusFilter, dateFilter, search: searchDraft, needsAttention, page: 1 })
 
   return (
     <PageLayout
@@ -677,7 +648,7 @@ export default function PrivateBookingsClient({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => runFetch({ status: statusFilter, dateFilter, search: searchTerm, page: currentPage, includeCancelled, needsAttention })}
+              onClick={() => runFetch({ status: statusFilter, dateFilter, search: searchTerm, page: currentPage, needsAttention })}
             >
               Try Again
             </Button>
@@ -685,86 +656,89 @@ export default function PrivateBookingsClient({
         </Alert>
       )}
 
-      {/* Filters, directly above the list they filter. Search and date sit in a drawer on phones. */}
-      <div className="flex flex-wrap items-end gap-3">
-        <Segmented
-          aria-label="Status"
-          options={statusOptions}
-          value={needsAttention ? '' : statusFilter}
-          onChange={handleStatusChange}
-          className="max-w-full overflow-x-auto"
-        />
-
-        <Button
-          variant={needsAttention ? 'primary' : 'secondary'}
-          aria-pressed={needsAttention}
-          onClick={handleNeedsAttentionToggle}
-          disabled={loading}
-        >
-          Needs Attention
-          {attentionCount !== null && (
-            <Badge tone={needsAttention ? 'neutral' : attentionCount > 0 ? 'warning' : 'neutral'} size="sm" className="ml-1">
-              {attentionCount}
-            </Badge>
-          )}
-        </Button>
-
-        <Field label="Search" className="hidden sm:flex w-72">
-          <SearchInput
-            value={searchDraft}
-            onChange={setSearchDraft}
-            placeholder="Search customer name..."
-          />
-        </Field>
-
-        <Field label="Date" className="hidden sm:flex w-48">
-          <Select
-            value={dateFilter}
-            onChange={(e) => handleDateFilterChange(e.target.value)}
-            options={DATE_FILTER_OPTIONS}
-            disabled={needsAttention}
-          />
-        </Field>
-
-        <Button onClick={handleClearFilters} variant="secondary" className="hidden sm:inline-flex">
-          Clear Filters
-        </Button>
-
-        <Button
-          variant="secondary"
-          className="w-full sm:hidden"
-          icon={<Icon name="filter" size={16} />}
-          onClick={() => setMobileFiltersOpen(true)}
-        >
-          Filters
-          {activeFilterCount > 0 && (
-            <Badge tone="primary" size="sm" className="ml-1">{activeFilterCount}</Badge>
-          )}
-        </Button>
-      </div>
-
-      {/* Mobile filters drawer */}
-      <Drawer
-        open={mobileFiltersOpen}
-        onClose={() => setMobileFiltersOpen(false)}
-        title="Filter Bookings"
-        side="right"
-      >
-        <div className="flex flex-col gap-4">
-          <Field label="Search">
-            <Input
-              type="text"
-              placeholder="Search customer name..."
+      {/* Filters, directly above the list they filter. Each one works on its own: the list opens on
+          the active (draft and confirmed) bookings at any date, and a search looks across every booking. */}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Search" className="w-full sm:w-80">
+            <SearchInput
               value={searchDraft}
-              onChange={(e) => setSearchDraft(e.target.value)}
+              onChange={setSearchDraft}
+              placeholder="Name, email, phone or event"
             />
           </Field>
 
+          <div className={searching ? 'flex max-w-full flex-wrap items-end gap-3 opacity-60' : 'flex max-w-full flex-wrap items-end gap-3'}>
+            <Segmented
+              aria-label="Status"
+              options={statusOptions}
+              value={needsAttention || searching ? '' : statusFilter}
+              onChange={handleStatusChange}
+            />
+
+            <Field label="Date" className="hidden sm:flex w-40">
+              <Select
+                value={dateFilter}
+                onChange={(e) => handleDateFilterChange(e.target.value)}
+                options={dateOptions}
+                disabled={needsAttention}
+              />
+            </Field>
+
+            <Button
+              variant={needsAttention && !searching ? 'primary' : 'secondary'}
+              aria-pressed={needsAttention && !searching}
+              onClick={handleNeedsAttentionToggle}
+              disabled={loading}
+            >
+              Needs Attention
+              {attentionCount !== null && (
+                <Badge tone={needsAttention && !searching ? 'neutral' : attentionCount > 0 ? 'warning' : 'neutral'} size="sm" className="ml-1">
+                  {attentionCount}
+                </Badge>
+              )}
+            </Button>
+          </div>
+
+          {activeFilterCount > 0 && (
+            <Button onClick={handleClearFilters} variant="ghost" className="hidden sm:inline-flex">
+              Clear filters
+            </Button>
+          )}
+
+          <Button
+            variant="secondary"
+            className="w-full sm:hidden"
+            icon={<Icon name="filter" size={16} />}
+            onClick={() => setMobileFiltersOpen(true)}
+          >
+            Date
+            {dateFilter !== DEFAULT_LIST_FILTERS.dateFilter && (
+              <Badge tone="primary" size="sm" className="ml-1">1</Badge>
+            )}
+          </Button>
+        </div>
+
+        {searching && (
+          <p className="text-sm text-text-muted">
+            Searching every booking, whatever its status or date. Clear the search to use the filters.
+          </p>
+        )}
+      </div>
+
+      {/* Phone: the date filter sits in a drawer */}
+      <Drawer
+        open={mobileFiltersOpen}
+        onClose={() => setMobileFiltersOpen(false)}
+        title="Filter by date"
+        side="right"
+      >
+        <div className="flex flex-col gap-4">
           <Field label="Date">
             <Select
               value={dateFilter}
               onChange={(e) => handleDateFilterChange(e.target.value)}
-              options={DATE_FILTER_OPTIONS}
+              options={dateOptions}
               disabled={needsAttention}
             />
           </Field>
@@ -774,13 +748,13 @@ export default function PrivateBookingsClient({
               variant="secondary"
               onClick={() => { handleClearFilters(); setMobileFiltersOpen(false) }}
             >
-              Clear Filters
+              Clear filters
             </Button>
             <Button
               variant="primary"
               onClick={() => setMobileFiltersOpen(false)}
             >
-              Apply
+              Done
             </Button>
           </FormFooter>
         </div>
@@ -794,29 +768,29 @@ export default function PrivateBookingsClient({
           action={
             <div className="flex items-center gap-2">
               {loading && <Spinner size="sm" />}
-              {hiddenCount > 0 && (
-                <Button variant="secondary" size="sm" onClick={restoreHidden}>
-                  Restore {hiddenCount} Hidden
-                </Button>
-              )}
-              {canToggleCancelled && (
-                <Button variant="secondary" size="sm" onClick={handleToggleCancelledVisibility} disabled={loading}>
-                  {includeCancelled ? 'Hide Cancelled' : 'Show Cancelled'}
-                </Button>
-              )}
             </div>
           }
         />
         {visibleBookings.length === 0 ? (
           <Empty
             size="sm"
-            title={needsAttention ? 'Nothing needs attention' : statusFilter !== 'all' || dateFilter !== 'all' || searchDraft ? 'No bookings match these filters' : 'No bookings yet'}
+            title={
+              searching
+                ? 'No bookings match this search'
+                : needsAttention
+                  ? 'Nothing needs attention'
+                  : statusFilter === 'active' && dateFilter === 'all'
+                    ? 'No active bookings'
+                    : 'No bookings match these filters'
+            }
             description={
-              needsAttention
-                ? 'Every booking is either waiting on the customer or has nothing left to do.'
-                : statusFilter !== 'all' || dateFilter !== 'all' || searchDraft
-                  ? 'Try another search, status or date.'
-                  : 'Create your first private booking with New Booking.'
+              searching
+                ? 'Try part of a name, email address or phone number.'
+                : needsAttention
+                  ? 'Every booking is either waiting on the customer or has nothing left to do.'
+                  : statusFilter === 'active' && dateFilter === 'all'
+                    ? 'Nothing is in draft or confirmed. Choose Completed, Cancelled or All to look back.'
+                    : 'Try another status or date.'
             }
           />
         ) : (
@@ -952,12 +926,6 @@ export default function PrivateBookingsClient({
                             </Button>
                           )}
 
-                          {booking.status === 'cancelled' && (
-                            <Button variant="secondary" size="sm" onClick={() => hideBooking(booking.id)} title="Hide this booking from view">
-                              Hide
-                            </Button>
-                          )}
-
                           {permissions.hasDeletePermission && (booking.status === 'draft' || booking.status === 'cancelled') && (
                             <DeleteBookingButton
                               bookingId={booking.id}
@@ -1078,15 +1046,6 @@ export default function PrivateBookingsClient({
                         {renderExtendHoldSelect(booking.id)}
                         {extendingHoldId === booking.id && <Spinner size="sm" />}
                       </div>
-                    )}
-                    {booking.status === 'cancelled' && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => hideBooking(booking.id)}
-                      >
-                        Hide
-                      </Button>
                     )}
                     {permissions.hasDeletePermission && (booking.status === 'draft' || booking.status === 'cancelled') && (
                       <DeleteBookingButton
