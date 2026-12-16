@@ -25,6 +25,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  DataTable,
   Drawer,
   Empty,
   Icon,
@@ -34,18 +35,16 @@ import {
   Section,
   Segmented,
   Select,
-  Stat,
-  StatGrid,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
+  type Column,
 } from '@/ds'
 import { BarChart } from '@/ds/composites/Chart'
 import {
-  RECEIPT_FLOW_TONE,
   RECEIPT_STATUS_LABEL,
   RECEIPT_STATUS_TONE,
   spendMovementBarColour,
@@ -54,6 +53,12 @@ import {
   vendorSignalTone,
 } from '@/app/(authenticated)/receipts/_shared/status-ui'
 import { ReceiptsPageChrome } from '../../_components/ReceiptsPageChrome'
+import { ReceiptStatStrip, type ReceiptStatChipTone } from '../../_components/ui/ReceiptStatStrip'
+
+/** Spend going up is red, going down is green, as everywhere on this page. */
+function movementChipTone(delta: number): ReceiptStatChipTone {
+  return spendMovementTone(delta)
+}
 
 const MONTH_WINDOW = 12
 const DEFAULT_MOVEMENT_RANGE: ReceiptVendorMovementRange = '36m'
@@ -537,6 +542,111 @@ function VendorMovementPanel({
     </Select>
   )
 
+  function movementKeys(movement: ReceiptVendorMovementSummary) {
+    const watched = Boolean(watchedVendors[normalizeVendorKey(movement.vendorLabel)])
+    const status = movementReviewStatus(movement, reviews)
+    const key = movement.latestMonthStart ? reviewKey(movement.vendorLabel, movement.comparison, movement.latestMonthStart) : ''
+    return { watched, status, key }
+  }
+
+  const movementColumns: Column<ReceiptVendorMovementSummary>[] = [
+    {
+      key: 'vendor',
+      header: 'Vendor',
+      className: 'max-w-[15rem] whitespace-normal',
+      cell: (movement) => (
+        <>
+          <div className="truncate font-semibold text-text-strong" title={movement.vendorLabel}>{movement.vendorLabel}</div>
+          <div className="mt-1 flex items-center gap-2 text-xs">
+            {movement.signal && <Badge tone={vendorSignalTone(movement.signal)} className="capitalize">{movement.signal.direction}</Badge>}
+            <span className="text-text-soft">{movement.latestTransactionCount.toLocaleString('en-GB')} transactions</span>
+          </div>
+        </>
+      ),
+    },
+    {
+      key: 'current',
+      header: currentLabel,
+      align: 'right',
+      cell: (movement) => <span className="font-medium tabular-nums text-text-strong">{formatCurrency(movement.latestOutgoing)}</span>,
+    },
+    {
+      key: 'baseline',
+      header: baselineLabel,
+      align: 'right',
+      cell: (movement) => (
+        <span className="tabular-nums text-text-muted">
+          {movement.baselineOutgoing === null ? 'No baseline' : formatCurrency(movement.baselineOutgoing)}
+        </span>
+      ),
+    },
+    {
+      key: 'movement',
+      header: 'Movement',
+      align: 'right',
+      cell: (movement) => (
+        <div className={`font-semibold tabular-nums ${spendMovementTextClass(movement.delta ?? 0)}`}>
+          <div>{formatSignedCurrency(movement.delta)}</div>
+          <div className="mt-1 text-meta font-medium">{movement.baselineOutgoing === 0 && movement.latestOutgoing > 0 ? 'New' : formatSignedPercent(movement.percentageChange)}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Review status',
+      cell: (movement) => {
+        const { status, key } = movementKeys(movement)
+        return reviewStatusSelect(movement, status, key)
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (movement) => {
+        const { watched } = movementKeys(movement)
+        return (
+          <div className="inline-flex items-center gap-2">
+            <WatchToggle
+              vendorLabel={movement.vendorLabel}
+              watched={watched}
+              disabled={updatingWatchVendor === movement.vendorLabel}
+              onToggle={() => onToggleWatched(movement.vendorLabel, !watched)}
+            />
+            <Button type="button" variant="link" size="sm" onClick={() => onViewDetails(movement.vendorLabel)}>View Details</Button>
+          </div>
+        )
+      },
+    },
+  ]
+
+  function renderMovementCard(movement: ReceiptVendorMovementSummary) {
+    const { watched, status, key } = movementKeys(movement)
+    return (
+      <div className="rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-text-strong">{movement.vendorLabel}</p>
+            <p className="mt-1 text-xs text-text-muted">{formatCurrency(movement.latestOutgoing)} vs {movement.baselineOutgoing === null ? 'no baseline' : formatCurrency(movement.baselineOutgoing)}</p>
+          </div>
+          <div className={`text-right font-semibold tabular-nums ${spendMovementTextClass(movement.delta ?? 0)}`}>
+            <p>{formatSignedCurrency(movement.delta)}</p>
+            <p className="text-xs">{movement.baselineOutgoing === 0 && movement.latestOutgoing > 0 ? 'New' : formatSignedPercent(movement.percentageChange)}</p>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <div className="min-w-0 flex-1">{reviewStatusSelect(movement, status, key)}</div>
+          <WatchToggle
+            vendorLabel={movement.vendorLabel}
+            watched={watched}
+            onToggle={() => onToggleWatched(movement.vendorLabel, !watched)}
+          />
+          <Button type="button" variant="secondary" size="sm" onClick={() => onViewDetails(movement.vendorLabel)}>Details</Button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <>
       <Section title="Spend Movement Overview" description={`${periodLabel}. Uses complete months only.`}>
@@ -547,23 +657,21 @@ function VendorMovementPanel({
             {state.error}
           </Alert>
         ) : state.movements.length ? (
-          <StatGrid columns={5}>
-            <Stat label={comparison === 'rolling_3m' ? 'Average monthly spend' : 'Total spend'} value={formatCurrency(summary.currentSpend)} hint={periodLabel} />
-            <Stat label="Spend increases" value={`+${formatCurrency(summary.increaseTotal)}`} tone={spendMovementTone(summary.increaseTotal)} hint="Across vendors that increased" />
-            <Stat label="Spend decreases" value={`-${formatCurrency(summary.decreaseTotal)}`} tone={spendMovementTone(-summary.decreaseTotal)} hint="Across vendors that decreased" />
-            <Stat
-              label="Net movement"
-              value={formatSignedCurrency(summary.netChange)}
-              tone={spendMovementTone(summary.netChange)}
-              hint="Increases less decreases"
-            />
-            <Stat
-              label="Needs attention"
-              value={summary.attentionCount.toLocaleString('en-GB')}
-              tone={summary.attentionCount > 0 ? 'warning' : 'default'}
-              hint="Material movements not closed"
-            />
-          </StatGrid>
+          <ReceiptStatStrip
+            label="Spend movement summary"
+            chips={[
+              { id: 'spend', label: comparison === 'rolling_3m' ? 'Average monthly spend' : 'Total spend', value: formatCurrency(summary.currentSpend), hint: periodLabel },
+              { id: 'increases', label: 'Spend increases', value: `+${formatCurrency(summary.increaseTotal)}`, tone: movementChipTone(summary.increaseTotal) },
+              { id: 'decreases', label: 'Spend decreases', value: `-${formatCurrency(summary.decreaseTotal)}`, tone: movementChipTone(-summary.decreaseTotal) },
+              { id: 'net', label: 'Net movement', value: formatSignedCurrency(summary.netChange), tone: movementChipTone(summary.netChange) },
+              {
+                id: 'attention',
+                label: 'Needs attention',
+                value: summary.attentionCount.toLocaleString('en-GB'),
+                tone: summary.attentionCount > 0 ? 'warning' : 'default',
+              },
+            ]}
+          />
         ) : (
           <Card>
             <Empty size="sm" title="No vendor movement for this period" description="No vendor’s spend changed between the periods compared." />
@@ -607,36 +715,13 @@ function VendorMovementPanel({
               {error && <Alert tone="danger" title="Unable to save changes">{error}</Alert>}
 
               {displayedMovements.length ? (
-                <div className="divide-y divide-border md:hidden">
-                  {displayedMovements.map((movement) => {
-                    const watched = Boolean(watchedVendors[normalizeVendorKey(movement.vendorLabel)])
-                    const status = movementReviewStatus(movement, reviews)
-                    const key = movement.latestMonthStart ? reviewKey(movement.vendorLabel, movement.comparison, movement.latestMonthStart) : ''
-                    return (
-                      <div key={`${movement.vendorLabel}-${movement.comparison}-mobile`} className="py-3 first:pt-0 last:pb-0">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold text-text-strong">{movement.vendorLabel}</p>
-                            <p className="mt-1 text-xs text-text-muted">{formatCurrency(movement.latestOutgoing)} vs {movement.baselineOutgoing === null ? 'no baseline' : formatCurrency(movement.baselineOutgoing)}</p>
-                          </div>
-                          <div className={`text-right font-semibold tabular-nums ${spendMovementTextClass(movement.delta ?? 0)}`}>
-                            <p>{formatSignedCurrency(movement.delta)}</p>
-                            <p className="text-xs">{movement.baselineOutgoing === 0 && movement.latestOutgoing > 0 ? 'New' : formatSignedPercent(movement.percentageChange)}</p>
-                          </div>
-                        </div>
-                        <div className="mt-3 flex items-center gap-2">
-                          <div className="min-w-0 flex-1">{reviewStatusSelect(movement, status, key)}</div>
-                          <WatchToggle
-                            vendorLabel={movement.vendorLabel}
-                            watched={watched}
-                            onToggle={() => onToggleWatched(movement.vendorLabel, !watched)}
-                          />
-                          <Button type="button" variant="secondary" size="sm" onClick={() => onViewDetails(movement.vendorLabel)}>Details</Button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+                <DataTable
+                  data={displayedMovements}
+                  columns={movementColumns}
+                  getRowKey={(movement) => `${movement.vendorLabel}-${movement.comparison}`}
+                  bordered={false}
+                  renderMobileCard={renderMovementCard}
+                />
               ) : (
                 <Empty
                   size="sm"
@@ -647,58 +732,6 @@ function VendorMovementPanel({
               )}
             </CardBody>
 
-            {displayedMovements.length > 0 && (
-              <div className="hidden md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Vendor</TableHead>
-                      <TableHead align="right">{currentLabel}</TableHead>
-                      <TableHead align="right">{baselineLabel}</TableHead>
-                      <TableHead align="right">Movement</TableHead>
-                      <TableHead>Review status</TableHead>
-                      <TableHead align="right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {displayedMovements.map((movement) => {
-                      const watched = Boolean(watchedVendors[normalizeVendorKey(movement.vendorLabel)])
-                      const status = movementReviewStatus(movement, reviews)
-                      const key = movement.latestMonthStart ? reviewKey(movement.vendorLabel, movement.comparison, movement.latestMonthStart) : ''
-                      return (
-                        <TableRow key={`${movement.vendorLabel}-${movement.comparison}`}>
-                          <TableCell className="max-w-[15rem] whitespace-normal">
-                            <div className="truncate font-semibold text-text-strong" title={movement.vendorLabel}>{movement.vendorLabel}</div>
-                            <div className="mt-1 flex items-center gap-2 text-xs">
-                              {movement.signal && <Badge tone={vendorSignalTone(movement.signal)} className="capitalize">{movement.signal.direction}</Badge>}
-                              <span className="text-text-soft">{movement.latestTransactionCount.toLocaleString('en-GB')} transactions</span>
-                            </div>
-                          </TableCell>
-                          <TableCell align="right" className="font-medium tabular-nums text-text-strong">{formatCurrency(movement.latestOutgoing)}</TableCell>
-                          <TableCell align="right" className="tabular-nums text-text-muted">{movement.baselineOutgoing === null ? 'No baseline' : formatCurrency(movement.baselineOutgoing)}</TableCell>
-                          <TableCell align="right" className={`font-semibold tabular-nums ${spendMovementTextClass(movement.delta ?? 0)}`}>
-                            <div>{formatSignedCurrency(movement.delta)}</div>
-                            <div className="mt-1 text-meta font-medium">{movement.baselineOutgoing === 0 && movement.latestOutgoing > 0 ? 'New' : formatSignedPercent(movement.percentageChange)}</div>
-                          </TableCell>
-                          <TableCell>{reviewStatusSelect(movement, status, key)}</TableCell>
-                          <TableCell align="right">
-                            <div className="inline-flex items-center gap-2">
-                              <WatchToggle
-                                vendorLabel={movement.vendorLabel}
-                                watched={watched}
-                                disabled={updatingWatchVendor === movement.vendorLabel}
-                                onToggle={() => onToggleWatched(movement.vendorLabel, !watched)}
-                              />
-                              <Button type="button" variant="link" size="sm" onClick={() => onViewDetails(movement.vendorLabel)}>View Details</Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
           </Card>
         </>
       )}
@@ -759,11 +792,14 @@ function VendorDetailDrawer({
             </Button>
           </div>
 
-          <StatGrid columns={3}>
-            <Stat label="12m spend" value={formatCurrency(detail.totalOutgoing)} tone={RECEIPT_FLOW_TONE.spend} />
-            <Stat label="Full history" value={detail.historyTransactionCount.toLocaleString('en-GB')} />
-            <Stat label="Recent avg" value={formatCurrency(detail.recentAverageOutgoing)} />
-          </StatGrid>
+          <ReceiptStatStrip
+            label="Vendor summary"
+            chips={[
+              { id: 'spend-12m', label: '12m spend', value: formatCurrency(detail.totalOutgoing) },
+              { id: 'history', label: 'Full history', value: detail.historyTransactionCount.toLocaleString('en-GB') },
+              { id: 'recent-average', label: 'Recent avg', value: formatCurrency(detail.recentAverageOutgoing) },
+            ]}
+          />
 
           <Section
             title="AI Summary"

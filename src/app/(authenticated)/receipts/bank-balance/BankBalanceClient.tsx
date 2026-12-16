@@ -1,9 +1,11 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Card, CardBody, CardHeader, Empty, Segmented, Stat, StatGrid } from '@/ds'
+import { Card, CardBody, CardHeader, Empty, Segmented } from '@/ds'
 import { LineChart, type ChartSeries } from '@/ds/composites/Chart'
 import { ReceiptsPageChrome } from '../_components/ReceiptsPageChrome'
+import { ReceiptStatStrip } from '../_components/ui/ReceiptStatStrip'
+import { RECEIPT_CHART_HEIGHT_CLASS } from '../_shared/chart-ui'
 import {
   BANK_BALANCE_RANGES,
   filterBankBalancePoints,
@@ -79,7 +81,7 @@ export function BankBalanceClient({ points, sourceRowCount, canManage }: Props) 
   const lowest = visiblePoints.reduce((minimum, point) => point.balance < minimum.balance ? point : minimum, first)
   const highest = visiblePoints.reduce((maximum, point) => point.balance > maximum.balance ? point : maximum, first)
   const change = latest.balance - first.balance
-  // The change as a percentage of the opening balance, for the Stat arrow: up is green, down red.
+  // The change as a percentage of the opening balance, shown in the first chip.
   const changePercent = first.balance !== 0 ? Math.round((change / Math.abs(first.balance)) * 1000) / 10 : undefined
   const selectedRange = BANK_BALANCE_RANGES.find((item) => item.key === range)
   const wideDateTicks = range === '1y' || range === '3y' || range === 'all'
@@ -98,22 +100,27 @@ export function BankBalanceClient({ points, sourceRowCount, canManage }: Props) 
         />
       }
     >
-      <StatGrid columns={5}>
-        <Stat
-          label="Latest statement balance"
-          value={currencyFormatter.format(latest.balance)}
-          delta={changePercent}
-          hint={`${change >= 0 ? '+' : '-'}${currencyFormatter.format(Math.abs(change))} over ${selectedRange?.label.toLowerCase()}. Through ${formatFullDate(latest.date)}`}
-        />
-        <Stat label="Opening" value={currencyFormatter.format(first.balance)} hint={formatFullDate(first.date)} />
-        <Stat label="Lowest" value={currencyFormatter.format(lowest.balance)} hint={formatFullDate(lowest.date)} />
-        <Stat label="Highest" value={currencyFormatter.format(highest.balance)} hint={formatFullDate(highest.date)} />
-        <Stat
-          label="Daily closes"
-          value={visiblePoints.length.toLocaleString('en-GB')}
-          hint={`${sourceRowCount.toLocaleString('en-GB')} bank entries loaded`}
-        />
-      </StatGrid>
+      <ReceiptStatStrip
+        label="Bank balance summary"
+        chips={[
+          {
+            id: 'latest',
+            label: 'Latest statement balance',
+            value: currencyFormatter.format(latest.balance),
+            hint: `${changePercent !== undefined ? `${changePercent > 0 ? '+' : ''}${changePercent}%, ` : ''}${change >= 0 ? '+' : '-'}${currencyFormatter.format(Math.abs(change))} over ${selectedRange?.label.toLowerCase()}, through ${formatFullDate(latest.date)}`,
+            tone: change >= 0 ? 'success' : 'danger',
+          },
+          { id: 'opening', label: 'Opening', value: currencyFormatter.format(first.balance), hint: formatFullDate(first.date) },
+          { id: 'lowest', label: 'Lowest', value: currencyFormatter.format(lowest.balance), hint: formatFullDate(lowest.date) },
+          { id: 'highest', label: 'Highest', value: currencyFormatter.format(highest.balance), hint: formatFullDate(highest.date) },
+          {
+            id: 'closes',
+            label: 'Daily closes',
+            value: visiblePoints.length.toLocaleString('en-GB'),
+            hint: `${sourceRowCount.toLocaleString('en-GB')} bank entries loaded`,
+          },
+        ]}
+      />
 
       <Card>
         <CardHeader title="Balance Over Time" subtitle={selectedRange?.label} />
@@ -122,7 +129,7 @@ export function BankBalanceClient({ points, sourceRowCount, canManage }: Props) 
             data={visiblePoints}
             xKey="date"
             series={BALANCE_SERIES}
-            heightClassName="h-[320px] sm:h-[420px]"
+            heightClassName={RECEIPT_CHART_HEIGHT_CLASS}
             formatX={(value) => (wideDateTicks ? monthDateFormatter : shortDateFormatter).format(utcDate(value))}
             formatTooltipLabel={formatFullDate}
             xMinTickGap={36}

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
-export type ReceiptStatChipTone = 'default' | 'warning' | 'danger'
+export type ReceiptStatChipTone = 'default' | 'success' | 'warning' | 'danger'
 
 export interface ReceiptStatChip {
   id: string
@@ -26,6 +26,7 @@ interface ReceiptStatStripProps {
 
 const TONE_CLASSES: Record<ReceiptStatChipTone, string> = {
   default: 'border-border bg-surface text-text',
+  success: 'border-success-border bg-success-soft text-success-fg',
   warning: 'border-warning-border bg-warning-soft text-warning-fg',
   danger: 'border-danger-border bg-danger-soft text-danger-fg',
 }

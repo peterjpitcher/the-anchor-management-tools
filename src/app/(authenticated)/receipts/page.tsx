@@ -150,7 +150,7 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
               ? 'Completed without a receipt: add the receipt, or say why there is none'
               : 'Receipts: payments that need a receipt, a reason or a decision'
       }
-      navState={{ view: 'workspace', missingVendorOnly, missingExpenseOnly }}
+      navState={{ view: 'workspace' }}
       canManage={canManage}
       headerActions={<ReceiptsHeaderActions canExport={canExport} lastImport={data.summary.lastImport ?? null} />}
     >
