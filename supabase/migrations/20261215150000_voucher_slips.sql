@@ -101,7 +101,8 @@ $$;
 --     well, so they count when rung from the 0% menu. Its free mixers (till_extra_product_ids: the bottled
 --     mixers, draught splashes, cordials and juices the spirits' pop-up offers) are unchanged, and they now also
 --     come free with a drink rung from the 0% menu ("The optics come with a mixer (a bottle mixer or a draught
---     soft)").
+--     soft)") and with a shandy, as with a pint (asked whether a lime cordial comes free with a shandy: "yes,
+--     make it free along with the blackcurrant", Peter, 16 December 2026).
 --   * Both roast vouchers: no longer held to Sundays at the till ("As long as it's a Sunday roast, it can be
 --     a Sunday roast for two on any day"; "I just want to make sure the system isn't locked down so heavily").
 do $$
@@ -109,7 +110,7 @@ begin
   update public.voucher_types
      set till_category_codes = '{beer_cider_draught,beer_cider_shandy,beer_cider_bottled_beer,beer_cider_bottled_cider,beer_cider_bottled_ale,beer_cider_low_alcohol,softs_cocktails_soft_drinks,softs_cocktails_mixers}',
          till_product_ids = '{3965f921-dbb8-b4a4-31d9-22f5310e271c,8e4ba55d-dc31-887a-8457-38f2c28d4ec2,0345b792-0379-99ef-9b03-a1319c9207d9,fd64309f-56ee-e882-f188-817668686c82,404613af-69b2-cf78-20e4-d4a2a0cd0058,6e7b4001-b95c-cb51-ba7f-26ce01b21cdb,fe8cb7e1-8077-9a0d-df3f-dea9866f5d26,3cf6d09b-ec35-d68c-fb65-06cc9bcd5baf,9a87f80a-446f-6933-9cf0-27aa2abc37f3,b4888ab3-57bc-daac-5949-27f4bf510b86,b5f7d077-63ae-49e2-3092-f7a41b1cf7e9,4e60b73d-dad1-5a69-978a-a397b7c3aaab,ebe42cd5-7f41-2a2a-5413-284740f70755,b8f257ef-b09b-a5fc-522c-8bbe1fcdb99d,65a85e0d-770a-c82f-33a7-b7601f2a7be3,95d9be10-6348-b0c9-345c-d1820afdb7ec,2ce8827a-24c9-12a6-a5bf-284008deda0d,9f79ab46-0cb9-80c5-7c4e-5adb2b89d90a,00c5143c-f2e3-e78b-c047-0471fb5f0ff5,af00889b-42bd-9cb2-7d75-eb89e2451717,5d34594c-9ebf-4190-8d26-1435afcb5dad,be1bbec5-77a1-ad95-b827-f6229b7e9a5c,058d5ff0-d648-46fc-9b44-5c96c3b7c946,63bf6852-49c8-4a1e-0839-ad89ef006410,f41036f8-9b9e-4586-439f-7651c6d2200c,3d7f4e39-2ae6-0704-6425-b37d73d4a686}'::uuid[],
-         till_extra_with_category_codes = '{spirits_gin,spirits_vodka,spirits_rum,spirits_whisky,spirits_brandy,spirits_tequila,beer_cider_draught,alcohol_free}',
+         till_extra_with_category_codes = '{spirits_gin,spirits_vodka,spirits_rum,spirits_whisky,spirits_brandy,spirits_tequila,beer_cider_draught,beer_cider_shandy,alcohol_free}',
          till_rules_text = $w$Only on: Draught, Shandy, Bottled Beer, Bottled Cider, Bottled Ale, Low Alcohol, Soft Drinks, Bottled Mixers and 26 more items. Any day, any time.$w$
    where id = 'free-drink'
      and till_extra_with_category_codes = '{spirits_gin,spirits_vodka,spirits_rum,spirits_whisky,spirits_brandy,spirits_tequila,beer_cider_draught}'
@@ -121,7 +122,7 @@ begin
   if not found and not exists (
     select 1 from public.voucher_types
      where id = 'free-drink'
-       and till_extra_with_category_codes = '{spirits_gin,spirits_vodka,spirits_rum,spirits_whisky,spirits_brandy,spirits_tequila,beer_cider_draught,alcohol_free}'
+       and till_extra_with_category_codes = '{spirits_gin,spirits_vodka,spirits_rum,spirits_whisky,spirits_brandy,spirits_tequila,beer_cider_draught,beer_cider_shandy,alcohol_free}'
        and till_rules_text = $w$Only on: Draught, Shandy, Bottled Beer, Bottled Cider, Bottled Ale, Low Alcohol, Soft Drinks, Bottled Mixers and 26 more items. Any day, any time.$w$
        and till_category_codes = '{beer_cider_draught,beer_cider_shandy,beer_cider_bottled_beer,beer_cider_bottled_cider,beer_cider_bottled_ale,beer_cider_low_alcohol,softs_cocktails_soft_drinks,softs_cocktails_mixers}'
        and till_product_ids = '{3965f921-dbb8-b4a4-31d9-22f5310e271c,8e4ba55d-dc31-887a-8457-38f2c28d4ec2,0345b792-0379-99ef-9b03-a1319c9207d9,fd64309f-56ee-e882-f188-817668686c82,404613af-69b2-cf78-20e4-d4a2a0cd0058,6e7b4001-b95c-cb51-ba7f-26ce01b21cdb,fe8cb7e1-8077-9a0d-df3f-dea9866f5d26,3cf6d09b-ec35-d68c-fb65-06cc9bcd5baf,9a87f80a-446f-6933-9cf0-27aa2abc37f3,b4888ab3-57bc-daac-5949-27f4bf510b86,b5f7d077-63ae-49e2-3092-f7a41b1cf7e9,4e60b73d-dad1-5a69-978a-a397b7c3aaab,ebe42cd5-7f41-2a2a-5413-284740f70755,b8f257ef-b09b-a5fc-522c-8bbe1fcdb99d,65a85e0d-770a-c82f-33a7-b7601f2a7be3,95d9be10-6348-b0c9-345c-d1820afdb7ec,2ce8827a-24c9-12a6-a5bf-284008deda0d,9f79ab46-0cb9-80c5-7c4e-5adb2b89d90a,00c5143c-f2e3-e78b-c047-0471fb5f0ff5,af00889b-42bd-9cb2-7d75-eb89e2451717,5d34594c-9ebf-4190-8d26-1435afcb5dad,be1bbec5-77a1-ad95-b827-f6229b7e9a5c,058d5ff0-d648-46fc-9b44-5c96c3b7c946,63bf6852-49c8-4a1e-0839-ad89ef006410,f41036f8-9b9e-4586-439f-7651c6d2200c,3d7f4e39-2ae6-0704-6425-b37d73d4a686}'::uuid[]
