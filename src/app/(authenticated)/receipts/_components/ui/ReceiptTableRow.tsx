@@ -1,7 +1,7 @@
 'use client'
 
 import { NewVendorDialog } from './NewVendorDialog'
-import { Badge, Button, FileButton, IconButton, Input, Select, Icon } from '@/ds'
+import { Badge, Button, Input, Select, Icon } from '@/ds'
 import type { ClassificationRuleSuggestion } from '@/app/actions/receipts'
 import type { ReceiptTransaction, ReceiptClassificationSource } from '@/types/database'
 import { formatCurrency, formatDate } from '@/app/(authenticated)/receipts/utils'
@@ -13,10 +13,9 @@ import {
   RECEIPT_STATUS_LABEL,
   RECEIPT_STATUS_TONE,
 } from '@/app/(authenticated)/receipts/_shared/status-ui'
-import { RECEIPT_UPLOAD_ACCEPT } from './receiptUploadClient'
 import { AiCategorySuggestion } from './AiCategorySuggestion'
 import { EXPENSE_CHOICE_OPTIONS, expenseChoiceLabel, type WorkspaceTransaction } from './expenseChoice'
-import { CompletedReason, ReceiptFiles, ReceiptRowDialogs } from './ReceiptRowParts'
+import { CompletedReason, ReceiptFiles, ReceiptRowActions, ReceiptRowDialogs } from './ReceiptRowParts'
 import { useReceiptRow } from './useReceiptRow'
 
 export function SourceBadge({ sourceType }: { sourceType: ReceiptTransaction['source_type'] }) {
@@ -241,73 +240,7 @@ export function ReceiptTableRow({ transaction, vendorOptions, heatColour, onUpda
       </td>
 
       <td className="px-4 py-2">
-        {/* Default IconButton size (31px square), not sm (25px): this table is used on an iPad,
-            and the buttons these replaced were 36px wide, so sm would shrink every target. */}
-        <div className="flex flex-row items-center gap-1">
-          {/* FileButton, not the FileUpload drop zone, which is too big for a table row. */}
-          <FileButton
-            variant="secondary"
-            accept={RECEIPT_UPLOAD_ACCEPT}
-            onFiles={row.upload}
-            disabled={isPending || !canManage}
-            aria-label="Upload receipt"
-            title="Upload receipt"
-            icon={<Icon name="upload" size={16} />}
-          />
-
-          {transaction.status !== 'completed' && (
-            <IconButton
-              variant="primary"
-              onClick={() => row.updateStatus('completed')}
-              disabled={isPending || !canManage}
-              title="Mark as done"
-              label="Mark as done"
-              icon={<Icon name="check" size={16} />}
-            />
-          )}
-
-          {transaction.status !== 'no_receipt_required' && (
-            <IconButton
-              variant="secondary"
-              onClick={() => row.updateStatus('no_receipt_required')}
-              disabled={isPending || !canManage}
-              title="Skip (no receipt needed)"
-              label="Skip (no receipt needed)"
-              icon={<Icon name="fastForward" size={16} />}
-            />
-          )}
-
-          {transaction.status !== 'cant_find' && (
-            <IconButton
-              variant="secondary"
-              onClick={() => row.updateStatus('cant_find')}
-              className="border-danger-border text-danger-fg hover:bg-danger-soft"
-              disabled={isPending || !canManage}
-              title="Mark as missing"
-              label="Mark as missing"
-              icon={<Icon name="helpCircle" size={16} />}
-            />
-          )}
-
-          {transaction.status !== 'pending' && (
-            <IconButton
-              variant="ghost"
-              onClick={() => row.updateStatus('pending')}
-              disabled={isPending || !canManage}
-              title="Reopen"
-              label="Reopen"
-              icon={<Icon name="undo" size={16} />}
-            />
-          )}
-
-          <IconButton
-            variant="ghost"
-            onClick={row.openHistory}
-            title="History"
-            label={`History of ${transaction.details}`}
-            icon={<Icon name="clock" size={16} />}
-          />
-        </div>
+        <ReceiptRowActions transaction={transaction} row={row} />
         <ReceiptRowDialogs transaction={transaction} row={row} />
       </td>
     </tr>

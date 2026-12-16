@@ -10,6 +10,7 @@ import type { HeaderNavItem } from '@/ds'
 
 type ReceiptsView =
   | 'workspace'
+  | 'rules'
   | 'monthly'
   | 'bank-balance'
   | 'vendors'
@@ -26,6 +27,7 @@ type ReceiptsTabId = ReceiptsView | 'needs-vendor' | 'needs-expense'
 /** Where each tab points. The two filtered workspace tabs carry their filter in the query. */
 const RECEIPTS_TAB_HREF: Record<ReceiptsTabId, string> = {
   workspace: '/receipts',
+  rules: '/receipts/rules',
   monthly: '/receipts/monthly',
   'bank-balance': '/receipts/bank-balance',
   vendors: '/receipts/vendors',
@@ -38,6 +40,7 @@ const RECEIPTS_TAB_HREF: Record<ReceiptsTabId, string> = {
 
 export const RECEIPTS_NAV: HeaderNavItem[] = [
   { label: 'Receipts', href: RECEIPTS_TAB_HREF.workspace },
+  { label: 'Rules', href: RECEIPTS_TAB_HREF.rules },
   { label: 'Monthly', href: RECEIPTS_TAB_HREF.monthly },
   { label: 'Bank Balance', href: RECEIPTS_TAB_HREF['bank-balance'] },
   { label: 'Vendors', href: RECEIPTS_TAB_HREF.vendors },

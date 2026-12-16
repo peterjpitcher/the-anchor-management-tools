@@ -32,22 +32,6 @@ vi.mock('@/app/actions/receipts', () => ({
   updateReceiptClassification: vi.fn().mockResolvedValue({ success: true }),
 }))
 
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptStats', () => ({
-  ReceiptStats: () => <div>Receipt stats</div>,
-}))
-
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptUpload', () => ({
-  ReceiptUpload: () => <div>Receipt upload control</div>,
-}))
-
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptExport', () => ({
-  ReceiptExport: () => <div>Receipt export control</div>,
-}))
-
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptReclassify', () => ({
-  ReceiptReclassify: () => <div>Receipt reclassify control</div>,
-}))
-
 vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptFilters', () => ({
   ReceiptFilters: () => <div>Receipt filters</div>,
 }))
@@ -56,9 +40,6 @@ vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptList', () => ({
   ReceiptList: () => <div>Receipt list</div>,
 }))
 
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptRules', () => ({
-  ReceiptRules: () => <div>Receipt rules</div>,
-}))
 
 const transaction: any = {
   id: 'tx-1',
@@ -103,31 +84,30 @@ describe('Receipts A-040', () => {
     await waitFor(() => expect(deleteReceiptFile).toHaveBeenCalledWith('file-1'))
   })
 
-  it('renders the upload and export controls once, in one grid for every screen size', () => {
+  it('shows the strip, the toolbar and the list, and no longer the upload, export or rules', () => {
     render(
       <ReceiptsClient
-        canExport
-        canGovernRules
         initialData={{
           transactions: [],
           knownVendors: [],
           availableMonths: [],
-          rules: [],
-          ruleConflicts: [],
-          ruleSuggestions: [],
           pagination: { page: 1, pageSize: 25, total: 0 },
+          aiStatus: null,
           summary: {
-            totals: { pending: 0, completed: 0, autoCompleted: 0, noReceiptRequired: 0, cantFind: 0 },
+            totals: { pending: 4, completed: 0, autoCompleted: 0, noReceiptRequired: 0, cantFind: 1 },
+            failedAiJobCount: 0,
+            completedWithoutReceipt: 0,
             lastImport: null,
           },
         } as any}
         availableCardMembers={[]}
+        toConfirm={{ items: [], loadError: null, canConfirm: true }}
         initialFilters={{
           status: 'all',
           direction: 'all',
           sourceType: 'all',
           cardMember: '',
-          showOnlyOutstanding: false,
+          showOnlyOutstanding: true,
           groupByVendor: false,
           missingVendorOnly: false,
           missingExpenseOnly: false,
@@ -137,11 +117,12 @@ describe('Receipts A-040', () => {
       />,
     )
 
-    // They used to be drawn twice, once for phones and once for desktop. "Re-classify Untagged"
-    // is a page header action now, rendered by the page rather than the workspace client.
-    expect(screen.getAllByText('Receipt upload control')).toHaveLength(1)
-    expect(screen.getAllByText('Receipt export control')).toHaveLength(1)
-    expect(screen.queryByText('Receipt reclassify control')).not.toBeInTheDocument()
-    expect(screen.getByText('Receipt rules')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Outstanding/ })).toBeInTheDocument()
+    expect(screen.getByText('Receipt filters')).toBeInTheDocument()
+    expect(screen.getByText('Receipt list')).toBeInTheDocument()
+    // The header and the Rules tab carry these now.
+    expect(screen.queryByText('Receipt upload control')).not.toBeInTheDocument()
+    expect(screen.queryByText('Receipt export control')).not.toBeInTheDocument()
+    expect(screen.queryByText('Receipt rules')).not.toBeInTheDocument()
   })
 })

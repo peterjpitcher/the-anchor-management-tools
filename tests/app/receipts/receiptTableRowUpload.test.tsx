@@ -38,7 +38,7 @@ function transaction(): ReceiptTransaction & { files: []; autoRule: null } {
 }
 
 describe('ReceiptTableRow upload button', () => {
-  it('is named and carries a hover hint', () => {
+  it('is a labelled "Attach receipt" button', () => {
     render(
       <table>
         <tbody>
@@ -52,6 +52,6 @@ describe('ReceiptTableRow upload button', () => {
       </table>
     )
 
-    expect(screen.getByRole('button', { name: 'Upload receipt' })).toHaveAttribute('title', 'Upload receipt')
+    expect(screen.getByRole('button', { name: 'Attach receipt' })).toBeTruthy()
   })
 })

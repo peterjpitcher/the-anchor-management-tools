@@ -1,12 +1,13 @@
 'use client'
 
-import { Alert, Badge, Button, ConfirmDialog, Icon, IconButton, Modal, Textarea } from '@/ds'
+import { Alert, Badge, Button, ConfirmDialog, FileButton, Icon, IconButton, Modal, RowActions, Textarea } from '@/ds'
 import { formatDateTimeInLondon } from '@/lib/dateUtils'
 import type { ReceiptFile } from '@/types/database'
 import { formatCurrency, formatDate } from '@/app/(authenticated)/receipts/utils'
 import { RECEIPT_STATUS_LABEL } from '@/app/(authenticated)/receipts/_shared/status-ui'
 import type { WorkspaceTransaction } from './expenseChoice'
 import type { ReceiptRowState } from './useReceiptRow'
+import { RECEIPT_UPLOAD_ACCEPT } from './receiptUploadClient'
 
 /**
  * The parts of a payment in the list that the table row and the phone card both show: its files,
@@ -145,6 +146,79 @@ export function CompletedReason({ transaction }: { transaction: WorkspaceTransac
     <p className="text-xs text-text-muted">
       <span className="font-medium">{label}</span> {transaction.completed_reason}
     </p>
+  )
+}
+
+interface ReceiptRowActionsProps {
+  transaction: WorkspaceTransaction
+  row: ReceiptRowState
+  className?: string
+}
+
+/**
+ * What a person can do to one payment: a labelled "Attach receipt" button, and a "..." menu for
+ * the rest. Only the actions that make sense for the payment's status are offered (it cannot be
+ * marked done when it is done). History is open to everyone who can see the list; the rest need
+ * `receipts:manage`. The table row and the phone card share this, so they cannot drift.
+ */
+export function ReceiptRowActions({ transaction, row, className }: ReceiptRowActionsProps) {
+  const { canManage, isPending } = row
+  const blocked = isPending || !canManage
+  return (
+    <div className={className ?? 'flex flex-row items-center gap-1'}>
+      {/* FileButton, not the FileUpload drop zone, which is too big for a row. */}
+      <FileButton
+        variant="secondary"
+        size="sm"
+        accept={RECEIPT_UPLOAD_ACCEPT}
+        onFiles={row.upload}
+        disabled={blocked}
+        icon={<Icon name="upload" size={16} />}
+      >
+        Attach receipt
+      </FileButton>
+      <RowActions
+        mode="menu"
+        label={`More actions for ${transaction.details}`}
+        actions={[
+          transaction.status !== 'completed' && {
+            key: 'done',
+            label: 'Mark done',
+            icon: <Icon name="check" size={16} />,
+            disabled: blocked,
+            onSelect: () => row.updateStatus('completed'),
+          },
+          transaction.status !== 'no_receipt_required' && {
+            key: 'no-receipt',
+            label: 'No receipt needed',
+            icon: <Icon name="fastForward" size={16} />,
+            disabled: blocked,
+            onSelect: () => row.updateStatus('no_receipt_required'),
+          },
+          transaction.status !== 'cant_find' && {
+            key: 'cant-find',
+            label: "Can't find",
+            icon: <Icon name="helpCircle" size={16} />,
+            tone: 'danger' as const,
+            disabled: blocked,
+            onSelect: () => row.updateStatus('cant_find'),
+          },
+          transaction.status !== 'pending' && {
+            key: 'reopen',
+            label: 'Reopen',
+            icon: <Icon name="undo" size={16} />,
+            disabled: blocked,
+            onSelect: () => row.updateStatus('pending'),
+          },
+          {
+            key: 'history',
+            label: 'History',
+            icon: <Icon name="clock" size={16} />,
+            onSelect: row.openHistory,
+          },
+        ]}
+      />
+    </div>
   )
 }
 

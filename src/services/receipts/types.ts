@@ -89,9 +89,19 @@ export type ReceiptWorkspaceFilters = {
   groupByVendor?: boolean
   missingVendorOnly?: boolean
   missingExpenseOnly?: boolean
+  /**
+   * Every finished status (completed, auto completed, no receipt required). Ignored when a
+   * specific `status` is set.
+   */
+  doneOnly?: boolean
   /** Completed with neither a file nor a reason: the ones to review. */
   completedWithoutReceipt?: boolean
   month?: string
+  /**
+   * Load the rules, their conflicts and the suggested rules with the workspace (default true).
+   * The Receipts list turns it off: those live on the Rules tab.
+   */
+  includeRules?: boolean
   page?: number
   pageSize?: number
   sortBy?: ReceiptSortColumn
@@ -182,6 +192,24 @@ export type ReceiptWorkspaceData = {
   knownVendors: string[]
   availableMonths: string[]
   availableCardMembers: string[]
+}
+
+/** What the Rules tab needs: the rules, what is wrong with them, and what the AI has cost. */
+export type ReceiptRulesPageData = {
+  rules: ReceiptRule[]
+  ruleConflicts: ReceiptRuleConflict[]
+  ruleSuggestions: ReceiptRuleSuggestion[]
+  suggestionsTotal: number
+  /** Null when the figure could not be read: the page says so rather than showing zero. */
+  aiUsageBreakdown: AIUsageBreakdown | null
+  openAICost: number
+}
+
+/** The lifetime status counts, for the strip on the Monthly page. */
+export type ReceiptLifetimeTotals = {
+  totals: ReceiptWorkspaceSummary['totals']
+  /** True when the counts could not be read: they are then unknown, not zero. */
+  totalsUnavailable: boolean
 }
 
 export type ReceiptMissingExpenseSummaryItem = {
@@ -521,3 +549,6 @@ export const RECEIPT_BUCKET = RECEIPT_BUCKET_NAME
 export const WORKSPACE_PAGE_SIZE = 100
 export const RECEIPT_AI_JOB_CHUNK_SIZE = 10
 export const OUTSTANDING_STATUSES: ReceiptTransaction['status'][] = ['pending']
+
+/** The statuses the "Done" view covers: a decision has been made and the payment is closed. */
+export const DONE_STATUSES: ReceiptTransaction['status'][] = ['completed', 'auto_completed', 'no_receipt_required']

@@ -1,9 +1,7 @@
-// The parts of the receipts page around the list: the summary tiles, the export button and the
-// filter for completed transactions that have neither a receipt nor a reason.
+// The parts of the receipts page around the list: the export form and the filter toolbar.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'react-hot-toast'
-import { ReceiptStats } from '@/app/(authenticated)/receipts/_components/ui/ReceiptStats'
 import { ReceiptExport } from '@/app/(authenticated)/receipts/_components/ui/ReceiptExport'
 import { ReceiptFilters } from '@/app/(authenticated)/receipts/_components/ui/ReceiptFilters'
 
@@ -28,19 +26,6 @@ function toasted(): unknown[] {
   return (toast as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((call) => call[0])
 }
 
-function summary(overrides: Record<string, unknown> = {}): any {
-  return {
-    totals: { pending: 4, completed: 120, autoCompleted: 0, noReceiptRequired: 30, cantFind: 1 },
-    totalsUnavailable: false,
-    failedAiJobCount: 0,
-    openAICost: 0.27,
-    aiUsageBreakdown: { total_cost: 0.27, this_month_cost: 0.05, total_calls: 40, this_month_calls: 6 },
-    completedWithoutReceipt: 0,
-    lastImport: null,
-    ...overrides,
-  }
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.search = ''
@@ -49,63 +34,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-describe('ReceiptStats', () => {
-  it('says where the count starts when a lock date is set', () => {
-    render(<ReceiptStats summary={summary({ completedWithoutReceipt: 119, completedWithoutReceiptAfter: '2025-12-31' })} />)
-
-    expect(screen.getByText('119 completed transactions have no receipt and no reason')).toBeTruthy()
-    expect(screen.getByText(/Transactions on or before the lock date, 31\/12\/2025, are not counted\./)).toBeTruthy()
-    expect(screen.getByText('No file and no reason, after 31/12/2025')).toBeTruthy()
-  })
-
-  it('says nothing about a lock date when none is set', () => {
-    render(<ReceiptStats summary={summary({ completedWithoutReceipt: 25 })} />)
-
-    expect(screen.queryByText(/lock date/)).toBeNull()
-    expect(screen.getByText('No file and no reason')).toBeTruthy()
-  })
-
-  it('flags completed transactions with no receipt and no reason, and links to them', () => {
-    render(<ReceiptStats summary={summary({ completedWithoutReceipt: 25 })} />)
-
-    expect(screen.getByText('25 completed transactions have no receipt and no reason')).toBeTruthy()
-    const link = screen.getByRole('link', { name: 'Review Them' })
-    expect(link.getAttribute('href')).toBe('/receipts?noReceipt=1')
-    expect(screen.getByText('Completed, no receipt')).toBeTruthy()
-    expect(screen.getByText('No file and no reason')).toBeTruthy()
-  })
-
-  it('says "transaction has" for one', () => {
-    render(<ReceiptStats summary={summary({ completedWithoutReceipt: 1 })} />)
-
-    expect(screen.getByText('1 completed transaction has no receipt and no reason')).toBeTruthy()
-  })
-
-  it('shows no alert when there are none', () => {
-    render(<ReceiptStats summary={summary()} />)
-
-    expect(screen.queryByRole('link', { name: 'Review Them' })).toBeNull()
-    expect(screen.getByText('Completed, no receipt')).toBeTruthy()
-  })
-
-  it('does not show zero for a count it could not read', () => {
-    render(<ReceiptStats summary={summary({ completedWithoutReceipt: null, totalsUnavailable: true })} />)
-
-    expect(screen.getByText('The transaction counts could not be loaded')).toBeTruthy()
-    expect(screen.queryByText('All clear')).toBeNull()
-    expect(screen.getAllByText('Could not load').length).toBeGreaterThanOrEqual(6)
-    expect(screen.queryByRole('link', { name: 'Review Them' })).toBeNull()
-  })
-
-  it('shows what the AI has cost in US dollars, as it is charged', () => {
-    render(<ReceiptStats summary={summary()} />)
-
-    expect(screen.getByText('AI spend (US dollars)')).toBeTruthy()
-    expect(screen.getByText('US$0.27')).toBeTruthy()
-    expect(screen.getByText('This month US$0.05, receipts only')).toBeTruthy()
-  })
 })
 
 function response(options: { ok?: boolean; missing?: string | null; json?: unknown; notJson?: boolean }): any {
@@ -237,23 +165,40 @@ function lastQuery(): URLSearchParams {
 }
 
 describe('ReceiptFilters', () => {
-  it('turns on the review of completed transactions with no receipt, and steps the status filters aside', () => {
+  it('maps the status switch onto the existing query parameters', () => {
     mocks.search = 'status=pending&page=3'
     render(<ReceiptFilters filters={{ ...FILTERS, status: 'pending' }} availableMonths={[]} availableCardMembers={[]} />)
 
-    fireEvent.click(screen.getByLabelText('Completed without a receipt'))
-
-    const query = lastQuery()
-    expect(query.get('noReceipt')).toBe('1')
-    // Every status is looked at, and that is what this view chooses by itself: neither is written.
+    // Done: every finished status (`done=1`), "outstanding" off, and the single status cleared.
+    fireEvent.click(screen.getByRole('radio', { name: 'Done' }))
+    let query = lastQuery()
+    expect(query.get('done')).toBe('1')
     expect(query.has('status')).toBe(false)
-    expect(query.has('outstanding')).toBe(false)
+    expect(query.get('outstanding')).toBe('0')
     // A changed filter starts again from the first page.
     expect(query.has('page')).toBe(false)
-    expect((screen.getByLabelText('Outstanding only') as HTMLInputElement).checked).toBe(false)
+
+    // All: no status, no done, outstanding off.
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    query = lastQuery()
+    expect(query.has('status')).toBe(false)
+    expect(query.has('done')).toBe(false)
+    expect(query.get('outstanding')).toBe('0')
   })
 
-  it('goes back to the outstanding list when the review is turned off', () => {
+  it('clears done when Outstanding is chosen from the Done view', () => {
+    mocks.search = 'done=1&outstanding=0'
+    render(<ReceiptFilters filters={{ ...FILTERS, doneOnly: true, showOnlyOutstanding: false }} availableMonths={[]} availableCardMembers={[]} />)
+
+    expect(screen.getByRole('radio', { name: 'Done' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('radio', { name: 'Outstanding' }))
+
+    const query = lastQuery()
+    expect(query.has('done')).toBe(false)
+    expect(query.has('outstanding')).toBe(false)
+  })
+
+  it('goes back to the default list for Outstanding, and leaves the completed-without-receipt review', () => {
     mocks.search = 'noReceipt=1'
     render(
       <ReceiptFilters
@@ -263,22 +208,67 @@ describe('ReceiptFilters', () => {
       />
     )
 
-    fireEvent.click(screen.getByLabelText('Completed without a receipt'))
+    // The review is its own view: no segment claims it.
+    expect(screen.getAllByRole('radio').filter((radio) => radio.getAttribute('aria-checked') === 'true')).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Outstanding' }))
 
     const query = lastQuery()
     expect(query.has('noReceipt')).toBe(false)
+    expect(query.has('status')).toBe(false)
     expect(query.has('outstanding')).toBe(false)
-    expect((screen.getByLabelText('Outstanding only') as HTMLInputElement).checked).toBe(true)
   })
 
-  it('writes the outstanding choice only when it differs from what the view would choose', () => {
+  it('marks the segment that is on, and none for a status the switch has no segment for', () => {
+    const { unmount } = render(<ReceiptFilters filters={FILTERS} availableMonths={[]} availableCardMembers={[]} />)
+    expect(screen.getByRole('radio', { name: 'Outstanding' }).getAttribute('aria-checked')).toBe('true')
+    unmount()
+
+    render(<ReceiptFilters filters={{ ...FILTERS, status: 'cant_find' }} availableMonths={[]} availableCardMembers={[]} />)
+    expect(screen.getAllByRole('radio').filter((radio) => radio.getAttribute('aria-checked') === 'true')).toHaveLength(0)
+  })
+
+  it('counts the filters inside More filters, and Clear starts again', () => {
+    mocks.search = 'direction=in&month=2026-09&needsExpense=1'
+    render(
+      <ReceiptFilters
+        filters={{ ...FILTERS, direction: 'in', month: '2026-09', missingExpenseOnly: true, showOnlyOutstanding: false }}
+        availableMonths={['2026-09']}
+        availableCardMembers={[]}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: /More filters/ }).textContent).toContain('3')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(mocks.routerReplace).toHaveBeenLastCalledWith('/receipts', { scroll: false })
+  })
+
+  it('shows no Clear and no count when nothing is filtered', () => {
     render(<ReceiptFilters filters={FILTERS} availableMonths={[]} availableCardMembers={[]} />)
 
-    fireEvent.click(screen.getByLabelText('Outstanding only'))
-    expect(lastQuery().get('outstanding')).toBe('0')
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+    expect(screen.getByRole('button', { name: /More filters/ }).textContent).toBe('More filters')
+  })
 
-    fireEvent.click(screen.getByLabelText('Outstanding only'))
+  it('offers the month, needs-vendor and needs-expense filters in the pop-over and writes them as before', async () => {
+    render(<ReceiptFilters filters={FILTERS} availableMonths={['2026-09', '2026-08']} availableCardMembers={[]} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /More filters/ }))
+    fireEvent.change(await screen.findByLabelText('Month', {}, SLOW), { target: { value: '2026-08' } })
+    expect(lastQuery().get('month')).toBe('2026-08')
+
+    fireEvent.click(screen.getByLabelText('Needs expense type'))
+    expect(lastQuery().get('needsExpense')).toBe('1')
+    // The needs views show every status, which is what the page chooses by itself: not written.
     expect(lastQuery().has('outstanding')).toBe(false)
+  })
+
+  it('keeps Group by vendor on the toolbar', () => {
+    render(<ReceiptFilters filters={FILTERS} availableMonths={[]} availableCardMembers={[]} />)
+
+    fireEvent.click(screen.getByLabelText('Group by vendor'))
+    expect(lastQuery().get('groupByVendor')).toBe('0')
   })
 
   it('says what the search looks through', () => {

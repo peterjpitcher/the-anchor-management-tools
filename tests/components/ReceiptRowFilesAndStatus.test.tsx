@@ -117,6 +117,12 @@ async function clickWhenReady(name: string) {
   fireEvent.click(button)
 }
 
+/** Opens the row's "..." menu and chooses an action from it. */
+async function choose(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'More actions for CARD PURCHASE TESCO' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name }, SLOW))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   for (const mock of Object.values(mocks)) {
@@ -146,8 +152,8 @@ const layouts: Array<[string, Layout]> = [
             </tbody>
           </table>
         ).container,
-      done: 'Mark as done',
-      skip: 'Skip (no receipt needed)',
+      done: 'Mark done',
+      skip: 'No receipt needed',
     },
   ],
   [
@@ -155,27 +161,27 @@ const layouts: Array<[string, Layout]> = [
     {
       render: (transaction, onUpdate) =>
         render(<ReceiptMobileCard transaction={transaction} vendorOptions={['Tesco']} onUpdate={onUpdate} onRuleSuggestion={vi.fn()} />).container,
-      done: 'Done',
-      skip: 'Skip',
+      done: 'Mark done',
+      skip: 'No receipt needed',
     },
   ],
 ]
 
 describe.each(layouts)('completing a transaction on the %s', (_name, layout) => {
-  it('asks why there is no receipt before completing a transaction with no file', () => {
+  it('asks why there is no receipt before completing a transaction with no file', async () => {
     const onUpdate = vi.fn()
     layout.render(base, onUpdate)
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
 
     expect(screen.getByText('Complete without a receipt')).toBeTruthy()
     expect(mocks.mark).not.toHaveBeenCalled()
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
-  it('does not accept an empty reason', () => {
+  it('does not accept an empty reason', async () => {
     layout.render(base, vi.fn())
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
 
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: '   ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Mark as Done' }))
@@ -190,7 +196,7 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     const onUpdate = vi.fn()
     layout.render(base, onUpdate)
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: '  Parking meter ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Mark as Done' }))
 
@@ -204,11 +210,11 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     await waitFor(() => expect(screen.queryByText('Complete without a receipt')).toBeNull(), SLOW)
   })
 
-  it('cancelling the reason changes nothing', () => {
+  it('cancelling the reason changes nothing', async () => {
     const onUpdate = vi.fn()
     layout.render(base, onUpdate)
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(screen.queryByText('Complete without a receipt')).toBeNull()
@@ -220,7 +226,7 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     mocks.mark.mockResolvedValue({ success: true, transaction: { ...base, status: 'completed' } })
     layout.render(withFiles([TILL]), vi.fn())
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
 
     await waitFor(() => expect(mocks.mark).toHaveBeenCalledWith({ transactionId: 'tx-1', status: 'completed', reason: null }), SLOW)
     expect(screen.queryByText('Complete without a receipt')).toBeNull()
@@ -230,7 +236,7 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     mocks.mark.mockResolvedValue({ success: true, transaction: { ...base, status: 'no_receipt_required' } })
     layout.render(base, vi.fn())
 
-    fireEvent.click(screen.getByRole('button', { name: layout.skip }))
+    await choose(layout.skip)
 
     await waitFor(() => expect(mocks.mark).toHaveBeenCalledWith({ transactionId: 'tx-1', status: 'no_receipt_required', reason: null }), SLOW)
   })
@@ -241,7 +247,7 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     const onUpdate = vi.fn()
     layout.render(original, onUpdate)
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2), SLOW)
     // The very object that was on screen, and counted back from the status it was shown as.
@@ -256,7 +262,7 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     const onUpdate = vi.fn()
     layout.render(original, onUpdate)
 
-    fireEvent.click(screen.getByRole('button', { name: layout.done }))
+    await choose(layout.done)
 
     await waitFor(() => expect(screen.getByText('Complete without a receipt')).toBeTruthy(), SLOW)
     expect(onUpdate.mock.calls[1][0]).toBe(original)
@@ -285,16 +291,18 @@ describe.each(layouts)('completing a transaction on the %s', (_name, layout) => 
     expect(screen.queryByText(/Stale/)).toBeNull()
   })
 
-  it('lets someone who can only view change nothing', () => {
+  it('lets someone who can only view change nothing', async () => {
     mocks.canManage = false
     layout.render(withFiles([INVOICE]), vi.fn())
 
-    expect((screen.getByRole('button', { name: layout.done }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Attach receipt' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Delete Invoice INV-0042.pdf' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Refresh the copy of Invoice INV-0042.pdf' })).toBeNull()
     // Reading is still allowed: the file and the history.
     expect(screen.getByRole('button', { name: 'Download Invoice INV-0042.pdf' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'History of CARD PURCHASE TESCO' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for CARD PURCHASE TESCO' }))
+    expect((await screen.findByRole('menuitem', { name: layout.done }, SLOW)).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('menuitem', { name: 'History' }).hasAttribute('disabled')).toBe(false)
   })
 })
 
@@ -523,7 +531,12 @@ describe.each(layouts)('the files on the %s', (_name, layout) => {
 })
 
 describe.each(layouts)('the history on the %s', (_name, layout) => {
-  const open = () => fireEvent.click(screen.getByRole('button', { name: 'History of CARD PURCHASE TESCO' }))
+  const open = () => choose('History')
+  // The open dialog hides the page behind it, so it is closed before the next try.
+  const closeHistory = async () => {
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW)
+  }
 
   it('lists what happened, who did it and how the status moved', async () => {
     mocks.history.mockResolvedValue({
@@ -535,7 +548,7 @@ describe.each(layouts)('the history on the %s', (_name, layout) => {
     })
     layout.render(base, vi.fn())
 
-    open()
+    await open()
     expect(screen.getByText('Loading the history.')).toBeTruthy()
 
     const dialog = await screen.findByRole('dialog', {}, SLOW)
@@ -556,15 +569,17 @@ describe.each(layouts)('the history on the %s', (_name, layout) => {
     mocks.history.mockResolvedValueOnce({ entries: [] })
     layout.render(base, vi.fn())
 
-    open()
+    await open()
     await waitFor(() => expect(screen.getByText('Nothing has been recorded for this transaction yet.')).toBeTruthy(), SLOW)
 
+    await closeHistory()
     mocks.history.mockResolvedValueOnce({ error: 'The history could not be loaded.' })
-    open()
+    await open()
     await waitFor(() => expect(screen.getByText('The history could not be loaded')).toBeTruthy(), SLOW)
 
+    await closeHistory()
     mocks.history.mockRejectedValueOnce(new Error('network'))
-    open()
+    await open()
     await waitFor(() => expect(screen.getByText('The history could not be loaded')).toBeTruthy(), SLOW)
     expect(screen.queryByText('Loading the history.')).toBeNull()
   })

@@ -49,6 +49,8 @@ interface ReceiptRulesProps {
   pendingSuggestion: ClassificationRuleSuggestion | null
   onApplySuggestion: (suggestion: ClassificationRuleSuggestion) => void
   onDismissSuggestion: () => void
+  /** Start with the rules section open. The Rules tab is the section, so it opens there. */
+  defaultOpen?: boolean
 }
 
 
@@ -132,6 +134,7 @@ export function ReceiptRules({
   pendingSuggestion,
   onApplySuggestion,
   onDismissSuggestion,
+  defaultOpen = false,
 }: ReceiptRulesProps) {
   const router = useRouter()
   const { hasPermission } = usePermissions()
@@ -146,7 +149,7 @@ export function ReceiptRules({
   // Busy from the first click: working out what would change, then changing it.
   const isRetroPending = isRetroRunning || isRetroPreviewing
 
-  const [isSectionOpen, setIsSectionOpen] = useState(false)
+  const [isSectionOpen, setIsSectionOpen] = useState(defaultOpen)
   const [activeRuleId, setActiveRuleId] = useState<string | null>(null)
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null)
   const [isRulePending, startRuleTransition] = useTransition()

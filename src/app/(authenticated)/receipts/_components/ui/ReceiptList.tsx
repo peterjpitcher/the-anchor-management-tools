@@ -70,6 +70,7 @@ interface ReceiptListProps {
     missingVendorOnly?: boolean
     missingExpenseOnly?: boolean
     completedWithoutReceipt?: boolean
+    doneOnly?: boolean
   }
   onSort: (column: SortColumn) => void
   onMobileSort: (event: ChangeEvent<HTMLSelectElement>) => void
@@ -158,6 +159,11 @@ export function ReceiptList({
       }
       // If we show only outstanding and it's now complete, remove it
       if (filters.showOnlyOutstanding && !isOutstandingStatus(updated.status)) {
+          onTransactionRemove(updated.id, previousStatus, updated.status)
+          return
+      }
+      // The Done view holds the finished statuses; reopening or marking missing takes a row out.
+      if (filters.doneOnly && (!filters.status || filters.status === 'all') && updated.status !== 'completed' && updated.status !== 'auto_completed' && updated.status !== 'no_receipt_required') {
           onTransactionRemove(updated.id, previousStatus, updated.status)
           return
       }

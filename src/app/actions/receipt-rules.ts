@@ -43,6 +43,7 @@ const SUPER_ADMIN_SETTING = 'Only a super admin can change this setting.'
 
 function revalidateRulePaths(): void {
   revalidatePath('/receipts')
+  revalidatePath('/receipts/rules')
   revalidatePath('/receipts/bulk')
   revalidatePath('/receipts/vendors')
   revalidatePath('/receipts/monthly')
@@ -253,6 +254,7 @@ export async function setReceiptsLockDate(date: string | null): Promise<{ succes
     return { error: result.error ?? 'The lock date could not be saved.' }
   }
   revalidatePath('/receipts')
+  revalidatePath('/receipts/rules')
   return { success: true }
 }
 
@@ -345,5 +347,6 @@ export async function setReceiptRuleMatcher(matcher: RuleMatcherMode): Promise<{
     return { error: result.error ?? 'The setting could not be saved.' }
   }
   revalidatePath('/receipts')
+  revalidatePath('/receipts/rules')
   return { success: true }
 }

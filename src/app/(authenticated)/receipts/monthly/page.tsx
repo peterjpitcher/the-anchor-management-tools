@@ -1,4 +1,4 @@
-import { getMonthlyReceiptInsights } from '@/app/actions/receipts'
+import { getMonthlyReceiptInsights, getReceiptLifetimeTotals } from '@/app/actions/receipts'
 import { MonthlyCharts, StackedBreakdownChart } from './MonthlyCharts'
 import {
   Badge,
@@ -19,6 +19,7 @@ import {
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { ReceiptsPageChrome } from '../_components/ReceiptsPageChrome'
+import { ReceiptStatStrip, type ReceiptStatChip } from '../_components/ui/ReceiptStatStrip'
 import {
   RECEIPT_FLOW_TONE,
   RECEIPT_INSIGHT_LABEL,
@@ -122,17 +123,27 @@ export default async function ReceiptsMonthlyPage() {
     redirect('/unauthorized')
   }
 
-  const { months } = await getMonthlyReceiptInsights(12)
+  const [{ months }, lifetime] = await Promise.all([getMonthlyReceiptInsights(12), getReceiptLifetimeTotals()])
+
+  // Lifetime figures, moved here from the Receipts tab. Unknown is "?", never 0.
+  const lifetimeValue = (value: number): number | string => (lifetime.totalsUnavailable ? '?' : value)
+  const lifetimeChips: ReceiptStatChip[] = [
+    { id: 'completed', label: 'Completed', value: lifetimeValue(lifetime.totals.completed) },
+    { id: 'auto-completed', label: 'Auto completed', value: lifetimeValue(lifetime.totals.autoCompleted) },
+    { id: 'no-receipt-required', label: 'No receipt required', value: lifetimeValue(lifetime.totals.noReceiptRequired) },
+  ]
+  const lifetimeStrip = <ReceiptStatStrip chips={lifetimeChips} label="All-time totals" />
 
   if (months.length === 0) {
     return (
       <ReceiptsPageChrome subtitle={MONTHLY_SUBTITLE} navState={{ view: 'monthly' }} canManage={canManage}>
+        {lifetimeStrip}
         <Card>
           {/* No link to the Receipts tab here: it is the first tab in the row above. */}
           <Empty
             size="sm"
             title="No receipt data yet"
-            description="Upload a bank statement on the Receipts tab to start tracking monthly trends."
+            description="Upload a statement on the Receipts tab to start tracking monthly trends."
           />
         </Card>
       </ReceiptsPageChrome>
@@ -239,12 +250,13 @@ export default async function ReceiptsMonthlyPage() {
     insightItems.push({
       tone: 'neutral',
       title: `${manualReceipts} receipts still need attention`,
-      detail: 'Review “Outstanding only” in the workspace to clear these down.',
+      detail: 'Open the Receipts tab to clear these down.',
     })
   }
 
   return (
     <ReceiptsPageChrome subtitle={MONTHLY_SUBTITLE} navState={{ view: 'monthly' }} canManage={canManage}>
+      {lifetimeStrip}
       <StatGrid columns={3}>
         {/* The value is green or red for good or bad news; the arrow shows the change in percent
             (a fall in spending is the good direction), and the hint carries the change in pounds.

@@ -4,7 +4,7 @@ import { FormEvent, useState } from 'react'
 import { Button, Select, Card, CardBody, CardHeader, FormFooter, toast, Icon } from '@/ds'
 import { getLastCompletedQuarter } from '@/lib/receipts/export/default-period'
 
-export function ReceiptExport({ canExport = false }: { canExport?: boolean }) {
+export function ReceiptExport({ canExport = false, bare = false }: { canExport?: boolean; bare?: boolean }) {
   const [isExporting, setIsExporting] = useState(false)
   if (!canExport) return null
   const defaultPeriod = getLastCompletedQuarter()
@@ -65,10 +65,7 @@ export function ReceiptExport({ canExport = false }: { canExport?: boolean }) {
     }
   }
 
-  return (
-    <Card>
-      <CardHeader title="Quarterly Export" subtitle="A ZIP of one quarter: the summary, every receipt and a list of what it holds" />
-      <CardBody>
+  const form = (
         <form onSubmit={handleExportSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
@@ -102,7 +99,15 @@ export function ReceiptExport({ canExport = false }: { canExport?: boolean }) {
             </Button>
           </FormFooter>
         </form>
-      </CardBody>
+  )
+
+  // In the Accountant pack dialog the dialog carries the title.
+  if (bare) return form
+
+  return (
+    <Card>
+      <CardHeader title="Quarterly Export" subtitle="A ZIP of one quarter: the summary, every receipt and a list of what it holds" />
+      <CardBody>{form}</CardBody>
     </Card>
   )
 }

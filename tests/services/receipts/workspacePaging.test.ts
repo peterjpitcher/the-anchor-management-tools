@@ -248,6 +248,24 @@ describe('receipts workspace paging', () => {
     expect(pageTwo.transactions[0].id).toBe('tx-00100')
   })
 
+  it('limits the Done view to every finished status, and lets a specific status win', async () => {
+    const done = mockAdminClient(buildTransactions(), buildVendors())
+    await queryReceiptWorkspaceData({ doneOnly: true })
+    const statusIn = done.transactionStubs[0].calls.filter((call) => call.method === 'in' && call.args[0] === 'status')
+    expect(statusIn).toHaveLength(1)
+    expect(statusIn[0].args[1]).toEqual(['completed', 'auto_completed', 'no_receipt_required'])
+
+    const specific = mockAdminClient(buildTransactions(), buildVendors())
+    await queryReceiptWorkspaceData({ doneOnly: true, status: 'cant_find' })
+    const calls = specific.transactionStubs[0].calls
+    expect(calls.some((call) => call.method === 'in' && call.args[0] === 'status')).toBe(false)
+    expect(calls.some((call) => call.method === 'eq' && call.args[0] === 'status' && call.args[1] === 'cant_find')).toBe(true)
+
+    const plain = mockAdminClient(buildTransactions(), buildVendors())
+    await queryReceiptWorkspaceData({})
+    expect(plain.transactionStubs[0].calls.some((call) => call.method === 'in' && call.args[0] === 'status')).toBe(false)
+  })
+
   it('pages the all-time view at the same size the pager divides by', async () => {
     const stubs = mockAdminClient(buildTransactions(), buildVendors())
 

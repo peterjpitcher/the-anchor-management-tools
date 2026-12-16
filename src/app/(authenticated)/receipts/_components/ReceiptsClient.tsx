@@ -8,20 +8,30 @@ import {
   type ClassificationRuleSuggestion,
 } from '@/app/actions/receipts'
 import type { ReceiptTransaction } from '@/types/database'
-import { ReceiptStats } from './ui/ReceiptStats'
-import { ReceiptUpload } from './ui/ReceiptUpload'
-import { ReceiptExport } from './ui/ReceiptExport'
+import { ReceiptStatStrip, type ReceiptStatChip } from './ui/ReceiptStatStrip'
+import { ReceiptAlertsBar } from './ui/ReceiptAlertsBar'
 import { ReceiptFilters } from './ui/ReceiptFilters'
 import { ReceiptList } from './ui/ReceiptList'
-import { ReceiptRules } from './ui/ReceiptRules'
-import { ReceiptAiStatusNotice } from './ui/ReceiptAiStatusNotice'
+import { RuleSuggestionCard } from './ui/RuleSuggestionCard'
+import { CustomerPaymentsToConfirm } from './ui/CustomerPaymentsToConfirm'
+import type { CustomerPaymentToConfirm } from '@/services/receipts/receiptPaymentConfirmations'
 import { Card, CardBody } from '@/ds'
+
+/** The customer payments waiting for a person, as the page read them. */
+export interface ReceiptsToConfirm {
+  items: CustomerPaymentToConfirm[]
+  /** Set when the list could not be read: the "To confirm" chip then says so rather than vanish. */
+  loadError: string | null
+  /** The person may confirm them (`receipts:manage` and `invoices:edit`). */
+  canConfirm: boolean
+}
 
 interface ReceiptsClientProps {
   initialData: ReceiptWorkspaceData
-  canExport?: boolean
-  canGovernRules?: boolean
   availableCardMembers: string[]
+  toConfirm: ReceiptsToConfirm
+  /** `?view=confirm`: show the payments to confirm in place of the list. */
+  view?: 'confirm' | null
   initialFilters: {
     status: ReceiptWorkspaceFilters['status'] | 'all'
     direction: 'in' | 'out' | 'all'
@@ -32,6 +42,7 @@ interface ReceiptsClientProps {
     missingVendorOnly: boolean
     missingExpenseOnly: boolean
     completedWithoutReceipt: boolean
+    doneOnly?: boolean
     search: string
     month?: string
     sortBy?: ReceiptWorkspaceFilters['sortBy']
@@ -67,11 +78,11 @@ function updateSummaryForStatusChange(
   }))
 }
 
-export default function ReceiptsClient({ initialData, canExport = false, canGovernRules = false, availableCardMembers, initialFilters }: ReceiptsClientProps) {
+export default function ReceiptsClient({ initialData, availableCardMembers, toConfirm, view = null, initialFilters }: ReceiptsClientProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const { rules, knownVendors, availableMonths, pagination } = initialData
+  const { knownVendors, availableMonths, pagination } = initialData
   const [transactions, setTransactions] = useState(initialData.transactions)
   const [summary, setSummary] = useState(initialData.summary)
   const [pendingRuleSuggestion, setPendingRuleSuggestion] = useState<ClassificationRuleSuggestion | null>(null)
@@ -174,71 +185,119 @@ export default function ReceiptsClient({ initialData, canExport = false, canGove
 
   const totalPages = Math.ceil(pagination.total / pagination.pageSize)
 
-  // The page renders this inside the Receipts chrome, whose header carries "Re-classify Untagged".
-  // Each block is a direct child of PageLayout's 24px stack.
+  // Chips. Counts come from the optimistic `summary` state, so marking a payment moves them at
+  // once. Unknown is shown as "?", never 0. R2 adds "New for accountant" after "To confirm".
+  const unknown = Boolean(summary.totalsUnavailable)
+  const count = (value: number): number | string => (unknown ? '?' : value)
+  const toConfirmFailed = toConfirm.loadError !== null
+  const showToConfirmChip = toConfirm.items.length > 0 || toConfirmFailed
+  // A stale `view=confirm` with nothing to confirm falls back to the list.
+  const showingConfirm = view === 'confirm' && showToConfirmChip
+  const noOtherFilter =
+    !initialFilters.completedWithoutReceipt && !initialFilters.missingVendorOnly && !initialFilters.missingExpenseOnly
+  const withoutReceipt = summary.completedWithoutReceipt
+
+  const chips: ReceiptStatChip[] = [
+    {
+      id: 'outstanding',
+      label: 'Outstanding',
+      value: count(summary.totals.pending),
+      href: '/receipts',
+      active:
+        !showingConfirm &&
+        noOtherFilter &&
+        initialFilters.showOnlyOutstanding &&
+        (initialFilters.status ?? 'all') === 'all',
+    },
+    {
+      id: 'cant-find',
+      label: "Can't find",
+      value: count(summary.totals.cantFind),
+      href: '/receipts?status=cant_find',
+      active: !showingConfirm && initialFilters.status === 'cant_find',
+    },
+    {
+      id: 'done-no-receipt',
+      label: 'Done, no receipt',
+      value: withoutReceipt === null || withoutReceipt === undefined ? '?' : withoutReceipt,
+      href: '/receipts?noReceipt=1',
+      active: !showingConfirm && initialFilters.completedWithoutReceipt,
+      tone: (withoutReceipt ?? 0) > 0 ? 'warning' : 'default',
+    },
+  ]
+  if (showToConfirmChip) {
+    chips.push({
+      id: 'to-confirm',
+      label: 'To confirm',
+      value: toConfirmFailed ? '?' : toConfirm.items.length,
+      href: '/receipts?view=confirm',
+      active: showingConfirm,
+      tone: toConfirmFailed ? 'danger' : 'warning',
+    })
+  }
+
   return (
     <>
-      <ReceiptStats summary={summary} />
+      <ReceiptStatStrip chips={chips} label="Receipts summary" />
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <ReceiptUpload lastImport={summary.lastImport} />
-        <ReceiptExport canExport={canExport} />
-      </div>
+      <ReceiptAlertsBar summary={summary} aiStatus={initialData.aiStatus} />
 
-      <Card>
-        <CardBody>
-          <ReceiptFilters
-            filters={initialFilters}
-            availableMonths={availableMonths}
-            availableCardMembers={availableCardMembers}
+      {pendingRuleSuggestion && (
+        <RuleSuggestionCard suggestion={pendingRuleSuggestion} onDismiss={() => setPendingRuleSuggestion(null)} />
+      )}
+
+      {showingConfirm ? (
+        <CustomerPaymentsToConfirm
+          items={toConfirm.items}
+          canConfirm={toConfirm.canConfirm}
+          loadError={toConfirm.loadError}
+        />
+      ) : (
+        <>
+          <Card>
+            <CardBody>
+              <ReceiptFilters
+                filters={initialFilters}
+                availableMonths={availableMonths}
+                availableCardMembers={availableCardMembers}
+              />
+            </CardBody>
+          </Card>
+
+          <ReceiptList
+            transactions={transactions}
+            vendorGroupTotals={initialData.vendorGroupTotals}
+            knownVendors={knownVendors}
+            filters={{
+              sortBy: currentSortBy,
+              sortDirection: currentSortDirection,
+              status: initialFilters.status,
+              showOnlyOutstanding: initialFilters.showOnlyOutstanding,
+              groupByVendor: initialFilters.groupByVendor,
+              missingVendorOnly: initialFilters.missingVendorOnly,
+              missingExpenseOnly: initialFilters.missingExpenseOnly,
+              completedWithoutReceipt: initialFilters.completedWithoutReceipt,
+              doneOnly: initialFilters.doneOnly,
+            }}
+            onSort={handleSort}
+            onMobileSort={handleMobileSortChange}
+            onTransactionChange={handleTransactionChange}
+            onTransactionRemove={handleTransactionRemove}
+            onRuleSuggestion={setPendingRuleSuggestion}
+            pagination={
+              totalPages > 1
+                ? {
+                    page: pagination.page,
+                    totalPages,
+                    pageSize: pagination.pageSize,
+                    totalItems: pagination.total,
+                    onPageChange: handlePageChange,
+                  }
+                : undefined
+            }
           />
-        </CardBody>
-      </Card>
-
-      <ReceiptAiStatusNotice status={initialData.aiStatus} />
-
-      <ReceiptList
-        transactions={transactions}
-        vendorGroupTotals={initialData.vendorGroupTotals}
-        knownVendors={knownVendors}
-        filters={{
-          sortBy: currentSortBy,
-          sortDirection: currentSortDirection,
-          status: initialFilters.status,
-          showOnlyOutstanding: initialFilters.showOnlyOutstanding,
-          groupByVendor: initialFilters.groupByVendor,
-          missingVendorOnly: initialFilters.missingVendorOnly,
-          missingExpenseOnly: initialFilters.missingExpenseOnly,
-          completedWithoutReceipt: initialFilters.completedWithoutReceipt,
-        }}
-        onSort={handleSort}
-        onMobileSort={handleMobileSortChange}
-        onTransactionChange={handleTransactionChange}
-        onTransactionRemove={handleTransactionRemove}
-        onRuleSuggestion={setPendingRuleSuggestion}
-        pagination={
-          totalPages > 1
-            ? {
-                page: pagination.page,
-                totalPages,
-                pageSize: pagination.pageSize,
-                totalItems: pagination.total,
-                onPageChange: handlePageChange,
-              }
-            : undefined
-        }
-      />
-
-      <ReceiptRules
-        rules={rules}
-        ruleConflicts={initialData.ruleConflicts}
-        ruleSuggestions={initialData.ruleSuggestions}
-        suggestionsTotal={initialData.suggestionsTotal}
-        canGovernRules={canGovernRules}
-        pendingSuggestion={pendingRuleSuggestion}
-        onApplySuggestion={() => setPendingRuleSuggestion(null)}
-        onDismissSuggestion={() => setPendingRuleSuggestion(null)}
-      />
+        </>
+      )}
     </>
   )
 }
