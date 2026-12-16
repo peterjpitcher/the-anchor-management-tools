@@ -235,7 +235,7 @@ BEGIN
   ASSERT (SELECT note FROM public.receipt_transaction_logs WHERE transaction_id = v_tx AND new_status = 'completed')
     = 'Completed without a receipt: Parking meter, no receipt issued', 'the history says why';
 
-  -- Any other status clears the reason.
+  -- Pending clears the reason. (Other statuses keep one: see mark-reason-every-status.test.sql.)
   v_result := public.mark_receipt_transaction(v_tx, 'pending', 'ignored', v_user, 'u@example.com', 'User');
   SELECT * INTO v_row FROM public.receipt_transactions WHERE id = v_tx;
   ASSERT v_row.status = 'pending' AND v_row.receipt_required AND v_row.completed_reason IS NULL, 'reopening clears the reason';

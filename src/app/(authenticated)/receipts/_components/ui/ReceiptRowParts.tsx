@@ -130,12 +130,20 @@ export function ReceiptFiles({ transaction, row, compact = false }: ReceiptFiles
   )
 }
 
-/** Why a completed payment has no receipt, shown under its status. */
+/** The label shown before the reason, by status. A pending payment has no reason to show. */
+const REASON_LABELS: Partial<Record<WorkspaceTransaction['status'], string>> = {
+  completed: 'No receipt:',
+  no_receipt_required: 'No receipt needed:',
+  cant_find: "Can't find:",
+}
+
+/** Why a payment has no receipt, shown under its status. */
 export function CompletedReason({ transaction }: { transaction: WorkspaceTransaction }) {
-  if (transaction.status !== 'completed' || !transaction.completed_reason) return null
+  const label = REASON_LABELS[transaction.status]
+  if (!label || !transaction.completed_reason) return null
   return (
     <p className="text-xs text-text-muted">
-      <span className="font-medium">No receipt:</span> {transaction.completed_reason}
+      <span className="font-medium">{label}</span> {transaction.completed_reason}
     </p>
   )
 }

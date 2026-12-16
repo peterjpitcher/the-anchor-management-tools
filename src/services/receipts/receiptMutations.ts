@@ -274,7 +274,8 @@ const COMPLETED_REASON_MAX = 500
 /**
  * Changes a payment's status by hand. Completing a payment needs a file on it, or a reason: the
  * check, the change and the history row are one database transaction
- * (`mark_receipt_transaction`). The note is not touched: it has its own action.
+ * (`mark_receipt_transaction`). The reason is stored in `completed_reason` and written on the
+ * history row for every status except pending. The note is not touched: it has its own action.
  */
 export async function performMarkReceiptTransaction(
   userId: string,
@@ -282,7 +283,7 @@ export async function performMarkReceiptTransaction(
   input: {
     transactionId: string
     status: ReceiptTransaction['status']
-    /** Why it is complete without a receipt. Ignored for any other status. */
+    /** Why there is no receipt. Kept for every status except pending, which clears it. */
     reason?: string | null
   }
 ): Promise<{
