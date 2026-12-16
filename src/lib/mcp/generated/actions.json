@@ -11042,6 +11042,30 @@
   "readOnly": true
  },
  {
+  "name": "receipts.getReceiptPackLateCount",
+  "module": "receipts",
+  "export": "getReceiptPackLateCount",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Read only. A single number for the \"New for accountant\" chip: how many payments in quarters\nalready sent have changed since. count is null when it could not be worked out, never 0, so a\nfailure is not shown as \"nothing new\". Needs receipts export.",
+  "readOnly": true
+ },
+ {
+  "name": "receipts.getReceiptPackPlan",
+  "module": "receipts",
+  "export": "getReceiptPackPlan",
+  "params": [
+   {
+    "name": "input",
+    "type": "{ year?: number; quarter?: number }",
+    "optional": true
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Read only. The next accountant pack: which quarter it covers (the one after the latest sent\npack, or the quarter given if nothing has been sent for it), how many payments that quarter\nholds and what has changed since in quarters already sent (receipts added or removed, status,\ncategory and reason changes, new and deleted payments). Also lists the quarters that can still\nbe chosen. Needs receipts export.",
+  "readOnly": true
+ },
+ {
   "name": "receipts.getReceiptRulesPageData",
   "module": "receipts",
   "export": "getReceiptRulesPageData",
@@ -11246,6 +11270,30 @@
   ],
   "typeRefs": {},
   "doc": "---------------------------------------------------------------------------\nMUTATIONS (auth check → call service → audit → revalidate → return)\n---------------------------------------------------------------------------",
+  "readOnly": false
+ },
+ {
+  "name": "receipts.listReceiptPacks",
+  "module": "receipts",
+  "export": "listReceiptPacks",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Read only. The most recent accountant packs, newest first: label, draft or sent, when it was\nsent and by whom. Needs receipts export.",
+  "readOnly": true
+ },
+ {
+  "name": "receipts.markReceiptPackSent",
+  "module": "receipts",
+  "export": "markReceiptPackSent",
+  "params": [
+   {
+    "name": "packId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Writes. Marks a downloaded draft pack as sent to the accountant, which fixes what the\naccountant holds: later changes to those payments travel as late additions in the next pack.\nOnly a draft, and only a full pack (downloaded by a super admin, so it held expenses, gaming\nmachine duty and the claim summary). Needs receipts export and a super admin. Returns the last\nday of the period so the caller can offer to move the lock date to it.",
   "readOnly": false
  },
  {

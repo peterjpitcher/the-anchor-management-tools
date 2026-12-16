@@ -10,4 +10,8 @@ export const ACTION_OVERRIDES: Record<string, 'read' | 'write'> = {
   // Reads a sent document's record. The only write on its path is the fault alert email
   // (`alertSigningFault`) raised when a read fails, which the heuristic follows into the email log.
   'signing-upload-manage.getUploadedDocumentRecord': 'read',
+  // Accountant packs: both read the late-changes database function (`receipt_pack_late_changes`,
+  // a stable select with no writes), which the heuristic cannot know is read only.
+  'receipts.getReceiptPackPlan': 'read',
+  'receipts.getReceiptPackLateCount': 'read',
 }

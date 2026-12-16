@@ -916,7 +916,8 @@
   "path": "/api/receipts/export",
   "module": "api/receipts/export/route",
   "methods": [
-   "GET"
+   "GET",
+   "POST"
   ],
   "auth": "session"
  },

@@ -14654,6 +14654,115 @@ export type Database = {
           },
         ]
       }
+      receipt_pack_items: {
+        Row: {
+          amount: number | null
+          change_summary: string | null
+          completed_reason: string | null
+          details: string | null
+          expense_category: string | null
+          file_ids: string[]
+          file_names: string[]
+          pack_id: string
+          section: string
+          status: string
+          transaction_date: string
+          transaction_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount?: number | null
+          change_summary?: string | null
+          completed_reason?: string | null
+          details?: string | null
+          expense_category?: string | null
+          file_ids?: string[]
+          file_names?: string[]
+          pack_id: string
+          section: string
+          status: string
+          transaction_date: string
+          transaction_id: string
+        }
+        Update: {
+          amount?: number | null
+          change_summary?: string | null
+          completed_reason?: string | null
+          details?: string | null
+          expense_category?: string | null
+          file_ids?: string[]
+          file_names?: string[]
+          pack_id?: string
+          section?: string
+          status?: string
+          transaction_date?: string
+          transaction_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "receipt_pack_items_pack_id_fkey"
+            columns: ["pack_id"]
+            isOneToOne: false
+            referencedRelation: "receipt_packs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      receipt_packs: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          downloaded_at: string | null
+          id: string
+          is_full: boolean
+          kind: string
+          label: string
+          late_count: number
+          period_end: string
+          period_start: string
+          quarter_count: number
+          sent_at: string | null
+          sent_by: string | null
+          status: string
+          summary: Json
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          downloaded_at?: string | null
+          id?: string
+          is_full?: boolean
+          kind?: string
+          label: string
+          late_count?: number
+          period_end: string
+          period_start: string
+          quarter_count?: number
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          summary?: Json
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          downloaded_at?: string | null
+          id?: string
+          is_full?: boolean
+          kind?: string
+          label?: string
+          late_count?: number
+          period_end?: string
+          period_start?: string
+          quarter_count?: number
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          summary?: Json
+        }
+        Relationships: []
+      }
       receipt_rule_conflicts: {
         Row: {
           detected_at: string
@@ -25816,6 +25925,27 @@ export type Database = {
       recalculate_mileage_tax_year_v01: {
         Args: { p_trip_date: string }
         Returns: undefined
+      }
+      receipt_pack_late_changes: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          amount: number
+          completed_reason: string
+          details: string
+          expense_category: string
+          file_ids: string[]
+          is_new: boolean
+          is_removed: boolean
+          previous_completed_reason: string
+          previous_expense_category: string
+          previous_file_ids: string[]
+          previous_file_names: string[]
+          previous_pack_id: string
+          previous_status: string
+          status: string
+          transaction_date: string
+          transaction_id: string
+        }[]
       }
       receipt_payment_field_image: {
         Args: { p_fields: Json; p_transaction_id: string }

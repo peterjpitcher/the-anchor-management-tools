@@ -22,8 +22,18 @@ import {
   buildReceiptsSummaryCsv,
   manifestFingerprint,
   type ExportPayment,
+  type ManifestFile,
   type MissingFile,
 } from '@/lib/receipts/export/manifest'
+import { buildChangesCsv, overlapsSentPeriod, type LateChangeRow } from '@/lib/receipts/packs'
+import {
+  LATE_FOLDER,
+  buildLateAdditionFiles,
+  loadLateChanges,
+  loadLatePayments,
+  loadSentPeriods,
+  recordDraftPack,
+} from '@/services/receipts/receiptPacks'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -71,18 +81,33 @@ async function loadQuarterFingerprint(supabase: AdminClient, range: QuarterRange
   return manifestFingerprint(rows)
 }
 
-export async function GET(request: NextRequest) {
+/**
+ * Taking a pack now writes a record (the draft it is compared against next time), so it is a POST
+ * and a link or a refresh can no longer start one by accident.
+ */
+export async function GET() {
+  return NextResponse.json(
+    { error: 'Accountant packs are now downloaded with a POST from the Accountant pack dialog.' },
+    { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } }
+  )
+}
+
+export async function POST(request: NextRequest) {
   try {
     const canExport = await checkUserPermission('receipts', 'export')
     if (!canExport) {
       return NextResponse.json({ error: 'Permission denied' }, { status: 403 })
     }
 
-    const url = new URL(request.url)
-    const year = Number(url.searchParams.get('year'))
-    const quarter = Number(url.searchParams.get('quarter'))
+    let body: unknown
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'The request could not be read.' }, { status: 400 })
+    }
+    const input = (body ?? {}) as { year?: unknown; quarter?: unknown }
 
-    const parsed = receiptQuarterExportSchema.safeParse({ year, quarter })
+    const parsed = receiptQuarterExportSchema.safeParse({ year: Number(input.year), quarter: Number(input.quarter) })
     if (!parsed.success) {
       const message = parsed.error.issues[0]?.message ?? 'Invalid export parameters'
       return NextResponse.json({ error: message }, { status: 400 })
@@ -113,6 +138,26 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to load transactions for export.' }, { status: 500 })
     }
     const manifest = buildExportManifest(payments)
+
+    // Late additions: payments in quarters already sent that have moved since. A quarter that
+    // is itself already sent is a repeat download: no late additions and nothing recorded.
+    let lateRows: LateChangeRow[] = []
+    let latePayments = new Map<string, ExportPayment>()
+    let lateFiles: ManifestFile[] = []
+    let recordable = true
+    try {
+      const sentPeriods = await loadSentPeriods(supabase)
+      if (overlapsSentPeriod({ startDate, endDate }, sentPeriods)) {
+        recordable = false
+      } else {
+        lateRows = await loadLateChanges(supabase)
+        latePayments = lateRows.length > 0 ? await loadLatePayments(supabase, lateRows) : new Map()
+        lateFiles = buildLateAdditionFiles(lateRows, latePayments)
+      }
+    } catch (error) {
+      console.error('Failed to work out the late additions for the export:', error)
+      return NextResponse.json({ error: 'Failed to work out the late additions for this pack.' }, { status: 500 })
+    }
 
     // Mileage files come from one dataset call, before any receipt downloads. A failure throws, so
     // the whole pack fails rather than leaving mileage out (spec 6.4).
@@ -175,6 +220,33 @@ export async function GET(request: NextRequest) {
     })
 
     await runWithConcurrency(downloadTasks, DOWNLOAD_CONCURRENCY)
+
+    // Late files are kept apart from `missing`: the summary and manifest count files against the
+    // quarter's own list.
+    const lateMissing: MissingFile[] = []
+    const lateTasks = lateFiles.map((file) => async () => {
+      try {
+        const download = await supabase.storage.from(RECEIPT_BUCKET).download(file.storagePath)
+        if (download.error || !download.data) {
+          console.error(`Failed to download late receipt ${file.storagePath}:`, download.error)
+          lateMissing.push({ file, reason: download.error?.message || 'The file is not in storage.' })
+          return
+        }
+        const buffer = await normaliseToBuffer(download.data)
+        if (!buffer.length) {
+          lateMissing.push({ file, reason: 'The stored file is empty.' })
+          return
+        }
+        archive.append(buffer, { name: file.zipPath })
+      } catch (error) {
+        console.error(`Failed to download late receipt ${file.storagePath}:`, error)
+        lateMissing.push({ file, reason: error instanceof Error ? error.message : 'The file could not be read.' })
+      }
+    })
+    await runWithConcurrency(lateTasks, DOWNLOAD_CONCURRENCY)
+    if (lateRows.length > 0) {
+      archive.append(buildChangesCsv(lateRows), { name: `${LATE_FOLDER}/CHANGES.csv` })
+    }
 
     await appendOjProjectInvoices(archive, ojProjectInvoices, {
       year: period.year,
@@ -253,8 +325,15 @@ export async function GET(request: NextRequest) {
     if (manifest.payments.length > 0) {
       archive.append(buildManifestCsv(manifest, period, { now, missing }), { name: 'MANIFEST.csv' })
     }
-    if (missing.length > 0 || missingExpenseImages.length > 0) {
+    if (missing.length > 0 || missingExpenseImages.length > 0 || lateMissing.length > 0) {
       let text = missing.length > 0 ? buildMissingFilesText(missing, period) : ''
+      if (lateMissing.length > 0) {
+        text += `${text ? '\n' : ''}Late additions: ${lateMissing.length} file${lateMissing.length === 1 ? '' : 's'} could not be included.\n`
+        text += lateMissing
+          .map((entry) => `- ${entry.file.fileName}\n    why: ${entry.reason}`)
+          .join('\n')
+        text += '\n'
+      }
       if (missingExpenseImages.length > 0) {
         text += `${text ? '\n' : ''}Expense receipt images that could not be included:\n`
         text += missingExpenseImages.map((image) => `- ${image.name}\n    why: ${image.reason}`).join('\n')
@@ -273,6 +352,28 @@ export async function GET(request: NextRequest) {
 
     const zipBuffer = Buffer.concat(chunks)
 
+    // The draft is written from the same rows that built the ZIP, once the archive has finished.
+    // The ZIP is buffered, so there is nothing to hold back: if the record cannot be written the
+    // pack is still returned and the header says it was not recorded.
+    let packId: string | null = null
+    if (recordable) {
+      try {
+        const recorded = await recordDraftPack(supabase, {
+          quarter: { year: period.year, quarter: period.quarter as 1 | 2 | 3 | 4 },
+          payments,
+          missingFileIds: new Set([...missing, ...lateMissing].map((entry) => entry.file.fileId)),
+          lateRows,
+          latePayments,
+          isFull: isSuperAdmin,
+          userId: actor.userId,
+          now,
+        })
+        packId = recorded.packId
+      } catch (recordError) {
+        console.error('Failed to record the accountant pack as a draft:', recordError)
+      }
+    }
+
     // One entry for the pack: who took it, for which quarter, and what it held.
     try {
       await logAuditEvent({
@@ -289,6 +390,10 @@ export async function GET(request: NextRequest) {
           files_listed: manifest.files.length,
           files_included: manifest.files.length - missing.length,
           files_missing: missing.length,
+          late_payments: lateRows.length,
+          late_files_missing: lateMissing.length,
+          pack_id: packId,
+          pack_is_full: isSuperAdmin,
           expense_images_missing: missingExpenseImages.length,
           oj_project_invoices: ojProjectInvoices.length,
           included_mileage: Boolean(mileageFiles),
@@ -307,7 +412,10 @@ export async function GET(request: NextRequest) {
         'Content-Disposition': `attachment; filename="receipts_q${period.quarter}_${period.year}.zip"`,
         'Cache-Control': 'no-store',
         'Content-Length': String(zipBuffer.length),
-        'X-Receipts-Missing-Files': String(missing.length + missingExpenseImages.length),
+        'X-Receipts-Missing-Files': String(missing.length + missingExpenseImages.length + lateMissing.length),
+        'X-Receipts-Pack-Recorded': packId ? 'true' : 'false',
+        'X-Receipts-Pack-Full': isSuperAdmin ? 'true' : 'false',
+        ...(packId ? { 'X-Receipts-Pack-Id': packId } : {}),
       },
     })
   } catch (err) {
