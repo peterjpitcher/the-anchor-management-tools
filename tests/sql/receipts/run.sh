@@ -49,6 +49,10 @@ test:release-6-files.test.sql
 migration:20261002061500_receipts_no_receipt_count_after_lock.sql
 test:no-receipt-count-after-lock.test.sql
 test:release-6-files.test.sql
+# The reason given when a payment is marked by hand is kept for every status except pending.
+migration:20261215130000_receipts_keep_reason_for_every_status.sql
+test:mark-reason-every-status.test.sql
+test:release-6-files.test.sql
 # The earlier tests still hold once every migration is in. The Release 1 grants test is left
 # out: it names complete_receipt_upload by its old argument list, which Release 6 replaces, and
 # the Release 6 test checks the grants on the new one.

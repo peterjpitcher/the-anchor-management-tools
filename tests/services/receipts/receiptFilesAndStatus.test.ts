@@ -436,6 +436,14 @@ describe('performMarkReceiptTransaction', () => {
     expect(db.writes).toHaveLength(0)
   })
 
+  it.each(['no_receipt_required', 'cant_find'] as const)('passes the reason through for %s', async (status) => {
+    const { rpc } = arrange({ rpc: { mark_receipt_transaction: updated } })
+
+    await performMarkReceiptTransaction(USER, EMAIL, { transactionId: TX, status, reason: ' Amazon 1p card check ' })
+
+    expect(callsOf(rpc, 'mark_receipt_transaction')[0]).toMatchObject({ p_status: status, p_reason: 'Amazon 1p card check' })
+  })
+
   it('sends no reason when none, or only spaces, was given', async () => {
     const { rpc } = arrange({ rpc: { mark_receipt_transaction: updated } })
 

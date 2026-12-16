@@ -635,7 +635,7 @@ export async function updateReceiptNote(input: { transactionId: string; note?: s
 export async function markReceiptTransaction(input: {
   transactionId: string
   status: string
-  /** Why the transaction is complete without a receipt. Needed when it has no file. */
+  /** Why there is no receipt. Kept for every status except pending. Required to complete a transaction that has no file. */
   reason?: string | null
 }) {
   const canManage = await checkUserPermission('receipts', 'manage')
