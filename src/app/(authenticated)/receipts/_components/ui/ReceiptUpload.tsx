@@ -18,6 +18,8 @@ function formatDate(value: string) {
 
 interface ReceiptUploadProps {
   lastImport?: ReceiptBatch | null
+  /** Drop the card and its title: the caller (the Statement upload drawer) supplies them. */
+  bare?: boolean
 }
 
 type RejectedRecord = { record: number; reason: string; message: string; excerpt: string }
@@ -43,7 +45,7 @@ function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`
 }
 
-export function ReceiptUpload({ lastImport }: ReceiptUploadProps) {
+export function ReceiptUpload({ lastImport, bare = false }: ReceiptUploadProps) {
   const router = useRouter()
   const { hasPermission } = usePermissions()
   const canManageReceipts = hasPermission('receipts', 'manage')
@@ -60,7 +62,7 @@ export function ReceiptUpload({ lastImport }: ReceiptUploadProps) {
       return
     }
     if (!statementFile) {
-      toast.error('Please choose a CSV bank statement to upload.')
+      toast.error('Please choose a CSV statement to upload.')
       return
     }
     const fileName = statementFile.name
@@ -122,19 +124,18 @@ export function ReceiptUpload({ lastImport }: ReceiptUploadProps) {
   }
 
   if (!canManageReceipts) {
-    return (
+    return bare ? (
+      <p className="text-sm text-text-muted">You have view-only access. Ask a receipts manager to upload statements.</p>
+    ) : (
       <Card>
-        <CardHeader title="Upload Bank Statement" subtitle="You have view-only access. Ask a receipts manager to upload statements" />
+        <CardHeader title="Statement upload" subtitle="You have view-only access. Ask a receipts manager to upload statements" />
       </Card>
     )
   }
 
   const lastImportUnfinished = lastImport?.followup_status && lastImport.followup_status !== 'done'
 
-  return (
-    <Card>
-      <CardHeader title="Upload Bank Statement" subtitle="Import CSV and auto-match recurring items" />
-      <CardBody>
+  const form = (
         <form onSubmit={handleStatementSubmit} className="space-y-4">
           <Select
             label="Statement type"
@@ -144,8 +145,8 @@ export function ReceiptUpload({ lastImport }: ReceiptUploadProps) {
               setStatementFile(null)
             }}
             options={[
-              { value: 'bank', label: 'Bank statement' },
-              { value: 'amex', label: 'American Express statement' },
+              { value: 'bank', label: 'Bank account' },
+              { value: 'amex', label: 'American Express card' },
             ]}
           />
           {/* The picked file lives in state only, so Clear and a finished upload really do empty it
@@ -195,7 +196,14 @@ export function ReceiptUpload({ lastImport }: ReceiptUploadProps) {
             </Button>
           </FormFooter>
         </form>
-      </CardBody>
+  )
+
+  if (bare) return form
+
+  return (
+    <Card>
+      <CardHeader title="Statement upload" subtitle="Import CSV and auto-match recurring items" />
+      <CardBody>{form}</CardBody>
     </Card>
   )
 }

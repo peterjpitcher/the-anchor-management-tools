@@ -11024,12 +11024,30 @@
   "readOnly": true
  },
  {
+  "name": "receipts.getReceiptLifetimeTotals",
+  "module": "receipts",
+  "export": "getReceiptLifetimeTotals",
+  "params": [],
+  "typeRefs": {},
+  "doc": "The lifetime count of payments in each status, without loading the transaction list.",
+  "readOnly": true
+ },
+ {
   "name": "receipts.getReceiptMissingExpenseSummary",
   "module": "receipts",
   "export": "getReceiptMissingExpenseSummary",
   "params": [],
   "typeRefs": {},
   "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "receipts.getReceiptRulesPageData",
+  "module": "receipts",
+  "export": "getReceiptRulesPageData",
+  "params": [],
+  "typeRefs": {},
+  "doc": "What the Rules tab shows: every rule, the clashes between rules, the suggested rules waiting\nfor a decision, and what the receipts AI has cost (US dollars).",
   "readOnly": true
  },
  {

@@ -1,16 +1,15 @@
 'use client'
 
 import { NewVendorDialog } from './NewVendorDialog'
-import { Badge, Button, Card, FileButton, Input, Select, SubHeading, Icon } from '@/ds'
+import { Badge, Button, Card, Input, Select, SubHeading, Icon } from '@/ds'
 import type { ClassificationRuleSuggestion } from '@/app/actions/receipts'
 import type { ReceiptTransaction } from '@/types/database'
 import { formatCurrency, formatDate } from '@/app/(authenticated)/receipts/utils'
 import { RECEIPT_FLOW_TONE, RECEIPT_STATUS_LABEL, RECEIPT_STATUS_TONE } from '@/app/(authenticated)/receipts/_shared/status-ui'
-import { RECEIPT_UPLOAD_ACCEPT } from './receiptUploadClient'
 import { ClassificationBadge, SourceBadge } from './ReceiptTableRow'
 import { AiCategorySuggestion } from './AiCategorySuggestion'
 import { EXPENSE_CHOICE_OPTIONS, expenseChoiceLabel, type WorkspaceTransaction } from './expenseChoice'
-import { CompletedReason, ReceiptFiles, ReceiptRowDialogs } from './ReceiptRowParts'
+import { CompletedReason, ReceiptFiles, ReceiptRowActions, ReceiptRowDialogs } from './ReceiptRowParts'
 import { useReceiptRow } from './useReceiptRow'
 
 interface ReceiptMobileCardProps {
@@ -202,20 +201,8 @@ export function ReceiptMobileCard({ transaction, vendorOptions, heatColour, onUp
         )}
       </div>
 
-      <div className="mt-2 border-t border-border pt-2 flex flex-wrap gap-2">
-        {/* FileButton, not the FileUpload drop zone, which is too big for a card. */}
-        <FileButton variant="secondary" size="sm" accept={RECEIPT_UPLOAD_ACCEPT} onFiles={row.upload} disabled={isPending || !canManage}>Upload</FileButton>
-        <Button variant="ghost" size="sm" onClick={row.openHistory} aria-label={`History of ${transaction.details}`}>History</Button>
-
-        <div className="ml-auto flex gap-1">
-          {/* Gate on "not already this status", matching the desktop row.
-              Gating on `=== 'pending'` meant a completed row could be
-              skipped on desktop but not here. */}
-          {transaction.status !== 'completed' && <Button variant="primary" size="sm" onClick={() => row.updateStatus('completed')} disabled={isPending || !canManage}>Done</Button>}
-          {transaction.status !== 'no_receipt_required' && <Button variant="secondary" size="sm" onClick={() => row.updateStatus('no_receipt_required')} disabled={isPending || !canManage}>Skip</Button>}
-          {transaction.status !== 'cant_find' && <Button variant="secondary" size="sm" onClick={() => row.updateStatus('cant_find')} className="border-danger-border text-danger-fg hover:bg-danger-soft" disabled={isPending || !canManage}>Missing</Button>}
-          {transaction.status !== 'pending' && <Button variant="ghost" size="sm" onClick={() => row.updateStatus('pending')} disabled={isPending || !canManage}>Reopen</Button>}
-        </div>
+      <div className="mt-2 border-t border-border pt-2">
+        <ReceiptRowActions transaction={transaction} row={row} className="flex flex-wrap items-center gap-2" />
       </div>
       <ReceiptRowDialogs transaction={transaction} row={row} />
     </Card>
