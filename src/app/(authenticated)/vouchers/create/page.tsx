@@ -11,7 +11,11 @@ export default async function CreateVoucherPage() {
   const canCreate = await checkUserPermission('vouchers', 'create')
   if (!canCreate) redirect('/unauthorized')
 
-  const contextResult = await getSlipCreateContext()
+  // The voucher's own page needs manage: without it, the made voucher is shown on this screen instead.
+  const [contextResult, canManage] = await Promise.all([
+    getSlipCreateContext(),
+    checkUserPermission('vouchers', 'manage'),
+  ])
 
   // A top-level tab: no back button. One form, so the narrow form width.
   const layoutProps = {
@@ -33,7 +37,7 @@ export default async function CreateVoucherPage() {
 
   return (
     <PageLayout {...layoutProps}>
-      <CreateSlipClient context={contextResult.data} />
+      <CreateSlipClient context={contextResult.data} canOpenVoucher={canManage} />
     </PageLayout>
   )
 }

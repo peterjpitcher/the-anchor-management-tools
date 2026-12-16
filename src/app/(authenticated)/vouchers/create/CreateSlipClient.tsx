@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Alert, Badge, Button, Card, CardBody, CardHeader, Checkbox, Fieldset, FormFooter, Input, Radio, toast } from '@/ds'
-import { createSlipVoucher, type SlipCreateContext } from '@/app/actions/voucher-slips'
+import { createSlipVoucher, requestVoucherPrint, type SlipCreateContext } from '@/app/actions/voucher-slips'
 import { quickAddCustomerForVoucher, searchCustomersForVoucher } from '@/app/actions/vouchers'
 import type { VoucherCustomerHit } from '@/app/actions/vouchers'
 import { formatDateFull, formatTime12Hour, shiftIsoDate } from '@/lib/dateUtils'
@@ -14,9 +14,18 @@ type Days = (typeof DAY_CHOICES)[number]
 
 interface CreateSlipClientProps {
   context: SlipCreateContext
+  /** Whether this user may open a voucher's page (vouchers:manage). Without it the made voucher is shown here. */
+  canOpenVoucher?: boolean
 }
 
-export function CreateSlipClient({ context }: CreateSlipClientProps): React.JSX.Element {
+/** A voucher made here by someone who cannot open its page: shown on this screen, with its own Print at the bar. */
+interface MadeHere {
+  number: string
+  printRequested: boolean
+  printFailed: boolean
+}
+
+export function CreateSlipClient({ context, canOpenVoucher = true }: CreateSlipClientProps): React.JSX.Element {
   const router = useRouter()
   const [typeId, setTypeId] = useState('')
   const [customer, setCustomer] = useState<{ id: string; name: string } | null>(null)
@@ -35,6 +44,9 @@ export function CreateSlipClient({ context }: CreateSlipClientProps): React.JSX.
   // One key for this form: every press sends it, so a retry after a dropped connection cannot make a second voucher.
   const [createKey] = useState(() => crypto.randomUUID())
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [made, setMade] = useState<MadeHere | null>(null)
+  const [printBusy, setPrintBusy] = useState(false)
+  const [printError, setPrintError] = useState<string | null>(null)
   const customerTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -100,16 +112,75 @@ export function CreateSlipClient({ context }: CreateSlipClientProps): React.JSX.
         setErrorMessage(result.error ?? 'Could not make the voucher.')
         return
       }
+      // The button stays disabled: the voucher exists.
+      moved = true
+      if (!canOpenVoucher) {
+        // Someone who can make vouchers but not manage them cannot open the voucher's page (found in review,
+        // 16 December 2026), so the voucher is shown here, with a Print at the bar of its own.
+        setMade({
+          number: result.data.voucherNumber,
+          printRequested: result.data.printRequested,
+          printFailed: Boolean(result.data.printWarning),
+        })
+        return
+      }
       if (result.data.printWarning) toast.error(result.data.printWarning)
       else toast.success(`${result.data.voucherNumber} made${result.data.printRequested ? ' and sent to the bar printer' : ''}`)
-      // The button stays disabled: the voucher exists, and the page moves on to it.
-      moved = true
       router.push(`/vouchers/${encodeURIComponent(result.data.voucherNumber)}`)
     } catch {
       setErrorMessage('The connection dropped. Press Create again: it will not make a second voucher.')
     } finally {
       if (!moved) setSubmitting(false)
     }
+  }
+
+  const handlePrintMade = async (): Promise<void> => {
+    if (!made || printBusy) return
+    setPrintBusy(true)
+    setPrintError(null)
+    try {
+      const result = await requestVoucherPrint({ number: made.number })
+      if (result.error) setPrintError(result.error)
+      else setMade({ ...made, printRequested: true, printFailed: false })
+    } catch {
+      setPrintError('The connection dropped. Press Print at the bar again.')
+    } finally {
+      setPrintBusy(false)
+    }
+  }
+
+  if (made) {
+    return (
+      <div data-touch-targets="" className="space-y-6">
+        <Alert
+          tone={made.printFailed ? 'warning' : 'success'}
+          title={`${made.number} made`}
+          actions={
+            <div className="flex flex-wrap gap-2">
+              {!made.printRequested && (
+                <Button variant="primary" onClick={() => void handlePrintMade()} disabled={printBusy} loading={printBusy}>
+                  Print at the bar
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => window.location.assign('/vouchers/create')}>
+                Make another
+              </Button>
+            </div>
+          }
+        >
+          {made.printRequested
+            ? 'Sent to the bar printer. It prints within about a minute, if the till is on.'
+            : made.printFailed
+              ? 'The voucher was made, but the request to print it could not be saved. Press Print at the bar to try again.'
+              : 'It was not sent to the printer. Press Print at the bar to print it.'}
+        </Alert>
+        {printError && (
+          <Alert tone="danger" title="Not sent">
+            {printError}
+          </Alert>
+        )}
+      </div>
+    )
   }
 
   return (

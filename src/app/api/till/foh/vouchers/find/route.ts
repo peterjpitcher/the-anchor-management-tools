@@ -98,27 +98,47 @@ async function find(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: true, data: [] })
   }
 
-  const { data, error } = await auth.supabase
-    .from('vouchers')
-    .select(LOOKUP_SELECT)
-    .in('customer_id', Array.from(customerIds))
-    .order('issued_at', { ascending: false, nullsFirst: false })
-    .limit(VOUCHER_CANDIDATES)
-  if (error) {
+  // Two reads: the newest vouchers of any status, and the newest issued and in date. The second is limited to
+  // the ten shown, so a customer whose 200 newest vouchers are redeemed or cancelled still sees an older one
+  // that can be used (found in review, 16 December 2026). londonToday is made here, never typed, so the
+  // .or() expression holds no customer text.
+  const londonToday = getLondonDateIso()
+  const ids = Array.from(customerIds)
+  const [all, usable] = await Promise.all([
+    auth.supabase
+      .from('vouchers')
+      .select(LOOKUP_SELECT)
+      .in('customer_id', ids)
+      .order('issued_at', { ascending: false, nullsFirst: false })
+      .limit(VOUCHER_CANDIDATES),
+    auth.supabase
+      .from('vouchers')
+      .select(LOOKUP_SELECT)
+      .in('customer_id', ids)
+      .eq('status', 'issued')
+      .or(`expiry_date.is.null,expiry_date.gte.${londonToday}`)
+      .order('issued_at', { ascending: false, nullsFirst: false })
+      .limit(LOOKUP_MAX_RESULTS),
+  ])
+  if (all.error || usable.error) {
     return NextResponse.json({ error: 'Failed to look up vouchers' }, { status: 500 })
   }
 
-  const items = await toLookupItems(auth.supabase, (data ?? []) as unknown as LookupRow[])
+  const rows = new Map<string, LookupRow>()
+  for (const row of [...(usable.data ?? []), ...(all.data ?? [])] as unknown as LookupRow[]) {
+    if (!rows.has(row.id)) rows.set(row.id, row)
+  }
+  const items = await toLookupItems(auth.supabase, Array.from(rows.values()))
   if (!items) {
     return NextResponse.json({ error: 'Failed to look up vouchers' }, { status: 500 })
   }
 
-  // Issued and in date first (toLookupItems already reads a past expiry as expired), then the rest. The
-  // database order is newest first, and a sort that keeps ties in place keeps it within each group.
-  const londonToday = getLondonDateIso()
+  // Issued and in date first (toLookupItems already reads a past expiry as expired), then the rest, each
+  // newest first: the rows are sorted again because the two reads arrive one after the other.
   const live = (item: (typeof items)[number]): boolean =>
     item.status === 'issued' && (item.expiryDate === null || item.expiryDate >= londonToday)
-  const ordered = [...items.filter(live), ...items.filter((item) => !live(item))]
+  const newestFirst = [...items].sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? ''))
+  const ordered = [...newestFirst.filter(live), ...newestFirst.filter((item) => !live(item))]
 
   return NextResponse.json({ success: true, data: ordered.slice(0, LOOKUP_MAX_RESULTS) })
 }

@@ -2,9 +2,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { push, createSlipVoucher, searchCustomersForVoucher, quickAddCustomerForVoucher } = vi.hoisted(() => ({
+const { push, createSlipVoucher, requestVoucherPrint, searchCustomersForVoucher, quickAddCustomerForVoucher } = vi.hoisted(() => ({
   push: vi.fn(),
   createSlipVoucher: vi.fn(),
+  requestVoucherPrint: vi.fn(),
   searchCustomersForVoucher: vi.fn(),
   quickAddCustomerForVoucher: vi.fn(),
 }))
@@ -13,7 +14,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/vouchers/create',
 }))
-vi.mock('@/app/actions/voucher-slips', () => ({ createSlipVoucher }))
+vi.mock('@/app/actions/voucher-slips', () => ({ createSlipVoucher, requestVoucherPrint }))
 vi.mock('@/app/actions/vouchers', () => ({ searchCustomersForVoucher, quickAddCustomerForVoucher }))
 
 import { CreateSlipClient } from '@/app/(authenticated)/vouchers/create/CreateSlipClient'
@@ -40,6 +41,7 @@ async function pickCustomer(): Promise<void> {
 beforeEach(() => {
   push.mockReset()
   createSlipVoucher.mockReset()
+  requestVoucherPrint.mockReset()
   searchCustomersForVoucher.mockReset()
   quickAddCustomerForVoucher.mockReset()
 })
@@ -94,6 +96,45 @@ describe('CreateSlipClient', () => {
       days: 60,
       printAtBar: true,
     })
+  })
+
+  // Found in review, 16 December 2026: someone who can make vouchers but not manage them was sent to the
+  // voucher's page, which needs manage, and so to /unauthorized.
+  it('shows the made voucher here, and does not open its page, for someone who cannot manage vouchers', async () => {
+    createSlipVoucher.mockResolvedValue({ success: true, data: { voucherNumber: 'AN-2612-0042', printRequested: true } })
+    render(<CreateSlipClient context={context} canOpenVoucher={false} />)
+
+    fireEvent.click(screen.getByLabelText('£10 food voucher'))
+    await pickCustomer()
+    fireEvent.change(screen.getByLabelText('Won at (free text)'), { target: { value: 'Raffle' } })
+    fireEvent.click(screen.getByRole('button', { name: /create and print/i }))
+
+    expect(await screen.findByText('AN-2612-0042 made')).toBeTruthy()
+    expect(screen.getByText(/^Sent to the bar printer/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Print at the bar' })).toBeNull()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('lets someone who cannot manage vouchers ask the bar to print when the first request was not saved', async () => {
+    createSlipVoucher.mockResolvedValue({
+      success: true,
+      data: { voucherNumber: 'AN-2612-0042', printRequested: false, printWarning: 'The voucher was made, but the request to print it could not be saved. Open it and press Print at the bar.' },
+    })
+    requestVoucherPrint.mockResolvedValue({ success: true, data: { requestId: 'req-1' } })
+    render(<CreateSlipClient context={context} canOpenVoucher={false} />)
+
+    fireEvent.click(screen.getByLabelText('£10 food voucher'))
+    await pickCustomer()
+    fireEvent.change(screen.getByLabelText('Won at (free text)'), { target: { value: 'Raffle' } })
+    fireEvent.click(screen.getByRole('button', { name: /create and print/i }))
+
+    expect(await screen.findByText(/Press Print at the bar to try again\./)).toBeTruthy()
+    expect(screen.queryByText(/Open it/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Print at the bar' }))
+
+    await waitFor(() => expect(requestVoucherPrint).toHaveBeenCalledWith({ number: 'AN-2612-0042' }))
+    expect(await screen.findByText(/^Sent to the bar printer/)).toBeTruthy()
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('makes the voucher without printing when Print at the bar is unticked', async () => {

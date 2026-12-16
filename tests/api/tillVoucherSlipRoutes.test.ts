@@ -679,6 +679,32 @@ describe('POST /api/till/foh/vouchers/find', () => {
     expect(call.limit).toBeGreaterThan(10)
   })
 
+  // Found in review, 16 December 2026: with 200 newer vouchers redeemed or cancelled, an older one still usable
+  // fell outside the read and the till showed only vouchers it could not take.
+  it('finds an older usable voucher even when the newest 200 are all used, and shows it first', async () => {
+    const used = Array.from({ length: 200 }, (_unused, index) =>
+      lookupRow({ id: `r${index}`, voucher_number: `AN-2612-${String(1000 + index)}`, status: 'redeemed', issued_at: '2026-12-10T10:00:00Z' }))
+    const older = lookupRow({ id: 'old', voucher_number: 'AN-2601-0001', status: 'issued', issued_at: '2026-01-05T10:00:00Z' })
+    world.respond = (call) => {
+      if (call.table === 'vouchers' && call.columns.startsWith('customer_id,')) {
+        return { data: customers.map((customer) => ({ customer_id: customer.id, customers: customer })), error: null }
+      }
+      // The database's own filters: only the read for issued vouchers can see the older one.
+      if (call.filters.some(([name, column, value]) => name === 'eq' && column === 'status' && value === 'issued')) {
+        return { data: [older], error: null }
+      }
+      return { data: used, error: null }
+    }
+    const { POST } = await import('@/app/api/till/foh/vouchers/find/route')
+    const answer = await (await POST(post('/api/till/foh/vouchers/find', { name: 'jane' }), {})).json()
+
+    expect(answer.data).toHaveLength(10)
+    expect(answer.data[0].number).toBe('AN-2601-0001')
+    const usable = lookupCalls().find((call) => call.filters.some(([name]) => name === 'eq'))
+    expect(usable?.limit).toBe(10)
+    expect(usable?.filters).toContainEqual(['or', expect.stringMatching(/^expiry_date\.is\.null,expiry_date\.gte\.\d{4}-\d{2}-\d{2}$/), null])
+  })
+
   it.each([
     ['one letter', { name: 'j' }],
     ['spaces only', { name: '   ' }],

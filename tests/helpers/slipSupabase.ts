@@ -61,6 +61,11 @@ export function createSlipSupabase(options: {
             }
           : filter(name)
       }
+      // .or(expression): recorded with the whole expression as its column.
+      query.or = (expression: string) => {
+        call.filters.push(['or', expression, null])
+        return query
+      }
       query.order = (column: string, opts?: unknown) => {
         call.order.push([column, opts])
         return query
