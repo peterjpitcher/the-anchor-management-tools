@@ -5,7 +5,7 @@ import {
   type PrivateBookingDashboardItem
 } from '@/app/actions/private-bookings-dashboard'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
-import { parseListFilters } from './_shared/list-filters'
+import { listQueryOptions, parseListFilters } from './_shared/list-filters'
 
 interface PrivateBookingsPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>
@@ -46,12 +46,7 @@ export default async function PrivateBookingsPage({ searchParams }: PrivateBooki
   let initialError: string | null = null
 
   const initialResult = await fetchPrivateBookings({
-    status: filters.status,
-    dateFilter: filters.dateFilter,
-    includeCancelled: filters.includeCancelled,
-    search: filters.search,
-    needsAttention: filters.needsAttention,
-    page: filters.page,
+    ...listQueryOptions(filters),
     pageSize: 20,
   })
 

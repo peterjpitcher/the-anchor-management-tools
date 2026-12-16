@@ -232,7 +232,8 @@ function nextStepOfRow(
 }
 
 export async function fetchPrivateBookings(options: {
-  status?: BookingStatus | 'all';
+  /** 'active' is a draft or confirmed booking: the list's default, so cancelled and completed hires stay out of the way. */
+  status?: BookingStatus | 'active' | 'all';
   dateFilter?: 'all' | 'upcoming' | 'past';
   search?: string;
   page?: number;
@@ -318,14 +319,27 @@ export async function fetchPrivateBookings(options: {
         hold_expiry
       `,
       { count: 'exact' }
-    )
-    .order('event_date', { ascending: true, nullsFirst: true })
-    .order('start_time', { ascending: true, nullsFirst: true });
+    );
+
+  // Looking back (past dates, finished or cancelled hires, or every booking, which is also what a
+  // search covers) the most recent come first. The active list and needs attention run soonest
+  // first, with a date still to be set at the top.
+  const newestFirst =
+    !attentionIds &&
+    (options.dateFilter === 'past' ||
+      options.status === 'completed' ||
+      options.status === 'cancelled' ||
+      options.status === 'all');
+  query = query
+    .order('event_date', { ascending: !newestFirst, nullsFirst: !newestFirst })
+    .order('start_time', { ascending: !newestFirst, nullsFirst: !newestFirst });
 
   if (attentionIds) {
     query = query.in('id', attentionIds);
   } else {
-    if (options.status && options.status !== 'all') {
+    if (options.status === 'active') {
+      query = query.in('status', ['draft', 'confirmed']);
+    } else if (options.status && options.status !== 'all') {
       query = query.eq('status', options.status);
     }
 

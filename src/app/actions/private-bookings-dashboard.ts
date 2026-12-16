@@ -7,7 +7,8 @@ import { PermissionService } from '@/services/permission'
 import { getErrorMessage } from '@/lib/errors';
 
 interface FetchOptions {
-  status?: BookingStatus | 'all'
+  /** 'active' is a draft or confirmed booking (the list's default); 'all' includes cancelled. */
+  status?: BookingStatus | 'active' | 'all'
   dateFilter?: 'all' | 'upcoming' | 'past'
   search?: string
   page?: number

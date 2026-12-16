@@ -123,4 +123,40 @@ describe('the needs attention view of the private bookings list', () => {
     expect(result.data).toHaveLength(7)
     expect(result.attentionCount).toBeNull()
   })
+
+  it('the active list is draft and confirmed bookings only, so cancelled hires stay out', async () => {
+    const result = await fetchPrivateBookings({ status: 'active', dateFilter: 'all', pageSize: 20 })
+    expect(result.data.map((r) => r.id).sort()).toEqual(['a-staff', 'b-customer', 'c-manager', 'd-nobody', 'e-staff'])
+  })
+
+  /** The sort the list query asks for, read off the query builder. */
+  async function sortFor(options: Parameters<typeof fetchPrivateBookings>[0]) {
+    const calls: Array<{ column: string; ascending: boolean }> = []
+    const realFrom = state.db.from.bind(state.db)
+    state.db.from = (table: string) => {
+      const builder = realFrom(table)
+      if (table !== 'private_bookings_with_details') return builder
+      const realOrder = builder.order.bind(builder)
+      builder.order = (column: string, opts?: { ascending?: boolean }) => {
+        calls.push({ column, ascending: opts?.ascending !== false })
+        return realOrder(column, opts)
+      }
+      return builder
+    }
+    await fetchPrivateBookings(options)
+    state.db.from = realFrom
+    return calls
+  }
+
+  it('runs the active list soonest first, and looks back most recent first', async () => {
+    expect((await sortFor({ status: 'active', dateFilter: 'all' }))[0]).toEqual({ column: 'event_date', ascending: true })
+    for (const options of [
+      { status: 'cancelled' as const, dateFilter: 'all' as const },
+      { status: 'completed' as const, dateFilter: 'all' as const },
+      { status: 'all' as const, dateFilter: 'all' as const },
+      { status: 'confirmed' as const, dateFilter: 'past' as const },
+    ]) {
+      expect((await sortFor(options))[0]).toEqual({ column: 'event_date', ascending: false })
+    }
+  })
 })
