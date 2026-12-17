@@ -1,5 +1,5 @@
 // The parts of the receipts page around the list: the export form and the filter toolbar.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'react-hot-toast'
 import { ReceiptExport } from '@/app/(authenticated)/receipts/_components/ui/ReceiptExport'
@@ -238,7 +238,8 @@ describe('ReceiptFilters', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: /More filters/ }).textContent).toContain('3')
+    // The month sits in the month bar, not in More filters, so only direction and needs count.
+    expect(screen.getByRole('button', { name: /More filters/ }).textContent).toContain('2')
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(mocks.routerReplace).toHaveBeenLastCalledWith('/receipts', { scroll: false })
@@ -251,14 +252,33 @@ describe('ReceiptFilters', () => {
     expect(screen.getByRole('button', { name: /More filters/ }).textContent).toBe('More filters')
   })
 
-  it('offers the month, needs-vendor and needs-expense filters in the pop-over and writes them as before', async () => {
+  it('shows a bar of months, and clicking one shows that month', () => {
+    render(<ReceiptFilters filters={FILTERS} availableMonths={['2026-08', '2026-09']} availableCardMembers={[]} />)
+
+    const months = screen.getByRole('navigation', { name: 'Months' })
+    const buttons = within(months).getAllByRole('button')
+    expect(buttons.map((button) => button.textContent)).toEqual(['All time', expect.stringMatching(/^Sept? 2026$/), 'Aug 2026'])
+    expect(buttons[0].getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(within(months).getByRole('button', { name: 'Aug 2026' }))
+    expect(lastQuery().get('month')).toBe('2026-08')
+  })
+
+  it('goes back to every month from All time', () => {
+    mocks.search = 'month=2026-09'
+    render(<ReceiptFilters filters={{ ...FILTERS, month: '2026-09' }} availableMonths={['2026-09']} availableCardMembers={[]} />)
+
+    const months = screen.getByRole('navigation', { name: 'Months' })
+    expect(within(months).getByRole('button', { name: /^Sept? 2026$/ }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(months).getByRole('button', { name: 'All time' }))
+    expect(lastQuery().has('month')).toBe(false)
+  })
+
+  it('offers the needs-vendor and needs-expense filters in the pop-over and writes them as before', async () => {
     render(<ReceiptFilters filters={FILTERS} availableMonths={['2026-09', '2026-08']} availableCardMembers={[]} />)
 
     fireEvent.click(screen.getByRole('button', { name: /More filters/ }))
-    fireEvent.change(await screen.findByLabelText('Month', {}, SLOW), { target: { value: '2026-08' } })
-    expect(lastQuery().get('month')).toBe('2026-08')
-
-    fireEvent.click(screen.getByLabelText('Needs expense type'))
+    fireEvent.click(await screen.findByLabelText('Needs expense type', {}, SLOW))
     expect(lastQuery().get('needsExpense')).toBe('1')
     // The needs views show every status, which is what the page chooses by itself: not written.
     expect(lastQuery().has('outstanding')).toBe(false)
