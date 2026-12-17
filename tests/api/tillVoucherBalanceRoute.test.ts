@@ -111,7 +111,7 @@ describe('POST /api/till/foh/vouchers/balance', () => {
         qrCode: 'ANV1-0123456789abcdef0123456789abcdef',
         typeId: 'food-drink-25',
         prize: '£14.20 left to spend',
-        slipText: '£14.20 towards food and drink. Left from AN-2612-0042.',
+        slipText: '£14.20 towards food and drink, left from AN-2612-0042.',
         alcohol: false,
         requiresBooking: false,
         customerName: 'Fixture Guest',

@@ -109,7 +109,7 @@ export function isPartUse(type: SlipTypeRow, valuePence: number | null | undefin
 function balanceWords(slipText: string, balancePence: number, ofNumber: string): { prize: string; slipText: string } {
   const amount = slipPounds(balancePence)
   const replaced = /£\d+(?:\.\d{2})?/.test(slipText) ? slipText.replace(/£\d+(?:\.\d{2})?/, amount) : `${amount} left. ${slipText}`
-  const withFrom = `${replaced} Left from ${ofNumber}.`
+  const withFrom = `${replaced.replace(/[.\s]+$/, "")}, left from ${ofNumber}.`
   return { prize: `${amount} left to spend`, slipText: withFrom.length <= 140 ? withFrom : replaced.slice(0, 140) }
 }
 

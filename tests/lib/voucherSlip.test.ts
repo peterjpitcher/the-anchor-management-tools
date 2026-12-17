@@ -75,7 +75,7 @@ describe('money vouchers and balance vouchers (Peter, 17 December 2026)', () => 
     )
     expect(built).toMatchObject({
       prize: '£4.20 left to spend',
-      slipText: '£4.20 towards food from our menu. Not for drinks. Left from AN-2612-0007.',
+      slipText: '£4.20 towards food from our menu. Not for drinks, left from AN-2612-0007.',
       partUse: true,
       balanceOf: 'AN-2612-0007',
     })
