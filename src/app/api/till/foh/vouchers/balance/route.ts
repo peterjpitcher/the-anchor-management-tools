@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getLondonDateIso, requireFohVoucherPermission } from '@/lib/foh/api-auth'
 import { tillFoh } from '@/lib/till/foh-route'
-import { SLIP_VOUCHER_SELECT, buildSlipVoucherFromSource, type SlipSourceRow } from '@/lib/vouchers/slip'
+import { SLIP_VOUCHER_SELECT, buildSlipVoucherFromSource, withBalanceOf, type SlipSourceRow } from '@/lib/vouchers/slip'
 import type { VoucherErrorCode, VoucherStatus } from '@/types/vouchers'
 import {
   failureResponse,
@@ -91,7 +91,8 @@ async function balance(request: NextRequest): Promise<NextResponse> {
     .select(SLIP_VOUCHER_SELECT)
     .eq('id', result.voucher.id)
     .maybeSingle()
-  const voucher = !readError && row ? buildSlipVoucherFromSource(row as unknown as SlipSourceRow) : null
+  const filled = !readError && row ? await withBalanceOf(auth.supabase, [row as unknown as SlipSourceRow]) : null
+  const voucher = filled?.[0] ? buildSlipVoucherFromSource(filled[0]) : null
   if (!voucher) {
     // The voucher exists. Asking again answers it as a replay, so say that.
     return serverError('The balance voucher was made but could not be read back. Try again.')

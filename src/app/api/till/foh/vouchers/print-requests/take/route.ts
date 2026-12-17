@@ -9,6 +9,7 @@ import { tillFoh } from '@/lib/till/foh-route'
 import {
   SLIP_VOUCHER_SELECT,
   buildSlipVoucherFromSource,
+  withBalanceOf,
   type SlipSourceRow,
   type SlipVoucher,
 } from '@/lib/vouchers/slip'
@@ -63,7 +64,9 @@ async function take(_request: NextRequest): Promise<NextResponse> {
     .select(SLIP_VOUCHER_SELECT)
     .in('id', Array.from(new Set(waiting.map((request) => request.voucher_id))))
   if (vouchersError) return failure()
-  const byId = new Map((vouchers as unknown as SlipSourceRow[] | null ?? []).map((row) => [row.id, row]))
+  const filled = await withBalanceOf(auth.supabase, (vouchers as unknown as SlipSourceRow[] | null) ?? [])
+  if (!filled) return failure()
+  const byId = new Map(filled.map((row) => [row.id, row]))
 
   // 3. Printable now: issued, in date (London), with a customer and the words for the paper.
   const londonToday = getLondonDateIso()

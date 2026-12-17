@@ -71,6 +71,7 @@ export type VoucherErrorCode =
   | 'NOT_MONEY'
   | 'NO_BALANCE'
   | 'BALANCE_MISMATCH'
+  | 'BALANCE_ISSUED'
 
 // Age buckets, mutually exclusive, in completed London days (spec 2.6, F39)
 export type VoucherAgeBucket = '0-30' | '31-90' | '91-180' | '181+'

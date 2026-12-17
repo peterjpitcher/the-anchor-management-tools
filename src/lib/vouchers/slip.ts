@@ -39,7 +39,9 @@ export interface SlipVoucherRow {
   customer_id?: string | null
   /** The voucher's own value; a balance voucher holds less than its type. */
   value_pence?: number | null
-  /** A balance voucher only: the voucher it is the balance of. */
+  /** A balance voucher only: the id of the voucher it is the balance of. */
+  balance_of_id?: string | null
+  /** A balance voucher only: the voucher it is the balance of, filled in by withBalanceOf. */
   balance_of?: { voucher_number: string } | null
 }
 
@@ -60,9 +62,8 @@ export interface SlipCustomerRow {
 }
 
 // The columns every slip route selects: the voucher, its live type and its customer.
-export const SLIP_VOUCHER_SELECT = `id, voucher_number, qr_code, type_id, status, expiry_date, terms_version, customer_id, value_pence,
+export const SLIP_VOUCHER_SELECT = `id, voucher_number, qr_code, type_id, status, expiry_date, terms_version, customer_id, value_pence, balance_of_id,
        customer:customers!vouchers_customer_id_fkey(first_name, last_name),
-       balance_of:vouchers!vouchers_balance_of_id_fkey(voucher_number),
        voucher_type:voucher_types!vouchers_type_id_fkey(id, copy, slip_text, alcohol, requires_booking, discount_kind, till_offer_kind, value_pence)`
 
 export interface SlipSourceRow extends SlipVoucherRow {
@@ -145,6 +146,33 @@ export function buildSlipVoucher(
     ...(partUse ? { partUse: true as const } : {}),
     ...(balanceOf ? { balanceOf } : {}),
   }
+}
+
+/**
+ * Fills in balance_of (the old voucher's number) on balance vouchers, read by id in one query. A self-embed
+ * in SLIP_VOUCHER_SELECT is not used: PostgREST does not reliably resolve a self-referencing hint. Null when
+ * the read fails, so a balance slip is never built without its "left" words.
+ */
+export async function withBalanceOf<T extends SlipVoucherRow>(
+  supabase: Pick<AdminClient, 'from'>,
+  rows: T[]
+): Promise<T[] | null> {
+  const ids = Array.from(new Set(rows.map((row) => row.balance_of_id).filter((id): id is string => Boolean(id))))
+  if (ids.length === 0) return rows
+  const { data, error } = await supabase.from('vouchers').select('id, voucher_number').in('id', ids)
+  if (error || !data) return null
+  const numbers = new Map((data as Array<{ id: string; voucher_number: string }>).map((row) => [row.id, row.voucher_number]))
+  const filled: T[] = []
+  for (const row of rows) {
+    if (!row.balance_of_id) {
+      filled.push(row)
+      continue
+    }
+    const number = numbers.get(row.balance_of_id)
+    if (!number) return null
+    filled.push({ ...row, balance_of: { voucher_number: number } })
+  }
+  return filled
 }
 
 export function buildSlipVoucherFromSource(row: SlipSourceRow): SlipVoucher | null {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSlipVoucher, customerFullName, prizeFromCopy, type SlipTypeRow, type SlipVoucherRow } from '@/lib/vouchers/slip'
+import { buildSlipVoucher, customerFullName, prizeFromCopy, withBalanceOf, type SlipTypeRow, type SlipVoucherRow } from '@/lib/vouchers/slip'
 
 const ROW: SlipVoucherRow = {
   voucher_number: 'AN-2612-0042',
@@ -99,5 +99,43 @@ describe('prizeFromCopy and customerFullName', () => {
     expect(customerFullName({ first_name: ' Ada ', last_name: 'Lovelace ' })).toBe('Ada Lovelace')
     expect(customerFullName({ first_name: null, last_name: 'Smith' })).toBe('Smith')
     expect(customerFullName(null)).toBeNull()
+  })
+})
+
+describe('withBalanceOf', () => {
+  const reader = (answer: { data: unknown; error: unknown }, asked: string[][] = []) => ({
+    from: () => ({
+      select: () => ({
+        in: async (_column: string, ids: string[]) => {
+          asked.push(ids)
+          return answer
+        },
+      }),
+    }),
+  })
+  const row = (id: string, balanceOfId: string | null) =>
+    ({ id, voucher_number: id, qr_code: 'a', type_id: 't', expiry_date: '2099-01-01', terms_version: 'v2.2', balance_of_id: balanceOfId }) as SlipVoucherRow & { id: string }
+
+  it('asks nothing when no row is a balance voucher', async () => {
+    const asked: string[][] = []
+    const rows = [row('AN-2612-0001', null)]
+    expect(await withBalanceOf(reader({ data: [], error: null }, asked) as never, rows)).toEqual(rows)
+    expect(asked).toEqual([])
+  })
+
+  it('fills in the old number for a balance voucher in one read', async () => {
+    const asked: string[][] = []
+    const filled = await withBalanceOf(
+      reader({ data: [{ id: 'old-1', voucher_number: 'AN-2612-0042' }], error: null }, asked) as never,
+      [row('AN-2612-0043', 'old-1'), row('AN-2612-0044', null)]
+    )
+    expect(asked).toEqual([['old-1']])
+    expect(filled?.[0]?.balance_of).toEqual({ voucher_number: 'AN-2612-0042' })
+    expect(filled?.[1]?.balance_of).toBeUndefined()
+  })
+
+  it('answers null when the read fails or the old voucher is missing, so no slip is built without its words', async () => {
+    expect(await withBalanceOf(reader({ data: null, error: { message: 'down' } }) as never, [row('AN-2612-0043', 'old-1')])).toBeNull()
+    expect(await withBalanceOf(reader({ data: [], error: null }) as never, [row('AN-2612-0043', 'old-1')])).toBeNull()
   })
 })

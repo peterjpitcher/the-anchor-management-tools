@@ -37,6 +37,7 @@ _spec.loader.exec_module(slips)
 
 PG = slips.PG
 BALANCE_MIGRATION = slips.MIGRATIONS / '20261217120000_voucher_balance.sql'
+UNDO_GUARD_MIGRATION = slips.MIGRATIONS / '20261217140000_voucher_balance_undo_guard.sql'
 CUSTOMER = slips.CUSTOMER
 EVENT = slips.EVENT
 MANAGER = slips.MANAGER_1
@@ -245,6 +246,27 @@ def main() -> None:
             refuses(f"insert into public.vouchers (voucher_number, type_id, batch_id, status, terms_version, balance_of_id) "
                     f"select 'AN-0101-0001', type_id, batch_id, 'generated', terms_version, '{original['id']}' from public.vouchers where id = '{made['id']}';",
                     'vouchers_balance_of_id_key', 'a second balance voucher for one original is refused')
+
+            # 9. An original with a balance voucher cannot be put back (20261217140000), from the till or FOH.
+            sql(UNDO_GUARD_MIGRATION.read_text())
+            sql(UNDO_GUARD_MIGRATION.read_text())
+            print('PASS the undo guard runs a second time without error')
+            refused(call_json(f"select public.voucher_till_undo_redeem({q(original['voucher_number'])}, 'till:7:order', {q(USER)}, "
+                              f"{q(CASHIER)}, 'Cash Ier', 'undo-1')::text;"), 'BALANCE_ISSUED', 'the till cannot undo an original with a balance voucher')
+            refused(call_json(f"select public.voucher_undo_redeem({q(original['voucher_number'])}, {q(USER)}, {q(CASHIER)}, 'Cash Ier', "
+                              f"false, 'Wrong bill', 'foh', 'undo-2')::text;"), 'BALANCE_ISSUED', 'FOH cannot undo an original with a balance voucher')
+            check(f"select status || '|' || redeemed_value_pence from public.vouchers where id = '{original['id']}';",
+                  'redeemed|1080', 'the refused undo leaves the original as it was')
+            plain = make('food-10')
+            redeem(plain, 'till:20:order', 1000)
+            undone = call_json(f"select public.voucher_till_undo_redeem({q(plain['voucher_number'])}, 'till:20:order', {q(USER)}, "
+                               f"{q(CASHIER)}, 'Cash Ier', 'undo-3')::text;")
+            assert undone['success'] is True and undone['voucher']['status'] == 'issued', undone
+            print('PASS a voucher with no balance voucher is still undone as before')
+            for role in ('anon', 'authenticated'):
+                for signature in ('voucher_till_undo_redeem(text, text, uuid, uuid, text, text)',
+                                  'voucher_undo_redeem(text, uuid, uuid, text, boolean, text, text, text)'):
+                    check(f"select has_function_privilege('{role}', 'public.{signature}', 'EXECUTE');", 'f', f'{role} cannot run {signature.split("(")[0]}')
 
             print('ALL PASS')
         finally:

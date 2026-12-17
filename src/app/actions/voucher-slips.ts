@@ -13,7 +13,7 @@ import { logAuditEvent } from '@/app/actions/audit'
 import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils'
 import { EVENT_DAY_CUTOVER_HOUR } from '@/lib/vouchers/constants'
 import { isFullVoucherNumber, normaliseVoucherNumberInput } from '@/lib/vouchers/numbering'
-import { SLIP_VOUCHER_SELECT, buildSlipVoucherFromSource, type SlipSourceRow } from '@/lib/vouchers/slip'
+import { SLIP_VOUCHER_SELECT, buildSlipVoucherFromSource, withBalanceOf, type SlipSourceRow } from '@/lib/vouchers/slip'
 import {
   NO_ANSWER_REASON,
   PRINT_REQUEST_STALE_MS,
@@ -345,7 +345,8 @@ export async function requestVoucherPrint(input: {
     .maybeSingle()
   if (error) return { error: 'Could not load the voucher.' }
   if (!data) return { error: 'No voucher with that number was found.' }
-  const row = data as unknown as SlipSourceRow
+  const [row] = (await withBalanceOf(admin, [data as unknown as SlipSourceRow])) ?? []
+  if (!row) return { error: 'Could not load the voucher.' }
 
   const statusWords = NOT_PRINTABLE_STATUS_WORDS[row.status as VoucherStatus]
   if (statusWords) return { error: statusWords }

@@ -65,7 +65,7 @@ const balanceRow = {
   customer_id: CUSTOMER,
   value_pence: 1420,
   customer: { first_name: 'Fixture', last_name: 'Guest' },
-  balance_of: { voucher_number: 'AN-2612-0042' },
+  balance_of_id: 'voucher-1',
   voucher_type: {
     id: 'food-drink-25',
     copy: { prize: '&pound;25 to spend with us' },
@@ -86,7 +86,9 @@ beforeEach(() => {
   world.rpcCalls = []
   world.respond = (call) => {
     if (call.table === 'employees') return { data: employeeRow, error: null }
-    if (call.table === 'vouchers') return { data: balanceRow, error: null }
+    // The slip row, then the old voucher's number read by id (no self-embed).
+    if (call.table === 'vouchers' && call.single) return { data: balanceRow, error: null }
+    if (call.table === 'vouchers') return { data: [{ id: 'voucher-1', voucher_number: 'AN-2612-0042' }], error: null }
     return { data: null, error: null }
   }
   world.rpc = () => ({ data: { success: true, replay: false, voucher: { id: 'voucher-2', voucher_number: 'AN-2612-0043' }, balance_pence: 1420 }, error: null })
@@ -136,7 +138,10 @@ describe('POST /api/till/foh/vouchers/balance', () => {
   })
 
   it('still asks when the person who took the voucher has left, as the till', async () => {
-    world.respond = (call) => (call.table === 'vouchers' ? { data: balanceRow, error: null } : { data: null, error: null })
+    world.respond = (call) =>
+      call.table === 'vouchers'
+        ? { data: call.single ? balanceRow : [{ id: 'voucher-1', voucher_number: 'AN-2612-0042' }], error: null }
+        : { data: null, error: null }
     const { POST } = await import('@/app/api/till/foh/vouchers/balance/route')
     expect((await POST(post(body), {})).status).toBe(200)
     expect(world.rpcCalls[0]?.args).toMatchObject({ p_employee_id: null, p_actor_name: 'Till' })
