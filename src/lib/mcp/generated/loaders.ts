@@ -347,6 +347,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/foh/periods/route': () => import('@/app/api/till/foh/periods/route'),
   'api/till/foh/schedule/route': () => import('@/app/api/till/foh/schedule/route'),
   'api/till/foh/sunday-preorder/menu/route': () => import('@/app/api/till/foh/sunday-preorder/menu/route'),
+  'api/till/foh/vouchers/balance/route': () => import('@/app/api/till/foh/vouchers/balance/route'),
   'api/till/foh/vouchers/by-qr/route': () => import('@/app/api/till/foh/vouchers/by-qr/route'),
   'api/till/foh/vouchers/create/route': () => import('@/app/api/till/foh/vouchers/create/route'),
   'api/till/foh/vouchers/customer/route': () => import('@/app/api/till/foh/vouchers/customer/route'),

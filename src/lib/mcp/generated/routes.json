@@ -1534,6 +1534,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/vouchers/balance",
+  "module": "api/till/foh/vouchers/balance/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/vouchers/by-qr",
   "module": "api/till/foh/vouchers/by-qr/route",
   "methods": [

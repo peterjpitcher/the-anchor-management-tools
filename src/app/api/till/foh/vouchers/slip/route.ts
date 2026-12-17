@@ -10,6 +10,7 @@ import { tillFoh } from '@/lib/till/foh-route'
 import {
   SLIP_VOUCHER_SELECT,
   buildSlipVoucherFromSource,
+  withBalanceOf,
   checkTillManager,
   type SlipSourceRow,
 } from '@/lib/vouchers/slip'
@@ -53,7 +54,10 @@ async function loadVoucher(
     .eq('voucher_number', number)
     .maybeSingle()
   if (error) return { row: null, failed: true }
-  return { row: (data as unknown as SlipSourceRow | null) ?? null, failed: false }
+  if (!data) return { row: null, failed: false }
+  const filled = await withBalanceOf(supabase, [data as unknown as SlipSourceRow])
+  if (!filled?.[0]) return { row: null, failed: true }
+  return { row: filled[0], failed: false }
 }
 
 async function slip(request: NextRequest): Promise<NextResponse> {

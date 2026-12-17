@@ -21016,6 +21016,10 @@
     "type": "string | null"
    },
    {
+    "name": "balance_of_id",
+    "type": "string | null"
+   },
+   {
     "name": "batch_id",
     "type": "string"
    },
