@@ -159,8 +159,9 @@ export function ReceiptFilters({ filters, availableMonths, availableCardMembers 
     applyFilters({ ...localFilters, cardMember: event.target.value })
   }
 
-  function handleMonthChange(event: ChangeEvent<HTMLSelectElement>) {
-    applyFilters({ ...localFilters, month: event.target.value || undefined })
+  function handleMonthSelect(value: string | undefined) {
+    if (value === localFilters.month) return
+    applyFilters({ ...localFilters, month: value })
   }
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
@@ -204,6 +205,7 @@ export function ReceiptFilters({ filters, availableMonths, availableCardMembers 
   const moreActiveCount = countMoreFilters(localFilters)
   const anythingActive =
     moreActiveCount > 0 ||
+    Boolean(localFilters.month) ||
     Boolean(localFilters.search.trim()) ||
     (localFilters.status ?? 'all') !== 'all' ||
     localFilters.completedWithoutReceipt ||
@@ -237,15 +239,6 @@ export function ReceiptFilters({ filters, availableMonths, availableCardMembers 
         {availableCardMembers.length > 0 && localFilters.sourceType === 'amex' && (
           <Select label="Cardholder" value={localFilters.cardMember ?? ''} onChange={handleCardMemberChange} options={cardMemberOptions} />
         )}
-        <Select
-          label="Month"
-          value={localFilters.month ?? ''}
-          onChange={handleMonthChange}
-          options={[
-            { value: '', label: 'All time' },
-            ...monthOptions.map((value) => ({ value, label: formatMonthLabel(value) })),
-          ]}
-        />
         <Checkbox
           label="Needs expense type"
           checked={localFilters.missingExpenseOnly}
@@ -260,8 +253,41 @@ export function ReceiptFilters({ filters, availableMonths, availableCardMembers 
     </Popover>
   )
 
+  // The month breakdown: one button per month, so a click shows that month's payments.
+  const monthBar = monthOptions.length > 0 && (
+    <nav aria-label="Months" className="w-full">
+      <div className="flex w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1" style={{ WebkitOverflowScrolling: 'touch' }}>
+        <Button
+          variant={!localFilters.month ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={!localFilters.month}
+          onClick={() => handleMonthSelect(undefined)}
+          className="flex-shrink-0 whitespace-nowrap"
+        >
+          All time
+        </Button>
+        {monthOptions.map((monthValue) => {
+          const isActive = monthValue === localFilters.month
+          return (
+            <Button
+              key={monthValue}
+              variant={isActive ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={isActive}
+              onClick={() => handleMonthSelect(monthValue)}
+              className="flex-shrink-0 whitespace-nowrap"
+            >
+              {formatMonthLabel(monthValue)}
+            </Button>
+          )
+        })}
+      </div>
+    </nav>
+  )
+
   return (
     <div className="flex flex-wrap items-end gap-3">
+      {monthBar}
       <form onSubmit={handleSearchSubmit} className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
         <Input
           aria-label="Search"
@@ -314,7 +340,6 @@ export function countMoreFilters(filters: LocalFilters): number {
     filters.direction !== 'all',
     filters.sourceType !== 'all',
     Boolean(filters.cardMember),
-    Boolean(filters.month),
     filters.missingExpenseOnly,
     filters.missingVendorOnly,
   ].filter(Boolean).length
