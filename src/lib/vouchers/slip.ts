@@ -19,6 +19,13 @@ export interface SlipVoucher {
   customerName: string
   expiryDate: string
   termsVersion: string
+  /**
+   * A money voucher (a fixed amount, no offer): it can be part-used, and what is left goes on a new voucher
+   * (Peter, 17 December 2026). Sent only when true, so an older till that does not know it never sees it.
+   */
+  partUse?: true
+  /** A balance voucher only: the number of the money voucher whose unused value it carries. */
+  balanceOf?: string
 }
 
 /** A voucher as the slip routes read it (snake_case, as stored). */
@@ -30,6 +37,10 @@ export interface SlipVoucherRow {
   expiry_date: string | null
   terms_version: string
   customer_id?: string | null
+  /** The voucher's own value; a balance voucher holds less than its type. */
+  value_pence?: number | null
+  /** A balance voucher only: the voucher it is the balance of. */
+  balance_of?: { voucher_number: string } | null
 }
 
 export interface SlipTypeRow {
@@ -38,6 +49,9 @@ export interface SlipTypeRow {
   slip_text: string | null
   alcohol: boolean
   requires_booking: boolean
+  discount_kind?: string | null
+  till_offer_kind?: string | null
+  value_pence?: number | null
 }
 
 export interface SlipCustomerRow {
@@ -46,9 +60,10 @@ export interface SlipCustomerRow {
 }
 
 // The columns every slip route selects: the voucher, its live type and its customer.
-export const SLIP_VOUCHER_SELECT = `id, voucher_number, qr_code, type_id, status, expiry_date, terms_version, customer_id,
+export const SLIP_VOUCHER_SELECT = `id, voucher_number, qr_code, type_id, status, expiry_date, terms_version, customer_id, value_pence,
        customer:customers!vouchers_customer_id_fkey(first_name, last_name),
-       voucher_type:voucher_types!vouchers_type_id_fkey(id, copy, slip_text, alcohol, requires_booking)`
+       balance_of:vouchers!vouchers_balance_of_id_fkey(voucher_number),
+       voucher_type:voucher_types!vouchers_type_id_fkey(id, copy, slip_text, alcohol, requires_booking, discount_kind, till_offer_kind, value_pence)`
 
 export interface SlipSourceRow extends SlipVoucherRow {
   id: string
@@ -75,6 +90,29 @@ export function customerFullName(customer: SlipCustomerRow | null | undefined): 
   return name || null
 }
 
+/** Pence as the slip prints them: whole pounds as "£10", else "£14.20". */
+export function slipPounds(pence: number): string {
+  const pounds = Math.floor(pence / 100)
+  const rest = pence % 100
+  return rest === 0 ? `£${pounds}` : `£${pounds}.${String(rest).padStart(2, '0')}`
+}
+
+/** Whether a voucher of this type, at this value, is a money voucher that can be part-used. */
+export function isPartUse(type: SlipTypeRow, valuePence: number | null | undefined): boolean {
+  return (type.discount_kind ?? 'fixed') === 'fixed' && !type.till_offer_kind && (valuePence ?? type.value_pence ?? 0) > 0
+}
+
+/**
+ * A balance voucher's words: the type's short line with its amount replaced by what is left (each money
+ * type's line starts with its amount, "£10 towards food ..."), and the number it came from when it fits.
+ */
+function balanceWords(slipText: string, balancePence: number, ofNumber: string): { prize: string; slipText: string } {
+  const amount = slipPounds(balancePence)
+  const replaced = /£\d+(?:\.\d{2})?/.test(slipText) ? slipText.replace(/£\d+(?:\.\d{2})?/, amount) : `${amount} left. ${slipText}`
+  const withFrom = `${replaced} Left from ${ofNumber}.`
+  return { prize: `${amount} left to spend`, slipText: withFrom.length <= 140 ? withFrom : replaced.slice(0, 140) }
+}
+
 /**
  * Builds the SlipVoucher, or null when anything the paper needs is missing (no customer, no short line,
  * no prize words, no use by date). The till throws on a blank value, so a null here is never sent as blank.
@@ -87,19 +125,25 @@ export function buildSlipVoucher(
   if (!type || !row.expiry_date || !row.qr_code) return null
   const prize = prizeFromCopy(type.copy)
   const slipText = type.slip_text ? decodeHtmlEntities(type.slip_text).trim() : ''
-  const customerName = customerFullName(customer)
+  // A balance voucher of an old card with no customer still prints: it is the guest's change.
+  const balanceOf = row.balance_of?.voucher_number ?? null
+  const customerName = customerFullName(customer) ?? (balanceOf ? 'Our guest' : null)
   if (!prize || !slipText || !customerName) return null
+  const partUse = isPartUse(type, row.value_pence)
+  const words = balanceOf && row.value_pence ? balanceWords(slipText, row.value_pence, balanceOf) : { prize, slipText }
   return {
     number: row.voucher_number,
     qrCode: `ANV1-${row.qr_code}`,
     typeId: row.type_id,
-    prize,
-    slipText,
+    prize: words.prize,
+    slipText: words.slipText,
     alcohol: type.alcohol,
     requiresBooking: type.requires_booking,
     customerName,
     expiryDate: row.expiry_date,
     termsVersion: row.terms_version,
+    ...(partUse ? { partUse: true as const } : {}),
+    ...(balanceOf ? { balanceOf } : {}),
   }
 }
 

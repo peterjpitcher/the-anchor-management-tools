@@ -50,7 +50,11 @@ const ERROR_MESSAGES: Partial<Record<VoucherErrorCode, string>> = {
   DAILY_LIMIT: 'That manager has approved 20 vouchers today, the most allowed. Ask another manager.',
   NOT_MANAGER: 'Only a manager can approve this.',
   NEEDS_CUSTOMER: 'Find the customer first.',
-  TYPE_NOT_PRINTABLE: 'This voucher type cannot be printed on the till yet.'
+  TYPE_NOT_PRINTABLE: 'This voucher type cannot be printed on the till yet.',
+  // Balance vouchers (Peter, 17 December 2026).
+  NOT_MONEY: 'Only a money voucher can carry a balance.',
+  NO_BALANCE: 'Nothing is left on this voucher.',
+  BALANCE_MISMATCH: 'The amount left does not match yet. The till will ask again.'
 }
 
 function httpStatusForErrorCode(code: VoucherErrorCode | undefined): number {

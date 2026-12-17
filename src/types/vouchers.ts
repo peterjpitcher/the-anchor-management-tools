@@ -67,6 +67,10 @@ export type VoucherErrorCode =
   | 'NOT_MANAGER'
   | 'NEEDS_CUSTOMER'
   | 'TYPE_NOT_PRINTABLE'
+  // Balance vouchers of part-used money vouchers (migration 20261217120000).
+  | 'NOT_MONEY'
+  | 'NO_BALANCE'
+  | 'BALANCE_MISMATCH'
 
 // Age buckets, mutually exclusive, in completed London days (spec 2.6, F39)
 export type VoucherAgeBucket = '0-30' | '31-90' | '91-180' | '181+'

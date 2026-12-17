@@ -53,6 +53,40 @@ describe('buildSlipVoucher', () => {
   })
 })
 
+describe('money vouchers and balance vouchers (Peter, 17 December 2026)', () => {
+  const MONEY: SlipTypeRow = { ...TYPE, discount_kind: 'fixed', till_offer_kind: null, value_pence: 1000 }
+
+  it('marks a money voucher as one that can be part-used', () => {
+    expect(buildSlipVoucher({ ...ROW, value_pence: 1000 }, MONEY, { first_name: 'A', last_name: 'B' })).toMatchObject({ partUse: true })
+  })
+
+  it('never marks an offer or a percentage voucher', () => {
+    const offer = buildSlipVoucher({ ...ROW, value_pence: 0 }, { ...MONEY, till_offer_kind: 'free', value_pence: 0 }, { first_name: 'A', last_name: 'B' })
+    const percent = buildSlipVoucher(ROW, { ...MONEY, discount_kind: 'percent', value_pence: null }, { first_name: 'A', last_name: 'B' })
+    expect(offer).not.toHaveProperty('partUse')
+    expect(percent).not.toHaveProperty('partUse')
+  })
+
+  it('prints what is left on a balance voucher, and where it came from', () => {
+    const built = buildSlipVoucher(
+      { ...ROW, value_pence: 420, balance_of: { voucher_number: 'AN-2612-0007' } },
+      MONEY,
+      { first_name: 'A', last_name: 'B' }
+    )
+    expect(built).toMatchObject({
+      prize: '£4.20 left to spend',
+      slipText: '£4.20 towards food from our menu. Not for drinks. Left from AN-2612-0007.',
+      partUse: true,
+      balanceOf: 'AN-2612-0007',
+    })
+  })
+
+  it('prints a balance voucher of an old card that has no customer', () => {
+    const built = buildSlipVoucher({ ...ROW, value_pence: 500, balance_of: { voucher_number: 'AN-2612-0007' } }, MONEY, null)
+    expect(built).toMatchObject({ customerName: 'Our guest', prize: '£5 left to spend' })
+  })
+})
+
 describe('prizeFromCopy and customerFullName', () => {
   it('reads the prize as plain text', () => {
     expect(prizeFromCopy({ prize: 'A bottle of house wine' })).toBe('A bottle of house wine')

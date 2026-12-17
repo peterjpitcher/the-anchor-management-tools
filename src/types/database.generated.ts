@@ -22024,6 +22024,7 @@ export type Database = {
           approved_by_employee_id: string | null
           approved_by_name: string | null
           approved_by_user_id: string | null
+          balance_of_id: string | null
           batch_id: string
           booking_ref: string | null
           cancelled_at: string | null
@@ -22061,6 +22062,7 @@ export type Database = {
           approved_by_employee_id?: string | null
           approved_by_name?: string | null
           approved_by_user_id?: string | null
+          balance_of_id?: string | null
           batch_id: string
           booking_ref?: string | null
           cancelled_at?: string | null
@@ -22097,6 +22099,7 @@ export type Database = {
           approved_by_employee_id?: string | null
           approved_by_name?: string | null
           approved_by_user_id?: string | null
+          balance_of_id?: string | null
           batch_id?: string
           booking_ref?: string | null
           cancelled_at?: string | null
@@ -22136,6 +22139,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["employee_id"]
+          },
+          {
+            foreignKeyName: "vouchers_balance_of_id_fkey"
+            columns: ["balance_of_id"]
+            isOneToOne: false
+            referencedRelation: "vouchers"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "vouchers_batch_id_fkey"
@@ -26889,6 +26899,18 @@ export type Database = {
           p_replacement_number: string
           p_source: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      voucher_till_issue_balance: {
+        Args: {
+          p_actor_name: string
+          p_employee_id: string
+          p_expected_balance_pence: number
+          p_london_today: string
+          p_transaction_ref: string
+          p_user_id: string
+          p_voucher_number: string
         }
         Returns: Json
       }
