@@ -9,6 +9,7 @@ type UpcomingEventRow = {
   date: string | null
   time: string | null
   start_datetime: string | null
+  thumbnail_image_url: string | null
 }
 
 function toEventStartIso(row: {
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
   const nowMs = Date.now()
 
   const { data, error } = await auth.supabase.from('events')
-    .select('id, name, date, time, start_datetime, event_status')
+    .select('id, name, date, time, start_datetime, event_status, thumbnail_image_url')
     .eq('event_status', 'scheduled')
     .gte('date', todayIso)
     .order('date', { ascending: true, nullsFirst: false })
@@ -77,6 +78,8 @@ export async function GET(request: NextRequest) {
         date: row.date || todayIso,
         time: row.time || null,
         start_datetime: startIso,
+        // The event's square picture (a public address), shown on the till's Events tab.
+        thumbnail_image_url: row.thumbnail_image_url || null,
         start_ms: startMs
       }
     })
@@ -88,7 +91,8 @@ export async function GET(request: NextRequest) {
       name: row.name,
       date: row.date,
       time: row.time,
-      start_datetime: row.start_datetime
+      start_datetime: row.start_datetime,
+      thumbnail_image_url: row.thumbnail_image_url
     }))
 
   return NextResponse.json({
