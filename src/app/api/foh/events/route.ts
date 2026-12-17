@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
 
   const { data: events, error } = await auth.supabase.from('events')
     .select(
-      'id, name, date, time, end_time, start_datetime, duration_minutes, payment_mode, price_per_seat, price, online_discount_type, online_discount_value, online_discount_ends_at, capacity, seated_capacity, standing_capacity, booking_open, event_status, booking_mode, booking_questions, collect_guest_details'
+      'id, name, date, time, end_time, start_datetime, duration_minutes, payment_mode, price_per_seat, price, online_discount_type, online_discount_value, online_discount_ends_at, capacity, seated_capacity, standing_capacity, booking_open, event_status, booking_mode, booking_questions, collect_guest_details, thumbnail_image_url'
     )
     .eq('date', bookingDate)
     .or('booking_open.is.null,booking_open.eq.true')
@@ -167,6 +167,7 @@ export async function GET(request: NextRequest) {
       id: row.id,
       name: row.name || 'Untitled event',
       date: row.date || bookingDate,
+      thumbnail_image_url: row.thumbnail_image_url || null,
       time: row.time || null,
       start_datetime: eventStartIso,
       end_datetime: eventEndIso,
