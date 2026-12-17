@@ -21,6 +21,8 @@ export type {
   RulePreviewResult,
   ReceiptWorkspaceSummary,
   ReceiptWorkspaceData,
+  ReceiptRulesPageData,
+  ReceiptLifetimeTotals,
   ReceiptMissingExpenseSummaryItem,
   
   
@@ -67,6 +69,8 @@ import {
 import {
   // Queries
   queryReceiptWorkspaceData,
+  queryReceiptRulesPageData,
+  queryReceiptLifetimeTotals,
   queryReceiptBulkReviewData,
   queryReceiptSignedUrl,
   queryReceiptTransactionHistory,
@@ -117,6 +121,8 @@ import type {
   ReceiptHistoryEntry,
   ReceiptWorkspaceFilters,
   ReceiptWorkspaceData,
+  ReceiptRulesPageData,
+  ReceiptLifetimeTotals,
   ReceiptBulkReviewData,
   ReceiptMonthlySummaryItem,
   ReceiptMonthlyInsights,
@@ -207,6 +213,7 @@ function ruleAuditValues(rule: {
 
 function revalidateReceiptPaths(): void {
   revalidatePath('/receipts')
+  revalidatePath('/receipts/rules')
   revalidatePath('/receipts/bulk')
   revalidatePath('/receipts/vendors')
   revalidatePath('/receipts/monthly')
@@ -336,6 +343,27 @@ export async function getReceiptTransactionHistory(
     console.error('Failed to load a transaction history', error)
     return { error: 'The history could not be loaded.' }
   }
+}
+
+/**
+ * What the Rules tab shows: every rule, the clashes between rules, the suggested rules waiting
+ * for a decision, and what the receipts AI has cost (US dollars).
+ */
+export async function getReceiptRulesPageData(): Promise<ReceiptRulesPageData> {
+  const canView = await checkUserPermission('receipts', 'view')
+  if (!canView) {
+    throw new Error('Insufficient permissions')
+  }
+  return queryReceiptRulesPageData()
+}
+
+/** The lifetime count of payments in each status, without loading the transaction list. */
+export async function getReceiptLifetimeTotals(): Promise<ReceiptLifetimeTotals> {
+  const canView = await checkUserPermission('receipts', 'view')
+  if (!canView) {
+    throw new Error('Insufficient permissions')
+  }
+  return queryReceiptLifetimeTotals()
 }
 
 export async function getMonthlyReceiptInsights(limit = 12): Promise<ReceiptMonthlyInsights> {
@@ -888,6 +916,7 @@ export async function createReceiptRule(formData: FormData): Promise<RuleMutatio
       new_values: ruleAuditValues(result.rule),
     })
     revalidatePath('/receipts')
+    revalidatePath('/receipts/rules')
     revalidateTag('dashboard')
   }
 
@@ -919,6 +948,7 @@ export async function updateReceiptRule(ruleId: string, formData: FormData): Pro
       new_values: ruleAuditValues(result.rule),
     })
     revalidatePath('/receipts')
+    revalidatePath('/receipts/rules')
     revalidateTag('dashboard')
   }
 
@@ -944,6 +974,7 @@ export async function toggleReceiptRule(ruleId: string, isActive: boolean) {
       additional_info: { is_active: isActive },
     })
     revalidatePath('/receipts')
+    revalidatePath('/receipts/rules')
     revalidateTag('dashboard')
   }
 
@@ -1090,6 +1121,7 @@ export async function declineReceiptRuleSuggestion(
       operation_status: 'success',
     })
     revalidatePath('/receipts')
+    revalidatePath('/receipts/rules')
   }
 
   return result

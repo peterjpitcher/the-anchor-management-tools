@@ -3,57 +3,52 @@ import type { HeaderNavItem } from '@/ds'
 /**
  * The Receipts tab row. Pure module, safe to import from server and client components.
  *
- * Two tabs are the workspace with a filter on (Needs Vendor, Needs Expense), so they share the
- * workspace's path and the path alone cannot say which tab is current. Every page therefore
- * passes the view it shows, and receiptsNav() marks exactly one tab active.
+ * Five tabs: Transactions, Rules, Vendors, Reports and Bulk classify. Reports covers three pages
+ * (Monthly, Bank balance, Business health), so those three share one active tab and the path alone
+ * cannot say which tab is current. Every page therefore passes the view it shows, and receiptsNav()
+ * marks exactly one tab active. "Needs vendor" and "Needs expense" are filters on Transactions
+ * (`?needsVendor=1`, `?needsExpense=1`), not tabs.
  */
 
-type ReceiptsView =
-  | 'workspace'
-  | 'monthly'
-  | 'bank-balance'
-  | 'vendors'
-  | 'pnl'
-  | 'bulk'
-  | 'missing-expense'
+export type ReceiptsView = 'workspace' | 'rules' | 'vendors' | 'bulk' | ReportsView
 
-export type ReceiptsNavState =
-  | { view: 'workspace'; missingVendorOnly?: boolean; missingExpenseOnly?: boolean }
-  | { view: Exclude<ReceiptsView, 'workspace'> }
+/** The three pages behind the Reports tab. */
+export type ReportsView = 'monthly' | 'bank-balance' | 'pnl'
 
-type ReceiptsTabId = ReceiptsView | 'needs-vendor' | 'needs-expense'
+export type ReceiptsNavState = { view: ReceiptsView }
 
-/** Where each tab points. The two filtered workspace tabs carry their filter in the query. */
+type ReceiptsTabId = 'workspace' | 'rules' | 'vendors' | 'reports' | 'bulk'
+
+/** Where each tab points. Reports opens on Monthly. */
 const RECEIPTS_TAB_HREF: Record<ReceiptsTabId, string> = {
   workspace: '/receipts',
-  monthly: '/receipts/monthly',
-  'bank-balance': '/receipts/bank-balance',
+  rules: '/receipts/rules',
   vendors: '/receipts/vendors',
-  pnl: '/receipts/pnl',
+  reports: '/receipts/monthly',
   bulk: '/receipts/bulk',
-  'needs-vendor': '/receipts?needsVendor=1',
-  'needs-expense': '/receipts?needsExpense=1',
-  'missing-expense': '/receipts/missing-expense',
 }
 
 export const RECEIPTS_NAV: HeaderNavItem[] = [
-  { label: 'Receipts', href: RECEIPTS_TAB_HREF.workspace },
-  { label: 'Monthly', href: RECEIPTS_TAB_HREF.monthly },
-  { label: 'Bank Balance', href: RECEIPTS_TAB_HREF['bank-balance'] },
+  { label: 'Transactions', href: RECEIPTS_TAB_HREF.workspace },
+  { label: 'Rules', href: RECEIPTS_TAB_HREF.rules },
   { label: 'Vendors', href: RECEIPTS_TAB_HREF.vendors },
-  { label: 'Business Health', href: RECEIPTS_TAB_HREF.pnl },
-  { label: 'Bulk', href: RECEIPTS_TAB_HREF.bulk },
-  { label: 'Needs Vendor', href: RECEIPTS_TAB_HREF['needs-vendor'] },
-  { label: 'Needs Expense', href: RECEIPTS_TAB_HREF['needs-expense'] },
-  // Distinct from "Needs Expense": that filters the workspace list, this is the vendor-level
-  // summary of where the gaps are.
-  { label: 'Expense Gaps', href: RECEIPTS_TAB_HREF['missing-expense'] },
+  { label: 'Reports', href: RECEIPTS_TAB_HREF.reports },
+  { label: 'Bulk classify', href: RECEIPTS_TAB_HREF.bulk },
 ]
 
+/** The pages behind the Reports tab, in switch order. */
+export const RECEIPTS_REPORTS: ReadonlyArray<{ view: ReportsView; label: string; href: string }> = [
+  { view: 'monthly', label: 'Monthly', href: '/receipts/monthly' },
+  { view: 'bank-balance', label: 'Bank balance', href: '/receipts/bank-balance' },
+  { view: 'pnl', label: 'Business health', href: '/receipts/pnl' },
+]
+
+export function isReportsView(view: ReceiptsView): view is ReportsView {
+  return RECEIPTS_REPORTS.some((report) => report.view === view)
+}
+
 function receiptsActiveTab(state: ReceiptsNavState): ReceiptsTabId {
-  if (state.view === 'workspace' && state.missingVendorOnly) return 'needs-vendor'
-  if (state.view === 'workspace' && state.missingExpenseOnly) return 'needs-expense'
-  return state.view
+  return isReportsView(state.view) ? 'reports' : state.view
 }
 
 /**

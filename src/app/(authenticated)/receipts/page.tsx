@@ -1,6 +1,5 @@
 import ReceiptsClient from './_components/ReceiptsClient'
 import {
-  currentUserCanGovernReceiptRules,
   getCustomerPaymentsToConfirm,
   getReceiptWorkspaceData,
   type ReceiptWorkspaceFilters,
@@ -8,8 +7,7 @@ import {
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { ReceiptsPageChrome } from './_components/ReceiptsPageChrome'
-import { ReceiptReclassify } from './_components/ui/ReceiptReclassify'
-import { CustomerPaymentsToConfirm } from './_components/ui/CustomerPaymentsToConfirm'
+import { ReceiptsHeaderActions } from './_components/ui/ReceiptsHeaderActions'
 
 const STATUS_VALUES = new Set(['pending', 'completed', 'auto_completed', 'no_receipt_required', 'cant_find'])
 const DIRECTION_VALUES = new Set(['in', 'out'])
@@ -57,6 +55,8 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
   const missingVendorOnly = needsVendorParam === '1'
   const missingExpenseOnly = needsExpenseParam === '1'
   const completedWithoutReceipt = resolvedParams?.noReceipt === '1'
+  const doneOnly = resolvedParams?.done === '1'
+  const view = resolvedParams?.view === 'confirm' ? 'confirm' : null
 
   // The list shows pending transactions unless asked otherwise. The Needs Vendor and Needs
   // Expense tabs show every status: a completed transaction with no vendor still needs one.
@@ -66,7 +66,7 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
       ? true
       : outstandingParam === '0'
         ? false
-        : !(missingVendorOnly || missingExpenseOnly || completedWithoutReceipt)
+        : !(missingVendorOnly || missingExpenseOnly || completedWithoutReceipt || doneOnly)
   const search = typeof resolvedParams?.search === 'string' ? resolvedParams.search : ''
 
   const rawSource = typeof resolvedParams?.source === 'string' ? resolvedParams.source : undefined
@@ -105,18 +105,20 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
     missingVendorOnly: missingVendorOnly ? true : undefined,
     missingExpenseOnly: missingExpenseOnly ? true : undefined,
     completedWithoutReceipt: completedWithoutReceipt ? true : undefined,
+    doneOnly: doneOnly ? true : undefined,
     sourceType: sourceType !== 'all' ? sourceType : undefined,
     cardMember: cardMember || undefined,
     month,
+    // The rules live on the Rules tab: this page does not load them.
+    includeRules: false,
     sortBy,
     sortDirection,
     page,
   }
 
-  // None of the other three reads depends on the workspace data, so all four run together.
-  const [firstData, canGovernRules, paymentsToConfirm, canEditInvoices] = await Promise.all([
+  // None of the other reads depends on the workspace data, so all three run together.
+  const [firstData, paymentsToConfirm, canEditInvoices] = await Promise.all([
     getReceiptWorkspaceData(filters),
-    currentUserCanGovernReceiptRules(),
     getCustomerPaymentsToConfirm(),
     checkUserPermission('invoices', 'edit'),
   ])
@@ -146,25 +148,20 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
             ? 'Needs Expense: transactions still waiting for an expense category'
             : completedWithoutReceipt
               ? 'Completed without a receipt: add the receipt, or say why there is none'
-              : 'Receipts: upload statements, tick off receipts and download quarterly packs'
+              : 'Receipts: payments that need a receipt, a reason or a decision'
       }
-      navState={{ view: 'workspace', missingVendorOnly, missingExpenseOnly }}
+      navState={{ view: 'workspace' }}
       canManage={canManage}
-      headerActions={<ReceiptReclassify />}
+      headerActions={<ReceiptsHeaderActions canExport={canExport} lastImport={data.summary.lastImport ?? null} />}
     >
-      {(paymentsToConfirm.items.length > 0 || paymentsToConfirm.error === LOAD_FAILED) && (
-        <div className="mb-6">
-          <CustomerPaymentsToConfirm
-            items={paymentsToConfirm.items}
-            canConfirm={canManage && canEditInvoices}
-            loadError={paymentsToConfirm.error === LOAD_FAILED ? paymentsToConfirm.error : null}
-          />
-        </div>
-      )}
       <ReceiptsClient
         initialData={data}
-        canExport={canExport}
-        canGovernRules={canGovernRules}
+        view={view}
+        toConfirm={{
+          items: paymentsToConfirm.items,
+          loadError: paymentsToConfirm.error === LOAD_FAILED ? paymentsToConfirm.error : null,
+          canConfirm: canManage && canEditInvoices,
+        }}
         availableCardMembers={data.availableCardMembers}
         initialFilters={{
           status,
@@ -175,6 +172,7 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
           missingVendorOnly,
           missingExpenseOnly,
           completedWithoutReceipt,
+          doneOnly,
           sourceType,
           cardMember: cardMember ?? '',
           month: filters.month ?? month,

@@ -1,4 +1,4 @@
-import { getMonthlyReceiptInsights } from '@/app/actions/receipts'
+import { getMonthlyReceiptInsights, getReceiptLifetimeTotals } from '@/app/actions/receipts'
 import { MonthlyCharts, StackedBreakdownChart } from './MonthlyCharts'
 import {
   Badge,
@@ -7,8 +7,6 @@ import {
   CardHeader,
   Empty,
   Section,
-  Stat,
-  StatGrid,
   Table,
   TableBody,
   TableCell,
@@ -19,6 +17,7 @@ import {
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { ReceiptsPageChrome } from '../_components/ReceiptsPageChrome'
+import { ReceiptStatStrip, type ReceiptStatChip } from '../_components/ui/ReceiptStatStrip'
 import {
   RECEIPT_FLOW_TONE,
   RECEIPT_INSIGHT_LABEL,
@@ -106,6 +105,11 @@ function changeText(delta: number): string {
   return delta !== 0 ? diffLabel(delta) : 'No change'
 }
 
+/** "+5.2%" or "-3.1%": a percentage change with its sign. */
+function formatPercentChange(percent: number): string {
+  return `${percent > 0 ? '+' : ''}${percent}%`
+}
+
 /** A fraction (0.052) as the percentage a Stat delta shows (5.2), to one decimal place. */
 function toPercentDelta(fraction: number): number {
   return Math.round(fraction * 1000) / 10
@@ -122,17 +126,27 @@ export default async function ReceiptsMonthlyPage() {
     redirect('/unauthorized')
   }
 
-  const { months } = await getMonthlyReceiptInsights(12)
+  const [{ months }, lifetime] = await Promise.all([getMonthlyReceiptInsights(12), getReceiptLifetimeTotals()])
+
+  // Lifetime figures, moved here from the Receipts tab. Unknown is "?", never 0.
+  const lifetimeValue = (value: number): number | string => (lifetime.totalsUnavailable ? '?' : value)
+  const lifetimeChips: ReceiptStatChip[] = [
+    { id: 'completed', label: 'Completed', value: lifetimeValue(lifetime.totals.completed) },
+    { id: 'auto-completed', label: 'Auto completed', value: lifetimeValue(lifetime.totals.autoCompleted) },
+    { id: 'no-receipt-required', label: 'No receipt required', value: lifetimeValue(lifetime.totals.noReceiptRequired) },
+  ]
+  const lifetimeStrip = <ReceiptStatStrip chips={lifetimeChips} label="All-time totals" />
 
   if (months.length === 0) {
     return (
       <ReceiptsPageChrome subtitle={MONTHLY_SUBTITLE} navState={{ view: 'monthly' }} canManage={canManage}>
+        {lifetimeStrip}
         <Card>
           {/* No link to the Receipts tab here: it is the first tab in the row above. */}
           <Empty
             size="sm"
             title="No receipt data yet"
-            description="Upload a bank statement on the Receipts tab to start tracking monthly trends."
+            description="Upload a statement on the Receipts tab to start tracking monthly trends."
           />
         </Card>
       </ReceiptsPageChrome>
@@ -239,43 +253,53 @@ export default async function ReceiptsMonthlyPage() {
     insightItems.push({
       tone: 'neutral',
       title: `${manualReceipts} receipts still need attention`,
-      detail: 'Review “Outstanding only” in the workspace to clear these down.',
+      detail: 'Open the Receipts tab to clear these down.',
     })
   }
 
   return (
     <ReceiptsPageChrome subtitle={MONTHLY_SUBTITLE} navState={{ view: 'monthly' }} canManage={canManage}>
-      <StatGrid columns={3}>
-        {/* The value is green or red for good or bad news; the arrow shows the change in percent
-            (a fall in spending is the good direction), and the hint carries the change in pounds.
-            Automation coverage shows its change in percentage points. */}
-        <Stat
-          label={`Net cash \u00b7 ${formatMonthLabel(current.monthStart)}`}
-          value={formatCurrency(netCash)}
-          tone={netAmountTone(netCash)}
-          delta={netDeltaPercent !== null ? toPercentDelta(netDeltaPercent) : undefined}
-          hint={[
-            changeText(netDelta),
-            previous ? `Previous month ${formatCurrency(previous.netCash)}` : null,
-          ].filter(Boolean).join('. ')}
-        />
-        <Stat
-          label="Spending vs rolling average"
-          value={formatCurrency(current.totalOutgoing)}
-          tone={spendMovementTone(outgoingDelta)}
-          delta={outgoingDeltaPercent !== null ? toPercentDelta(outgoingDeltaPercent) : undefined}
-          deltaGood="down"
-          hint={`${changeText(outgoingDelta)}. Avg of prior months ${formatCurrency(avgOutgoing)}`}
-        />
-        <Stat
-          label="Automation coverage"
-          value={percentFormatter.format(automationCoverage)}
-          tone={automationCoverageTone(automationCoverage)}
-          delta={automationCoveragePoints ?? undefined}
-          deltaLabel={automationCoveragePoints !== null ? automationCoverageDeltaLabel(automationCoveragePoints) : undefined}
-          hint={`${automatedTransactions} / ${totalTransactions} receipts auto matched`}
-        />
-      </StatGrid>
+      {lifetimeStrip}
+      {/* Green or red for good or bad news (a fall in spending is the good direction). The hints
+          carry the change in pounds and the comparison; automation coverage shows its change in
+          percentage points. */}
+      <ReceiptStatStrip
+        label="This month"
+        chips={[
+          {
+            id: 'net-cash',
+            label: `Net cash \u00b7 ${formatMonthLabel(current.monthStart)}`,
+            value: formatCurrency(netCash),
+            hint: [
+              netDeltaPercent !== null ? formatPercentChange(toPercentDelta(netDeltaPercent)) : null,
+              changeText(netDelta),
+              previous ? `previous month ${formatCurrency(previous.netCash)}` : null,
+            ].filter(Boolean).join(', '),
+            tone: netAmountTone(netCash),
+          },
+          {
+            id: 'spending',
+            label: 'Spending vs rolling average',
+            value: formatCurrency(current.totalOutgoing),
+            hint: [
+              outgoingDeltaPercent !== null ? formatPercentChange(toPercentDelta(outgoingDeltaPercent)) : null,
+              changeText(outgoingDelta),
+              `average of prior months ${formatCurrency(avgOutgoing)}`,
+            ].filter(Boolean).join(', '),
+            tone: spendMovementTone(outgoingDelta),
+          },
+          {
+            id: 'automation',
+            label: 'Automation coverage',
+            value: percentFormatter.format(automationCoverage),
+            hint: [
+              automationCoveragePoints !== null ? automationCoverageDeltaLabel(automationCoveragePoints) : null,
+              `${automatedTransactions} / ${totalTransactions} auto matched`,
+            ].filter(Boolean).join(', '),
+            tone: automationCoverageTone(automationCoverage),
+          },
+        ]}
+      />
 
       <MonthlyCharts data={chartPoints} />
 

@@ -7,6 +7,7 @@ import {
   CardHeader,
   Empty,
 } from '@/ds'
+import { RECEIPT_CHART_COMPACT_HEIGHT_CLASS, RECEIPT_CHART_HEIGHT_CLASS } from '../_shared/chart-ui';
 import { ChartTooltipRow, ComboChart, chartColour, type ChartSeries } from '@/ds/composites/Chart';
 import { RECEIPT_FLOW_CHART_COLOUR } from '../_shared/status-ui';
 
@@ -73,6 +74,7 @@ export function MonthlyCharts({ data }: { data: MonthlyChartPoint[] }) {
           formatX={formatMonth}
           leftAxis={{ format: 'shorthandCurrency' }}
           maxBarSize={28}
+          heightClassName={RECEIPT_CHART_HEIGHT_CLASS}
           ariaLabel="Income and spending by month, last 12 months"
         />
       </CardBody>
@@ -162,6 +164,7 @@ export function StackedBreakdownChart({
             leftAxis={{ format: 'shorthandCurrency' }}
             showLegend
             maxBarSize={28}
+            heightClassName={RECEIPT_CHART_COMPACT_HEIGHT_CLASS}
             ariaLabel={`${title} by month`}
             renderTooltip={({ items }) => (
               <>

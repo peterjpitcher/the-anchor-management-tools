@@ -47,18 +47,10 @@ vi.mock('@/app/actions/receipt-ai', () => ({
   decideReceiptAiCategory: vi.fn(),
 }))
 
-// The parts of the page that are not the list are stood in for. The stats stand-in prints the
-// counts it is given, so a test can read them.
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptStats', () => ({
-  ReceiptStats: ({ summary }: { summary: { totals: Record<string, number> } }) => (
-    <div data-testid="totals">{JSON.stringify(summary.totals)}</div>
-  ),
-}))
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptUpload', () => ({ ReceiptUpload: () => null }))
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptExport', () => ({ ReceiptExport: () => null }))
+// The parts of the page that are not the list or the stat strip are stood in for. The strip is
+// real: a test reads the counts off its chips.
 vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptFilters', () => ({ ReceiptFilters: () => null }))
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptRules', () => ({ ReceiptRules: () => null }))
-vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptAiStatusNotice', () => ({ ReceiptAiStatusNotice: () => null }))
+vi.mock('@/app/(authenticated)/receipts/_components/ui/ReceiptAlertsBar', () => ({ ReceiptAlertsBar: () => null }))
 
 type Tx = Record<string, any>
 
@@ -112,6 +104,12 @@ function shown(): string[] {
   return screen.getAllByText(/^PAYMENT /).map((element) => element.textContent ?? '')
 }
 
+/** Opens one payment's "..." menu and chooses an action from it. */
+async function act(id: string, name: string) {
+  fireEvent.click(screen.getByRole('button', { name: `More actions for PAYMENT ${id}` }))
+  fireEvent.click(await screen.findByRole('menuitem', { name }, SLOW))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.mark.mockReset()
@@ -145,8 +143,8 @@ describe('ReceiptList', () => {
 
     expect(screen.getByRole('table')).toBeTruthy()
     // One set of controls per transaction: it used to be two, one of them hidden.
-    expect(screen.getAllByRole('button', { name: 'Mark as done' })).toHaveLength(3)
-    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Attach receipt' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: /^More actions for PAYMENT / })).toHaveLength(3)
     expect(shown()).toEqual(['PAYMENT a', 'PAYMENT b', 'PAYMENT c'])
     expect(screen.queryByLabelText('Sort')).toBeNull()
   })
@@ -156,8 +154,8 @@ describe('ReceiptList', () => {
     renderList([tx('a'), tx('b'), tx('c')])
 
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Done' })).toHaveLength(3)
-    expect(screen.queryByRole('button', { name: 'Mark as done' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Attach receipt' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: /^More actions for PAYMENT / })).toHaveLength(3)
     expect(shown()).toEqual(['PAYMENT a', 'PAYMENT b', 'PAYMENT c'])
     // Cards have no column headings to sort by, so they get a sort control.
     expect(screen.getByLabelText('Sort')).toBeTruthy()
@@ -214,7 +212,7 @@ describe('ReceiptList', () => {
     })
 
     // Still completed, with no file and no reason: it belongs in this review list.
-    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+    await act('a', 'Reopen')
 
     await waitFor(() => expect(onTransactionRemove).toHaveBeenCalled(), SLOW)
     expect(onTransactionRemove.mock.calls[0]).toEqual(['a', 'completed', 'pending'])
@@ -255,53 +253,57 @@ const OUTSTANDING = {
   search: '',
 }
 
-const totals = () => JSON.parse(screen.getByTestId('totals').textContent ?? '{}')
+/** The counts on the strip's chips: Outstanding is the pending count. */
+const chipCount = (name: RegExp): number =>
+  Number((screen.getByRole('link', { name }).textContent ?? '').replace(/\D/g, ''))
+const totals = () => ({ pending: chipCount(/^Outstanding/), cantFind: chipCount(/^Can't find/) })
+const TO_CONFIRM = { items: [], loadError: null, canConfirm: true }
 
 describe('ReceiptsClient', () => {
   it('takes a finished transaction out of the outstanding list and moves the counts', async () => {
     mocks.mark.mockResolvedValue({ success: true, transaction: tx('b', { status: 'no_receipt_required' }) })
-    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} initialFilters={OUTSTANDING} />)
+    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} toConfirm={TO_CONFIRM} initialFilters={OUTSTANDING} />)
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skip (no receipt needed)' })[1])
+    await act('b', 'No receipt needed')
 
     await waitFor(() => expect(shown()).toEqual(['PAYMENT a', 'PAYMENT c']), SLOW)
     await waitFor(() => expect(mocks.mark).toHaveBeenCalledTimes(1), SLOW)
-    expect(totals()).toMatchObject({ pending: 2, noReceiptRequired: 6, completed: 10 })
+    expect(totals()).toMatchObject({ pending: 2 })
   })
 
   it('puts a transaction back where it was, and the counts with it, when the server says no', async () => {
     let refuse: (value: unknown) => void = () => undefined
     mocks.mark.mockReturnValue(new Promise((resolve) => (refuse = resolve)))
-    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} initialFilters={OUTSTANDING} />)
+    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} toConfirm={TO_CONFIRM} initialFilters={OUTSTANDING} />)
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skip (no receipt needed)' })[1])
+    await act('b', 'No receipt needed')
 
     // Gone at once, and counted as done, before the server has answered.
     await waitFor(() => expect(shown()).toEqual(['PAYMENT a', 'PAYMENT c']), SLOW)
-    expect(totals()).toMatchObject({ pending: 2, noReceiptRequired: 6 })
+    expect(totals()).toMatchObject({ pending: 2 })
 
     refuse({ error: 'Failed to update the transaction.' })
 
     // Back in the middle, not at the end and not gone for good.
     await waitFor(() => expect(shown()).toEqual(['PAYMENT a', 'PAYMENT b', 'PAYMENT c']), SLOW)
-    expect(totals()).toMatchObject({ pending: 3, noReceiptRequired: 5 })
+    expect(totals()).toMatchObject({ pending: 3 })
     await waitFor(() => expect(toasted()).toContain('Failed to update the transaction.'), SLOW)
     // And it can be acted on again.
-    expect(screen.getAllByRole('button', { name: 'Skip (no receipt needed)' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: /^More actions for PAYMENT / })).toHaveLength(3)
   })
 
   it('puts the first and the last transaction back in their own places too', async () => {
     mocks.mark.mockResolvedValue({ error: 'Failed to update the transaction.' })
-    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} initialFilters={OUTSTANDING} />)
+    render(<ReceiptsClient initialData={workspace([tx('a'), tx('b'), tx('c')])} availableCardMembers={[]} toConfirm={TO_CONFIRM} initialFilters={OUTSTANDING} />)
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skip (no receipt needed)' })[0])
+    await act('a', 'No receipt needed')
     await waitFor(() => expect(toasted()).toHaveLength(1), SLOW)
     await waitFor(() => expect(shown()).toEqual(['PAYMENT a', 'PAYMENT b', 'PAYMENT c']), SLOW)
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skip (no receipt needed)' })[2])
+    await act('c', 'No receipt needed')
     await waitFor(() => expect(toasted()).toHaveLength(2), SLOW)
     await waitFor(() => expect(shown()).toEqual(['PAYMENT a', 'PAYMENT b', 'PAYMENT c']), SLOW)
-    expect(totals()).toMatchObject({ pending: 3, noReceiptRequired: 5 })
+    expect(totals()).toMatchObject({ pending: 3 })
   })
 
   it('keeps a changed transaction in an unfiltered list and moves the counts once', async () => {
@@ -310,11 +312,12 @@ describe('ReceiptsClient', () => {
       <ReceiptsClient
         initialData={workspace([tx('a'), tx('b'), tx('c')])}
         availableCardMembers={[]}
+        toConfirm={TO_CONFIRM}
         initialFilters={{ ...OUTSTANDING, showOnlyOutstanding: false }}
       />
     )
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Mark as missing' })[1])
+    await act('b', "Can't find")
 
     await waitFor(() => expect(mocks.mark).toHaveBeenCalledTimes(1), SLOW)
     await waitFor(() => expect(totals()).toMatchObject({ pending: 2, cantFind: 1 }), SLOW)

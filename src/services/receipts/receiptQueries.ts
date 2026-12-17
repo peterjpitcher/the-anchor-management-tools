@@ -21,6 +21,8 @@ import type {
   ReceiptWorkspaceData,
   ReceiptAiSuggestion,
   ReceiptWorkspaceSummary,
+  ReceiptRulesPageData,
+  ReceiptLifetimeTotals,
   ReceiptBulkReviewData,
   ReceiptDetailGroup,
   ReceiptDetailGroupSuggestion,
@@ -50,7 +52,7 @@ import type {
   BulkStatus,
   RulePreviewResult,
 } from './types'
-import { OUTSTANDING_STATUSES, WORKSPACE_PAGE_SIZE } from './types'
+import { DONE_STATUSES, OUTSTANDING_STATUSES, WORKSPACE_PAGE_SIZE } from './types'
 import {
   normalizeVendorInput,
   coerceExpenseCategory,
@@ -424,6 +426,11 @@ function applyWorkspaceFilters<Query>(
     filtered = filtered.in('status', OUTSTANDING_STATUSES)
   }
 
+  // A specific status wins over "done", as it does over "outstanding".
+  if (filters.doneOnly && (!filters.status || filters.status === 'all')) {
+    filtered = filtered.in('status', DONE_STATUSES)
+  }
+
   if (filters.direction && filters.direction !== 'all') {
     filtered = filtered.not(filters.direction === 'in' ? 'amount_in' : 'amount_out', 'is', null)
   }
@@ -584,6 +591,8 @@ export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters
   const page = Number.isFinite(requestedPage) && requestedPage >= 1 ? Math.floor(requestedPage) : 1
   const offset = (page - 1) * pageSize
 
+  const includeRules = filters.includeRules !== false
+
   const isAllTimeView = !filters.month
   const defaultSortColumn: ReceiptSortColumn = isAllTimeView ? 'amount_total' : 'transaction_date'
   const sortColumn: ReceiptSortColumn = filters.sortBy ?? defaultSortColumn
@@ -661,16 +670,23 @@ export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters
     aiStatus,
   ] = await Promise.all([
     baseQuery,
-    supabase
-      .from('receipt_rules')
-      .select('*')
-      .order('priority', { ascending: true })
-      .order('created_at', { ascending: true }),
+    // The Rules tab loads the rules itself: a caller that does not want them (the main list)
+    // sets `includeRules: false` and is spared both reads. The default keeps every other caller
+    // (the agent connector included) exactly as it was.
+    includeRules
+      ? supabase
+          .from('receipt_rules')
+          .select('*')
+          .order('priority', { ascending: true })
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as ReceiptRule[] }),
     fetchSummary(lockDateRead),
     canonicalVendorQuery,
     monthsQuery,
     cardMembersQuery,
-    queryReceiptGovernanceItems(),
+    includeRules
+      ? queryReceiptGovernanceItems()
+      : Promise.resolve({ conflicts: [], suggestions: [], suggestionsTotal: 0 }),
     // The list still loads if this cannot be worked out; the notice above it is simply left off.
     queryReceiptAiStatus().catch((aiStatusError: unknown) => {
       console.error('Failed to load AI classification status for receipts workspace:', aiStatusError)
@@ -780,6 +796,62 @@ export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters
     knownVendors,
     availableMonths,
     availableCardMembers,
+  }
+}
+
+/**
+ * The Rules tab's data: the same rules, conflicts and suggestions the workspace loads, and the
+ * receipts AI spend that used to be a card on the main page.
+ */
+export async function queryReceiptRulesPageData(): Promise<ReceiptRulesPageData> {
+  const supabase = createAdminClient()
+  const [{ data: rules, error: rulesError }, governance, { data: usageData, error: usageError }] = await Promise.all([
+    supabase
+      .from('receipt_rules')
+      .select('*')
+      .order('priority', { ascending: true })
+      .order('created_at', { ascending: true }),
+    queryReceiptGovernanceItems(),
+    // Receipts spend only. The app-wide total includes recruitment and is not this section's figure.
+    (supabase as any).rpc('get_receipt_ai_usage'),
+  ])
+
+  if (rulesError) {
+    console.error('Failed to load receipt rules:', rulesError)
+    throw rulesError
+  }
+  if (usageError) {
+    console.error('Failed to fetch receipts AI usage', usageError)
+  }
+
+  const aiUsageBreakdown = usageError ? null : readAiUsage(usageData)
+  return {
+    rules: rules ?? [],
+    ruleConflicts: governance.conflicts,
+    ruleSuggestions: governance.suggestions,
+    suggestionsTotal: governance.suggestionsTotal,
+    aiUsageBreakdown,
+    openAICost: aiUsageBreakdown?.total_cost ?? 0,
+  }
+}
+
+/** The lifetime count of payments in each status: one cheap read, not a workspace load. */
+export async function queryReceiptLifetimeTotals(): Promise<ReceiptLifetimeTotals> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase.rpc('count_receipt_statuses')
+  if (error) {
+    console.error('Failed to count receipt statuses', error)
+  }
+  const counts = Array.isArray(data) ? data[0] : data
+  return {
+    totals: {
+      pending: Number(counts?.pending ?? 0),
+      completed: Number(counts?.completed ?? 0),
+      autoCompleted: Number(counts?.auto_completed ?? 0),
+      noReceiptRequired: Number(counts?.no_receipt_required ?? 0),
+      cantFind: Number(counts?.cant_find ?? 0),
+    },
+    totalsUnavailable: Boolean(error),
   }
 }
 

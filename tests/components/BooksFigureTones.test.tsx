@@ -25,7 +25,7 @@ vi.mock('@/app/actions/receipts', () => ({
   updateReceiptClassification: vi.fn(),
 }))
 
-// Figure colours dropped in the page-contract pass, restored with the DS Stat tone and delta.
+// Figure colours dropped in the page-contract pass, kept on the stat strip chip tone.
 describe('Books figures keep their good and bad news colours', () => {
   it('shows a rising bank balance as a green rise and a falling one as a red fall', () => {
     const { unmount } = render(
@@ -38,7 +38,9 @@ describe('Books figures keep their good and bad news colours', () => {
         canManage
       />,
     )
-    expect(screen.getByText('50%')).toHaveClass('text-success-fg')
+    const rising = screen.getByText('Latest statement balance').parentElement
+    expect(rising).toHaveClass('text-success-fg')
+    expect(rising).toHaveTextContent('+50%')
     unmount()
 
     render(
@@ -51,7 +53,9 @@ describe('Books figures keep their good and bad news colours', () => {
         canManage
       />,
     )
-    expect(screen.getByText('25%')).toHaveClass('text-danger-fg')
+    const falling = screen.getByText('Latest statement balance').parentElement
+    expect(falling).toHaveClass('text-danger-fg')
+    expect(falling).toHaveTextContent('-25%')
   })
 
   it('shows a cash-up year that is short on cash in red', () => {

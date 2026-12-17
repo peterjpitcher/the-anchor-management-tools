@@ -2,11 +2,16 @@
 
 import { useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Button, toast } from '@/ds'
+import { Button, Dropdown, DropdownItem, Icon, toast } from '@/ds'
 import { requeueUnclassifiedTransactions } from '@/app/actions/receipts'
 import { usePermissions } from '@/contexts/PermissionContext'
 
-export function ReceiptReclassify() {
+/**
+ * The header's "More" menu. Re-classify untagged lives here: it is a clean-up, not a daily
+ * button. The request runs from this component, which stays mounted while the menu opens and
+ * closes, so choosing the item does not lose the pending state or the result.
+ */
+export function ReceiptMoreMenu() {
   const { hasPermission } = usePermissions()
   const canManage = hasPermission('receipts', 'manage')
   const router = useRouter()
@@ -43,13 +48,16 @@ export function ReceiptReclassify() {
   }
 
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      onClick={handleRequeue}
-      loading={isPending}
+    <Dropdown
+      trigger={
+        <Button variant="ghost" size="sm" icon={<Icon name="moreHorizontal" size={16} />} loading={isPending}>
+          More
+        </Button>
+      }
     >
-      Re-classify Untagged
-    </Button>
+      <DropdownItem onClick={handleRequeue} disabled={isPending}>
+        Re-classify untagged
+      </DropdownItem>
+    </Dropdown>
   )
 }
