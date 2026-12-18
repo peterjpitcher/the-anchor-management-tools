@@ -165,9 +165,9 @@ function describeExclusions(uncosted: number, salaried: number): string {
 function coverageNote(coverage: CostCoverage, summary: RotaSummary): string | null {
   switch (coverage) {
     case 'complete':
-      return 'Every scheduled shift is costed';
+      return 'Every scheduled shift is costed, including 12.07% holiday pay';
     case 'partial':
-      return `Partial: excludes ${describeExclusions(summary.weekTotals.uncostedShiftCount, salariedShiftCount(summary))}`;
+      return `Includes holiday pay. Partial: excludes ${describeExclusions(summary.weekTotals.uncostedShiftCount, salariedShiftCount(summary))}`;
     case 'missing_rate':
       return 'No pay rate is configured for any of these shifts';
     case 'salaried':

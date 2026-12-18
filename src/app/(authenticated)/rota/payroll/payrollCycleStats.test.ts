@@ -119,3 +119,24 @@ describe('computeEmployeeCards', () => {
     expect(computeEmployeeCards([], '2026-03-16')).toEqual([]);
   });
 });
+
+describe('holiday pay on payroll totals', () => {
+  it('adds 12.07% rolled-up holiday pay to earned to date', () => {
+    const row = {
+      employeeName: 'A', employeeId: 'e1', date: '2026-01-05', department: 'bar',
+      plannedHours: 8, actualHours: 8, hourlyRate: 12.5, totalPay: 100, flags: '',
+      plannedStart: null, plannedEnd: null, actualStart: null, actualEnd: null,
+      shiftId: null, sessionId: null, note: null, sessionNote: null, sickReason: null,
+      standardHours: 8, premiumHours: 0, multiplier: null, effectiveRate: 12.5, premiumReason: null, premiumPay: 0,
+    } as PayrollRow;
+
+    const stats = computeCycleStats([row], '2026-01-06');
+    expect(stats.earnedToDate).toBe(100);
+    expect(stats.holidayPayToDate).toBe(12.07);
+    expect(stats.totalCostToDate).toBe(112.07);
+
+    const [card] = computeEmployeeCards([row], '2026-01-06');
+    expect(card.holidayPayToDate).toBe(12.07);
+    expect(card.totalCostToDate).toBe(112.07);
+  });
+});

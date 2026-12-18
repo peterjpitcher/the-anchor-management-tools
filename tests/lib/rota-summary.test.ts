@@ -139,7 +139,8 @@ describe('buildRotaSummary', () => {
     },
   ];
 
-  it('calculates scheduled costs, day wage percentages, and employee cost statuses', () => {
+  it('calculates scheduled costs including 12.07% holiday pay, day wage percentages, and employee cost statuses', () => {
+    // 8h at £10 = £80 basic, plus 12.07% rolled-up holiday pay = £89.66.
     const summary = buildRotaSummary({
       site: { id: 'site-1', name: 'The Anchor' },
       payrollPeriod: period,
@@ -160,7 +161,7 @@ describe('buildRotaSummary', () => {
 
     expect(summary.employeeTotals['emp-hourly']).toMatchObject({
       periodHours: 8,
-      estimatedCost: 80,
+      estimatedCost: 89.66,
       costStatus: 'complete',
     });
     expect(summary.employeeTotals['emp-missing-rate']).toMatchObject({
@@ -177,19 +178,20 @@ describe('buildRotaSummary', () => {
 
     expect(summary.dayTotals['2026-03-16']).toMatchObject({
       hours: 17,
-      estimatedCost: 80,
+      estimatedCost: 89.66,
       salesTarget: 400,
-      wagePercent: 20,
+      
       uncostedShiftCount: 2,
     });
     expect(summary.weekTotals).toMatchObject({
-      estimatedCost: 80,
+      estimatedCost: 89.66,
       salesTarget: 1400,
       targetPercent: 25,
       uncostedShiftCount: 2,
     });
-    expect(summary.weekTotals.wagePercent).toBeCloseTo(5.71, 2);
-    expect(summary.roleTotals.Bar).toMatchObject({ employeeCount: 2, periodHours: 14, estimatedCost: 80 });
+    expect(summary.dayTotals['2026-03-16'].wagePercent).toBeCloseTo(22.42, 2);
+    expect(summary.weekTotals.wagePercent).toBeCloseTo(6.4, 2);
+    expect(summary.roleTotals.Bar).toMatchObject({ employeeCount: 2, periodHours: 14, estimatedCost: 89.66 });
   });
 
   it('hides cost and wage percentage calculations when no rate context is provided', () => {
@@ -271,18 +273,18 @@ describe('buildRotaSummary', () => {
 
     expect(summary.employeeTotals['emp-hourly']).toMatchObject({
       periodHours: 6,
-      estimatedCost: 60,
+      estimatedCost: 67.24,
       costStatus: 'complete',
     });
     expect(summary.dayTotals['2026-04-25']).toMatchObject({
       hours: 6,
-      estimatedCost: 60,
-      wagePercent: 6,
+      estimatedCost: 67.24,
+      wagePercent: 6.72,
     });
     expect(summary.weekTotals).toMatchObject({
-      estimatedCost: 120,
+      estimatedCost: 134.48,
       salesTarget: 2000,
-      wagePercent: 6,
+      wagePercent: 6.72,
     });
   });
 });
