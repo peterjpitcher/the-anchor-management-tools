@@ -63,10 +63,13 @@ function buildDatabase(approvalDelete: 'ok' | 'refused') {
   const db = createRecordingSupabase({
     tables: {
       payroll_month_approvals: () => (approvalDelete === 'ok' ? { data: null, error: null } : REFUSED),
-      payroll_periods: () => ({
-        data: { id: 'period-1', year: YEAR, month: MONTH, period_start: '2026-09-25', period_end: '2026-10-24' },
-        error: null,
-      }),
+      // Neighbouring-month lookups (maybeSingle) find no row, so only this month changes.
+      payroll_periods: (query) => (called(query, 'maybeSingle')
+        ? { data: null, error: null }
+        : {
+            data: { id: 'period-1', year: YEAR, month: MONTH, period_start: '2026-09-25', period_end: '2026-10-24' },
+            error: null,
+          }),
     },
   })
   const client = {

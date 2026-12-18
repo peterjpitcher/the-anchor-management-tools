@@ -22,7 +22,7 @@ import { logAuditEvent } from '@/app/actions/audit';
 import { getRotaSettings } from '@/app/actions/rota-settings';
 import { PAYROLL_COULDNT_WORK_FLAG } from '@/lib/rota/payroll-flags';
 import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
-import { hasPayrollVariance, validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
+import { hasPayrollVariance, planAdjacentPayrollPeriodEdges, validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import {
@@ -132,6 +132,53 @@ export async function updatePayrollPeriod(
 
   const supabase = createAdminClient();
 
+  // Keep the periods joined up. A day between two periods disappears from the staff
+  // portal and from both months' pay (December 2026: 18 to 24 Dec went missing).
+  const previousMonth = month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+  const nextMonth = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+  const [previousResult, nextResult] = await Promise.all([
+    supabase
+      .from('payroll_periods')
+      .select('id, year, month, period_start, period_end')
+      .eq('year', previousMonth.year)
+      .eq('month', previousMonth.month)
+      .maybeSingle(),
+    supabase
+      .from('payroll_periods')
+      .select('id, year, month, period_start, period_end')
+      .eq('year', nextMonth.year)
+      .eq('month', nextMonth.month)
+      .maybeSingle(),
+  ]);
+  if (previousResult.error || nextResult.error) {
+    return { success: false, error: 'The neighbouring pay periods could not be checked. Please try again.' };
+  }
+  const previousPeriod = (previousResult.data ?? null) as PayrollPeriod | null;
+  const nextPeriod = (nextResult.data ?? null) as PayrollPeriod | null;
+
+  const plan = planAdjacentPayrollPeriodEdges(periodStart, periodEnd, previousPeriod, nextPeriod);
+  if (!plan.ok) return { success: false, error: plan.error };
+
+  // A month whose payroll has already gone to the accountant must not change quietly.
+  const movingNeighbours = [
+    plan.previousEnd ? previousMonth : null,
+    plan.nextStart ? nextMonth : null,
+  ].filter((m): m is { year: number; month: number } => m !== null);
+  for (const neighbour of movingNeighbours) {
+    const { data: sent } = await supabase
+      .from('payroll_month_approvals')
+      .select('email_sent_at')
+      .eq('year', neighbour.year)
+      .eq('month', neighbour.month)
+      .maybeSingle();
+    if (sent?.email_sent_at) {
+      return {
+        success: false,
+        error: `These dates would change ${payrollMonthLabel(neighbour.year, neighbour.month)}, whose payroll has already been sent. Pick dates that still join up with it.`,
+      };
+    }
+  }
+
   const { data, error } = await supabase
     .from('payroll_periods')
     .upsert(
@@ -143,9 +190,40 @@ export async function updatePayrollPeriod(
 
   if (error) return { success: false, error: error.message };
 
+  const neighbourFailures: string[] = [];
+  const neighbourMoves: { period: PayrollPeriod; patch: Partial<PayrollPeriod> }[] = [];
+  if (plan.previousEnd && previousPeriod) {
+    neighbourMoves.push({ period: previousPeriod, patch: { period_end: plan.previousEnd } });
+  }
+  if (plan.nextStart && nextPeriod) {
+    neighbourMoves.push({ period: nextPeriod, patch: { period_start: plan.nextStart } });
+  }
+
+  for (const move of neighbourMoves) {
+    const { error: moveError } = await supabase
+      .from('payroll_periods')
+      .update(move.patch)
+      .eq('id', move.period.id);
+    const label = payrollMonthLabel(move.period.year, move.period.month);
+    if (moveError) {
+      neighbourFailures.push(label);
+      continue;
+    }
+    if (!(await invalidatePayrollApproval(supabase, move.period.year, move.period.month))) {
+      return { success: false, error: approvalNotClearedError(move.period.year, move.period.month, 'The pay period dates were saved') };
+    }
+  }
+
   const approvalCleared = await invalidatePayrollApproval(supabase, year, month);
 
   revalidatePath('/rota/payroll');
+  revalidatePath('/portal/shifts');
+  if (neighbourFailures.length > 0) {
+    return {
+      success: false,
+      error: `The pay period dates were saved, but ${neighbourFailures.join(' and ')} could not be moved to join up, so some days may be missing from a pay period. Please save again.`,
+    };
+  }
   if (!approvalCleared) {
     return { success: false, error: approvalNotClearedError(year, month, 'The pay period dates were saved') };
   }
