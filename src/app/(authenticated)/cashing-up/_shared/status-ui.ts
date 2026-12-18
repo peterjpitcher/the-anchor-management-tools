@@ -41,7 +41,7 @@ export function targetPerformanceRowClass(percent: number | null): string | unde
   return 'bg-danger-soft hover:bg-danger-soft'
 }
 
-/** A till count against the Z-read: short, over, or balanced to the penny. */
+/** A till count against the cashing up figure: short, over, or balanced to the penny. */
 export type CashVarianceKind = 'shortfall' | 'overage' | 'balanced'
 
 /**

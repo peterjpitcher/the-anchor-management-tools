@@ -876,12 +876,12 @@ export function DailyClient({
               </div>
 
               <div className="flex justify-between items-center pt-1.5 border-t border-border">
-                <span className="text-xs text-text-muted font-medium">Expected (Z-Read):</span>
+                <span className="text-xs text-text-muted font-medium">Expected (cashing up):</span>
                 <div className="flex items-center gap-1">
                   <span className="text-text-soft text-xs" aria-hidden="true">£</span>
                   <Input
                     id="input-cash-expected"
-                    aria-label="Expected cash (Z-Read)"
+                    aria-label="Expected cash (cashing up)"
                     type="number"
                     inputMode="decimal"
                     step="0.01"
