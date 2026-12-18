@@ -661,9 +661,19 @@ export default function PayrollClient({
                       <span className="font-medium text-text-strong">{card.actualHours.toFixed(1)}h</span>
                     </div>
                   </div>
+                  <div className="space-y-1 border-t border-border pt-2 text-xs text-text-muted">
+                    <div className="flex justify-between">
+                      <span>Basic pay</span>
+                      <span className="font-medium text-text-strong">£{card.earnedToDate.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Holiday pay (12.07%)</span>
+                      <span className="font-medium text-text-strong">£{card.holidayPayToDate.toFixed(2)}</span>
+                    </div>
+                  </div>
                   <div className="flex justify-between border-t border-border pt-2 text-xs">
                     <span className="font-medium text-text-muted">Earned to date</span>
-                    <span className="font-bold text-success-fg">£{card.earnedToDate.toFixed(2)}</span>
+                    <span className="font-bold text-success-fg">£{card.totalCostToDate.toFixed(2)}</span>
                   </div>
                 </CardBody>
               </Card>
