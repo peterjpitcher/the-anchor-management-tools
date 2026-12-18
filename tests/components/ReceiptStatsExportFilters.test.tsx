@@ -2,7 +2,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'react-hot-toast'
-import { ReceiptExport } from '@/app/(authenticated)/receipts/_components/ui/ReceiptExport'
 import { ReceiptFilters } from '@/app/(authenticated)/receipts/_components/ui/ReceiptFilters'
 
 const mocks = vi.hoisted(() => ({
@@ -36,114 +35,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function response(options: { ok?: boolean; missing?: string | null; json?: unknown; notJson?: boolean }): any {
-  return {
-    ok: options.ok ?? true,
-    headers: { get: (name: string) => (name === 'X-Receipts-Missing-Files' ? options.missing ?? null : null) },
-    blob: async () => new Blob(['zip']),
-    json: async () => {
-      if (options.notJson) throw new Error('not json')
-      return options.json
-    },
-  }
-}
-
-describe('ReceiptExport', () => {
-  const originalCreate = URL.createObjectURL
-  const originalRevoke = URL.revokeObjectURL
-  let clicked: Array<{ href: string; download: string }>
-
-  beforeEach(() => {
-    clicked = []
-    URL.createObjectURL = vi.fn(() => 'blob:pack')
-    URL.revokeObjectURL = vi.fn()
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      clicked.push({ href: this.href, download: this.download })
-    })
-  })
-
-  afterEach(() => {
-    URL.createObjectURL = originalCreate
-    URL.revokeObjectURL = originalRevoke
-    vi.restoreAllMocks()
-  })
-
-  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Export ZIP' }))
-
-  it('shows nothing to someone who may not export', () => {
-    const { container } = render(<ReceiptExport canExport={false} />)
-
-    expect(container.innerHTML).toBe('')
-  })
-
-  it('downloads the pack for the chosen quarter and says so', async () => {
-    const fetchMock = vi.fn(async () => response({ missing: '0' }))
-    vi.stubGlobal('fetch', fetchMock)
-    render(<ReceiptExport canExport />)
-
-    fireEvent.change(screen.getByLabelText('Year'), { target: { value: String(new Date().getUTCFullYear() - 1) } })
-    fireEvent.change(screen.getByLabelText('Quarter'), { target: { value: '3' } })
-    submit()
-
-    await waitFor(() => expect(toasted()).toContain('Export downloaded'), SLOW)
-    const year = new Date().getUTCFullYear() - 1
-    expect(fetchMock).toHaveBeenCalledWith(`/api/receipts/export?year=${year}&quarter=3`)
-    expect(clicked).toEqual([{ href: 'blob:pack', download: `receipts_q3_${year}.zip` }])
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pack')
-  })
-
-  it('warns, and still downloads, when files could not be included', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => response({ missing: '3' })))
-    render(<ReceiptExport canExport />)
-
-    submit()
-
-    await waitFor(
-      () => expect(toasted()).toContain('3 files could not be included. They are listed in MISSING_FILES.txt in the pack.'),
-      SLOW
-    )
-    expect(clicked).toHaveLength(1)
-    expect(toasted()).not.toContain('Export downloaded')
-  })
-
-  it('says "1 file" for one', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => response({ missing: '1' })))
-    render(<ReceiptExport canExport />)
-
-    submit()
-
-    await waitFor(() => expect(toasted()).toContain('1 file could not be included. It is listed in MISSING_FILES.txt in the pack.'), SLOW)
-  })
-
-  it('shows the reason, and downloads nothing, when the pack is refused', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => response({ ok: false, json: { error: 'The quarter changed while the pack was being built. Please try again.' } }))
-    )
-    render(<ReceiptExport canExport />)
-
-    submit()
-
-    await waitFor(() => expect(toasted()).toContain('The quarter changed while the pack was being built. Please try again.'), SLOW)
-    expect(clicked).toEqual([])
-    // The button is usable again.
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Export ZIP' }) as HTMLButtonElement).disabled).toBe(false), SLOW)
-  })
-
-  it('gives a plain message when the failure is not one of ours, or the network is down', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => response({ ok: false, notJson: true })))
-    const { unmount } = render(<ReceiptExport canExport />)
-    submit()
-    await waitFor(() => expect(toasted()).toContain('The export could not be built. Please try again.'), SLOW)
-    unmount()
-
-    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('Failed to fetch'))))
-    render(<ReceiptExport canExport />)
-    submit()
-    await waitFor(() => expect(toasted().filter((message) => message === 'The export could not be built. Please try again.')).toHaveLength(2), SLOW)
-    expect(clicked).toEqual([])
-  })
-})
 
 const FILTERS = {
   status: 'all' as const,

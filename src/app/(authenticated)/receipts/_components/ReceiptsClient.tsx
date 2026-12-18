@@ -30,6 +30,11 @@ interface ReceiptsClientProps {
   initialData: ReceiptWorkspaceData
   availableCardMembers: string[]
   toConfirm: ReceiptsToConfirm
+  /**
+   * Payments in quarters already given to the accountant that changed since (late additions).
+   * Undefined when this person cannot take packs; null when the count could not be read.
+   */
+  newForAccountant?: number | null
   /** `?view=confirm`: show the payments to confirm in place of the list. */
   view?: 'confirm' | null
   initialFilters: {
@@ -78,7 +83,7 @@ function updateSummaryForStatusChange(
   }))
 }
 
-export default function ReceiptsClient({ initialData, availableCardMembers, toConfirm, view = null, initialFilters }: ReceiptsClientProps) {
+export default function ReceiptsClient({ initialData, availableCardMembers, toConfirm, newForAccountant, view = null, initialFilters }: ReceiptsClientProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -186,7 +191,7 @@ export default function ReceiptsClient({ initialData, availableCardMembers, toCo
   const totalPages = Math.ceil(pagination.total / pagination.pageSize)
 
   // Chips. Counts come from the optimistic `summary` state, so marking a payment moves them at
-  // once. Unknown is shown as "?", never 0. R2 adds "New for accountant" after "To confirm".
+  // once. Unknown is shown as "?", never 0.
   const unknown = Boolean(summary.totalsUnavailable)
   const count = (value: number): number | string => (unknown ? '?' : value)
   const toConfirmFailed = toConfirm.loadError !== null
@@ -233,6 +238,18 @@ export default function ReceiptsClient({ initialData, availableCardMembers, toCo
       href: '/receipts?view=confirm',
       active: showingConfirm,
       tone: toConfirmFailed ? 'danger' : 'warning',
+    })
+  }
+
+  // A plain figure, not a filter: the late additions travel in the next accountant pack, opened
+  // from the header. Shown when there are some, or as "?" when the count could not be read.
+  if (newForAccountant !== undefined && newForAccountant !== 0) {
+    chips.push({
+      id: 'new-for-accountant',
+      label: 'New for accountant',
+      value: newForAccountant === null ? '?' : newForAccountant,
+      hint: newForAccountant === null ? 'Could not load' : 'goes in the next accountant pack',
+      tone: newForAccountant === null ? 'danger' : 'default',
     })
   }
 

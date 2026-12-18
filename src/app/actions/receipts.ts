@@ -55,6 +55,16 @@ export type {
 } from '@/services/receipts'
 
 import type { ReceiptTransaction } from '@/types/database'
+import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  listPacks,
+  loadLateChanges,
+  loadPackPlan,
+  markPackSent,
+  type PackListItem,
+  type PackPlan,
+} from '@/services/receipts/receiptPacks'
+import { countLateChanges } from '@/lib/receipts/packs'
 import { performApplyReceiptBulkClassification, type BulkApplyResult } from '@/services/receipts/receiptBulkApply'
 import {
   loadCustomerPaymentsToConfirm,
@@ -1373,4 +1383,100 @@ export async function dismissCustomerPayment(input: { matchId: string }): Promis
     revalidatePath('/receipts')
   }
   return result
+}
+
+/**
+ * Read only. The next accountant pack: which quarter it covers (the one after the latest sent
+ * pack, or the quarter given if nothing has been sent for it), how many payments that quarter
+ * holds and what has changed since in quarters already sent (receipts added or removed, status,
+ * category and reason changes, new and deleted payments). Also lists the quarters that can still
+ * be chosen. Needs receipts export.
+ */
+export async function getReceiptPackPlan(
+  input: { year?: number; quarter?: number } = {}
+): Promise<{ success?: boolean; error?: string; data?: PackPlan }> {
+  const canExport = await checkUserPermission('receipts', 'export')
+  if (!canExport) return { error: 'Insufficient permissions' }
+
+  const year = Number(input?.year)
+  const quarter = Number(input?.quarter)
+  const choice = Number.isInteger(year) && Number.isInteger(quarter) ? { year, quarter } : undefined
+  try {
+    return { success: true, data: await loadPackPlan(createAdminClient(), choice) }
+  } catch (error) {
+    console.error('Failed to load the accountant pack plan:', error instanceof Error ? error.message : String(error))
+    return { error: 'The next pack could not be worked out. Please try again.' }
+  }
+}
+
+/**
+ * Read only. A single number for the "New for accountant" chip: how many payments in quarters
+ * already sent have changed since. count is null when it could not be worked out, never 0, so a
+ * failure is not shown as "nothing new". Needs receipts export.
+ */
+export async function getReceiptPackLateCount(): Promise<{ count: number | null }> {
+  const canExport = await checkUserPermission('receipts', 'export')
+  if (!canExport) return { count: null }
+  try {
+    const rows = await loadLateChanges(createAdminClient())
+    return { count: countLateChanges(rows).payments }
+  } catch (error) {
+    console.error('Failed to count the late additions:', error instanceof Error ? error.message : String(error))
+    return { count: null }
+  }
+}
+
+/**
+ * Read only. The most recent accountant packs, newest first: label, draft or sent, when it was
+ * sent and by whom. Needs receipts export.
+ */
+export async function listReceiptPacks(): Promise<{ success?: boolean; error?: string; data?: PackListItem[] }> {
+  const canExport = await checkUserPermission('receipts', 'export')
+  if (!canExport) return { error: 'Insufficient permissions' }
+  try {
+    return { success: true, data: await listPacks(createAdminClient()) }
+  } catch (error) {
+    console.error('Failed to list the accountant packs:', error instanceof Error ? error.message : String(error))
+    return { error: 'The past packs could not be loaded.' }
+  }
+}
+
+/**
+ * Writes. Marks a downloaded draft pack as sent to the accountant, which fixes what the
+ * accountant holds: later changes to those payments travel as late additions in the next pack.
+ * Only a draft, and only a full pack (downloaded by a super admin, so it held expenses, gaming
+ * machine duty and the claim summary). Needs receipts export and a super admin. Returns the last
+ * day of the period so the caller can offer to move the lock date to it.
+ */
+export async function markReceiptPackSent(
+  packId: string
+): Promise<{ success?: boolean; error?: string; data?: { periodEnd: string; label: string } }> {
+  const canExport = await checkUserPermission('receipts', 'export')
+  if (!canExport) return { error: 'Insufficient permissions' }
+  if (!UUID_PATTERN.test(String(packId ?? ''))) return { error: 'That pack could not be found.' }
+  if (!(await currentUserCanGovernReceiptRules())) {
+    return { error: 'Only a super admin can mark a pack as sent.' }
+  }
+
+  const actor = await requireCurrentUser()
+  let result: Awaited<ReturnType<typeof markPackSent>>
+  try {
+    result = await markPackSent(createAdminClient(), packId, actor.user_id)
+  } catch (error) {
+    console.error('Marking a pack sent failed:', error instanceof Error ? error.message : String(error))
+    result = { success: false, error: 'The pack could not be marked as sent. Please try again.' }
+  }
+
+  await logReceiptAudit(actor, {
+    operation_type: 'mark_pack_sent',
+    resource_type: 'receipt_packs',
+    resource_id: packId,
+    operation_status: result.success ? 'success' : 'failure',
+    error_message: result.success ? undefined : result.error,
+    additional_info: result.success ? { label: result.label, period_end: result.periodEnd } : undefined,
+  })
+
+  if (!result.success) return { error: result.error }
+  revalidatePath('/receipts')
+  return { success: true, data: { periodEnd: result.periodEnd, label: result.label } }
 }
