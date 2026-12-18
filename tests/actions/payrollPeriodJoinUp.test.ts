@@ -35,7 +35,7 @@ function eqValue(query: RecordedQuery, column: string): unknown {
   return argsOf(query, 'eq').find(args => args[0] === column)?.[1]
 }
 
-function buildDatabase(options: { sentMonths?: string[] } = {}) {
+function buildDatabase(options: { sentMonths?: string[]; sentLookupFails?: boolean } = {}) {
   const db = createRecordingSupabase({
     tables: {
       payroll_periods: (query) => {
@@ -49,6 +49,7 @@ function buildDatabase(options: { sentMonths?: string[] } = {}) {
       },
       payroll_month_approvals: (query) => {
         if (called(query, 'maybeSingle')) {
+          if (options.sentLookupFails) return { data: null, error: { message: 'boom' } }
           const key = `${eqValue(query, 'year')}-${eqValue(query, 'month')}`
           return { data: options.sentMonths?.includes(key) ? { email_sent_at: '2026-12-01T10:00:00Z' } : null, error: null }
         }
@@ -106,5 +107,25 @@ describe('updatePayrollPeriod keeps pay periods joined up', () => {
       error: 'These dates would change November 2026, whose payroll has already been sent. Pick dates that still join up with it.',
     })
     expect(db.queries.some(q => q.table === 'payroll_periods' && called(q, 'upsert'))).toBe(false)
+  })
+
+  it('refuses to move a neighbour when its payroll sent status cannot be read', async () => {
+    const db = buildDatabase({ sentLookupFails: true })
+
+    const result = await updatePayrollPeriod(2026, 12, '2026-11-25', '2026-12-17')
+
+    expect(result.success).toBe(false)
+    expect(db.queries.some(q => q.table === 'payroll_periods' && (called(q, 'upsert') || called(q, 'update')))).toBe(false)
+  })
+
+  it('clears the approval of both changed months', async () => {
+    const db = buildDatabase()
+
+    await updatePayrollPeriod(2026, 12, '2026-11-25', '2026-12-17')
+
+    const cleared = db.queries
+      .filter(q => q.table === 'payroll_month_approvals' && called(q, 'delete'))
+      .map(q => `${eqValue(q, 'year')}-${eqValue(q, 'month')}`)
+    expect(cleared).toEqual(['2026-12', '2027-1'])
   })
 })

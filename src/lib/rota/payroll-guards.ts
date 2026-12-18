@@ -65,8 +65,8 @@ function monthLabel(year: number, month: number): string {
  * when December's end moved to 17 December and January still started on 25 December.
  *
  * Given the new dates for one month, this says where its neighbours' touching edges must
- * move so the periods still join. It refuses only when a neighbour would be left with no
- * days at all.
+ * move so the periods still join. It refuses only when a neighbour would be left too short
+ * for the table's rule that a period ends after it starts.
  */
 export function planAdjacentPayrollPeriodEdges(
   periodStart: string,
@@ -80,14 +80,15 @@ export function planAdjacentPayrollPeriodEdges(
   const previousEnd = previous && previous.period_end !== wantedPreviousEnd ? wantedPreviousEnd : null
   const nextStart = next && next.period_start !== wantedNextStart ? wantedNextStart : null
 
-  if (previous && previousEnd && previousEnd < previous.period_start) {
+  // payroll_periods requires period_end > period_start, so a neighbour needs at least two days.
+  if (previous && previousEnd && previousEnd <= previous.period_start) {
     return {
       ok: false,
       error: `That start date would leave ${monthLabel(previous.year, previous.month)} with no days. Pick a start date after ${previous.period_start}.`,
     }
   }
 
-  if (next && nextStart && nextStart > next.period_end) {
+  if (next && nextStart && nextStart >= next.period_end) {
     return {
       ok: false,
       error: `That end date would leave ${monthLabel(next.year, next.month)} with no days. Pick an end date before ${next.period_end}.`,

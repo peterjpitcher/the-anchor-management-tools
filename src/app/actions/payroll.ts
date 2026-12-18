@@ -165,12 +165,15 @@ export async function updatePayrollPeriod(
     plan.nextStart ? nextMonth : null,
   ].filter((m): m is { year: number; month: number } => m !== null);
   for (const neighbour of movingNeighbours) {
-    const { data: sent } = await supabase
+    const { data: sent, error: sentError } = await supabase
       .from('payroll_month_approvals')
       .select('email_sent_at')
       .eq('year', neighbour.year)
       .eq('month', neighbour.month)
       .maybeSingle();
+    if (sentError) {
+      return { success: false, error: 'The neighbouring pay periods could not be checked. Please try again.' };
+    }
     if (sent?.email_sent_at) {
       return {
         success: false,
@@ -199,22 +202,27 @@ export async function updatePayrollPeriod(
     neighbourMoves.push({ period: nextPeriod, patch: { period_start: plan.nextStart } });
   }
 
+  // Every month whose dates changed loses its approval. Try them all, even after a failure,
+  // so one refused delete never leaves another changed month with a stale approval.
+  const changedMonths: { year: number; month: number }[] = [{ year, month }];
   for (const move of neighbourMoves) {
     const { error: moveError } = await supabase
       .from('payroll_periods')
       .update(move.patch)
       .eq('id', move.period.id);
-    const label = payrollMonthLabel(move.period.year, move.period.month);
     if (moveError) {
-      neighbourFailures.push(label);
+      neighbourFailures.push(payrollMonthLabel(move.period.year, move.period.month));
       continue;
     }
-    if (!(await invalidatePayrollApproval(supabase, move.period.year, move.period.month))) {
-      return { success: false, error: approvalNotClearedError(move.period.year, move.period.month, 'The pay period dates were saved') };
-    }
+    changedMonths.push({ year: move.period.year, month: move.period.month });
   }
 
-  const approvalCleared = await invalidatePayrollApproval(supabase, year, month);
+  const approvalsNotCleared: { year: number; month: number }[] = [];
+  for (const changed of changedMonths) {
+    if (!(await invalidatePayrollApproval(supabase, changed.year, changed.month))) {
+      approvalsNotCleared.push(changed);
+    }
+  }
 
   revalidatePath('/rota/payroll');
   revalidatePath('/portal/shifts');
@@ -224,8 +232,9 @@ export async function updatePayrollPeriod(
       error: `The pay period dates were saved, but ${neighbourFailures.join(' and ')} could not be moved to join up, so some days may be missing from a pay period. Please save again.`,
     };
   }
-  if (!approvalCleared) {
-    return { success: false, error: approvalNotClearedError(year, month, 'The pay period dates were saved') };
+  if (approvalsNotCleared.length > 0) {
+    const first = approvalsNotCleared[0];
+    return { success: false, error: approvalNotClearedError(first.year, first.month, 'The pay period dates were saved') };
   }
   return { success: true, data: data as PayrollPeriod };
 }

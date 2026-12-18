@@ -66,4 +66,9 @@ describe('planAdjacentPayrollPeriodEdges', () => {
     const result = planAdjacentPayrollPeriodEdges('2026-11-25', '2027-01-30', november, january)
     expect(result.ok).toBe(false)
   })
+
+  it('refuses dates that would leave a neighbouring month with a single day, which the table forbids', () => {
+    const result = planAdjacentPayrollPeriodEdges('2026-11-25', '2027-01-23', november, january)
+    expect(result.ok).toBe(false)
+  })
 })
