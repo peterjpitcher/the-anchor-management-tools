@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
+import { clampEmployeeRosterPageSize } from '@/lib/employees/roster-paging';
 import { normalizePersonName } from '@/lib/names';
 import { isSigningOwnedChecklistField } from '@/lib/employees/checklist-rules';
 import {
@@ -15,7 +16,7 @@ import {
   type LoginMoveAuthority,
 } from '@/lib/employees/login-email';
 import { z } from 'zod';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateInLondon, getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
 import { countAllowanceDays, getHolidayYear, getHolidayYearBounds } from '@/lib/leave/working-days';
 import { consumesAllowance, getAllowanceConsumingTypes } from '@/lib/leave/leave-types';
 import { formatPhoneForStorage } from '@/lib/utils';
@@ -30,6 +31,9 @@ import {
   normaliseAccountNumber,
   normaliseNiNumber,
   normaliseSortCode,
+  dateOfBirthError,
+  EMPLOYEE_TEXT_LIMITS,
+  tooLongMessage,
 } from '@/lib/employees/field-rules';
 import {
   isAllowedAttachmentType,
@@ -269,28 +273,60 @@ export class LoginLeftMovedError extends EmployeeServiceError {
   }
 }
 
+const L = EMPLOYEE_TEXT_LIMITS;
+
+/** A real calendar date as YYYY-MM-DD. "2026-02-30" and "next week" are refused. */
+function isoDate(label: string) {
+  return z.string().trim().refine(isValidIsoDate, `Enter a real ${label}.`);
+}
+
+/** Optional free text: absent, null, or one character up to `limit`. */
+function optionalText(label: string, limit: number) {
+  return z.union([z.string().min(1).max(limit, tooLongMessage(label, limit)), z.null()]).optional();
+}
+
+export const EMPLOYEE_STATUSES = ['Onboarding', 'Active', 'Former', 'Started Separation'] as const;
+
+/** A new employee is either being onboarded or already working. Former and on notice come later. */
+export const CREATABLE_EMPLOYEE_STATUSES = ['Active', 'Onboarding'] as const;
+
 export const employeeSchema = z.object({
-  first_name: z.string().min(1, 'First name is required'),
-  last_name: z.string().min(1, 'Last name is required'),
+  first_name: z.string().min(1, 'First name is required').max(L.name, tooLongMessage('First name', L.name)),
+  last_name: z.string().min(1, 'Last name is required').max(L.name, tooLongMessage('Last name', L.name)),
   // Lower-cased like the invite path does it, so "Sam@Example.com" and "sam@example.com" are
   // one address to the login, the invite links and the unique index.
   email_address: z.string().trim().toLowerCase().email('Invalid email address'),
-  job_title: z.string().min(1, 'Job title is required'),
-  employment_start_date: z.string().min(1, 'Start date is required'),
-  status: z.enum(['Onboarding', 'Active', 'Former', 'Started Separation']),
-  date_of_birth: z.union([z.string().min(1), z.null()]).optional(),
+  job_title: z.string().min(1, 'Job title is required').max(L.job_title, tooLongMessage('Job title', L.job_title)),
+  employment_start_date: z.string().min(1, 'Start date is required').pipe(isoDate('start date')),
+  status: z.enum(EMPLOYEE_STATUSES),
+  // The same 16 to 100 rule as onboarding (field-rules.ts). Without it an unreadable date gave no
+  // age, so the under-18 keyholder guard was skipped.
+  date_of_birth: z.union([
+    z.string().trim().min(1).superRefine((value, ctx) => {
+      const problem = dateOfBirthError(value);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    }),
+    z.null(),
+  ]).optional(),
   // A parent or guardian, for a worker under 18. Optional here (a manager may add the date of birth
   // first); onboarding requires them, and the daily job tells the manager while they are missing.
   guardian_name: z.union([z.string().trim().min(2, 'Enter their full name').max(120), z.null()]).optional(),
   guardian_email: z.union([z.string().trim().toLowerCase().email('Enter a valid email address').max(254), z.null()]).optional(),
-  address: z.union([z.string().min(1), z.null()]).optional(),
-  post_code: z.union([z.string().min(1), z.null()]).optional(),
+  address: optionalText('Address', L.address),
+  post_code: optionalText('Post code', L.post_code),
   phone_number: phoneNumberSchema.optional(),
   mobile_number: phoneNumberSchema.optional(),
-  first_shift_date: z.union([z.string().min(1), z.null()]).optional(),
-  uniform_preference: z.union([z.string().min(1), z.null()]).optional(),
+  first_shift_date: z.union([isoDate('first shift date'), z.null()]).optional(),
+  uniform_preference: optionalText('Uniform preference', L.uniform_preference),
   keyholder_status: z.union([z.boolean(), z.null()]).optional(),
-  employment_end_date: z.union([z.string().min(1), z.null()]).optional(),
+  employment_end_date: z.union([isoDate('employment end date'), z.null()]).optional(),
+});
+
+/** The New Employee form: as the edit form, but only Active or Onboarding to start with. */
+export const createEmployeeSchema = employeeSchema.extend({
+  status: z.enum(CREATABLE_EMPLOYEE_STATUSES, {
+    errorMap: () => ({ message: 'A new employee must start as Active or Onboarding.' }),
+  }),
 });
 
 const OPERATIONALLY_ACTIVE_EMPLOYEE_STATUSES = ['Active', 'Started Separation'] as const;
@@ -305,6 +341,13 @@ export const noteSchema = z.object({
     note_text: z.string().trim().min(1, 'Note text cannot be empty.'),
     employee_id: z.string().uuid(),
 });
+
+// Named columns, not select('*'), for the bank and health rows, so a column added to either
+// table later is not sent to the record page just because it exists.
+const EMPLOYEE_FINANCIAL_COLUMNS =
+  'employee_id, ni_number, bank_account_number, bank_sort_code, bank_name, payee_name, branch_address, created_at, updated_at';
+const EMPLOYEE_HEALTH_COLUMNS =
+  'employee_id, doctor_name, doctor_address, allergies, has_allergies, had_absence_over_2_weeks_last_3_years, had_outpatient_treatment_over_3_months_last_3_years, absence_or_treatment_details, illness_history, recent_treatment, has_diabetes, has_epilepsy, has_skin_condition, has_depressive_illness, has_bowel_problems, has_ear_problems, is_registered_disabled, disability_reg_number, disability_reg_expiry_date, disability_details, work_safety_notes, created_at, updated_at';
 
 const ATTACHMENT_BUCKET_NAME = 'employee-attachments'; // Moved here for service scope
 
@@ -331,20 +374,24 @@ function sanitizeEmployeeSearchTerm(value: string): string {
 
 /**
  * The status tab and search box filters, shared by the roster and the export so the file holds
- * exactly the people the list is showing. "Active" includes staff on notice, who are still working.
+ * exactly the people the list is showing.
+ *
+ * "Active" is the Active status only. Staff working their notice have their own On Notice tab
+ * ("Started Separation"); counting them under Active too made the tab counts overlap.
+ *
+ * The search is split into words and every word must match some column, so "Jane Smith" finds
+ * Jane Smith (first name matches one word, last name the other). A single whole-string match
+ * against each column found nobody, because no one column holds both names.
  */
 function applyEmployeeListFilters<T>(query: T, statusFilter: EmployeeStatus, searchTerm: string) {
   // any: a PostgREST builder changes type with every filter, and this takes several shapes of it.
   let builder: any = query;
   if (statusFilter !== 'all') {
-    if (statusFilter === 'Active') {
-      builder = builder.in('status', ['Active', 'Started Separation']);
-    } else {
-      builder = builder.eq('status', statusFilter);
-    }
+    builder = builder.eq('status', statusFilter);
   }
-  if (searchTerm) {
-    const searchPattern = `%${searchTerm}%`;
+  // Each .or() is ANDed with the others by PostgREST: one group per word.
+  for (const word of searchTerm.split(' ').filter(Boolean).slice(0, MAX_EMPLOYEE_SEARCH_WORDS)) {
+    const searchPattern = `%${word}%`;
     builder = builder.or(
       [
         `first_name.ilike.${searchPattern}`,
@@ -362,6 +409,9 @@ function applyEmployeeListFilters<T>(query: T, statusFilter: EmployeeStatus, sea
   }
   return builder;
 }
+
+/** More words than this in the search box are ignored; nobody's name has more. */
+const MAX_EMPLOYEE_SEARCH_WORDS = 5;
 
 /**
  * The current holiday year's date bounds.
@@ -414,12 +464,12 @@ export const deleteAttachmentSchema = z.object({
 
 export const EmergencyContactSchema = z.object({
   employee_id: z.string().uuid(),
-  name: z.string().trim().min(1, 'Name is required'),
-  relationship: z.union([z.string().min(1), z.null()]).optional(),
+  name: z.string().trim().min(1, 'Name is required').max(L.name, tooLongMessage('Name', L.name)),
+  relationship: optionalText('Relationship', L.relationship),
   phone_number: phoneNumberSchema.optional(),
   mobile_number: phoneNumberSchema.optional(),
   priority: z.enum(['Primary', 'Secondary', 'Other']).optional(),
-  address: z.union([z.string().min(1), z.null()]).optional(),
+  address: optionalText('Address', L.address),
 }).superRefine((contact, ctx) => {
   // The same rule as the new starter's own form: the first person we would ring in an
   // emergency must have a number we can ring.
@@ -453,16 +503,16 @@ export const FinancialDetailsSchema = z.object({
   ni_number: normalisedFinancialField(normaliseNiNumber, NI_NUMBER_PATTERN, NI_NUMBER_MESSAGE),
   bank_account_number: normalisedFinancialField(normaliseAccountNumber, ACCOUNT_NUMBER_PATTERN, ACCOUNT_NUMBER_MESSAGE),
   bank_sort_code: normalisedFinancialField(normaliseSortCode, SORT_CODE_PATTERN, SORT_CODE_MESSAGE),
-  bank_name: z.union([z.string().min(1), z.null()]).optional(),
-  payee_name: z.union([z.string().min(1), z.null()]).optional(),
-  branch_address: z.union([z.string().min(1), z.null()]).optional(),
+  bank_name: optionalText('Bank name', L.bank_name),
+  payee_name: optionalText('Payee name', L.payee_name),
+  branch_address: optionalText('Branch address', L.branch_address),
 });
 
 export const HealthRecordSchema = z.object({
   employee_id: z.string().uuid(),
   doctor_name: z.union([z.string().min(1), z.null()]).optional(),
   doctor_address: z.union([z.string().min(1), z.null()]).optional(),
-  allergies: z.union([z.string().min(1), z.null()]).optional(),
+  allergies: z.union([z.string().min(1).max(L.health_text, tooLongMessage('Allergies', L.health_text)), z.null()]).optional(),
   has_allergies: z.boolean().optional(),
   had_absence_over_2_weeks_last_3_years: z.boolean(),
   had_outpatient_treatment_over_3_months_last_3_years: z.boolean(),
@@ -489,8 +539,8 @@ export const HealthRecordSchema = z.object({
 export const CurrentHealthRecordSchema = z.object({
   employee_id: z.string().uuid(),
   has_allergies: z.boolean(),
-  allergies: z.union([z.string().min(1), z.null()]),
-  work_safety_notes: z.union([z.string().min(1), z.null()]),
+  allergies: z.union([z.string().min(1).max(L.health_text, tooLongMessage('Allergies', L.health_text)), z.null()]),
+  work_safety_notes: z.union([z.string().min(1).max(L.health_text, tooLongMessage('This answer', L.health_text)), z.null()]),
 });
 
 const RIGHT_TO_WORK_DOCUMENT_TYPES = [
@@ -584,7 +634,7 @@ export type CreateEmployeeInput = {
   email_address: string;
   job_title: string;
   employment_start_date: string;
-  status: 'Onboarding' | 'Active' | 'Former' | 'Started Separation';
+  status: (typeof CREATABLE_EMPLOYEE_STATUSES)[number];
   date_of_birth?: string | null;
   guardian_name?: string | null;
   guardian_email?: string | null;
@@ -1702,7 +1752,7 @@ export class EmployeeService {
       .single();
       
     if (fetchError || !rightToWork?.photo_storage_path) {
-      throw new Error('No photo found to delete.');
+      throw new EmployeeServiceError('No photo found to delete.');
     }
 
     const previousPhotoPath = rightToWork.photo_storage_path;
@@ -1721,7 +1771,7 @@ export class EmployeeService {
     }
 
     if (!clearedRows || clearedRows.length === 0) {
-      throw new Error('Right to work photo changed before deletion. Please refresh and try again.');
+      throw new EmployeeServiceError('Right to work photo changed before deletion. Please refresh and try again.');
     }
 
     const { error: storageError } = await adminClient.storage
@@ -1829,7 +1879,17 @@ export class EmployeeService {
     };
   }
 
-  static async getEmployeeByIdWithDetails(employeeId: string): Promise<EmployeeDetailData> {
+  /**
+   * The employee record and every tab. `includeFinancial` and `includeHealth` are false for a
+   * viewer who may not see bank or health details, so those rows are never read for them at all,
+   * rather than read and then dropped by the action.
+   */
+  static async getEmployeeByIdWithDetails(
+    employeeId: string,
+    options: { includeFinancial?: boolean; includeHealth?: boolean } = {},
+  ): Promise<EmployeeDetailData> {
+    const includeFinancial = options.includeFinancial ?? true;
+    const includeHealth = options.includeHealth ?? true;
     const supabase = await createClient(); // Use client for read-only to leverage RLS
 
     const { data: employee, error: employeeError } = await supabase
@@ -1857,8 +1917,12 @@ export class EmployeeService {
       auditLogsResult,
       onboardingAnswersResult
     ] = await Promise.all([
-      supabase.from('employee_financial_details').select('*').eq('employee_id', employeeId).maybeSingle(),
-      supabase.from('employee_health_records').select('*').eq('employee_id', employeeId).maybeSingle(),
+      includeFinancial
+        ? supabase.from('employee_financial_details').select(EMPLOYEE_FINANCIAL_COLUMNS).eq('employee_id', employeeId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      includeHealth
+        ? supabase.from('employee_health_records').select(EMPLOYEE_HEALTH_COLUMNS).eq('employee_id', employeeId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       supabase.from('employee_notes').select('*').eq('employee_id', employeeId).order('created_at', { ascending: false }),
       supabase.from('employee_attachments').select('*').eq('employee_id', employeeId).order('uploaded_at', { ascending: false }),
       supabase.from('attachment_categories').select('*').order('category_name', { ascending: true }),
@@ -1939,8 +2003,8 @@ export class EmployeeService {
       healthResult,
       rightToWorkResult
     ] = await Promise.all([
-      supabase.from('employee_financial_details').select('*').eq('employee_id', employeeId).maybeSingle(),
-      supabase.from('employee_health_records').select('*').eq('employee_id', employeeId).maybeSingle(),
+      supabase.from('employee_financial_details').select(EMPLOYEE_FINANCIAL_COLUMNS).eq('employee_id', employeeId).maybeSingle(),
+      supabase.from('employee_health_records').select(EMPLOYEE_HEALTH_COLUMNS).eq('employee_id', employeeId).maybeSingle(),
       supabase.from('employee_right_to_work').select('*').eq('employee_id', employeeId).maybeSingle()
     ]);
 
@@ -1967,8 +2031,8 @@ export class EmployeeService {
   ) {
     const adminClient = createAdminClient();
 
-    const pageSize = typeof request.pageSize === 'number' && request.pageSize > 0 ? request.pageSize : 50;
-    const requestedPage = typeof request.page === 'number' && request.page > 0 ? request.page : 1;
+    const pageSize = clampEmployeeRosterPageSize(request.pageSize);
+    const requestedPage = typeof request.page === 'number' && request.page > 0 ? Math.floor(request.page) : 1;
     const rawStatus = request.statusFilter ?? 'Active';
     const statusFilter: 'all' | 'Active' | 'Former' | 'Onboarding' | 'Started Separation' = rawStatus === 'all' ? 'all' : (['Active', 'Former', 'Onboarding', 'Started Separation'].includes(rawStatus) ? rawStatus as any : 'Active');
     const searchTerm = sanitizeEmployeeSearchTerm(request.searchTerm ?? '');
@@ -1990,32 +2054,35 @@ export class EmployeeService {
       );
     };
 
-    // Two stages instead of five. Stage one runs everything that does not depend on the page in
-    // parallel: the tab counts (only the status column of each row), the page with its filtered
-    // total, the holiday year and the leave types. Stage two reads the leave days for the people
-    // on the page.
-    const [statusResult, firstPageResult, holidayYearRange, allowanceConsuming] = await Promise.all([
-      adminClient.from('employees').select('status'),
+    // Two stages. Stage one runs everything that does not depend on the page in parallel: the tab
+    // counts, the page with its filtered total, the holiday year and the leave types. Stage two
+    // reads the leave days for the people on the page.
+    //
+    // The tab counts are head-only counts, one per status. Reading every row's status and counting
+    // them here stopped at the 1,000 rows Supabase returns in one go, with no error.
+    const countStatus = (status?: string) => {
+      const query = adminClient.from('employees').select('employee_id', { count: 'exact', head: true });
+      return status ? query.eq('status', status) : query;
+    };
+    const [countResults, firstPageResult, holidayYearRange, allowanceConsuming] = await Promise.all([
+      Promise.all([
+        countStatus(),
+        countStatus('Active'),
+        countStatus('Former'),
+        countStatus('Onboarding'),
+        countStatus('Started Separation'),
+      ]),
       readPage(requestedPage),
       getCurrentHolidayYearDateRange(adminClient),
       getAllowanceConsumingTypes(adminClient),
     ]);
 
-    const { data: statusRows, error: statusCountError } = statusResult;
-    if (statusCountError) {
-      throw statusCountError;
+    const countError = countResults.find((result) => result.error)?.error;
+    if (countError) {
+      throw countError;
     }
-
-    const statusMap = new Map<string, number>();
-    let allCount = 0;
-    for (const row of statusRows ?? []) {
-      const s = (row.status as string) ?? '';
-      statusMap.set(s, (statusMap.get(s) ?? 0) + 1);
-      allCount += 1;
-    }
-    const activeCount = (statusMap.get('Active') ?? 0) + (statusMap.get('Started Separation') ?? 0);
-    const formerCount = statusMap.get('Former') ?? 0;
-    const onboardingCount = statusMap.get('Onboarding') ?? 0;
+    const [allCount, activeCount, formerCount, onboardingCount, startedSeparationCount] =
+      countResults.map((result) => result.count ?? 0);
 
     let pageResult = firstPageResult;
     // A page past the end (an old link, or the list shrank) comes back empty, or PostgREST refuses
@@ -2122,10 +2189,13 @@ export class EmployeeService {
       },
       statusCounts: {
         all: allCount,
+        // Active status only, so it no longer overlaps On Notice.
         active: activeCount,
         former: formerCount,
         onboarding: onboardingCount,
-        startedSeparation: statusMap.get('Started Separation') ?? 0,
+        startedSeparation: startedSeparationCount,
+        // Everyone still working (Active plus On Notice): what "active" used to mean.
+        working: activeCount + startedSeparationCount,
       },
       filters: {
         statusFilter,
@@ -2136,21 +2206,32 @@ export class EmployeeService {
 
   static async exportEmployeesData(options: ExportOptions): Promise<Employee[]> {
     const adminClient = createAdminClient();
+    const filter = options.statusFilter ?? 'all';
+    const searchTerm = sanitizeEmployeeSearchTerm(options.searchTerm ?? '');
 
-    // The export used to ignore the search box, so searching for one person and exporting
-    // gave a file of everyone on the tab.
-    const query = applyEmployeeListFilters(
-      adminClient.from('employees').select('*').order('last_name').order('first_name'),
-      options.statusFilter ?? 'all',
-      sanitizeEmployeeSearchTerm(options.searchTerm ?? '')
-    );
-
-    const { data: employees, error } = await query;
-
-    if (error) {
+    // Only the allowlisted columns are read, never select('*'), and the read is paged: a single
+    // request stops at 1,000 rows with no error, so a big export came out quietly short. The
+    // employee id breaks ties on name so a page never repeats or skips anyone.
+    try {
+      const employees = await fetchAllRows<Employee>(
+        (rangeFrom, rangeTo) =>
+          applyEmployeeListFilters(
+            adminClient
+              .from('employees')
+              .select(EMPLOYEE_EXPORT_FIELDS.join(', '))
+              .order('last_name')
+              .order('first_name')
+              .order('employee_id'),
+            filter,
+            searchTerm,
+          ).range(rangeFrom, rangeTo),
+        { label: 'employee export' },
+      );
+      return employees;
+    } catch (error) {
+      console.error('[EmployeeService] Export read failed:', error);
       throw new Error('Failed to fetch employees for export');
     }
-    return (employees ?? []) as Employee[];
   }
 
   static generateCSV(employees: Employee[], includeFields?: string[]): string {

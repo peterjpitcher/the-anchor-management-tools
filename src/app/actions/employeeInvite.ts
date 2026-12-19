@@ -29,6 +29,7 @@ import {
   type InviteEmailFailure,
 } from '@/lib/employees/invite-email-failure';
 import { normalisePreferredName } from '@/lib/employees/display-name';
+import { findPreferredNameHolder } from '@/lib/employees/preferred-name-holder';
 import { normalizePersonName } from '@/lib/names';
 import {
   resolveOnboardingSessionError,
@@ -62,6 +63,8 @@ import {
   normaliseAccountNumber,
   normaliseNiNumber,
   normaliseSortCode,
+  EMPLOYEE_TEXT_LIMITS,
+  tooLongMessage,
 } from '@/lib/employees/field-rules';
 import { inviteTokenProblem, type InviteTokenProblem } from '@/lib/employees/invite-token-rules';
 import { isCurrentStaff, isPastLastWorkingDay } from '@/lib/employees/current-staff';
@@ -889,6 +892,21 @@ export async function createEmployeeAccount(
     };
   }
 
+  // The login now exists and is linked: record it, as every other account change is recorded.
+  // A failed audit write must not undo or hide the account.
+  try {
+    await logAuditEvent({
+      user_email: validation.email ?? undefined,
+      operation_type: 'create_account',
+      resource_type: 'employee',
+      resource_id: validation.employee_id,
+      operation_status: 'success',
+      additional_info: { auth_user_id: authUserId, invite_type: validation.inviteType ?? null },
+    });
+  } catch (auditError) {
+    console.error('[createEmployeeAccount] Audit log failed:', auditError);
+  }
+
   // Portal access ends here: linking completes that link, so it cannot be reused anyway.
   if (validation.inviteType !== 'onboarding') {
     return { success: true };
@@ -1060,10 +1078,12 @@ function onboardingFinancialField(options: {
     });
 }
 
+const L = EMPLOYEE_TEXT_LIMITS;
+
 const PersonalSectionSchema = z.object({
-  first_name: z.string().trim().min(1, 'First name is required'),
-  last_name: z.string().trim().min(1, 'Last name is required'),
-  preferred_name: z.string().optional().nullable(),
+  first_name: z.string().trim().min(1, 'First name is required').max(L.name, tooLongMessage('First name', L.name)),
+  last_name: z.string().trim().min(1, 'Last name is required').max(L.name, tooLongMessage('Last name', L.name)),
+  preferred_name: z.string().max(L.preferred_name, tooLongMessage('Preferred name', L.preferred_name)).optional().nullable(),
   // Required, and a real date that makes them 16 to 100 (field-rules.ts, shared with the staff
   // forms). It was optional and unchecked, so a profile could go Active with no age on record.
   date_of_birth: z
@@ -1073,8 +1093,8 @@ const PersonalSectionSchema = z.object({
       const problem = dateOfBirthError(value);
       if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
     }),
-  address: z.string().optional().nullable(),
-  post_code: z.string().optional().nullable(),
+  address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
+  post_code: z.string().max(L.post_code, tooLongMessage('Post code', L.post_code)).optional().nullable(),
   phone_number: onboardingPhoneSchema,
   mobile_number: onboardingPhoneSchema,
   // A parent or guardian, required below when the date of birth makes them under 18 on the London
@@ -1091,11 +1111,11 @@ const PRIMARY_CONTACT_PHONE_MESSAGE = 'Add a phone or mobile number for your mai
 
 const EmergencyContactsSectionSchema = z.object({
   primary: z.object({
-    name: z.string().trim().min(1, 'Primary contact name is required'),
-    relationship: z.string().optional().nullable(),
+    name: z.string().trim().min(1, 'Primary contact name is required').max(L.name, tooLongMessage('Name', L.name)),
+    relationship: z.string().max(L.relationship, tooLongMessage('Relationship', L.relationship)).optional().nullable(),
     phone_number: onboardingPhoneSchema,
     mobile_number: onboardingPhoneSchema,
-    address: z.string().optional().nullable(),
+    address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
   }).superRefine((contact, ctx) => {
     // An emergency contact with no number cannot be rung in an emergency.
     if (!contact.phone_number && !contact.mobile_number) {
@@ -1103,11 +1123,11 @@ const EmergencyContactsSectionSchema = z.object({
     }
   }),
   secondary: z.object({
-    name: z.string().optional().nullable(),
-    relationship: z.string().optional().nullable(),
+    name: z.string().max(L.name, tooLongMessage('Name', L.name)).optional().nullable(),
+    relationship: z.string().max(L.relationship, tooLongMessage('Relationship', L.relationship)).optional().nullable(),
     phone_number: onboardingPhoneSchema,
     mobile_number: onboardingPhoneSchema,
-    address: z.string().optional().nullable(),
+    address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
   }).optional(),
 });
 
@@ -1120,9 +1140,9 @@ const FinancialSectionSchema = z.object({
     pattern: NI_NUMBER_PATTERN,
     message: NI_NUMBER_MESSAGE,
   }),
-  bank_name: z.string().optional().nullable(),
-  payee_name: z.string().optional().nullable(),
-  branch_address: z.string().optional().nullable(),
+  bank_name: z.string().max(L.bank_name, tooLongMessage('Bank name', L.bank_name)).optional().nullable(),
+  payee_name: z.string().max(L.payee_name, tooLongMessage('Payee name', L.payee_name)).optional().nullable(),
+  branch_address: z.string().max(L.branch_address, tooLongMessage('Branch address', L.branch_address)).optional().nullable(),
   bank_sort_code: onboardingFinancialField({
     normalise: normaliseSortCode,
     pattern: SORT_CODE_PATTERN,
@@ -1139,9 +1159,9 @@ const FinancialSectionSchema = z.object({
 // the older ones (GP, conditions, disability and so on) stay as they are, so a starter saving
 // this form can never blank an answer a manager still holds.
 const HealthSectionSchema = z.object({
-  allergies: z.string().optional().nullable(),
+  allergies: z.string().max(L.health_text, tooLongMessage('Allergies', L.health_text)).optional().nullable(),
   has_allergies: z.boolean().default(false),
-  work_safety_notes: z.string().optional().nullable(),
+  work_safety_notes: z.string().max(L.health_text, tooLongMessage('This answer', L.health_text)).optional().nullable(),
 });
 
 /**
@@ -1231,15 +1251,15 @@ export async function saveOnboardingSection(
       // Check it here instead, on the step where the name was actually typed.
       const preferredName = normalisePreferredName(parsed.preferred_name);
       if (preferredName) {
-        const { data: clash } = await adminClient
-          .from('employees')
-          .select('employee_id, first_name, last_name')
-          .in('status', ['Active', 'Started Separation'])
-          .ilike('preferred_name', preferredName)
-          .neq('employee_id', employeeId)
-          .maybeSingle();
+        const clash = await findPreferredNameHolder(adminClient, preferredName, employeeId);
+        if (!clash.ok) {
+          // Without the check a clash would only surface at completion as a constraint error,
+          // on a screen with no field to correct, so ask them to try again now.
+          const message = 'We could not check that preferred name just now. Please try again.';
+          return { success: false, error: message, fieldErrors: { preferred_name: message } };
+        }
 
-        if (clash) {
+        if (clash.holder) {
           const message = `Someone here already goes by "${preferredName}". Please pick something else, for example add your first initial.`;
           return { success: false, error: message, fieldErrors: { preferred_name: message } };
         }
@@ -1575,15 +1595,9 @@ export async function checkPreferredNameAvailability(
   if (boundError) return { available: true };
 
   const adminClient = createAdminClient();
-  const { data: clash } = await adminClient
-    .from('employees')
-    .select('employee_id')
-    .in('status', ['Active', 'Started Separation'])
-    .ilike('preferred_name', trimmed)
-    .neq('employee_id', validation.employee_id)
-    .maybeSingle();
-
-  if (clash) {
+  const clash = await findPreferredNameHolder(adminClient, trimmed, validation.employee_id);
+  // A failed look-up is not a clash; saving the step checks again and says so if it still fails.
+  if (clash.ok && clash.holder) {
     return {
       available: false,
       message: `Someone here already goes by "${trimmed}". Please pick something else, for example add your first initial.`,
@@ -1955,6 +1969,21 @@ export async function submitOnboardingProfile(
 
     if (profileUpdateError) {
       console.error('[submitOnboardingProfile] Failed to update profile name:', profileUpdateError);
+      // Completion stands, but the login's name is now out of step with the record: leave a
+      // failed audit row so someone can see it and correct it.
+      try {
+        await logAuditEvent({
+          user_email: validation.email,
+          operation_type: 'update_profile_name',
+          resource_type: 'employee',
+          resource_id: completion.employee_id,
+          operation_status: 'failure',
+          error_message: 'Onboarding completed, but the login profile name could not be updated.',
+          additional_info: { auth_user_id: completion.auth_user_id, code: profileUpdateError.code ?? null },
+        });
+      } catch (auditError) {
+        console.error('[submitOnboardingProfile] Audit log failed:', auditError);
+      }
     }
   }
 
@@ -1987,6 +2016,7 @@ export async function submitOnboardingProfile(
   // Audit log
   try {
     await logAuditEvent({
+        user_email: validation.email,
         operation_type: 'onboarding_complete',
         resource_type: 'employee',
         resource_id: completion.employee_id,

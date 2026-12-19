@@ -100,6 +100,18 @@ describe('getEmployeesRoster action', () => {
     consoleError.mockRestore()
   })
 
+  it('never asks the service for more than 100 rows a page', async () => {
+    ;(checkUserPermission as unknown as Mock).mockResolvedValue(true)
+    ;(EmployeeService.getEmployeesRoster as unknown as Mock).mockResolvedValue({ employees: [] })
+
+    await getEmployeesRoster({ page: 1, pageSize: 100000 })
+    await getEmployeesRoster({ page: 1, pageSize: -3 })
+
+    const calls = (EmployeeService.getEmployeesRoster as unknown as Mock).mock.calls
+    expect(calls[0][0]).toMatchObject({ pageSize: 100 })
+    expect(calls[1][0]).toMatchObject({ pageSize: 50 })
+  })
+
   it('does not call the service without employees:view permission', async () => {
     ;(checkUserPermission as unknown as Mock).mockResolvedValue(false)
 

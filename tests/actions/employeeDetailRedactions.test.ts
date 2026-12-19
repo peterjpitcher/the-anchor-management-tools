@@ -69,6 +69,8 @@ describe('getEmployeeDetailData redactions', () => {
     expect(result.data.redacted).toEqual({ financial: true, health: true, rightToWorkDocument: true })
     // A withheld section has no load error to report; the others keep theirs.
     expect(result.data.loadErrors).toEqual({ notes: 'The notes could not be loaded.' })
+    // The bank and health rows are not even read for a viewer.
+    expect(mockedDetails).toHaveBeenCalledWith(EMPLOYEE_ID, { includeFinancial: false, includeHealth: false })
   })
 
   it('shows everything to an editor', async () => {
@@ -80,6 +82,7 @@ describe('getEmployeeDetailData redactions', () => {
     expect(result.data.rightToWork).toEqual(expect.objectContaining({ document_reference: '123456789' }))
     expect(result.data.financialDetails).toEqual(expect.objectContaining({ ni_number: 'QQ123456C' }))
     expect(result.data.redacted).toEqual({ financial: false, health: false, rightToWorkDocument: false })
+    expect(mockedDetails).toHaveBeenCalledWith(EMPLOYEE_ID, { includeFinancial: true, includeHealth: true })
     expect(result.data.loadErrors).toEqual({
       notes: 'The notes could not be loaded.',
       financial: 'The financial details could not be loaded.',

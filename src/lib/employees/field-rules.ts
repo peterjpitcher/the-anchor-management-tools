@@ -12,6 +12,29 @@ export const NI_NUMBER_PATTERN = /^[A-Z]{2}\d{6}[A-Z]$/;
 export const SORT_CODE_PATTERN = /^\d{2}-\d{2}-\d{2}$/;
 export const ACCOUNT_NUMBER_PATTERN = /^\d{8}$/;
 
+/**
+ * Longest values the free-text employee fields accept, shared by the staff forms
+ * (src/services/employees.ts) and the new starter's own onboarding form, so one path never
+ * accepts what the other refuses. Generous on purpose: they stop pasted essays, not real names.
+ */
+export const EMPLOYEE_TEXT_LIMITS = {
+  name: 100,
+  preferred_name: 60,
+  job_title: 100,
+  address: 500,
+  post_code: 20,
+  relationship: 60,
+  bank_name: 100,
+  payee_name: 120,
+  branch_address: 500,
+  uniform_preference: 200,
+  health_text: 2000,
+} as const;
+
+export function tooLongMessage(label: string, limit: number): string {
+  return `${label} must be ${limit} characters or fewer.`;
+}
+
 export const NI_NUMBER_MESSAGE = 'NI number must be in format: AA123456A';
 export const SORT_CODE_MESSAGE = 'Sort code must be 6 digits';
 export const ACCOUNT_NUMBER_MESSAGE = 'Account number must be exactly 8 digits';

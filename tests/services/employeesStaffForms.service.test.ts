@@ -18,6 +18,7 @@ import {
   LoginLeftMovedError,
   RightToWorkSchema,
   employeeSchema,
+  createEmployeeSchema,
   noteSchema,
 } from '@/services/employees'
 import {
@@ -91,6 +92,42 @@ beforeEach(() => {
 })
 
 describe('staff form schemas', () => {
+  it('refuses dates that are not real calendar dates', () => {
+    for (const field of ['employment_start_date', 'first_shift_date', 'employment_end_date'] as const) {
+      const result = employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', [field]: '2026-02-30' })
+      expect(result.success).toBe(false)
+      expect(employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', [field]: 'next week' }).success).toBe(false)
+    }
+    expect(employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', first_shift_date: '2026-06-01' }).success).toBe(true)
+  })
+
+  it('applies the onboarding 16 to 100 rule to a date of birth, so an unreadable one cannot skip the under-18 checks', () => {
+    const parse = (date_of_birth: string | null) =>
+      employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', date_of_birth })
+    expect(parse('not a date').success).toBe(false)
+    expect(parse('2026-02-30').success).toBe(false)
+    expect(parse('1900-01-01').success).toBe(false)
+    expect(parse('2020-01-01').success).toBe(false)
+    expect(parse('2000-01-01').success).toBe(true)
+    expect(parse(null).success).toBe(true)
+  })
+
+  it('only creates an employee as Active or Onboarding', () => {
+    for (const status of ['Active', 'Onboarding']) {
+      expect(createEmployeeSchema.safeParse({ ...baseEmployeeUpdate, status }).success).toBe(true)
+    }
+    for (const status of ['Former', 'Started Separation']) {
+      expect(createEmployeeSchema.safeParse({ ...baseEmployeeUpdate, status }).success).toBe(false)
+      // The edit form still knows every status.
+      expect(employeeSchema.safeParse({ ...baseEmployeeUpdate, status }).success).toBe(true)
+    }
+  })
+
+  it('refuses free text over its length limit', () => {
+    expect(employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', address: 'x'.repeat(501) }).success).toBe(false)
+    expect(employeeSchema.safeParse({ ...baseEmployeeUpdate, status: 'Active', first_name: 'x'.repeat(101) }).success).toBe(false)
+  })
+
   it('trims and lower-cases the email address (FF-34)', () => {
     const parsed = employeeSchema.parse({ ...baseEmployeeUpdate, email_address: '  Jacob.W@Example.COM ', status: 'Active' })
     expect(parsed.email_address).toBe('jacob.w@example.com')
