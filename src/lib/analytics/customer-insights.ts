@@ -1,33 +1,28 @@
+import { unstable_cache } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { fetchAllRows as fetchAllRowsOrThrow, type PagedReadResult } from '@/lib/supabase/paged-read'
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 const NINETY_DAYS_MS = 90 * ONE_DAY_MS
-const SUPABASE_PAGE_SIZE = 1000
 const HIGH_VALUE_SCORE_THRESHOLD = 60
 const TOP_WIN_BACK_CANDIDATES_LIMIT = 15
 const TOP_CATEGORIES_LIMIT = 8
 
+/**
+ * Names that mark a test or demo record. They are matched as whole words: a substring match
+ * also caught real guests (a "Seedhouse", a "Demopoulos", anyone whose name contains "test").
+ * The database read below narrows by substring, then isNonProductionCustomerName keeps only the
+ * whole-word matches.
+ */
 const NON_PRODUCTION_MARKERS = ['api_test', 'test', 'dummy', 'demo', 'sample', 'seed', 'sandbox', 'staging']
-const NON_PRODUCTION_CUSTOMER_FILTER = [
-  'first_name.ilike.%test%',
-  'last_name.ilike.%test%',
-  'first_name.ilike.%dummy%',
-  'last_name.ilike.%dummy%',
-  'first_name.ilike.%demo%',
-  'last_name.ilike.%demo%',
-  'first_name.ilike.%sample%',
-  'last_name.ilike.%sample%',
-  'first_name.ilike.%seed%',
-  'last_name.ilike.%seed%',
-  'first_name.ilike.%sandbox%',
-  'last_name.ilike.%sandbox%',
-  'first_name.ilike.%staging%',
-  'last_name.ilike.%staging%',
-  'first_name.ilike.%api_test%',
-  'last_name.ilike.%api_test%',
-  // Made-up walk-in and anonymised records were over 40% of new customers in 90 days (BK-082).
-  'is_placeholder.eq.true'
-].join(',')
+const NON_PRODUCTION_NAME_CANDIDATE_FILTER = NON_PRODUCTION_MARKERS.flatMap((marker) => [
+  `first_name.ilike.%${marker}%`,
+  `last_name.ilike.%${marker}%`,
+]).join(',')
+
+/** The snapshot is cached per window for this long (seconds), and dropped early by the tag. */
+const CUSTOMER_INSIGHTS_REVALIDATE_SECONDS = 600
+export const CUSTOMER_INSIGHTS_CACHE_TAG = 'customer-insights'
 
 const WINDOW_DAYS: Record<CustomerInsightsWindow, number> = {
   '30d': 30,
@@ -42,11 +37,6 @@ const WINDOW_LABELS: Record<CustomerInsightsWindow, string> = {
 }
 
 type QueryError = { message: string } | null
-
-type PagedQueryResult<T> = {
-  data: T[] | null
-  error: QueryError
-}
 
 type CustomerCountResult = {
   count: number | null
@@ -202,6 +192,11 @@ export type CustomerInsightsBuildInput = {
   now: Date
   selectedWindow: CustomerInsightsWindow
   totalCustomerCount: number
+  /**
+   * How many of `excludedCustomerIds` are counted in `totalCustomerCount` and so come off it.
+   * Left out, all of them do (a total read with no filters).
+   */
+  excludedFromTotalCount?: number
   excludedCustomerIds: Set<string>
   customerRows: CustomerCreatedRow[]
   bookingRowsByType: {
@@ -236,7 +231,8 @@ function toRate(numerator: number, denominator: number): number {
 function hasNonProductionMarker(value: string | null | undefined): boolean {
   const normalized = value?.trim().toLowerCase()
   if (!normalized) return false
-  return NON_PRODUCTION_MARKERS.some((marker) => normalized.includes(marker))
+  const words = normalized.split(/[^a-z0-9_]+/).filter(Boolean)
+  return NON_PRODUCTION_MARKERS.some((marker) => words.includes(marker))
 }
 
 function isNonProductionCustomerName(firstName: string | null | undefined, lastName: string | null | undefined): boolean {
@@ -260,28 +256,19 @@ function resolveCategoryRelation(
   return category
 }
 
-async function fetchAllRows<T>(
-  buildQuery: (from: number, to: number) => PromiseLike<PagedQueryResult<T>>
+/**
+ * Every read here pages through the shared helper, which throws rather than hand back a
+ * partial set. The optional datasets soft-fail, so the error comes back as a value instead.
+ */
+async function readAllRows<T>(
+  label: string,
+  runPage: (from: number, to: number) => PromiseLike<PagedReadResult<T>>
 ): Promise<{ data: T[]; error: QueryError }> {
-  const rows: T[] = []
-
-  for (let from = 0; ; from += SUPABASE_PAGE_SIZE) {
-    const to = from + SUPABASE_PAGE_SIZE - 1
-    const { data, error } = await buildQuery(from, to)
-
-    if (error) {
-      return { data: [], error }
-    }
-
-    const pageRows = data || []
-    rows.push(...pageRows)
-
-    if (pageRows.length < SUPABASE_PAGE_SIZE) {
-      break
-    }
+  try {
+    return { data: await fetchAllRowsOrThrow<T>(runPage, { label }), error: null }
+  } catch (error) {
+    return { data: [], error: { message: error instanceof Error ? error.message : String(error) } }
   }
-
-  return { data: rows, error: null }
 }
 
 function normalizeLastBookingDateToIso(value: string | null): string | null {
@@ -467,7 +454,10 @@ export function buildCustomerInsightsSnapshot(input: CustomerInsightsBuildInput)
   const selectedWindowSinceMs = nowMs - windowDays * ONE_DAY_MS
   const previousWindowSinceMs = nowMs - windowDays * 2 * ONE_DAY_MS
 
-  const totalCustomers = Math.max(0, input.totalCustomerCount - input.excludedCustomerIds.size)
+  const totalCustomers = Math.max(
+    0,
+    input.totalCustomerCount - (input.excludedFromTotalCount ?? input.excludedCustomerIds.size)
+  )
 
   let newCustomers = 0
   let previousNewCustomers = 0
@@ -721,20 +711,40 @@ export function buildCustomerInsightsSnapshot(input: CustomerInsightsBuildInput)
   }
 }
 
+/**
+ * The insights page's data. Ten reads, several of them full scans, so the result is cached per
+ * window for ten minutes (tag CUSTOMER_INSIGHTS_CACHE_TAG); `generated_at` says how fresh it is.
+ */
 export async function loadCustomerInsightsSnapshot(input: {
   window?: string | null
 } = {}): Promise<CustomerInsightsSnapshot> {
+  const selectedWindow = resolveCustomerInsightsWindow(input.window)
+  return loadCachedCustomerInsightsSnapshot(selectedWindow)
+}
+
+const loadCachedCustomerInsightsSnapshot = unstable_cache(
+  async (selectedWindow: CustomerInsightsWindow) => readCustomerInsightsSnapshot(selectedWindow),
+  ['customer-insights-snapshot'],
+  { revalidate: CUSTOMER_INSIGHTS_REVALIDATE_SECONDS, tags: [CUSTOMER_INSIGHTS_CACHE_TAG] }
+)
+
+async function readCustomerInsightsSnapshot(
+  selectedWindow: CustomerInsightsWindow
+): Promise<CustomerInsightsSnapshot> {
   const supabase = createAdminClient()
   const now = new Date()
-  const selectedWindow = resolveCustomerInsightsWindow(input.window)
   const selectedWindowDays = WINDOW_DAYS[selectedWindow]
 
   const selectedSinceIso = new Date(now.getTime() - selectedWindowDays * ONE_DAY_MS).toISOString()
   const previousSinceIso = new Date(now.getTime() - selectedWindowDays * 2 * ONE_DAY_MS).toISOString()
 
+  // Every paged read has a stable order on its key, or rows can repeat or go missing between
+  // pages. Walk-in and anonymised placeholders are left out of the total as the customer list
+  // leaves them out (BK-082); their bookings are excluded below through the placeholder ids.
   const [
     totalCustomersResult,
-    nonProductionCustomersResult,
+    placeholderCustomersResult,
+    nonProductionCandidatesResult,
     customerRowsResult,
     eventBookingRowsResult,
     tableBookingRowsResult,
@@ -746,67 +756,88 @@ export async function loadCustomerInsightsSnapshot(input: {
   ] = await Promise.all([
     supabase
       .from('customers')
-      .select('id', { count: 'exact', head: true }) as PromiseLike<CustomerCountResult>,
-    fetchAllRows((from, to) =>
+      .select('id', { count: 'exact', head: true })
+      .eq('is_placeholder', false) as PromiseLike<CustomerCountResult>,
+    readAllRows<{ id: string }>('customer insights placeholders', (from, to) =>
       supabase
         .from('customers')
         .select('id')
-        .or(NON_PRODUCTION_CUSTOMER_FILTER)
+        .eq('is_placeholder', true)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<{ id: string; first_name: string | null; last_name: string | null }>(
+      'customer insights test-name candidates',
+      (from, to) =>
+        supabase
+          .from('customers')
+          .select('id, first_name, last_name')
+          .eq('is_placeholder', false)
+          .or(NON_PRODUCTION_NAME_CANDIDATE_FILTER)
+          .order('id', { ascending: true })
+          .range(from, to)
+    ),
+    readAllRows<CustomerCreatedRow>('customer insights new customers', (from, to) =>
       supabase
         .from('customers')
         .select('id, created_at')
         .eq('is_placeholder', false)
         .gte('created_at', previousSinceIso)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<BookingActivityRow>('customer insights event bookings', (from, to) =>
       supabase
         .from('bookings')
         .select('customer_id, created_at')
         .not('customer_id', 'is', null)
         .gte('created_at', selectedSinceIso)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<BookingActivityRow>('customer insights table bookings', (from, to) =>
       supabase
         .from('table_bookings')
         .select('customer_id, created_at')
         .not('customer_id', 'is', null)
         .gte('created_at', selectedSinceIso)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<BookingActivityRow>('customer insights private bookings', (from, to) =>
       supabase
         .from('private_bookings')
         .select('customer_id, created_at')
         .not('customer_id', 'is', null)
         .gte('created_at', selectedSinceIso)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<BookingActivityRow>('customer insights parking bookings', (from, to) =>
       supabase
         .from('parking_bookings')
         .select('customer_id, created_at')
         .not('customer_id', 'is', null)
         .gte('created_at', selectedSinceIso)
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<MessagingHealthRow>('customer insights messaging health', (from, to) =>
       supabase
         .from('customer_messaging_health')
         .select('id, first_name, last_name, sms_opt_in, consecutive_failures, total_failures_30d, total_messages_sent, delivery_rate, messaging_status, last_failure_type')
+        .order('id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<CategoryStatsRow>('customer insights category stats', (from, to) =>
       supabase
         .from('customer_category_stats')
         .select('customer_id, category_id, times_attended, event_categories(id, name)')
+        .order('customer_id', { ascending: true })
+        .order('category_id', { ascending: true })
         .range(from, to)
     ),
-    fetchAllRows((from, to) =>
+    readAllRows<CustomerScoreRow>('customer insights scores', (from, to) =>
       supabase
         .from('customer_scores')
         .select(
@@ -821,13 +852,15 @@ export async function loadCustomerInsightsSnapshot(input: {
             customer:customers(id, first_name, last_name, mobile_e164, mobile_number)
           `
         )
-        .range(from, to)
+        .order('customer_id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<PagedReadResult<CustomerScoreRow>>
     )
   ])
 
   const coreErrors = [
     totalCustomersResult.error,
-    nonProductionCustomersResult.error,
+    placeholderCustomersResult.error,
+    nonProductionCandidatesResult.error,
     customerRowsResult.error,
     eventBookingRowsResult.error,
     tableBookingRowsResult.error,
@@ -860,25 +893,32 @@ export async function loadCustomerInsightsSnapshot(input: {
     dataWarnings.push('Customer engagement scoring metrics are temporarily unavailable.')
   }
 
-  const excludedCustomerIds = new Set(
-    (nonProductionCustomersResult.data as Array<{ id: string }> | null | undefined)?.map((row) => row.id) || []
-  )
+  // Test and demo records (whole-word name match) come off the total; placeholders are already
+  // off it, so only the test records are subtracted, but both are kept out of every other figure.
+  const testCustomerIds = nonProductionCandidatesResult.data
+    .filter((row) => isNonProductionCustomerName(row.first_name, row.last_name))
+    .map((row) => row.id)
+  const excludedCustomerIds = new Set([
+    ...placeholderCustomersResult.data.map((row) => row.id),
+    ...testCustomerIds,
+  ])
 
   return buildCustomerInsightsSnapshot({
     now,
     selectedWindow,
     totalCustomerCount: totalCustomersResult.count ?? 0,
+    excludedFromTotalCount: new Set(testCustomerIds).size,
     excludedCustomerIds,
-    customerRows: (customerRowsResult.data as CustomerCreatedRow[] | null) || [],
+    customerRows: customerRowsResult.data,
     bookingRowsByType: {
-      event: (eventBookingRowsResult.data as BookingActivityRow[] | null) || [],
-      table: (tableBookingRowsResult.data as BookingActivityRow[] | null) || [],
-      private: (privateBookingRowsResult.data as BookingActivityRow[] | null) || [],
-      parking: (parkingBookingRowsResult.data as BookingActivityRow[] | null) || []
+      event: eventBookingRowsResult.data,
+      table: tableBookingRowsResult.data,
+      private: privateBookingRowsResult.data,
+      parking: parkingBookingRowsResult.data
     },
-    messagingHealthRows: (messagingHealthRowsResult.data as MessagingHealthRow[] | null) || [],
-    categoryStatsRows: (categoryStatsRowsResult.data as CategoryStatsRow[] | null) || [],
-    customerScoreRows: (customerScoreRowsResult.data as CustomerScoreRow[] | null) || [],
+    messagingHealthRows: messagingHealthRowsResult.data,
+    categoryStatsRows: categoryStatsRowsResult.data,
+    customerScoreRows: customerScoreRowsResult.data,
     messagingHealthAvailable,
     categoryStatsAvailable,
     customerScoresAvailable,
