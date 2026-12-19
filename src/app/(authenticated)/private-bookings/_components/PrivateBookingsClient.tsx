@@ -553,6 +553,12 @@ export default function PrivateBookingsClient({
 
             {cancelPreview && !cancelPreview.error && (
               <div className="space-y-3">
+                {cancelPreview.pricing_hidden === true && (
+                  <p className="text-sm text-text-muted">
+                    Refund amounts, and a guest message that names one, are shown only to staff
+                    with pricing access.
+                  </p>
+                )}
                 {(cancelPreview.refund_amount > 0 || cancelPreview.retained_amount > 0) && (
                   <div className="text-sm text-text">
                     {cancelPreview.refund_amount > 0 && (

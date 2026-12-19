@@ -30,6 +30,8 @@ type CancellationPreview = {
   /** The refund before any costs are kept: the most that may be kept for costs (D26). */
   refund_before_costs?: number;
   preview_body: string | null;
+  /** True for staff without view_pricing: the amounts are 0 and must not be shown. */
+  pricing_hidden?: boolean;
   error?: string;
 };
 
@@ -46,7 +48,7 @@ const CANCELLATION_OUTCOME_LABEL: Record<
 
 const getCancellationOutcomeLabel = (preview: CancellationPreview): string => {
   if (!preview.outcome) return '';
-  if (preview.outcome === 'gm_review_required') {
+  if (preview.outcome === 'gm_review_required' && preview.pricing_hidden !== true) {
     return `Less than 30 days' notice: manager decides deposit retention (up to ${formatCurrency(preview.max_retainable)})`;
   }
   return CANCELLATION_OUTCOME_LABEL[preview.outcome];
@@ -117,7 +119,8 @@ export function StatusModal({
           const preview = await getCancellationPreview(bookingId);
           if (!active) return;
           setCancelPreview(preview);
-          if (preview.outcome === 'gm_review_required') {
+          // Without pricing access the retention is not decided here (a manager cancels instead).
+          if (preview.outcome === 'gm_review_required' && preview.pricing_hidden !== true) {
             // Default the retention to the maximum; the manager can reduce it.
             setRetainedAmountStr((prev) =>
               prev === '' ? preview.max_retainable.toFixed(2) : prev,
@@ -265,6 +268,11 @@ export function StatusModal({
   const showCompletePreview =
     newStatus === 'completed' && currentStatus !== 'completed';
   const isDestructive = newStatus === 'cancelled';
+  // A cancellation that needs a deposit retention decision cannot be made without pricing access.
+  const cancelNeedsManager =
+    showCancelPreview &&
+    cancelPreview?.pricing_hidden === true &&
+    cancelPreview.outcome === 'gm_review_required';
 
   // The customer message each choice sends is previewed in the dialog, so the button names only
   // the action. Next to Cancel Booking the dismiss button is Keep Booking, never a second Cancel.
@@ -289,7 +297,7 @@ export function StatusModal({
             <Button
               type="button"
               onClick={handleSubmit}
-              disabled={newStatus === currentStatus}
+              disabled={newStatus === currentStatus || cancelNeedsManager}
               loading={isSubmitting}
               variant={isDestructive ? 'danger' : 'primary'}
             >
@@ -359,7 +367,14 @@ export function StatusModal({
                           </Badge>
                         </div>
                       )}
-                      {cancelPreview.refund_amount > 0 && (
+                      {cancelPreview.pricing_hidden === true && (
+                        <p className="text-sm text-text">
+                          {cancelPreview.outcome === 'gm_review_required'
+                            ? 'Part of the deposit may be kept on this cancellation. A manager with pricing access decides how much, so ask one to cancel this booking.'
+                            : 'Refund amounts, and a guest message that names one, are shown only to staff with pricing access.'}
+                        </p>
+                      )}
+                      {cancelPreview.pricing_hidden !== true && cancelPreview.refund_amount > 0 && (
                         <p className="text-sm text-text">
                           Refund:{' '}
                           <strong>
@@ -368,7 +383,7 @@ export function StatusModal({
                           within 10 working days
                         </p>
                       )}
-                      {cancelPreview.retained_amount > 0 && (
+                      {cancelPreview.pricing_hidden !== true && cancelPreview.retained_amount > 0 && (
                         <p className="text-sm text-text">
                           Retained:{' '}
                           <strong>
@@ -430,7 +445,7 @@ export function StatusModal({
                         />
                       </Field>
                     </div>
-                    {cancelPreview.outcome === 'gm_review_required' && (
+                    {cancelPreview.pricing_hidden !== true && cancelPreview.outcome === 'gm_review_required' && (
                       <>
                         <Field
                           label="Deposit to retain (£)"
@@ -460,7 +475,7 @@ export function StatusModal({
                         )}
                       </>
                     )}
-                    {(cancelPreview.refund_before_costs ?? 0) > 0 && (
+                    {cancelPreview.pricing_hidden !== true && (cancelPreview.refund_before_costs ?? 0) > 0 && (
                       <>
                         <Field
                           label="Costs already committed to keep (£, optional)"

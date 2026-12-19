@@ -8,7 +8,10 @@ import { PAYPAL_DEFAULT_CURRENCY, createSimplePayPalOrder, capturePayPalPayment,
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
 import { logger } from '@/lib/logger'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { stripPrivateBookingMoney } from '@/lib/private-bookings/pricing-visibility'
+import {
+  applyReferencePriceVisibility,
+  stripPrivateBookingMoney,
+} from '@/lib/private-bookings/pricing-visibility'
 import { recordStaffReadOutConsent } from '@/lib/consent/staff-capture'
 import { generateBookingToken } from '@/lib/private-bookings/booking-token'
 import { privateBookingPortalLink } from '@/lib/private-bookings/portal-link'
@@ -217,9 +220,9 @@ export async function getPrivateBooking(
           ? await PrivateBookingService.getBookingByIdForMessages(id)
           : await PrivateBookingService.getBookingById(id)
     // Staff without view_pricing never receive the money (owner decision, 19 December 2026).
-    // Not the edit form: it posts deposit_amount and the bar tab fields back, so stripped values
-    // would be saved over the real ones. That form needs its own money-free version first.
-    const data = hasViewPricing || hasManage || variant === 'edit' ? loaded : stripPrivateBookingMoney(loaded)
+    // The edit page reads the booking itself and strips it the same way; its form leaves the
+    // money fields out, and updatePrivateBooking ignores them from such staff.
+    const data = hasViewPricing || hasManage ? loaded : stripPrivateBookingMoney(loaded)
     return { data };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching private booking:', error);
@@ -410,13 +413,29 @@ export async function createPrivateBooking(formData: FormData) {
   }
 }
 
+/** Edit form fields that set money; ignored on save for staff without view_pricing. */
+const PRIVATE_BOOKING_EDIT_MONEY_FIELDS = [
+  'deposit_amount',
+  'deposit_reduction_reason',
+  'deposit_waived',
+  'deposit_waived_reason',
+  'bar_tab_limit',
+  'bar_tab_prepaid_amount',
+] as const
+
 // Update private booking
 export async function updatePrivateBooking(id: string, formData: FormData) {
-  const canEdit = await checkUserPermission('private_bookings', 'edit')
-    || await checkUserPermission('private_bookings', 'manage')
-  if (!canEdit) {
+  const [hasEdit, hasManage, hasViewPricing] = await Promise.all([
+    checkUserPermission('private_bookings', 'edit'),
+    checkUserPermission('private_bookings', 'manage'),
+    checkUserPermission('private_bookings', 'view_pricing'),
+  ])
+  if (!hasEdit && !hasManage) {
     return { error: 'You do not have permission to update private bookings' }
   }
+  // Staff without view_pricing get the edit form without the money fields. Anything money they
+  // post anyway is ignored, so the stored deposit and bar tab amounts stay as they are.
+  const canChangeMoney = hasViewPricing || hasManage
 
   const { user } = await getCurrentUser()
 
@@ -516,6 +535,12 @@ export async function updatePrivateBooking(id: string, formData: FormData) {
       if (raw === undefined) return undefined
       return raw === '' ? '' : formatTimeToHHMM(raw)
     })(),
+  }
+
+  if (!canChangeMoney) {
+    for (const field of PRIVATE_BOOKING_EDIT_MONEY_FIELDS) {
+      delete (rawData as Record<string, unknown>)[field]
+    }
   }
 
   // Validate data
@@ -799,6 +824,13 @@ export async function getBookingDeleteEligibility(bookingId: string): Promise<{
   }
 }
 
+/** Cancellation messages that name no amount, so staff without view_pricing may preview them. */
+const CANCELLATION_TEMPLATES_WITHOUT_AMOUNTS = new Set<string>([
+  'booking_cancelled_hold',
+  'booking_cancelled_review_pending',
+  'booking_cancelled_manual_review',
+])
+
 /**
  * Resolve the financial outcome and the exact SMS body that will be sent
  * when this booking is cancelled now. Used by the Cancel confirmation
@@ -820,6 +852,11 @@ export async function getCancellationPreview(
   /** The refund before any costs are kept: the most that may be kept for costs. */
   refund_before_costs?: number
   preview_body: string | null
+  /**
+   * True for staff without view_pricing: every amount is 0, and the guest's message is left out
+   * when it names an amount. The dialog then shows neither.
+   */
+  pricing_hidden?: boolean
   error?: string
 }> {
   const { user } = await getCurrentUser()
@@ -836,9 +873,12 @@ export async function getCancellationPreview(
     }
   }
 
-  const canEdit = await checkUserPermission('private_bookings', 'edit')
-    || await checkUserPermission('private_bookings', 'manage')
-  if (!canEdit) {
+  const [hasEdit, hasManage, hasViewPricing] = await Promise.all([
+    checkUserPermission('private_bookings', 'edit'),
+    checkUserPermission('private_bookings', 'manage'),
+    checkUserPermission('private_bookings', 'view_pricing'),
+  ])
+  if (!hasEdit && !hasManage) {
     return {
       outcome: null,
       refund_amount: 0,
@@ -849,6 +889,7 @@ export async function getCancellationPreview(
       error: 'You do not have permission to cancel private bookings',
     }
   }
+  const canViewPricing = hasViewPricing || hasManage
 
   try {
     const { getPrivateBookingCancellationOutcome } = await import(
@@ -882,6 +923,20 @@ export async function getCancellationPreview(
     const previewBody = variant.messageBody
     const previewRefund = variant.refundAmount
     const previewRetained = variant.retainedAmount
+
+    // Staff without view_pricing see the outcome, not the money (owner decision, 19 December
+    // 2026): no amounts, and the guest's message only when it names none.
+    if (!canViewPricing) {
+      return {
+        outcome: outcome.outcome,
+        refund_amount: 0,
+        retained_amount: 0,
+        deposit_deduction: 0,
+        max_retainable: 0,
+        preview_body: CANCELLATION_TEMPLATES_WITHOUT_AMOUNTS.has(variant.triggerType) ? previewBody : null,
+        pricing_hidden: true,
+      }
+    }
 
     return {
       outcome: outcome.outcome,
@@ -983,16 +1038,30 @@ export async function deletePrivateBooking(id: string) {
   }
 }
 
+/**
+ * View access, and whether the prices may be seen too, for the reference lists (rooms, catering,
+ * suppliers). Staff without view_pricing get the lists with the prices taken out (owner decision,
+ * 19 December 2026).
+ */
+async function referenceListAccess(): Promise<{ canView: boolean; canViewPricing: boolean }> {
+  const [hasView, hasManage, hasViewPricing] = await Promise.all([
+    checkUserPermission('private_bookings', 'view'),
+    checkUserPermission('private_bookings', 'manage'),
+    checkUserPermission('private_bookings', 'view_pricing'),
+  ])
+  return { canView: hasView || hasManage, canViewPricing: hasViewPricing || hasManage }
+}
+
 // Get venue spaces
 export async function getVenueSpaces(activeOnly = true) {
-  const canView = await checkUserPermission('private_bookings', 'view')
-    || await checkUserPermission('private_bookings', 'manage')
+  const { canView, canViewPricing } = await referenceListAccess()
   if (!canView) {
     return { error: 'You do not have permission to view private bookings' }
   }
 
   try {
-    const data = await PrivateBookingService.getVenueSpaces(activeOnly);
+    const spaces = await PrivateBookingService.getVenueSpaces(activeOnly);
+    const data = applyReferencePriceVisibility(spaces ?? [], canViewPricing);
     return { data };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching venue spaces:', error);
@@ -1017,14 +1086,14 @@ export async function getVenueSpacesForManagement() {
 
 // Get catering packages
 export async function getCateringPackages(activeOnly = true) {
-  const canView = await checkUserPermission('private_bookings', 'view')
-    || await checkUserPermission('private_bookings', 'manage')
+  const { canView, canViewPricing } = await referenceListAccess()
   if (!canView) {
     return { error: 'You do not have permission to view private bookings' }
   }
 
   try {
-    const data = await PrivateBookingService.getCateringPackages(activeOnly);
+    const packages = await PrivateBookingService.getCateringPackages(activeOnly);
+    const data = applyReferencePriceVisibility(packages ?? [], canViewPricing);
     return { data };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching catering packages:', error);
@@ -1049,8 +1118,7 @@ export async function getCateringPackagesForManagement() {
 
 // Get vendors
 export async function getVendors(serviceType?: string, activeOnly = true) {
-  const canView = await checkUserPermission('private_bookings', 'view')
-    || await checkUserPermission('private_bookings', 'manage')
+  const { canView, canViewPricing } = await referenceListAccess()
   if (!canView) {
     return { error: 'You do not have permission to view private bookings' }
   }
@@ -1066,7 +1134,7 @@ export async function getVendors(serviceType?: string, activeOnly = true) {
       }
     })
 
-    return { data: normalizedData };
+    return { data: applyReferencePriceVisibility(normalizedData, canViewPricing) };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching vendors:', error);
     return { error: getErrorMessage(error) };
@@ -1093,10 +1161,12 @@ export async function getVendorsForManagement() {
 }
 
 export async function getVendorRate(vendorId: string) {
-  const canView = await checkUserPermission('private_bookings', 'view')
-    || await checkUserPermission('private_bookings', 'manage')
+  const { canView, canViewPricing } = await referenceListAccess()
   if (!canView) {
     return { error: 'You do not have permission to view private bookings' }
+  }
+  if (!canViewPricing) {
+    return { error: 'You do not have permission to view private hire prices' }
   }
 
   try {
@@ -1273,6 +1343,18 @@ export async function cancelPrivateBooking(
     || await checkUserPermission('private_bookings', 'manage')
   if (!canEdit) {
     return { error: 'You do not have permission to cancel private bookings' }
+  }
+
+  // How much of the deposit to keep, and any costs kept, are money decisions: staff without
+  // view_pricing do not see the amounts, so they cannot make them (owner decision, 19 December 2026).
+  if (retention || costsKept) {
+    const [hasViewPricing, hasManage] = await Promise.all([
+      checkUserPermission('private_bookings', 'view_pricing'),
+      checkUserPermission('private_bookings', 'manage'),
+    ])
+    if (!hasViewPricing && !hasManage) {
+      return { error: 'Deciding how much of the deposit to keep needs pricing access. Ask a manager to cancel this booking.' }
+    }
   }
 
   // Owner decision D26: keeping costs back from a refund is a manager's call, as retention is.

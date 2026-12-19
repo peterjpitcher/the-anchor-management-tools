@@ -82,7 +82,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.moduleActions.mockResolvedValue({ success: true, actions: ['view', 'edit'] })
+  mocks.moduleActions.mockResolvedValue({ success: true, actions: ['view', 'edit', 'view_pricing'] })
   mocks.getBookingById.mockResolvedValue(booking)
   mocks.paymentHistory.mockResolvedValue([])
   mocks.depositRefunds.mockResolvedValue([])
@@ -166,6 +166,36 @@ describe('private booking detail page', () => {
     expect(props.hireNightError).toBe(true)
   })
 
+  it('without view_pricing, reads no payments or refunds and strips the money from the booking', async () => {
+    mocks.moduleActions.mockResolvedValue({ success: true, actions: ['view', 'edit'] })
+
+    const props = propsOf(await PrivateBookingDetailPage(detailParams()))
+
+    expect(mocks.paymentHistory).not.toHaveBeenCalled()
+    expect(mocks.depositRefunds).not.toHaveBeenCalled()
+    expect(props.paymentHistory).toEqual([])
+    expect(props.depositRefunds).toEqual([])
+    expect(props.booking).toMatchObject({ id: 'booking-1', pricing_hidden: true, deposit_amount: 0 })
+    expect((props.permissions as Props).canViewPricing).toBe(false)
+  })
+
+  it('keeps audit_trail_has_more when it strips the money', async () => {
+    mocks.moduleActions.mockResolvedValue({ success: true, actions: ['view'] })
+    mocks.getBookingById.mockResolvedValue({
+      ...booking,
+      audit_trail_has_more: true,
+      audit_trail: [{ id: 'a1', action: 'updated', field_name: 'deposit_amount', old_value: '250', new_value: '100' }],
+    })
+
+    const props = propsOf(await PrivateBookingDetailPage(detailParams()))
+
+    expect(props.booking).toMatchObject({
+      pricing_hidden: true,
+      audit_trail_has_more: true,
+      audit_trail: [{ id: 'a1', field_name: 'deposit_amount', old_value: undefined, new_value: undefined }],
+    })
+  })
+
   it('sends staff without view to the unauthorised page', async () => {
     mocks.moduleActions.mockResolvedValue({ success: true, actions: [] })
 
@@ -217,6 +247,27 @@ describe('edit private booking page', () => {
 
     expect(mocks.getBookingByIdForEdit).toHaveBeenCalledWith('booking-1')
     expect(props).toMatchObject({ bookingId: 'booking-1', initialBooking: draft, loadError: null })
+  })
+
+  it('without view_pricing, sends the form no money and tells it to leave the money fields out', async () => {
+    mocks.moduleActions.mockResolvedValue({ success: true, actions: ['view', 'edit'] })
+    mocks.getBookingByIdForEdit.mockResolvedValue({ ...booking, status: 'draft', bar_tab_limit: 500 })
+
+    const props = propsOf(await EditPrivateBookingPage(editParams))
+
+    expect(props.canViewPricing).toBe(false)
+    expect(props.initialBooking).toMatchObject({ pricing_hidden: true, deposit_amount: 0 })
+    expect((props.initialBooking as Props).bar_tab_limit).toBeUndefined()
+  })
+
+  it('with view_pricing, hands the form the booking as loaded', async () => {
+    const draft = { ...booking, status: 'draft' }
+    mocks.getBookingByIdForEdit.mockResolvedValue(draft)
+
+    const props = propsOf(await EditPrivateBookingPage(editParams))
+
+    expect(props.canViewPricing).toBe(true)
+    expect(props.initialBooking).toBe(draft)
   })
 
   it('accepts manage in place of edit', async () => {

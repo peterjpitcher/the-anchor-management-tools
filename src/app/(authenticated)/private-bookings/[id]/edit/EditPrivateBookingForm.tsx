@@ -114,10 +114,20 @@ interface EditPrivateBookingFormProps {
   initialBooking: PrivateBookingWithDetails | null
   /** Why the booking could not be loaded, shown in place of the form. */
   loadError?: string | null
+  /**
+   * False without private_bookings.view_pricing: the deposit and bar tab amounts are left off the
+   * form (the page did not send them), so the save does not post them and they stay as they are.
+   */
+  canViewPricing?: boolean
 }
 
 /** The Edit Booking form. The page checks the edit permission and loads the booking first. */
-export function EditPrivateBookingForm({ bookingId: id, initialBooking, loadError = null }: EditPrivateBookingFormProps) {
+export function EditPrivateBookingForm({
+  bookingId: id,
+  initialBooking,
+  loadError = null,
+  canViewPricing = true,
+}: EditPrivateBookingFormProps) {
   const router = useRouter()
   const booking = initialBooking
   const error = loadError
@@ -338,6 +348,7 @@ export function EditPrivateBookingForm({ bookingId: id, initialBooking, loadErro
             <CardHeader title="Financial Details" />
             <CardBody className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {canViewPricing && (
               <Field label="Deposit Amount">
                 <Input
                   type="number"
@@ -350,6 +361,7 @@ export function EditPrivateBookingForm({ bookingId: id, initialBooking, loadErro
                   onChange={(e) => setDepositAmountDraft(e.target.value)}
                 />
               </Field>
+              )}
 
               <Field
                 label="Balance & Final Details Due"
@@ -367,7 +379,7 @@ export function EditPrivateBookingForm({ bookingId: id, initialBooking, loadErro
 
             {/* SOP §12: reduced/waived deposits need a recorded GM reason */}
             {(() => {
-              if (booking.deposit_paid_date || depositAmountDraft === null) return null
+              if (!canViewPricing || booking.deposit_paid_date || depositAmountDraft === null) return null
               const draftValue = Number(depositAmountDraft)
               const originalDeposit = Number(booking.deposit_amount ?? 0)
               if (!Number.isFinite(draftValue) || draftValue === originalDeposit) return null
@@ -521,6 +533,7 @@ export function EditPrivateBookingForm({ bookingId: id, initialBooking, loadErro
 
           {/* Event Details & Risk (SOP intake) */}
           <EventDetailsRiskSection
+            showMoney={canViewPricing}
             defaults={{
               layout: booking.layout ?? null,
               guestCountAdults: booking.guest_count_adults ?? null,

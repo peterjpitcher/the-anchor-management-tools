@@ -89,3 +89,32 @@ export function applyPrivateBookingPricingVisibility<T extends Partial<PrivateBo
 ): T[] {
   return canViewPricing ? bookings : bookings.map(stripPrivateBookingMoney)
 }
+
+/** Price columns on the reference lists used to build a booking (rooms, catering, suppliers). */
+const REFERENCE_PRICE_FIELDS = [
+  'rate_per_hour',
+  'setup_fee',
+  'cost_per_head',
+  'minimum_spend',
+  'price',
+  'price_per_person',
+  'typical_rate',
+  'typical_rate_normalized',
+] as const
+
+/**
+ * A room, catering package or supplier row with its prices taken out, for staff without
+ * view_pricing. Price fields present on the row become null; `pricing_hidden` is set.
+ */
+export function stripReferencePrices<T extends object>(row: T): T & { pricing_hidden: true } {
+  const stripped: Record<string, unknown> = { ...row, pricing_hidden: true }
+  for (const field of REFERENCE_PRICE_FIELDS) {
+    if (field in stripped) stripped[field] = null
+  }
+  return stripped as T & { pricing_hidden: true }
+}
+
+/** Strip the prices from each reference row unless the user may see them. */
+export function applyReferencePriceVisibility<T extends object>(rows: T[], canViewPricing: boolean): T[] {
+  return canViewPricing ? rows : rows.map(stripReferencePrices)
+}

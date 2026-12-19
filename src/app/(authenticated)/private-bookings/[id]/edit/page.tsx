@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
 import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
+import { canViewPrivateBookingPricing, stripPrivateBookingMoney } from '@/lib/private-bookings/pricing-visibility'
 import { PrivateBookingService } from '@/services/private-bookings'
 import type { PrivateBookingWithDetails } from '@/types/private-bookings'
 import { EditPrivateBookingForm } from './EditPrivateBookingForm'
@@ -33,14 +34,19 @@ export default async function EditPrivateBookingPage({ params }: PageProps) {
       />
     )
   }
-  if (!hasPrivateBookingPermission(new Set(permissions.actions), 'edit')) {
+  const actions = new Set(permissions.actions)
+  if (!hasPrivateBookingPermission(actions, 'edit')) {
     redirect('/unauthorized')
   }
+  // Staff without view_pricing get the form without the deposit and bar tab amounts: they are
+  // neither sent to the browser nor posted back, and the save leaves them as they are.
+  const canViewPricing = canViewPrivateBookingPricing(actions)
 
   let booking: PrivateBookingWithDetails | null = null
   let loadError: string | null = null
   try {
-    booking = await PrivateBookingService.getBookingByIdForEdit(id)
+    const loaded = await PrivateBookingService.getBookingByIdForEdit(id)
+    booking = canViewPricing ? loaded : stripPrivateBookingMoney(loaded)
   } catch (error) {
     if (error instanceof Error && error.message === 'Booking not found') {
       loadError = 'Booking not found'
@@ -55,5 +61,12 @@ export default async function EditPrivateBookingPage({ params }: PageProps) {
     redirect(`/private-bookings/${encodeURIComponent(id)}`)
   }
 
-  return <EditPrivateBookingForm bookingId={id} initialBooking={booking} loadError={loadError} />
+  return (
+    <EditPrivateBookingForm
+      bookingId={id}
+      initialBooking={booking}
+      loadError={loadError}
+      canViewPricing={canViewPricing}
+    />
+  )
 }
