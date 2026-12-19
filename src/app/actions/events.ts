@@ -1749,6 +1749,10 @@ export async function cancelEventManualBooking(input: {
         updated_at: nowIso
       })
       .eq('id', bookingRow.id)
+      // Only from the status the refund decision above was made on: a second click, a guest
+      // cancelling, the hold job, or a payment landing in between must not be overwritten (and
+      // must not send the cancellation messages twice).
+      .eq('status', bookingStatus ?? 'confirmed')
       .select('id')
       .maybeSingle()
 
@@ -1757,7 +1761,28 @@ export async function cancelEventManualBooking(input: {
     }
 
     if (!cancelledBooking) {
-      return { error: 'Booking not found.' }
+      const { data: currentRow } = await supabase.from('bookings')
+        .select('id, status')
+        .eq('id', bookingRow.id)
+        .maybeSingle()
+      const currentStatus = typeof currentRow?.status === 'string' ? currentRow.status : null
+      if (!currentRow) {
+        return { error: 'Booking not found.' }
+      }
+      if (currentStatus === 'cancelled' || currentStatus === 'expired') {
+        return {
+          success: true,
+          data: {
+            state: 'already_cancelled',
+            reason: currentStatus,
+            booking_id: bookingRow.id,
+            sms_sent: false,
+            refund_status: 'none',
+            refund_amount: 0
+          }
+        }
+      }
+      return { error: 'This booking changed while it was being cancelled. Refresh the page and try again.' }
     }
 
     const [holdReleaseResult, tableBookingCancelResult] = await Promise.all([

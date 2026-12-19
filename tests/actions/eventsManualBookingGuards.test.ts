@@ -433,39 +433,74 @@ describe('Event manual booking cancellation guards', () => {
     mockedPermission.mockResolvedValue(true)
   })
 
-  it('returns booking-not-found when cancellation update affects no rows', async () => {
-    const loadMaybeSingle = vi.fn().mockResolvedValue({
-      data: {
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        event_id: '550e8400-e29b-41d4-a716-446655440003',
-        customer_id: null,
-        seats: 4,
-        status: 'confirmed',
-        is_reminder_only: false,
-        event: null,
-        customer: null,
-      },
-      error: null,
-    })
+  function zeroRowCancelClient(statusOnReRead: string | null) {
+    const loaded = {
+      id: '550e8400-e29b-41d4-a716-446655440002',
+      event_id: '550e8400-e29b-41d4-a716-446655440003',
+      customer_id: null,
+      seats: 4,
+      status: 'confirmed',
+      is_reminder_only: false,
+      event: null,
+      customer: null,
+    }
+    const loadMaybeSingle = vi.fn()
+      .mockResolvedValueOnce({ data: loaded, error: null })
+      .mockResolvedValueOnce({ data: statusOnReRead ? { id: loaded.id, status: statusOnReRead } : null, error: null })
     const loadEq = vi.fn().mockReturnValue({ maybeSingle: loadMaybeSingle })
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
+    const other = vi.fn()
 
     mockedCreateAdminClient.mockReturnValue({
       rpc: vi.fn().mockResolvedValue({ data: [], error: null }),
       from: vi.fn((table: string) => {
         if (table !== 'bookings') {
+          other(table)
           throw new Error(`Unexpected table: ${table}`)
         }
-
         return {
           select: vi.fn().mockReturnValue({ eq: loadEq }),
           update: vi.fn().mockReturnValue({ eq: cancelEq }),
         }
       }),
     })
+    return { cancelEq, other }
+  }
+
+  it('cancels only from the status it read, and reports already cancelled without messages when that matches no row', async () => {
+    const { cancelEq, other } = zeroRowCancelClient('cancelled')
+
+    const result = await cancelEventManualBooking({
+      bookingId: '550e8400-e29b-41d4-a716-446655440002',
+      sendSms: true,
+    })
+
+    expect(cancelEq).toHaveBeenCalledWith('status', 'confirmed')
+    expect(result).toEqual({
+      success: true,
+      data: expect.objectContaining({ state: 'already_cancelled', sms_sent: false, refund_status: 'none' }),
+    })
+    expect(other).not.toHaveBeenCalled()
+    expect(sendSMS).not.toHaveBeenCalled()
+    expect(mockedSendEventBookingCancelledEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the booking changed to another live status before the cancel landed', async () => {
+    zeroRowCancelClient('pending_payment')
+
+    const result = await cancelEventManualBooking({
+      bookingId: '550e8400-e29b-41d4-a716-446655440002',
+      sendSms: false,
+    })
+
+    expect(result).toEqual({ error: expect.stringContaining('changed while it was being cancelled') })
+  })
+
+  it('returns booking-not-found when the booking is gone by the time of the cancel', async () => {
+    zeroRowCancelClient(null)
 
     const result = await cancelEventManualBooking({
       bookingId: '550e8400-e29b-41d4-a716-446655440002',
@@ -496,7 +531,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: null, error: { message: 'db_down' } })
@@ -584,7 +619,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [], error: null })
@@ -672,7 +707,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [{ id: 'hold-1' }], error: null })
@@ -798,7 +833,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [{ id: 'hold-1' }], error: null })
@@ -915,7 +950,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [{ id: 'hold-1' }], error: null })
@@ -1009,7 +1044,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [{ id: 'hold-1' }], error: null })
@@ -1135,7 +1170,7 @@ describe('Event manual booking cancellation guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: bookingId }, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq: Mock = vi.fn(() => ({ eq: cancelEq, select: cancelSelect }))
     const cancelUpdate = vi.fn().mockReturnValue({ eq: cancelEq })
 
     const holdSelect = vi.fn().mockResolvedValue({ data: [{ id: 'hold-1' }], error: null })
