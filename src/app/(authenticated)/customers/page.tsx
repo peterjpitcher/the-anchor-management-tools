@@ -1,20 +1,18 @@
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { getCustomerList, type CustomerSmsFilter } from '@/app/actions/customers'
+import { getCustomerList } from '@/app/actions/customers'
 import CustomersClient from './_components/CustomersClient'
-
-const DEFAULT_PAGE_SIZE = 50
+import { parseCustomersListParams, type CustomersListSearchParams } from './_shared/list-url'
 
 interface Props {
-  searchParams: Promise<{
-    page?: string
-    search?: string
-    deactivated?: string
-    sms?: string
-    size?: string
-  }>
+  searchParams: Promise<CustomersListSearchParams>
 }
 
+/**
+ * The URL is the list's state: page, search, SMS filter and page size all come from it, and the
+ * client changes them with router.replace, so a refresh, a shared link or Back from a customer
+ * shows the same list.
+ */
 export default async function CustomersPage({ searchParams }: Props) {
   const resolved = await searchParams
 
@@ -28,31 +26,21 @@ export default async function CustomersPage({ searchParams }: Props) {
     redirect('/unauthorized')
   }
 
-  const page = Math.max(1, Number(resolved.page) || 1)
-  const pageSize = Number(resolved.size) || DEFAULT_PAGE_SIZE
-  const searchTerm = resolved.search ?? ''
-  // `?deactivated=1` is kept so existing links and bookmarks still work.
-  const smsFilter: CustomerSmsFilter =
-    resolved.sms === 'active' || resolved.sms === 'deactivated'
-      ? resolved.sms
-      : resolved.deactivated === '1'
-        ? 'deactivated'
-        : 'all'
+  // Page and size are clamped here as well as in the action: a hand-edited ?size=100000 must not
+  // reach the database.
+  const listState = parseCustomersListParams(resolved)
 
-  const initialData = await getCustomerList({
-    page,
-    pageSize,
-    searchTerm,
-    smsFilter,
+  const data = await getCustomerList({
+    page: listState.page,
+    pageSize: listState.pageSize,
+    searchTerm: listState.search,
+    smsFilter: listState.smsFilter,
   })
 
   return (
     <CustomersClient
-      initialData={initialData}
-      initialPage={page}
-      initialPageSize={pageSize}
-      initialSearch={searchTerm}
-      initialSmsFilter={smsFilter}
+      data={data}
+      listState={listState}
       canManageCustomers={canManage}
       canSendBulkMessages={canSendBulkMessages}
     />

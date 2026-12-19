@@ -10,7 +10,7 @@ interface CustomerFormProps {
   onSubmit: (data: Omit<Customer, 'id' | 'created_at'>) => Promise<void>
   onCancel: () => void
   /**
-   * A form page (the add and edit screens on /customers) frames the fields in a titled Card
+   * A form page (/customers/new) frames the fields in a titled Card
    * with the footer below it. Left out, the form sits bare, as it does inside a Modal.
    */
   framed?: boolean
