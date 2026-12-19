@@ -80,11 +80,14 @@ async function retrySmsFailure(messageId: string): Promise<{ success?: boolean; 
 
   if (result.error) {
     // Put the row back so it can be retried or dismissed later.
-    await permission.admin
+    const { error: releaseError } = await permission.admin
       .from('messages')
       .update({ status: 'failed', updated_at: new Date().toISOString() })
       .eq('id', message.id)
       .eq('status', 'retrying')
+    if (releaseError) {
+      console.error('Failed to put the SMS failure back after a failed retry:', releaseError)
+    }
     return { error: result.error }
   }
 
