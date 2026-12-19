@@ -99,7 +99,8 @@ export async function getProjects(options?: {
       )
     `)
     .order('created_at', { ascending: false })
-    .limit(5000)
+    // The server's own per-request cap; OJ has a few dozen projects.
+    .limit(1000)
 
   if (options?.vendorId) {
     query = query.eq('vendor_id', options.vendorId)
@@ -144,7 +145,7 @@ export async function getProjects(options?: {
         .eq('billable', true)
         .gte('entry_date', start)
         .lt('entry_date', nextStart)
-        .limit(10000),
+        .limit(1000),
     ])
 
     // A failed stats read used to be swallowed, and every project then showed
