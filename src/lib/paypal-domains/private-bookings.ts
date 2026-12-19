@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { finalizeDepositPayment } from '@/services/private-bookings'
+import { writePrivateBookingAudit } from '@/lib/payments/paypal-capture-checks'
 
 /** Prefix used in customId for private booking deposit orders. */
 const DEPOSIT_CUSTOM_ID_PREFIX = 'pb-deposit-'
@@ -9,24 +10,6 @@ const DEPOSIT_CUSTOM_ID_PREFIX = 'pb-deposit-'
  * Private booking deposit handlers, moved out of the route verbatim. The logic is unchanged,
  * including the denial guard that clears only the order the denial names.
  */
-
-async function writePrivateBookingAudit(
-  supabase: ReturnType<typeof createAdminClient>,
-  params: {
-    operationType: string
-    bookingId: string
-    operationStatus?: 'success' | 'failure'
-    additionalInfo: Record<string, unknown>
-  }
-) {
-  return supabase.from('audit_logs').insert({
-    operation_type: params.operationType,
-    resource_type: 'private_booking',
-    resource_id: params.bookingId,
-    operation_status: params.operationStatus ?? 'success',
-    additional_info: params.additionalInfo,
-  })
-}
 
 export async function handleDepositCaptureCompleted(
   supabase: ReturnType<typeof createAdminClient>,
@@ -73,6 +56,15 @@ export async function handleDepositCaptureCompleted(
     method: 'paypal',
     paypalCaptureId: captureId,
   }, supabase)
+
+  if (finalizeResult.needsReview) {
+    // The amount did not match what the booking owes: left for a manager, who has been told.
+    // Acknowledged, so PayPal does not retry for days.
+    logger.info('Private booking deposit webhook left a mismatched capture for review', {
+      metadata: { bookingId, captureId },
+    })
+    return
+  }
 
   if (finalizeResult.alreadyRecorded) {
     logger.info('Private booking deposit already recorded; ignoring duplicate webhook', {

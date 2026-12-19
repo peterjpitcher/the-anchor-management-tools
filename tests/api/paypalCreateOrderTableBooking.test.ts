@@ -47,6 +47,7 @@ const { mockCreatePayPalOrder, mockGetPayPalOrder } = vi.hoisted(() => ({
 vi.mock('@/lib/paypal', () => ({
   createInlinePayPalOrder: mockCreatePayPalOrder,
   getPayPalOrder: mockGetPayPalOrder,
+  isPayPalOrderNotFoundError: (error: unknown) => (error as { status?: number } | null)?.status === 404,
 }))
 
 vi.mock('@/app/actions/audit', () => ({
@@ -197,18 +198,18 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
   // Defects ARCH-002 / SEC-002 / WF-002 / AB-004: stale cached order must not
   // be returned without verifying its amount against the current canonical.
   describe('cached order stale-amount guard', () => {
+    /** Booking fetch, then updates that resolve whether awaited after one .eq() or two. */
     function mockTwoUpdates(booking: ReturnType<typeof buildBookingRow>) {
-      // Booking fetch
       mockSingle.mockResolvedValueOnce({ data: booking, error: null })
       mockEq.mockReturnValue({ single: mockSingle })
       mockSelect.mockReturnValue({ eq: mockEq })
-      // First update: clear stale paypal_deposit_order_id
-      // Second update: persist new order ID
-      mockUpdateEq.mockResolvedValue({ error: null })
-      mockUpdate.mockReturnValue({ eq: mockUpdateEq })
+      const updateChain: Record<string, unknown> = {}
+      updateChain.eq = vi.fn(() => updateChain)
+      updateChain.then = (resolve: (value: unknown) => void) => resolve({ error: null })
+      mockUpdate.mockReturnValue(updateChain)
     }
 
-    it('reuses cached order when its amount matches the current canonical', async () => {
+    it('reuses cached order when PayPal can still take payment on it for the current canonical', async () => {
       mockFetchAndUpdate(
         buildBookingRow({
           party_size: 16,
@@ -218,6 +219,7 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
         })
       )
       mockGetPayPalOrder.mockResolvedValueOnce({
+        status: 'APPROVED',
         purchase_units: [{ amount: { value: '160.00', currency_code: 'GBP' } }],
       })
 
@@ -242,6 +244,7 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
         })
       )
       mockGetPayPalOrder.mockResolvedValueOnce({
+        status: 'CREATED',
         purchase_units: [{ amount: { value: '120.00', currency_code: 'GBP' } }],
       })
       mockCreatePayPalOrder.mockResolvedValueOnce({ orderId: 'ORDER-FRESH-150' })
@@ -251,9 +254,10 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
       const json = await (res as Response).json()
       expect(json.orderId).toBe('ORDER-FRESH-150')
 
-      // Fresh order created at the new canonical amount.
+      // Fresh order created at the new canonical amount, under a key PayPal has not seen, so it
+      // cannot hand the dead order back.
       expect(mockCreatePayPalOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 150 })
+        expect.objectContaining({ amount: 150, requestId: 'tb-deposit-booking-canonical-15000-ORDER-CACHED-STALE' })
       )
 
       // Two updates: invalidation + fresh persistence.
@@ -262,7 +266,44 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
       expect(mockUpdate.mock.calls[1]?.[0]).toEqual({ paypal_deposit_order_id: 'ORDER-FRESH-150' })
     })
 
-    it('invalidates cached order when getPayPalOrder fails (cannot verify)', async () => {
+    it.each(['VOIDED', 'COMPLETED_BUT_UNKNOWN', 'PAYER_ACTION_REQUIRED'])(
+      'replaces a cached order PayPal can no longer take payment on (%s), even at the right amount',
+      async (status) => {
+        mockTwoUpdates(buildBookingRow({ party_size: 16, paypal_deposit_order_id: 'ORDER-DEAD', deposit_amount: null, deposit_amount_locked: null }))
+        mockGetPayPalOrder.mockResolvedValueOnce({ status, purchase_units: [{ amount: { value: '160.00', currency_code: 'GBP' } }] })
+        mockCreatePayPalOrder.mockResolvedValueOnce({ orderId: 'ORDER-FRESH' })
+
+        const res = await callRoute('booking-canonical')
+
+        expect((await (res as Response).json()).orderId).toBe('ORDER-FRESH')
+        expect(mockUpdate.mock.calls[0]?.[0]).toEqual({ paypal_deposit_order_id: null })
+      },
+    )
+
+    it('replaces a cached order PayPal has never heard of', async () => {
+      mockTwoUpdates(buildBookingRow({ party_size: 16, paypal_deposit_order_id: 'ORDER-GONE', deposit_amount: null, deposit_amount_locked: null }))
+      mockGetPayPalOrder.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+      mockCreatePayPalOrder.mockResolvedValueOnce({ orderId: 'ORDER-FRESH' })
+
+      const res = await callRoute('booking-canonical')
+
+      expect(res.status).toBe(200)
+      expect(mockUpdate.mock.calls[0]?.[0]).toEqual({ paypal_deposit_order_id: null })
+    })
+
+    it('never replaces an order the guest has already paid on', async () => {
+      mockTwoUpdates(buildBookingRow({ party_size: 16, paypal_deposit_order_id: 'ORDER-PAID', deposit_amount: null, deposit_amount_locked: null }))
+      mockGetPayPalOrder.mockResolvedValueOnce({ status: 'COMPLETED', purchase_units: [{ amount: { value: '160.00', currency_code: 'GBP' } }] })
+
+      const res = await callRoute('booking-canonical')
+
+      expect(res.status).toBe(409)
+      expect((await (res as Response).json()).code).toBe('DEPOSIT_ALREADY_PAID')
+      expect(mockUpdate).not.toHaveBeenCalled()
+      expect(mockCreatePayPalOrder).not.toHaveBeenCalled()
+    })
+
+    it('leaves the cached order alone and asks to try again when PayPal cannot be read', async () => {
       mockTwoUpdates(
         buildBookingRow({
           party_size: 16,
@@ -272,14 +313,12 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
         })
       )
       mockGetPayPalOrder.mockRejectedValueOnce(new Error('PayPal API down'))
-      mockCreatePayPalOrder.mockResolvedValueOnce({ orderId: 'ORDER-FRESH-FALLBACK' })
 
       const res = await callRoute('booking-canonical')
-      expect(res.status).toBe(200)
-      // Cached order cleared; fresh one created.
-      expect(mockUpdate).toHaveBeenCalledTimes(2)
-      expect(mockUpdate.mock.calls[0]?.[0]).toEqual({ paypal_deposit_order_id: null })
-      expect(mockCreatePayPalOrder).toHaveBeenCalledOnce()
+      expect(res.status).toBe(502)
+      // The stored order may be one the guest has paid on: it is the only trail to it.
+      expect(mockUpdate).not.toHaveBeenCalled()
+      expect(mockCreatePayPalOrder).not.toHaveBeenCalled()
     })
   })
 })

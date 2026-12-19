@@ -2,21 +2,36 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { logAuditEvent } from '@/app/actions/audit'
 import { alertStaffToCaptureOnClosedBooking } from '@/lib/paypal-money-alerts'
+import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts'
 import {
-  buildPayPalDepositCompletedUpdate,
   getPayPalDepositCaptureBlockReason,
   parsePayPalAmountGbp,
-  sendTableBookingDepositCapturedNotifications,
 } from '@/lib/table-bookings/paypal-deposit'
 import { settleDepositOnClosedBooking } from '@/lib/table-bookings/late-deposit'
+import {
+  recordTableDepositCapture,
+  TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS,
+  type TableDepositOrderBooking,
+} from '@/lib/table-bookings/paypal-deposit-reconcile'
 
 /**
- * Table booking deposit handler, moved out of the route verbatim. The logic is unchanged.
+ * Table booking deposit handlers for the single PayPal webhook.
  */
 
+type WebhookBooking = TableDepositOrderBooking & { hold_expires_at: string | null }
+
+/**
+ * PAYMENT.CAPTURE.COMPLETED for a table deposit. Records it through the same checks as the browser
+ * capture and the sweeps (recordTableDepositCapture): this booking's, in pounds, for what the
+ * booking owes, and onto a table that is still free. It used to record whatever amount PayPal
+ * named (bookings review, 19 December 2026).
+ *
+ * `routedBookingId` is the router's key: the booking named by custom_id, or found by order id.
+ */
 export async function handleDepositCaptureCompleted(
   supabase: ReturnType<typeof createAdminClient>,
   event: any, // PayPal webhook event payload is not typed in this project
+  routedBookingId?: string | null,
 ) {
   const resource = event.resource
   const captureId: string = resource.id ?? ''
@@ -34,9 +49,10 @@ export async function handleDepositCaptureCompleted(
     )
   }
 
-  const { data: booking, error: fetchError } = await supabase
+  const columns = TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS
+  const { data: byOrder, error: fetchError } = await supabase
     .from('table_bookings')
-    .select('id, status, payment_status, hold_expires_at, paypal_deposit_order_id, paypal_deposit_capture_id, customer_id')
+    .select(columns)
     .eq('paypal_deposit_order_id', orderId)
     .maybeSingle()
 
@@ -44,15 +60,58 @@ export async function handleDepositCaptureCompleted(
     throw new Error(`Failed to look up table booking for deposit webhook: ${fetchError.message}`)
   }
 
+  const booking = byOrder as unknown as WebhookBooking | null
+  const amountGbp = parsePayPalAmountGbp(resource.amount?.value ?? null)
+
   if (!booking) {
+    // Not found by its order: the booking's stored order was replaced or cleared, or the money
+    // belongs to nothing we know. Either way PayPal has money a person must place; acknowledging
+    // it silently is how it used to go missing.
+    let routed: WebhookBooking | null = null
+    if (routedBookingId) {
+      const { data, error } = await supabase
+        .from('table_bookings')
+        .select(columns)
+        .eq('id', routedBookingId)
+        .maybeSingle()
+      if (error) throw new Error(`Failed to look up table booking for deposit webhook: ${error.message}`)
+      routed = data as unknown as WebhookBooking | null
+    }
+    if (routed?.paypal_deposit_capture_id === captureId) return
+
     logger.error('Table booking not found for PayPal deposit webhook', {
-      metadata: { orderId, captureId, eventId: event.id },
+      metadata: { orderId, captureId, eventId: event.id, routedBookingId: routedBookingId ?? null },
     })
-    // Return — acknowledge PayPal without error so it doesn't retry
+    await alertMoneyNeedsAPerson(supabase, {
+      domain: 'table_bookings',
+      bookingId: routed?.id ?? routedBookingId ?? `order:${orderId}`,
+      kind: 'capture_booking_not_found',
+      title: `A PayPal deposit${amountGbp !== null ? ` of ${formatPounds(amountGbp)}` : ''} matches no booking's order`,
+      summary: routed
+        ? 'PayPal took a deposit on an order that is no longer the one stored on this table booking, so nothing was recorded. Check the booking against PayPal: record it by hand, or refund it.'
+        : 'PayPal took a table deposit on an order no booking holds, so nothing was recorded. Find the booking in PayPal and record it by hand, or refund it.',
+      context: {
+        Booking: routed?.booking_reference ?? routedBookingId ?? null,
+        'PayPal order': orderId,
+        'PayPal capture': captureId,
+      },
+    })
     return
   }
 
   if (booking.paypal_deposit_capture_id) {
+    if (booking.paypal_deposit_capture_id !== captureId) {
+      // A second capture on a booking already paid: money taken twice.
+      await alertMoneyNeedsAPerson(supabase, {
+        domain: 'table_bookings',
+        bookingId: booking.id,
+        kind: 'second_capture',
+        title: 'A table deposit was paid twice',
+        summary: `PayPal took a second deposit${amountGbp !== null ? ` of ${formatPounds(amountGbp)}` : ''} on this table booking, which already has one recorded. Refund the second payment in PayPal.`,
+        context: { Booking: booking.booking_reference ?? booking.id, 'PayPal order': orderId, 'PayPal capture': captureId, 'Recorded capture': booking.paypal_deposit_capture_id },
+      })
+      return
+    }
     // Already processed (e.g. browser capture succeeded before webhook arrived)
     logger.info('Table booking deposit already captured; ignoring webhook', {
       metadata: { bookingId: booking.id, captureId, orderId },
@@ -64,18 +123,15 @@ export async function handleDepositCaptureCompleted(
 
   /*
    * The booking was cancelled (or had finished) before the money landed (BK-047, owner decision
-   * D19). This used to log and stop, so nothing was recorded and the hourly sweep later marked the
-   * cancelled booking confirmed. Record it on the booking, which stays closed, and refund a
-   * cancelled booking in full; a person hears about it either way.
+   * D19). Record it on the booking, which stays closed, and refund a cancelled booking in full.
    */
-  const closedAmountGbp = parsePayPalAmountGbp(resource.amount?.value ?? null)
   const closedCurrency = typeof resource.amount?.currency_code === 'string' ? resource.amount.currency_code.toUpperCase() : null
-  if (blockReason === 'booking_closed' && closedAmountGbp !== null && closedCurrency === 'GBP') {
+  if (blockReason === 'booking_closed' && amountGbp !== null && closedCurrency === 'GBP') {
     const settled = await settleDepositOnClosedBooking(supabase, {
       bookingId: booking.id,
       captureId,
       orderId,
-      amountGbp: closedAmountGbp,
+      amountGbp,
       capturedAtIso: typeof resource.create_time === 'string' ? resource.create_time : null,
       source: 'webhook',
     })
@@ -86,7 +142,9 @@ export async function handleDepositCaptureCompleted(
     return
   }
 
-  if (blockReason) {
+  // A lapsed hold goes to the shared recording step, which confirms it only while its tables are
+  // still free. Anything else that cannot take payment is a person's job.
+  if (blockReason && blockReason !== 'hold_expired') {
     logger.error('Table booking deposit webhook ignored because booking is no longer payable', {
       metadata: { bookingId: booking.id, orderId, captureId, eventId: event.id, blockReason },
     })
@@ -115,77 +173,29 @@ export async function handleDepositCaptureCompleted(
       eventType: event.event_type,
       captureId,
       orderId,
-      amountGbp: parsePayPalAmountGbp(resource.amount?.value ?? null),
+      amountGbp,
       blockReason,
     })
     return
   }
 
-  const lockedAmountGbp = parsePayPalAmountGbp(resource.amount?.value ?? null)
-  if (lockedAmountGbp === null) {
-    logger.error('Table booking deposit webhook capture amount missing or invalid', {
-      metadata: {
-        bookingId: booking.id,
-        orderId,
-        captureId,
-        eventId: event.id,
-        rawAmount: resource.amount?.value ?? null,
-      },
-    })
-    await logAuditEvent({
-      operation_type: 'payment.capture_amount_unparseable',
-      resource_type: 'table_booking',
-      resource_id: booking.id,
-      operation_status: 'failure',
-      additional_info: {
-        capture_id: captureId,
-        order_id: orderId,
-        event_id: event.id,
-        source: 'webhook',
-        raw_amount: resource.amount?.value ?? null,
-        action_needed:
-          'PayPal capture webhook succeeded but amount was missing or unparseable — manual reconciliation required',
-      },
-    })
-    return
+  const outcome = await recordTableDepositCapture(supabase, booking, {
+    id: captureId,
+    orderId,
+    customId: typeof resource.custom_id === 'string' ? resource.custom_id : null,
+    currency: typeof resource.amount?.currency_code === 'string' ? resource.amount.currency_code : null,
+    amountValue: resource.amount?.value ?? null,
+    // When PayPal took the money, not when this webhook arrived.
+    createTime: typeof resource.create_time === 'string' ? resource.create_time : null,
+  }, { source: 'webhook', requireCustomId: false })
+
+  if (outcome.outcome === 'needs_attention' && outcome.retryable) {
+    // The write failed: let PayPal deliver it again. The manager has been told once already.
+    throw new Error('Failed to update table booking for deposit webhook')
   }
-
-  const { error: updateError } = await supabase
-    .from('table_bookings')
-    .update(buildPayPalDepositCompletedUpdate({
-      captureId,
-      lockedAmountGbp,
-      capturedAtIso: new Date().toISOString(),
-    }))
-    .eq('id', booking.id)
-    .is('paypal_deposit_capture_id', null) // Guard against race with browser-side capture
-
-  if (updateError) {
-    throw new Error(
-      `Failed to update table booking for deposit webhook: ${updateError.message}`,
-    )
+  if (outcome.outcome === 'closed_booking' && outcome.settled.outcome === 'record_failed') {
+    throw new Error('Could not record a deposit paid on a closed table booking')
   }
-
-  await logAuditEvent({
-    operation_type: 'payment.captured',
-    resource_type: 'table_booking',
-    resource_id: booking.id,
-    operation_status: 'success',
-    additional_info: {
-      capture_id: captureId,
-      order_id: orderId,
-      event_id: event.id,
-      source: 'webhook',
-      amount: resource.amount?.value ?? null,
-      locked_amount_gbp: lockedAmountGbp,
-    },
-  })
-
-  await sendTableBookingDepositCapturedNotifications(supabase, {
-    tableBookingId: booking.id,
-    customerId: booking.customer_id,
-    createdVia: 'paypal_webhook',
-  })
 }
 
 /**

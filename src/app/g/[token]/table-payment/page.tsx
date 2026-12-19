@@ -8,9 +8,7 @@ import { formatBookingMomentForEmail } from '@/lib/table-bookings/guest-emails'
 import { tablePaymentBlockedReasonMessage } from '@/lib/table-bookings/table-payment-blocked-reason'
 import { GuestBlockedState, GuestShell } from '@/components/features/guest'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
-import { createInlinePayPalOrder, getPayPalOrder } from '@/lib/paypal'
-import { logAuditEvent } from '@/app/actions/audit'
-import { loadPayPalPayerPrefill } from '@/lib/payments/paypal-payer-prefill'
+import { ensureTableDepositOrder } from '@/lib/table-bookings/deposit-order'
 import { TablePaymentClient, type TablePaymentCaptureResult } from './TablePaymentClient'
 import { TablePaymentSuccessPanel, type TablePaymentSuccessDetails } from './TablePaymentSuccessPanel'
 import { captureTableDeposit, type CaptureTableDepositResult } from '@/lib/table-bookings/capture-deposit'
@@ -23,11 +21,7 @@ import {
   reportDepositPayLinkBlocked,
   reportDepositPaySetupFailed,
 } from '@/lib/table-bookings/deposit-pay-steps'
-import {
-  extractPayPalOrderAmountGbp,
-  payPalAmountsMatch,
-  payPalDepositCaptureBlockMessage,
-} from '@/lib/table-bookings/paypal-deposit'
+import { payPalDepositCaptureBlockMessage } from '@/lib/table-bookings/paypal-deposit'
 
 type TablePaymentPageProps = {
   params: Promise<{ token: string }>
@@ -223,137 +217,68 @@ export default async function TablePaymentPage({ params, searchParams }: TablePa
     )
   }
 
-  // Create or reuse a PayPal order (only reuse if still valid on PayPal's side).
-  // No return or cancel URL: the guest pays in the PayPal popup and never leaves
-  // this page, so there is no redirect to come back from.
-  let paypalOrderId = ''
-  let needsNewOrder = true
+  // Create or reuse a PayPal order (only reuse if still valid on PayPal's side), through the
+  // helper shared with the website's create-order route. No return or cancel URL: the guest pays in
+  // the PayPal popup and never leaves this page, so there is no redirect to come back from.
+  const ensured = await ensureTableDepositOrder(supabase, {
+    bookingId: preview.tableBookingId,
+    existingOrderId: (booking?.paypal_deposit_order_id as string | null | undefined) ?? null,
+    amount: preview.totalAmount,
+    currency: preview.currency,
+    partySize: preview.partySize,
+    customerId: preview.customerId,
+    contactEmail: (booking?.contact_email as string | null | undefined) ?? null,
+  })
 
-  if (booking?.paypal_deposit_order_id) {
-    try {
-      const existingOrder = await getPayPalOrder(booking.paypal_deposit_order_id as string)
-      const existingAmount = extractPayPalOrderAmountGbp(existingOrder)
-      if (
-        (existingOrder.status === 'CREATED' || existingOrder.status === 'APPROVED') &&
-        existingAmount !== null &&
-        payPalAmountsMatch(existingAmount, preview.totalAmount)
-      ) {
-        paypalOrderId = booking.paypal_deposit_order_id as string
-        needsNewOrder = false
-      }
-    } catch {
-      // Order expired or invalid on PayPal's side, so create a fresh one
-    }
+  if (!ensured.ok && ensured.reason === 'order_completed') {
+    // The guest has already paid on the stored order and the capture is still being recorded.
+    return (
+      <GuestShell>
+        <TablePaymentSuccessPanel {...successDetails} confirmation="earlier" />
+      </GuestShell>
+    )
   }
 
-  if (needsNewOrder) {
-    // Fill PayPal's pay screen in with the guest's own details. A failed read gives null and the
-    // order is made without prefill, as before.
-    const payer = await loadPayPalPayerPrefill(supabase, {
-      customerId: preview.customerId,
-      contactEmail: (booking?.contact_email as string | null | undefined) ?? null,
-    })
-
-    let paypalOrder: { orderId: string }
-    try {
-      // Inline, NOT createSimplePayPalOrder. This order is handed to
-      // <PayPalButtons>, which opens PayPal in a popup, and
-      // createSimplePayPalOrder attaches payment_source redirect URLs that make
-      // that popup close itself the moment it opens (see the note on
-      // createInlinePayPalOrder in src/lib/paypal.ts). onApprove would then
-      // never fire and the deposit would never be captured. The external API
-      // route has always used the inline builder for exactly this reason.
-      paypalOrder = await createInlinePayPalOrder({
-        customId: preview.tableBookingId,
-        reference: `tb-deposit-${preview.tableBookingId}`,
-        description: `Table booking deposit – ${preview.partySize} guests`,
-        amount: preview.totalAmount,
-        currency: preview.currency,
-        // The amount is part of the key: PayPal answers a repeated request id with the order it
-        // made first, so a deposit re-priced after a party-size change (D20) would otherwise
-        // get the old order back and the capture would be refused as the wrong amount.
-        requestId: `tb-deposit-${preview.tableBookingId}-${Math.round(preview.totalAmount * 100)}`,
-        payer,
-      })
-    } catch (setupError) {
-      const paypalError = describePayPalError(setupError)
-      reportDepositPaySetupFailed({
-        ...stepBooking,
-        detail: {
-          reason: 'order_create_failed',
-          paypalStatus: paypalError.status,
-          paypalName: paypalError.name,
-          paypalIssues: paypalError.issues.length ? paypalError.issues : undefined,
-          paypalDebugId: paypalError.debugId,
-          paypalMessage: paypalError.message,
-        },
-      })
-      return (
-        <PaymentSetupFailedScreen
-          lead={formatGuestGreeting(null, 'we could not set up your payment right now.')}
-        />
-      )
-    }
-
-    paypalOrderId = paypalOrder.orderId
-
-    // Persist the order ID only. Deliberately not writing deposit_amount:
-    // the canonical reader (preview.totalAmount derives from
-    // getCanonicalDeposit) is the source of truth, and capture-time is when
-    // we lock the actually-charged amount via deposit_amount_locked.
-    // Spec §7.3, §7.4, §8.3.
-    const { error: persistOrderError } = await supabase
-      .from('table_bookings')
-      .update({
-        paypal_deposit_order_id: paypalOrderId,
-      })
-      .eq('id', preview.tableBookingId)
-
-    if (persistOrderError) {
-      void logAuditEvent({
-        operation_type: 'payment.order_persist_failed',
-        resource_type: 'table_booking',
-        resource_id: preview.tableBookingId,
-        operation_status: 'failure',
-        additional_info: {
-          orderId: paypalOrderId,
-          amount: preview.totalAmount,
-          dbError: persistOrderError.message,
-          action_needed: 'PayPal order created but order ID was not persisted',
-        },
-      })
-      reportDepositPaySetupFailed({
-        ...stepBooking,
-        detail: {
-          reason: 'order_not_saved',
-          paypalOrderId,
-          // Code and message only. Postgres `details` can quote the whole failing row, contact
-          // details included, so it is kept out of the record, the log and the alert.
-          dbCode: persistOrderError.code,
-          dbMessage: redactPii(persistOrderError.message ?? ''),
-        },
-      })
-      return (
-        <PaymentSetupFailedScreen
-          lead={formatGuestGreeting(null, 'we could not save your payment setup right now.')}
-        />
-      )
-    }
-
-    void logAuditEvent({
-      operation_type: 'payment.order_created',
-      resource_type: 'table_booking',
-      resource_id: preview.tableBookingId,
-      operation_status: 'success',
-      additional_info: {
-        orderId: paypalOrderId,
-        amount: preview.totalAmount,
-        currency: preview.currency,
-        bookingId: preview.tableBookingId,
-        partySize: preview.partySize,
+  if (!ensured.ok && ensured.reason === 'persist_failed') {
+    reportDepositPaySetupFailed({
+      ...stepBooking,
+      detail: {
+        reason: 'order_not_saved',
+        paypalOrderId: ensured.orderId,
+        // Code and message only. Postgres `details` can quote the whole failing row, contact
+        // details included, so it is kept out of the record, the log and the alert.
+        dbCode: ensured.dbCode ?? undefined,
+        dbMessage: redactPii(ensured.dbMessage ?? ''),
       },
     })
+    return (
+      <PaymentSetupFailedScreen
+        lead={formatGuestGreeting(null, 'we could not save your payment setup right now.')}
+      />
+    )
   }
+
+  if (!ensured.ok) {
+    const paypalError = describePayPalError('error' in ensured ? ensured.error : new Error(ensured.reason))
+    reportDepositPaySetupFailed({
+      ...stepBooking,
+      detail: {
+        reason: ensured.reason === 'create_failed' ? 'order_create_failed' : ensured.reason,
+        paypalStatus: paypalError.status,
+        paypalName: paypalError.name,
+        paypalIssues: paypalError.issues.length ? paypalError.issues : undefined,
+        paypalDebugId: paypalError.debugId,
+        paypalMessage: paypalError.message,
+      },
+    })
+    return (
+      <PaymentSetupFailedScreen
+        lead={formatGuestGreeting(null, 'we could not set up your payment right now.')}
+      />
+    )
+  }
+
+  const paypalOrderId = ensured.orderId
 
   // Capture server action, 'use server' inside the function body. The steps are the shared table
   // deposit capture (captureTableDeposit, BK-129); only the guest's wording is decided here.
