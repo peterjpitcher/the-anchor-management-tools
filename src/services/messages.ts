@@ -4,6 +4,94 @@ import { env } from '@/lib/env';
 import { sendSMS } from '@/lib/twilio';
 import { createHash } from 'crypto';
 import { attachSentBy } from '@/lib/messages/sent-by';
+import type { CommunicationChannel, CustomerCommunication } from '@/types/communications';
+
+/** The six SMS fields on a customer row that the SMS stats report back. */
+export interface CustomerSmsState {
+  sms_opt_in: boolean | null;
+  sms_delivery_failures: number | null;
+  last_sms_failure_reason: string | null;
+  last_successful_sms_at: string | null;
+  sms_deactivated_at: string | null;
+  sms_deactivation_reason: string | null;
+}
+
+/** How many messages the customer page shows at first, and adds with each "Load older". */
+export const CUSTOMER_MESSAGES_PAGE_SIZE = 50;
+
+export interface CustomerMessagesPageOptions {
+  limit?: number;
+  /** The oldest message already shown: the page returned is older than it. */
+  before?: { createdAt: string; id: string };
+}
+
+/** The customer_communications columns the thread reads. */
+interface CustomerThreadRow {
+  id: string;
+  customer_id: string;
+  channel: string;
+  direction: string;
+  status: string | null;
+  subject: string | null;
+  body_text: string | null;
+  from_address: string | null;
+  to_address: string | null;
+  created_at: string;
+  sent_at: string | null;
+  delivered_at: string | null;
+  failed_at: string | null;
+  read_at: string | null;
+  opened_at: string | null;
+  clicked_at: string | null;
+  bounced_at: string | null;
+  staff_read_at: string | null;
+  replied_at: string | null;
+  has_attachments: boolean | null;
+  twilio_message_sid: string | null;
+  resend_message_id: string | null;
+  cost: number | null;
+  segments: number | null;
+  updated_at: string | null;
+}
+
+/**
+ * A thread row as the shared communication type. The columns left out of the read are given
+ * empty values: the thread shows the plain-text body and never reads them.
+ */
+function toThreadCommunication(row: CustomerThreadRow): CustomerCommunication {
+  return {
+    id: row.id,
+    customer_id: row.customer_id,
+    channel: row.channel as CommunicationChannel,
+    direction: row.direction === 'inbound' ? 'inbound' : 'outbound',
+    status: row.status ?? '',
+    subject: row.subject,
+    body_text: row.body_text,
+    body_html: null,
+    from_address: row.from_address,
+    to_address: row.to_address,
+    created_at: row.created_at,
+    sent_at: row.sent_at,
+    delivered_at: row.delivered_at,
+    failed_at: row.failed_at,
+    read_at: row.read_at,
+    opened_at: row.opened_at,
+    clicked_at: row.clicked_at,
+    bounced_at: row.bounced_at,
+    staff_read_at: row.staff_read_at,
+    replied_at: row.replied_at,
+    delivery_history: [],
+    has_attachments: row.has_attachments === true,
+    attachments: null,
+    engagement: {},
+    context: {},
+    twilio_message_sid: row.twilio_message_sid,
+    resend_message_id: row.resend_message_id,
+    cost: row.cost,
+    segments: row.segments,
+    updated_at: row.updated_at,
+  };
+}
 
 export class MessageService {
   static async getUnreadCounts(customerIds?: string[]) {
@@ -176,26 +264,39 @@ export class MessageService {
     };
   }
 
-  static async getCustomerSmsStats(customerId: string) {
+  /**
+   * Outbound SMS counts for one customer, with the customer's SMS state.
+   *
+   * A caller that has already read the customer row (the customer page loads it with everything
+   * else) passes those six fields as `knownCustomer`, so the row is not read a second time.
+   * Left out, the row is read here, as before.
+   */
+  static async getCustomerSmsStats(customerId: string, knownCustomer?: CustomerSmsState) {
     const supabase = createAdminClient();
 
-    // Get customer SMS status
-    const { data: customer, error: customerError } = await supabase
-      .from('customers')
-      .select('sms_opt_in, sms_delivery_failures, last_sms_failure_reason, last_successful_sms_at, sms_deactivated_at, sms_deactivation_reason')
-      .eq('id', customerId)
-      .single();
-
-    if (customerError) {
-      throw new Error(customerError.message);
-    }
+    const customerPromise: Promise<CustomerSmsState> = knownCustomer
+      ? Promise.resolve(knownCustomer)
+      : Promise.resolve(
+          supabase
+            .from('customers')
+            .select('sms_opt_in, sms_delivery_failures, last_sms_failure_reason, last_successful_sms_at, sms_deactivated_at, sms_deactivation_reason')
+            .eq('id', customerId)
+            .single()
+        ).then(({ data, error }) => {
+          if (error) {
+            throw new Error(error.message);
+          }
+          return data as CustomerSmsState;
+        });
 
     const [
+      customer,
       totalResult,
       deliveredResult,
       failedResult,
       recentMessagesResult
     ] = await Promise.all([
+      customerPromise,
       supabase
         .from('messages')
         .select('id', { count: 'exact', head: true })
@@ -252,20 +353,54 @@ export class MessageService {
     };
   }
 
-  static async getCustomerMessages(customerId: string) {
+  /**
+   * One page of a customer's message thread (texts, WhatsApp and email), oldest first.
+   *
+   * The newest `limit` messages (default 50) are read newest first, so a long history is never
+   * read whole, then turned round for display. `before` asks for the page older than a message
+   * already on screen ("Load older"). `hasMore` says whether anything older is left.
+   *
+   * Only the columns the thread uses are read: the HTML body, delivery history, engagement,
+   * attachment list and context of every email were the bulk of the old `select('*')` and are
+   * never shown here.
+   */
+  static async getCustomerMessages(
+    customerId: string,
+    options: CustomerMessagesPageOptions = {}
+  ): Promise<{ messages: CustomerCommunication[]; hasMore: boolean }> {
     const supabase = createAdminClient();
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? CUSTOMER_MESSAGES_PAGE_SIZE), 1), 200);
 
-    const { data: messages, error } = await (supabase.from('customer_communications') as any)
-      .select('*')
-      .eq('customer_id', customerId)
-      .order('created_at', { ascending: true });
+    let query = supabase
+      .from('customer_communications')
+      .select(
+        'id, customer_id, channel, direction, status, subject, body_text, from_address, to_address, created_at, sent_at, delivered_at, failed_at, read_at, opened_at, clicked_at, bounced_at, staff_read_at, replied_at, has_attachments, twilio_message_sid, resend_message_id, cost, segments, updated_at'
+      )
+      .eq('customer_id', customerId);
+
+    if (options.before) {
+      // Older than the oldest message on screen; the id breaks a tie between two messages
+      // stamped in the same instant, so none is skipped or shown twice.
+      const createdAt = JSON.stringify(options.before.createdAt);
+      const id = JSON.stringify(options.before.id);
+      query = query.or(`created_at.lt.${createdAt},and(created_at.eq.${createdAt},id.lt.${id})`);
+    }
+
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(limit + 1);
 
     if (error) {
       throw new Error(error.message);
     }
 
+    const rows = (data ?? []) as CustomerThreadRow[];
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit).reverse().map(toThreadCommunication);
+
     // Names the member of staff on texts they typed by hand (BK-182).
-    return { messages: await attachSentBy(supabase, messages || []) };
+    return { messages: await attachSentBy(supabase, page), hasMore };
   }
 
   static async getDeliveryFailureReport() {
