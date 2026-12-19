@@ -29,12 +29,12 @@ The Anchor Management Tools is a comprehensive venue management system that stre
 - Email/password authentication
 - Secure session management via JWT tokens
 - Automatic session refresh
-- Protected route middleware
+- Protected route proxy
 - No public registration (admin-controlled)
 
 **User Flow**:
 1. User visits protected route
-2. Middleware checks for valid session
+2. The proxy checks for valid session
 3. Redirects to `/auth/login` if not authenticated
 4. User enters credentials
 5. Successful login redirects to original destination

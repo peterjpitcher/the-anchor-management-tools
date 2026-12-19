@@ -16,7 +16,7 @@ Always capture command output in the incident ticket or PR you are preparing.
 
 1. Verify the Supabase environment variables in Vercel or `.env.local` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`).
 2. Check Supabase auth logs for the affected user (`auth.users` table → `last_sign_in_at`). If tokens are revoked, ask the user to log out and sign in again.
-3. Ensure the middleware is running in Node runtime (default). If you changed it, revert to avoid cookie refresh issues.
+3. Ensure the proxy is running in Node runtime (default). If you changed it, revert to avoid cookie refresh issues.
 4. If password recovery links fail, confirm the redirect whitelist includes `/auth/recover` (see **Security** guide) and ask the user for the full reset URL to confirm the token is intact.
 
 ## Database & Migrations

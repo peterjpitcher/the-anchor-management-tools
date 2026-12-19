@@ -74,7 +74,7 @@ export async function createShortLink(data: z.infer<typeof CreateShortLinkSchema
     });
 
     revalidatePath('/short-links');
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { 
       success: true, 
@@ -153,7 +153,7 @@ export async function updateShortLink(input: z.infer<typeof UpdateShortLinkSchem
     });
 
     revalidatePath('/short-links');
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, data: updated };
   } catch (error: unknown) {
@@ -200,7 +200,7 @@ export async function deleteShortLink(id: string) {
     });
 
     revalidatePath('/short-links');
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true };
   } catch (error: unknown) {

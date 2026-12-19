@@ -135,7 +135,7 @@ export async function deleteExpiredEventBooking(input: {
 
     revalidatePath(`/events/${booking.event_id}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, data: { booking_id: bookingId, event_id: booking.event_id } }
   } catch (error: unknown) {

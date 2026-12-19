@@ -4,8 +4,8 @@
 // This is deliberately NOT a mirror of src/app's top-level routes, and padding
 // it to match them would break things. Two callers depend on it:
 //
-//   - src/middleware.ts skips session handling for a short-code path. A real
-//     route that is missing here therefore skips middleware, but the
+//   - src/proxy.ts skips session handling for a short-code path. A real
+//     route that is missing here therefore skips the proxy, but the
 //     (authenticated) layout redirects to /auth/login on its own, so an
 //     omission costs nothing. Verified against production on 2026-09-23:
 //     l.the-anchor.pub/mileage (absent here) and /dashboard (present) both 307

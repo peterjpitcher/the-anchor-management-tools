@@ -274,7 +274,7 @@ function revalidateCalendarSurfaces() {
   revalidatePath('/settings')
   revalidatePath('/settings/calendar-notes')
   revalidatePath('/events')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 async function resolvePermission(

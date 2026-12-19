@@ -1619,7 +1619,7 @@ export async function upsertRotaSalesTargetOverride(input: z.infer<typeof Upsert
   revalidatePath('/cashing-up');
   revalidatePath('/cashing-up/dashboard');
   revalidatePath('/cashing-up/weekly');
-  revalidateTag('dashboard');
+  revalidateTag('dashboard', { expire: 0 });
 
   return {
     success: true,

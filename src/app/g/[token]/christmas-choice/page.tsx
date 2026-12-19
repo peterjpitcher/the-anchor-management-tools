@@ -22,7 +22,7 @@ import { loadGuestChoiceContext, type GuestChoiceBlockReason } from './guest-dat
  */
 
 // Static and non-personal on purpose, like every guest page's title (tests/app/guestPageTitles.test.ts
-// holds every guest page to this exact shape). Not indexed: the middleware sends X-Robots-Tag:
+// holds every guest page to this exact shape). Not indexed: the proxy sends X-Robots-Tag:
 // noindex for every /g/ route, and the page says so too with `NoIndex`, which React hoists into the head.
 export const metadata = { title: 'Christmas dinner - The Anchor' }
 

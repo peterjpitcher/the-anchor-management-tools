@@ -32,7 +32,7 @@ function revalidateVendorPaths(): void {
   revalidatePath('/receipts/vendors/manage')
   revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 const SUPER_ADMIN_ONLY = 'Only a super admin can merge, rename or undo vendor changes.'

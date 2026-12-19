@@ -247,6 +247,7 @@ export default function PnlClient({ initialData, canExport = false, canManage = 
   }
 
   const downloadReport = (format: 'pdf' | 'xlsx') => {
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- file download from an API route, not a page
     window.location.assign(`/api/receipts/pnl/export?timeframe=${encodeURIComponent(selectedTimeframe)}&format=${format}`)
   }
 
