@@ -102,7 +102,7 @@ describe('payroll pays rota times', () => {
 
     expect(result.success).toBe(false)
     if (result.success) return
-    expect(result.error).toContain('1 clock-in not checked (Ryan Bond on 2026-12-09)')
+    expect(result.error).toContain('1 × clock-in not checked (Ryan Bond on 2026-12-09)')
   })
 
   it('refuses approval for a missed shift with no note, and allows it once explained', async () => {

@@ -58,12 +58,17 @@ function makeAdmin(options: Options = {}) {
       return {
         delete: vi.fn(() => ({
           eq: vi.fn((_yearColumn: string, year: number) => ({
-            eq: vi.fn((_monthColumn: string, month: number) => {
-              approvalDeletes.push({ year, month })
-              return Promise.resolve({ error: options.approvalDeleteError ? DB_REFUSAL : null })
-            }),
+            eq: vi.fn((_monthColumn: string, month: number) => ({
+              // Only an approval not yet emailed is deleted.
+              is: vi.fn(() => {
+                approvalDeletes.push({ year, month })
+                return Promise.resolve({ error: options.approvalDeleteError ? DB_REFUSAL : null })
+              }),
+            })),
           })),
         })),
+        // No sent approval is left, so nothing is marked stale.
+        select: vi.fn(() => ({ eq: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) })) })) })),
       }
     }
     throw new Error(`Unexpected table: ${table}`)

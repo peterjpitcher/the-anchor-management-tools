@@ -5126,6 +5126,21 @@
   "readOnly": true
  },
  {
+  "name": "leave.getHolidayUsageForEmployees",
+  "module": "leave",
+  "export": "getHolidayUsageForEmployees",
+  "params": [
+   {
+    "name": "pairs",
+    "type": "Array<{ employeeId: string; holidayYear: number }>",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nHoliday usage for many employees at once (the manager leave list)\n---------------------------------------------------------------------------\nApproved and pending allowance days, and the allowance, for each employee and holiday year\nasked for (keyed `${employeeId}:${holidayYear}`), plus what each request costs in its year\n(keyed `${requestId}:${holidayYear}`). One read of the settings, one of the allowances and one\npaged read of the leave days, instead of three reads per employee.",
+  "readOnly": true
+ },
+ {
   "name": "leave.getLeaveRequestById",
   "module": "leave",
   "export": "getLeaveRequestById",
@@ -5147,7 +5162,7 @@
   "params": [
    {
     "name": "filters",
-    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n}",
+    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n  /** Read every holiday year. Without this or another filter, the list is pending requests plus the current holiday year on. */\n  allHistory?: boolean;\n}",
     "optional": true
    }
   ],
@@ -8273,10 +8288,37 @@
     "name": "month",
     "type": "number",
     "optional": false
+   },
+   {
+    "name": "knownPeriod",
+    "type": "PayrollPeriod",
+    "optional": true
+   }
+  ],
+  "typeRefs": {
+   "PayrollPeriod": "type PayrollPeriod = {\n  id: string;\n  year: number;\n  month: number;\n  period_start: string; // YYYY-MM-DD\n  period_end: string;   // YYYY-MM-DD\n};"
+  },
+  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "readOnly": false
+ },
+ {
+  "name": "payroll.reopenPayrollMonth",
+  "module": "payroll",
+  "export": "reopenPayrollMonth",
+  "params": [
+   {
+    "name": "year",
+    "type": "number",
+    "optional": false
+   },
+   {
+    "name": "month",
+    "type": "number",
+    "optional": false
    }
   ],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nReopen a payroll month that has been approved (and perhaps sent)\n---------------------------------------------------------------------------\nClears a month's payroll approval, including one already emailed to the accountant, so its\nfigures can be corrected, approved again and resent. Needs payroll approve permission. The\nold approval (when it was approved and sent, and whether pay had changed since) is kept in\nthe audit log.",
   "readOnly": false
  },
  {

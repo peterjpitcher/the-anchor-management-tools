@@ -11666,6 +11666,10 @@
     "type": "NonNullable<Json>"
    },
    {
+    "name": "stale_since",
+    "type": "string | null"
+   },
+   {
     "name": "year",
     "type": "number"
    }

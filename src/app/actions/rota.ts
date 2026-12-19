@@ -15,7 +15,7 @@ import { getRotaSettings } from '@/app/actions/rota-settings';
 import { sendEmail } from '@/lib/email/emailService';
 import { formatDate, formatDateInLondon, parseLondonDateTimeLocal } from '@/lib/dateUtils';
 import { hasPremium } from '@/lib/rota/pay-calculator';
-import { clearPayrollApprovalsForDate, payrollApprovalNotClearedWarning } from '@/lib/rota/payroll-approval-invalidation';
+import { clearPayrollApprovalsForDate, payrollApprovalNotClearedWarning, shiftEditAffectsPay } from '@/lib/rota/payroll-approval-invalidation';
 import { isInsideAcceptanceCutoff, isInsideLatePublishGrace } from '@/lib/rota/acceptance-cutoff';
 import { resolveRotaManagerEmail } from '@/lib/rota/manager-email';
 import {
@@ -1880,7 +1880,7 @@ export async function updateShift(
   // delete failed, already logged at error level) the manager is warned, not refused: the
   // approved payroll figures for that month are now out of date until payroll is re-approved.
   let warning: string | undefined;
-  if (premiumChanged) {
+  if (premiumChanged || shiftEditAffectsPay(current, data)) {
     const shiftDate = (data.shift_date ?? current.shift_date) as string | null;
     if (shiftDate) {
       const approvalsCleared = await clearPayrollApprovalsForDate(admin, shiftDate, { shiftId });
@@ -1896,7 +1896,7 @@ export async function updateShift(
         resource_id: shiftDate,
         operation_status: approvalsCleared ? 'success' : 'failure',
         additional_info: {
-          reason: 'invalidated by shift-premium change',
+          reason: premiumChanged ? 'invalidated by shift-premium change' : 'invalidated by shift time or status change',
           shift_id: shiftId,
           shift_date: shiftDate,
         },

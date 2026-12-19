@@ -62,7 +62,12 @@ const REFUSED = { data: null, error: { message: 'permission denied for table pay
 function buildDatabase(approvalDelete: 'ok' | 'refused') {
   const db = createRecordingSupabase({
     tables: {
-      payroll_month_approvals: () => (approvalDelete === 'ok' ? { data: null, error: null } : REFUSED),
+      // Only the delete is refused; the "has this month been sent?" read finds no approval.
+      payroll_month_approvals: (query) => (approvalDelete === 'refused' && called(query, 'delete') ? REFUSED : { data: null, error: null }),
+      // The shift a note or a row delete is for: a scheduled shift inside October's period.
+      rota_shifts: (query) => (called(query, 'update')
+        ? { data: { id: 'shift-1' }, error: null }
+        : { data: { id: 'shift-1', employee_id: 'emp-1', shift_date: '2026-10-03', start_time: '18:00', end_time: '23:00', status: 'scheduled' }, error: null }),
       // Neighbouring-month lookups (maybeSingle) find no row, so only this month changes.
       payroll_periods: (query) => (called(query, 'maybeSingle')
         ? { data: null, error: null }
@@ -98,7 +103,7 @@ describe('payroll edits when the month approval cannot be cleared', () => {
       const result = await upsertShiftNote('shift-1', 'Covered the late bar', YEAR, MONTH)
 
       expect(result).toEqual({ success: false, error: `The note change was saved, ${OUT_OF_DATE}` })
-      const approvalDelete = db.queries.find(q => q.table === 'payroll_month_approvals')
+      const approvalDelete = db.queries.find(q => q.table === 'payroll_month_approvals' && called(q, 'delete'))
       expect(approvalDelete && called(approvalDelete, 'delete')).toBe(true)
       expect(errorSpy).toHaveBeenCalled()
     })
@@ -158,10 +163,10 @@ describe('payroll edits when the month approval cannot be cleared', () => {
       const result = await deletePayrollRow(null, 'shift-1', YEAR, MONTH)
 
       expect(result).toEqual({ success: false, error: `The row was deleted, ${OUT_OF_DATE}` })
-      const cancel = db.queries.find(q => q.table === 'rota_shifts')
+      const cancel = db.queries.find(q => q.table === 'rota_shifts' && called(q, 'update'))
       expect(cancel && firstArgsOf(cancel, 'update')).toEqual([{ status: 'cancelled' }])
       expect(mockedLogAuditEvent).toHaveBeenCalledWith(
-        expect.objectContaining({ operation_type: 'delete', resource_type: 'rota_shift', resource_id: 'shift-1' }),
+        expect.objectContaining({ operation_type: 'cancel', resource_type: 'rota_shift', resource_id: 'shift-1' }),
       )
     })
 

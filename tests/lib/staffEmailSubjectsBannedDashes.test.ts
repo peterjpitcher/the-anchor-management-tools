@@ -217,7 +217,9 @@ describe('payroll emails', () => {
   }
 
   async function sendAugustPayroll(employees: PayrollEmployeeSummary[], inserts: Record<string, Row[]>) {
-    vi.mocked(createClient).mockResolvedValue(
+    // The approval is read and the send claimed with the service role client, the rest with the
+    // session client; both see the same fixture.
+    const db = (
       fixtureDb(
         {
           payroll_month_approvals: {
@@ -236,6 +238,8 @@ describe('payroll emails', () => {
         inserts
       ) as never
     )
+    vi.mocked(createClient).mockResolvedValue(db)
+    vi.mocked(createAdminClient).mockReturnValue(db)
     return sendPayrollEmail(2026, 8)
   }
 
