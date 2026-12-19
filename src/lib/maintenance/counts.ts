@@ -53,6 +53,6 @@ export function countsTowardsMaintenanceBadge(
  * unstable_cache entry in src/actions/get-outstanding-counts.ts.
  */
 export function revalidateMaintenanceCounts(): void {
-  revalidateTag('outstanding-counts')
-  revalidateTag('dashboard')
+  revalidateTag('outstanding-counts', { expire: 0 })
+  revalidateTag('dashboard', { expire: 0 })
 }

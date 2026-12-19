@@ -444,7 +444,7 @@ export async function rebookLapsedEventBooking(input: {
     revalidatePath(`/events/${booking.event_id}`)
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,

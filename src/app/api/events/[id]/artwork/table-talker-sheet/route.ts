@@ -17,7 +17,7 @@
  *   422  the file would print below 150dpi, which looks soft on the table.
  *   502  storage could not hand the file over.
  *
- * `/api` is public at the middleware level, so the permission check here is
+ * `/api` is public at the proxy level, so the permission check here is
  * the only gate. Viewing events is enough, as for the guest list PDF.
  */
 

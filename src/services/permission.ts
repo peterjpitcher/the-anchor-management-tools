@@ -135,7 +135,7 @@ async function attachRolesToUsers(
 
 function revalidateUserPermissionTags(userIds: Array<string | null | undefined>) {
   for (const userId of new Set(userIds.filter((id): id is string => Boolean(id)))) {
-    revalidateTag(`permissions-${userId}`);
+    revalidateTag(`permissions-${userId}`, { expire: 0 });
   }
 }
 
@@ -538,7 +538,7 @@ export class PermissionService {
 
     // Bust the cached permissions for the affected user so the next check
     // reflects the new role assignment immediately.
-    revalidateTag(`permissions-${userId}`);
+    revalidateTag(`permissions-${userId}`, { expire: 0 });
     return { oldRoles: existing || [], newRoles: dedupedRoleIds };
   }
 

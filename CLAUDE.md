@@ -10,7 +10,7 @@ The live staff and admin app for The Anchor (Stanwell Moor) and Orange Jelly at 
 
 ## Stack: deviations from the workspace default
 
-- Next.js 15 App Router, React 19, TypeScript strict, Tailwind CSS v4 (CSS-first `@theme` in `src/app/globals.css`, no `tailwind.config`), Supabase, Vercel.
+- Next.js 16 App Router, React 19, TypeScript strict, Tailwind CSS v4 (CSS-first `@theme` in `src/app/globals.css`, no `tailwind.config`), Supabase, Vercel.
 - **Vitest**, not Jest (`vitest.config.ts`, jsdom; the zone comes from `TEST_TZ`: `npm test` runs Europe/London, `npm run test:utc` runs UTC). Tests live mostly in the root `tests/` tree, which mirrors `src/`, plus some co-located `__tests__/` folders and `*.test.ts` files.
 - Node 20 LTS (`.nvmrc`); `engines` is `>=20 <23`. Run `nvm use` first.
 - UI comes from the design-system barrel `@/ds` (`src/ds/`: primitives, composites, shell, icons, tokens, and `compat/` wrappers for legacy components). Navigation is `NAV_GROUPS` in `src/ds/shell/SidebarNav.tsx`.
@@ -39,7 +39,7 @@ Operational scripts in `scripts/` are dry-run by default; a mutation only happen
 
 ## Where things live
 
-- `src/app/(authenticated)/` holds the staff pages; the layout calls `supabase.auth.getUser()` and `src/middleware.ts` guards everything outside its `PUBLIC_PATH_PREFIXES` list. Other groups: `(staff-portal)/portal`, `(timeclock)` (public kiosk), `(employee-onboarding)`, `(event-kiosk)`, `(feedback)`, `(dev)/guest-preview`.
+- `src/app/(authenticated)/` holds the staff pages; the layout calls `supabase.auth.getUser()` and `src/proxy.ts` guards everything outside its `PUBLIC_PATH_PREFIXES` list. Other groups: `(staff-portal)/portal`, `(timeclock)` (public kiosk), `(employee-onboarding)`, `(event-kiosk)`, `(feedback)`, `(dev)/guest-preview`.
 - `src/services/`: class-based domain services. `src/lib/`: cross-cutting utilities and integration wrappers (`sms/`, `email/`, `payments/`, `table-bookings/`, `private-bookings/`, `invoices/`, `rota/`, `google-calendar*.ts`, `openai*`).
 - `src/app/api/`: webhooks (`webhooks/paypal/*`, `webhooks/twilio`, `webhooks/resend`, `stripe/webhook`), crons (`cron/*`, `jobs/process`), the API the website consumes (`external/*`, `table-bookings`, `event-bookings`, `business-hours`, `menu` and others) and the endpoints behind the public token-gated pages.
 

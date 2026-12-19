@@ -332,7 +332,7 @@ export async function createInvoice(formData: FormData): Promise<CreateInvoiceRe
     })
 
     revalidatePath('/invoices')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, invoice }
   } catch (error: unknown) {
@@ -449,7 +449,7 @@ export async function updateInvoiceStatus(formData: FormData) {
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
     revalidatePath('/private-bookings', 'layout')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true }
   } catch (error: unknown) {
@@ -484,7 +484,7 @@ export async function deleteInvoice(formData: FormData) {
     })
 
     revalidatePath('/invoices')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { success: true }
   } catch (error: unknown) {
@@ -736,7 +736,7 @@ export async function recordPayment(formData: FormData) {
 
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     revalidatePath('/private-bookings', 'layout')
     // Two plain returns rather than a spread, so `warning` is only present when there is one
@@ -838,7 +838,7 @@ export async function voidInvoice(
 
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true }
   } catch (error: unknown) {
@@ -920,7 +920,7 @@ export async function createCreditNote(
 
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, creditNote }
   } catch (error: unknown) {
@@ -1137,7 +1137,7 @@ export async function updateInvoiceDueDate(formData: FormData) {
 
     revalidatePath(`/invoices/${invoiceId}`)
     revalidatePath('/invoices')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, dueDate: updated.due_date, status: updated.status }
   } catch (error: unknown) {

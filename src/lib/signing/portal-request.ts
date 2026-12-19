@@ -14,7 +14,7 @@ export interface PortalSigningRequest {
 }
 
 /**
- * Front door for the staff portal signing endpoints. /api is public at the middleware level, so
+ * Front door for the staff portal signing endpoints. /api is public at the proxy level, so
  * the session is checked here, and a document that is not this worker's own answers exactly as
  * one that does not exist.
  */

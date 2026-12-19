@@ -138,8 +138,8 @@ describe('PermissionService deleteRole race safety', () => {
       oldPermissions: [{ permission_id: 'permission-old' }],
       newPermissions: ['permission-new'],
     })
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('permissions-user-1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('permissions-user-2')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('permissions-user-1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('permissions-user-2', { expire: 0 })
     // The replace is a single atomic RPC, not a separate delete + insert.
     expect(rpc).toHaveBeenCalledWith('replace_role_permissions', {
       p_role_id: 'role-1',

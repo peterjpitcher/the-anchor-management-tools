@@ -1,19 +1,31 @@
-const { FlatCompat } = require('@eslint/eslintrc')
-
-const compat = new FlatCompat({
-  baseDirectory: __dirname,
-})
+// eslint-config-next 16 ships native flat configs, so FlatCompat is no longer needed.
+const nextVitals = require('eslint-config-next/core-web-vitals')
+const nextTs = require('eslint-config-next/typescript')
 
 module.exports = [
   {
     ignores: ['**/.next/**', '**/node_modules/**', '**/out/**', '**/build/**', '**/coverage/**'],
   },
-  ...compat.extends('next/core-web-vitals', 'next/typescript'),
+  ...nextVitals,
+  ...nextTs,
   {
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
       'react-hooks/exhaustive-deps': 'off',
+      // eslint-config-next 16 switched on the React Compiler rules below. On the Next 16 upgrade
+      // (19 December 2026) they reported 248 errors in about 170 files, mostly
+      // set-state-in-effect (211). Rewriting that many effects on the live staff app is a
+      // behaviour risk, so they are off until a separate change works through them file by
+      // file (quizNight did the same, then switched them back on). Counts at the time:
+      // set-state-in-effect 211, purity 13, immutability 10, refs 8,
+      // preserve-manual-memoization 5, use-memo 1.
+      'react-hooks/set-state-in-effect': 'off',
+      'react-hooks/purity': 'off',
+      'react-hooks/immutability': 'off',
+      'react-hooks/refs': 'off',
+      'react-hooks/preserve-manual-memoization': 'off',
+      'react-hooks/use-memo': 'off',
       '@next/next/no-img-element': 'off',
       'no-console': ['error', { allow: ['warn', 'error'] }],
     },

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 /**
- * The sign-in redirects in src/middleware.ts must carry both the cookies the Supabase client
+ * The sign-in redirects in src/proxy.ts must carry both the cookies the Supabase client
  * wrote during getUser() and the post_login_redirect cookie. A dead stored session makes
  * @supabase/ssr clear the auth cookies through setAll; copying those by replacing the
  * redirect's Set-Cookie header dropped post_login_redirect, so a staff member who tapped an
@@ -41,7 +41,7 @@ vi.mock('@supabase/ssr', () => ({
   }),
 }))
 
-import { middleware } from '@/middleware'
+import { proxy } from '@/proxy'
 
 const ORIGIN = 'https://management.orangejelly.co.uk'
 const CLEAR = { path: '/', maxAge: 0, sameSite: 'lax' }
@@ -77,11 +77,11 @@ beforeEach(() => {
   mocks.cookiesWrittenByGetUser = []
 })
 
-describe('middleware sign-in redirect cookies', () => {
+describe('proxy sign-in redirect cookies', () => {
   it('keeps the saved destination when the session check clears the auth cookies', async () => {
     mocks.cookiesWrittenByGetUser = [{ name: 'sb-abc-auth-token', value: '', options: CLEAR }]
 
-    const response = await middleware(request('/portal/training'))
+    const response = await proxy(request('/portal/training'))
 
     expect(response.status).toBe(307)
     expect(new URL(response.headers.get('location') ?? '').pathname).toBe('/auth/login')
@@ -100,7 +100,7 @@ describe('middleware sign-in redirect cookies', () => {
       { name: 'sb-abc-auth-token.1', value: '', options: CLEAR },
     ]
 
-    const response = await middleware(request('/portal/training'))
+    const response = await proxy(request('/portal/training'))
 
     const lines = response.headers.getSetCookie()
     expect(lines).toHaveLength(3)
@@ -112,7 +112,7 @@ describe('middleware sign-in redirect cookies', () => {
   })
 
   it('still saves the destination when the session check writes no cookies', async () => {
-    const response = await middleware(request('/portal/training'))
+    const response = await proxy(request('/portal/training'))
 
     expect(response.status).toBe(307)
     expect(response.headers.getSetCookie()).toHaveLength(1)
@@ -122,7 +122,7 @@ describe('middleware sign-in redirect cookies', () => {
   it('keeps the destination from a legacy redirectedFrom link when the session is cleared', async () => {
     mocks.cookiesWrittenByGetUser = [{ name: 'sb-abc-auth-token', value: '', options: CLEAR }]
 
-    const response = await middleware(request('/auth/login?redirectedFrom=%2Fportal%2Ftraining'))
+    const response = await proxy(request('/auth/login?redirectedFrom=%2Fportal%2Ftraining'))
 
     expect(response.status).toBe(308)
     expect(response.headers.get('location')).toBe(`${ORIGIN}/auth/login`)
@@ -135,7 +135,7 @@ describe('middleware sign-in redirect cookies', () => {
     mocks.user = { id: 'user-1' }
     mocks.cookiesWrittenByGetUser = [{ name: 'sb-abc-auth-token', value: 'fresh-session', options: { path: '/' } }]
 
-    const response = await middleware(request('/portal/training'))
+    const response = await proxy(request('/portal/training'))
 
     expect(response.headers.get('location')).toBeNull()
     const sent = sentCookies(response)
@@ -145,16 +145,16 @@ describe('middleware sign-in redirect cookies', () => {
 })
 
 /**
- * API routes do their own auth, so the middleware no longer spends a Supabase Auth call on them:
+ * API routes do their own auth, so the proxy no longer spends a Supabase Auth call on them:
  * the screens that refresh themselves in the background made thousands a day. Pages keep the check.
  */
-describe('middleware session check on API routes', () => {
+describe('proxy session check on API routes', () => {
   it.each(['/api/foh/schedule?date=2026-11-23', '/api/outstanding-counts', '/api'])(
     'makes no session check for %s and lets it through',
     async (path) => {
       mocks.user = { id: 'user-1' }
 
-      const response = await middleware(request(path))
+      const response = await proxy(request(path))
 
       expect(mocks.getUserCalls).toBe(0)
       expect(response.headers.get('location')).toBeNull()
@@ -163,7 +163,7 @@ describe('middleware session check on API routes', () => {
   )
 
   it('lets a signed-out API request through to the handler, which does its own auth', async () => {
-    const response = await middleware(request('/api/foh/schedule'))
+    const response = await proxy(request('/api/foh/schedule'))
 
     expect(mocks.getUserCalls).toBe(0)
     expect(response.headers.get('location')).toBeNull()
@@ -172,7 +172,7 @@ describe('middleware session check on API routes', () => {
   it.each(['/apiary', '/api-keys', '/dashboard', '/table-bookings/foh'])(
     'still checks the session for %s and sends a signed-out visitor to sign in',
     async (path) => {
-      const response = await middleware(request(path))
+      const response = await proxy(request(path))
 
       expect(mocks.getUserCalls).toBe(1)
       expect(new URL(response.headers.get('location') ?? '').pathname).toBe('/auth/login')
@@ -182,21 +182,21 @@ describe('middleware session check on API routes', () => {
   it('still checks the session once for a signed-in page request', async () => {
     mocks.user = { id: 'user-1' }
 
-    const response = await middleware(request('/table-bookings/foh'))
+    const response = await proxy(request('/table-bookings/foh'))
 
     expect(mocks.getUserCalls).toBe(1)
     expect(response.headers.get('location')).toBeNull()
   })
 })
 
-describe('middleware static files a signed-out signer needs', () => {
+describe('proxy static files a signed-out signer needs', () => {
   it.each([
     '/pdfjs/cmaps/78-EUC-H.bcmap',
     '/pdfjs/standard_fonts/FoxitSans.pfb',
     '/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
     '/fonts/signing/Allura-Regular.ttf',
   ])('lets a signed-out request for %s through without a sign-in redirect', async (path) => {
-    const response = await middleware(request(path))
+    const response = await proxy(request(path))
 
     expect(response.headers.get('location')).toBeNull()
     expect(response.status).not.toBe(307)
@@ -212,7 +212,7 @@ describe('middleware static files a signed-out signer needs', () => {
     '/fonts/signing/Allura-Regular.ttf.html',
     '/fonts/other/Allura-Regular.ttf',
   ])('still sends a signed-out request for %s to sign in', async (path) => {
-    const response = await middleware(request(path))
+    const response = await proxy(request(path))
 
     expect(response.status).toBe(307)
     expect(new URL(response.headers.get('location') ?? '').pathname).toBe('/auth/login')
@@ -225,7 +225,7 @@ const BACKSLASH = String.fromCharCode(92)
 const CONTROL_CHARACTER = String.fromCharCode(1)
 
 async function storedRedirect(url: string): Promise<string | undefined> {
-  const response = await middleware(new NextRequest(url))
+  const response = await proxy(new NextRequest(url))
   return response.cookies.get('post_login_redirect')?.value
 }
 
@@ -234,7 +234,7 @@ function storedFromParam(value: string): Promise<string | undefined> {
   return storedRedirect(`${OTHER_ORIGIN}/auth/login?redirectedFrom=${encodeURIComponent(value)}`)
 }
 
-describe('middleware login redirect cookie from redirectedFrom', () => {
+describe('proxy login redirect cookie from redirectedFrom', () => {
   it.each([
     ['a backslash after the slash', `/${BACKSLASH}evil.example`],
     ['an encoded backslash', '/%5Cevil.example'],
@@ -254,7 +254,7 @@ describe('middleware login redirect cookie from redirectedFrom', () => {
   })
 })
 
-describe('middleware login redirect cookie from the requested path', () => {
+describe('proxy login redirect cookie from the requested path', () => {
   it.each([
     ['an encoded backslash', `${OTHER_ORIGIN}/%5Cevil.example`],
     ['encoded slashes', `${OTHER_ORIGIN}/%2F%2Fevil.example`],

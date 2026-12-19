@@ -225,7 +225,7 @@ export async function createParkingBooking(formData: FormData) {
     }
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -495,7 +495,7 @@ export async function saveParkingRateConfig(formData: FormData) {
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, data: rate as ParkingRate }
   } catch (error) {
@@ -638,7 +638,7 @@ export async function updateParkingBookingDetails(bookingId: string, formData: F
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, booking: updated }
   } catch (error) {
@@ -788,7 +788,7 @@ export async function updateParkingBookingStatus(
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, booking }
   } catch (error) {
@@ -846,7 +846,7 @@ export async function generateParkingPaymentLink(bookingId: string) {
         additional_info: { action: 'generate_payment_link', purpose: 'top_up', amount: rule.due.amount },
       })
       revalidatePath('/parking')
-      revalidateTag('dashboard')
+      revalidateTag('dashboard', { expire: 0 })
       return { success: true, approveUrl, amount: rule.due.amount }
     }
 
@@ -904,7 +904,7 @@ export async function generateParkingPaymentLink(bookingId: string) {
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, approveUrl }
   } catch (error) {
@@ -1096,7 +1096,7 @@ export async function markParkingBookingPaid(bookingId: string, input: { method?
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return { success: true, booking: updated, amount }
   } catch (error) {
@@ -1662,7 +1662,7 @@ export async function changeParkingBookingDates(
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -1811,7 +1811,7 @@ export async function settleParkingRefundDue(
     })
 
     revalidatePath('/parking')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, refunded, warning }
   } catch (error) {
     console.error('Failed to settle a parking refund to do', error)

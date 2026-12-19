@@ -93,7 +93,7 @@ async function runMerge(input: { mergeId: string; keepId: string }, dryRun: bool
     revalidatePath('/customers')
     revalidatePath(`/customers/${keepId}`)
     revalidatePath(`/customers/${mergeId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return { success: true, data: outcome }

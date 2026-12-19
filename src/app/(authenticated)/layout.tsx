@@ -47,7 +47,7 @@ function roleLabelFromNames(roleNames: string[]): string {
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   // Guard: ensure user is authenticated before any permissions check.
-  // (Middleware is temporarily disabled due to Vercel incident — restored at layout level.)
+  // (The proxy, then called middleware, was temporarily disabled due to Vercel incident — restored at layout level.)
   const { user: authUser } = await getCurrentUser();
   if (!authUser) {
     redirect('/auth/login');

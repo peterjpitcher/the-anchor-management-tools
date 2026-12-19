@@ -27,7 +27,7 @@ function revalidateAfterClassification(): void {
   revalidatePath('/receipts/monthly')
   revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 export async function decideReceiptAiCategory(input: {

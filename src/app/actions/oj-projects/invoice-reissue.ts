@@ -757,7 +757,7 @@ export async function reissueOjInvoice(formData: FormData) {
   revalidatePath(`/invoices/${invoice.id}`)
   revalidatePath('/oj-projects')
   revalidatePath('/oj-projects/entries')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 
   return {
     success: true as const,

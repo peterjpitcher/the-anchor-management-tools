@@ -155,7 +155,7 @@ export async function getEventLifecycleImpact(eventId: string, action: Lifecycle
 function revalidateEvent(eventId: string): void {
   revalidatePath('/events')
   revalidatePath(`/events/${eventId}`)
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 /**

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 /**
- * Signing in the staff portal. /api is public at the middleware level, so this endpoint checks
+ * Signing in the staff portal. /api is public at the proxy level, so this endpoint checks
  * the session itself, and a refused signature has to be explained in words a worker can act on.
  */
 
