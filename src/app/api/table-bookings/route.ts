@@ -728,7 +728,7 @@ export async function POST(request: NextRequest) {
         typeof replayPayload?.meta?.status_code === 'number'
           ? replayPayload.meta.status_code
           : 201
-      return createApiResponse(replayPayload, replayStatus)
+      return createApiResponse(replayPayload, replayStatus, {}, 'POST')
     }
 
     if (idempotencyState.state === 'in_progress') {
@@ -1140,7 +1140,7 @@ export async function POST(request: NextRequest) {
               metadata: { key: idempotencyKey, tableBookingId: bookingResult.table_booking_id },
             })
           }
-          return createApiResponse(heldPayload, 500)
+          return createApiResponse(heldPayload, 500, {}, 'POST')
         }
       }
 
@@ -1436,7 +1436,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      return createApiResponse(responsePayload, responseStatus)
+      return createApiResponse(responsePayload, responseStatus, {}, 'POST')
     } finally {
       if (claimHeld && !mutationCommitted) {
         try {
