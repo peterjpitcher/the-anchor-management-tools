@@ -75,9 +75,12 @@ const db: Record<string, Row[]> = {}
 let sessionUserId: string | null = null
 /** Tables whose single-row reads fail, for the paths that must say "could not read". */
 const failingReads = new Set<string>()
+/** Tables whose updates fail. */
+const failingUpdates = new Set<string>()
 
 function reset() {
   failingReads.clear()
+  failingUpdates.clear()
   for (const key of Object.keys(db)) delete db[key]
   db.employees = []
   db.employee_invite_tokens = []
@@ -159,7 +162,9 @@ function builder(table: string) {
       const rows = run()
       return rows[0] ? { data: rows[0], error: null } : { data: null, error: { message: 'not found' } }
     },
-    then: (resolve: (v: any) => any) => resolve({ data: run(), error: null }),
+    then: (resolve: (v: any) => any) => resolve(mode === 'update' && failingUpdates.has(table)
+      ? { data: null, error: { code: 'PGRST000', message: `${table} update failed` } }
+      : { data: run(), error: null }),
   }
   return api
 }
@@ -855,6 +860,31 @@ describe('employee onboarding journey', () => {
     expect(result.success).toBe(false)
     expect(result.success === false && result.error).toMatch(/parent or guardian/i)
     expect(startDocumentsMock).not.toHaveBeenCalled()
+  })
+
+  it('records who completed onboarding, and a failed audit row when the login name cannot be updated', async () => {
+    const token = await invite('profilefails@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token)
+    await saveOnboardingTimeOff(token, 'none', [], 1)
+    await fillTheMiddleOfTheFlow(token)
+    await acknowledgeRightToWorkNotice(token)
+    failingUpdates.add('profiles')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await submitOnboardingProfile(token)).toEqual({ success: true })
+
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'update_profile_name',
+      operation_status: 'failure',
+      user_email: 'profilefails@example.com',
+    }))
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'onboarding_complete',
+      operation_status: 'success',
+      user_email: 'profilefails@example.com',
+    }))
+    consoleError.mockRestore()
   })
 
   it('leaves a note on the record and a failed audit row when the manager email does not go', async () => {

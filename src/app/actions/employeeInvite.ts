@@ -1969,6 +1969,21 @@ export async function submitOnboardingProfile(
 
     if (profileUpdateError) {
       console.error('[submitOnboardingProfile] Failed to update profile name:', profileUpdateError);
+      // Completion stands, but the login's name is now out of step with the record: leave a
+      // failed audit row so someone can see it and correct it.
+      try {
+        await logAuditEvent({
+          user_email: validation.email,
+          operation_type: 'update_profile_name',
+          resource_type: 'employee',
+          resource_id: completion.employee_id,
+          operation_status: 'failure',
+          error_message: 'Onboarding completed, but the login profile name could not be updated.',
+          additional_info: { auth_user_id: completion.auth_user_id, code: profileUpdateError.code ?? null },
+        });
+      } catch (auditError) {
+        console.error('[submitOnboardingProfile] Audit log failed:', auditError);
+      }
     }
   }
 
@@ -2001,6 +2016,7 @@ export async function submitOnboardingProfile(
   // Audit log
   try {
     await logAuditEvent({
+        user_email: validation.email,
         operation_type: 'onboarding_complete',
         resource_type: 'employee',
         resource_id: completion.employee_id,
