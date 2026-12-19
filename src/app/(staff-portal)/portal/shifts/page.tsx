@@ -431,25 +431,58 @@ async function buildPeriodSummary(
     .lte('work_date', actualCutoff)
     .eq('is_reviewed', true)
     .not('clock_out_at', 'is', null)
+    .order('clock_in_at')
     .returns<SessionRow[]>();
+
+  // Which rota shift each session belongs to, matched as payroll matches it: the shift it
+  // is linked to, or else this person's shift that day starting within two hours of the
+  // clock-in. Paid hours are tracked per shift so several sessions on one shift are still
+  // capped at its rota hours.
+  const matchedUnlinkedShiftIds = new Set<string>();
+  const paidHoursByShiftId = new Map<string, number>();
+  const rotaShiftFor = (session: SessionRow): PlannedShiftRow | null => {
+    if (session.linked_shift_id) return shiftPremiumById.get(session.linked_shift_id) ?? null;
+    const clockInMs = new Date(session.clock_in_at).getTime();
+    let best: PlannedShiftRow | null = null;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const shift of shifts ?? []) {
+      if (shift.shift_date !== session.work_date || matchedUnlinkedShiftIds.has(shift.id)) continue;
+      if (shift.acceptance_status === 'rejected') continue;
+      const diff = Math.abs(shiftStartInstant(shift.shift_date, shift.start_time).getTime() - clockInMs);
+      if (diff <= 2 * 60 * 60 * 1000 && diff < bestDiff) {
+        best = shift;
+        bestDiff = diff;
+      }
+    }
+    if (best) matchedUnlinkedShiftIds.add(best.id);
+    return best;
+  };
 
   let actualHours = 0;
   let actualPay: number | null = null;
   let actualPremiumPay = 0;
 
   for (const session of sessions ?? []) {
-    // Pay sticks to rota times, as payroll does: a session linked to its shift is paid
-    // only inside the shift's times and up to its paid hours, unless a manager agreed
-    // the extra time. A session with no linked shift is paid as clocked.
-    const linkedRotaShift = session.linked_shift_id ? shiftPremiumById.get(session.linked_shift_id) ?? null : null;
+    // Pay sticks to rota times, as payroll does: a session is paid only inside its rota
+    // shift's times and up to the shift's paid hours, unless a manager agreed the extra
+    // time. A session with no rota shift is paid as clocked.
+    const rotaShift = rotaShiftFor(session);
     const paid = rotaBoundedPaidInterval(
       session.clock_in_at,
       session.clock_out_at,
-      linkedRotaShift,
+      rotaShift,
       session.pay_outside_rota === true,
     );
     if (!paid || session.clock_out_at === null) continue;
-    const hours = paid.paidHours;
+    let hours = paid.paidHours;
+    if (rotaShift && session.pay_outside_rota !== true) {
+      const rotaPaid = calculatePaidHours(
+        rotaShift.start_time, rotaShift.end_time, rotaShift.unpaid_break_minutes, rotaShift.is_overnight,
+      );
+      const already = paidHoursByShiftId.get(rotaShift.id) ?? 0;
+      hours = Math.min(hours, Math.max(0, Math.round((rotaPaid - already) * 100) / 100));
+      paidHoursByShiftId.set(rotaShift.id, Math.round((already + hours) * 100) / 100);
+    }
     actualHours += hours;
     const rateInfo = rateResolver.resolve(session.work_date);
     if (!rateInfo) continue;

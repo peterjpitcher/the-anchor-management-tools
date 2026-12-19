@@ -124,4 +124,35 @@ describe('payroll pays rota times', () => {
     const update = db.queries.find(q => q.table === 'timeclock_sessions' && called(q, 'update'))
     expect(update && firstArgsOf(update, 'update')).toEqual([{ is_reviewed: true, pay_outside_rota: true }])
   })
+
+  it('pays unrelated work on the same day as clocked instead of holding it to the rota shift', async () => {
+    buildDatabase({
+      sessions: [session({ linked_shift_id: null, clock_in_at: '2026-12-09T10:00:00Z', clock_out_at: '2026-12-09T12:00:00Z' })],
+    })
+
+    const result = await getPayrollMonthData(2026, 12)
+
+    if (!result.success) throw new Error(result.error)
+    const shiftRow = result.data.find(r => r.shiftId === 'shift-1')
+    const extraRow = result.data.find(r => r.shiftId === null)
+    expect(shiftRow?.flags).toContain('no_clock_in')
+    expect(extraRow).toMatchObject({ actualHours: 2, totalPay: 20 })
+  })
+
+  it('caps a shift clocked in twice at its rota hours across both sessions', async () => {
+    const withBreak = { ...shift, unpaid_break_minutes: 30 }
+    buildDatabase({
+      shifts: [withBreak],
+      sessions: [
+        session({ id: 'a', clock_in_at: '2026-12-09T16:00:00Z', clock_out_at: '2026-12-09T19:00:00Z' }),
+        session({ id: 'b', clock_in_at: '2026-12-09T19:00:00Z', clock_out_at: '2026-12-09T22:30:00Z' }),
+      ],
+    })
+
+    const result = await getPayrollMonthData(2026, 12)
+
+    if (!result.success) throw new Error(result.error)
+    const total = result.data.reduce((sum, r) => sum + (r.actualHours ?? 0), 0)
+    expect(total).toBe(5.5)
+  })
 })

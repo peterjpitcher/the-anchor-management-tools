@@ -440,6 +440,14 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     return null;
   };
 
+  const UNLINKED_SESSION_MATCH_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+  // Paid hours already given against each rota shift, so a shift clocked in more than once
+  // is still capped at its rota hours across all of its sessions.
+  const paidHoursByShiftId = new Map<string, number>();
+  const shiftById = new Map<string, Record<string, unknown>>();
+  for (const shift of shifts ?? []) shiftById.set(shift.id as string, shift as Record<string, unknown>);
+
   const takeBestUnlinkedSession = (
     employeeId: string,
     shiftDate: string,
@@ -460,6 +468,10 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       if (consumedSessionIds.has(candidateId)) continue;
       const candidateStart = new Date(candidate.clock_in_at as string).getTime();
       const diff = Math.abs(candidateStart - shiftStartUtc);
+      // Only a clock-in within two hours of the rota start belongs to this shift (the same
+      // window clock-in uses to link a session). Anything further away is separate work,
+      // paid as clocked below, so holding it to this shift's times cannot erase it.
+      if (diff > UNLINKED_SESSION_MATCH_WINDOW_MS) continue;
       if (diff < bestDiff) {
         bestDiff = diff;
         bestIndex = i;
@@ -517,6 +529,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       )
       : null;
     const actualHours = paidInterval?.paidHours ?? null;
+    if (actualHours != null) paidHoursByShiftId.set(shift.id, actualHours);
 
     const rateResult = getHourlyRateSync(shift.employee_id, shift.shift_date);
     const hourlyRate = rateResult?.rate ?? null;
@@ -595,11 +608,51 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       ? [emp.first_name, emp.last_name].filter(Boolean).join(' ')
       : 'Unknown';
 
-    const actualHours = calculateActualPaidHours(session.clock_in_at as string, (session.clock_out_at as string | null) ?? null) ?? null;
+    const clockedHours = calculateActualPaidHours(session.clock_in_at as string, (session.clock_out_at as string | null) ?? null) ?? null;
+    // A further session linked to a shift that already has one (clocked out and back in)
+    // is still held to that shift's times, and to whatever of its rota hours are left.
+    const linkedRotaShift = session.linked_shift_id ? shiftById.get(session.linked_shift_id as string) ?? null : null;
+    let actualHours = clockedHours;
+    let paidInterval: ReturnType<typeof rotaBoundedPaidInterval> = null;
+    if (linkedRotaShift && linkedRotaShift.status !== 'sick') {
+      paidInterval = rotaBoundedPaidInterval(
+        session.clock_in_at as string,
+        (session.clock_out_at as string | null) ?? null,
+        {
+          shift_date: linkedRotaShift.shift_date as string,
+          start_time: linkedRotaShift.start_time as string,
+          end_time: linkedRotaShift.end_time as string,
+          unpaid_break_minutes: (linkedRotaShift.unpaid_break_minutes as number | null) ?? 0,
+          is_overnight: Boolean(linkedRotaShift.is_overnight),
+        },
+        session.pay_outside_rota === true,
+      );
+      if (paidInterval) {
+        const shiftId = linkedRotaShift.id as string;
+        const rotaPaid = calculatePaidHours(
+          linkedRotaShift.start_time as string,
+          linkedRotaShift.end_time as string,
+          (linkedRotaShift.unpaid_break_minutes as number | null) ?? 0,
+          Boolean(linkedRotaShift.is_overnight),
+        );
+        const already = paidHoursByShiftId.get(shiftId) ?? 0;
+        const remaining = session.pay_outside_rota === true
+          ? paidInterval.paidHours
+          : Math.max(0, Math.round((rotaPaid - already) * 100) / 100);
+        const paidHours = Math.min(paidInterval.paidHours, remaining);
+        paidInterval = {
+          ...paidInterval,
+          paidHours,
+          trimmed: paidInterval.trimmed || paidHours < paidInterval.paidHours,
+        };
+        paidHoursByShiftId.set(shiftId, Math.round((already + paidHours) * 100) / 100);
+        actualHours = paidHours;
+      }
+    }
     const rateResult = getHourlyRateSync(session.employee_id as string, session.work_date as string);
     const hourlyRate = rateResult?.rate ?? null;
-    // Unmatched/unscheduled sessions have no linked shift — session premium only.
-    const cost = costRow(session, actualHours, hourlyRate, null);
+    // Premium: session's own only (linked-only shift premium applies to the shift's row).
+    const cost = costRow(session, actualHours, hourlyRate, null, paidInterval);
     const totalPay = cost.totalPay;
 
     const flagParts: string[] = [];
@@ -609,6 +662,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       flagParts.push('unmatched_session');
     }
     if (session.is_auto_close as boolean) flagParts.push('auto_close');
+    if (paidInterval?.trimmed) flagParts.push(PAYROLL_OUTSIDE_ROTA_FLAG);
     if (!session.clock_out_at) flagParts.push(PAYROLL_OPEN_FLAG);
     if (session.is_reviewed !== true) flagParts.push(PAYROLL_NOT_CHECKED_FLAG);
 
@@ -637,8 +691,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       effectiveRate: cost.effectiveRate,
       premiumReason: cost.premiumReason,
       premiumPay: cost.premiumPay,
-      // No rota shift to hold it to: unrostered work is paid as clocked, once checked.
-      clockedHours: actualHours,
+      clockedHours,
       payOutsideRota: session.pay_outside_rota === true,
       sessionReviewed: session.is_reviewed === true,
     });
