@@ -342,6 +342,13 @@ export const noteSchema = z.object({
     employee_id: z.string().uuid(),
 });
 
+// Named columns, not select('*'), for the bank and health rows, so a column added to either
+// table later is not sent to the record page just because it exists.
+const EMPLOYEE_FINANCIAL_COLUMNS =
+  'employee_id, ni_number, bank_account_number, bank_sort_code, bank_name, payee_name, branch_address, created_at, updated_at';
+const EMPLOYEE_HEALTH_COLUMNS =
+  'employee_id, doctor_name, doctor_address, allergies, has_allergies, had_absence_over_2_weeks_last_3_years, had_outpatient_treatment_over_3_months_last_3_years, absence_or_treatment_details, illness_history, recent_treatment, has_diabetes, has_epilepsy, has_skin_condition, has_depressive_illness, has_bowel_problems, has_ear_problems, is_registered_disabled, disability_reg_number, disability_reg_expiry_date, disability_details, work_safety_notes, created_at, updated_at';
+
 const ATTACHMENT_BUCKET_NAME = 'employee-attachments'; // Moved here for service scope
 
 // Columns on `employees` that must never leave the server. The timeclock PIN hash
@@ -1872,7 +1879,17 @@ export class EmployeeService {
     };
   }
 
-  static async getEmployeeByIdWithDetails(employeeId: string): Promise<EmployeeDetailData> {
+  /**
+   * The employee record and every tab. `includeFinancial` and `includeHealth` are false for a
+   * viewer who may not see bank or health details, so those rows are never read for them at all,
+   * rather than read and then dropped by the action.
+   */
+  static async getEmployeeByIdWithDetails(
+    employeeId: string,
+    options: { includeFinancial?: boolean; includeHealth?: boolean } = {},
+  ): Promise<EmployeeDetailData> {
+    const includeFinancial = options.includeFinancial ?? true;
+    const includeHealth = options.includeHealth ?? true;
     const supabase = await createClient(); // Use client for read-only to leverage RLS
 
     const { data: employee, error: employeeError } = await supabase
@@ -1900,8 +1917,12 @@ export class EmployeeService {
       auditLogsResult,
       onboardingAnswersResult
     ] = await Promise.all([
-      supabase.from('employee_financial_details').select('*').eq('employee_id', employeeId).maybeSingle(),
-      supabase.from('employee_health_records').select('*').eq('employee_id', employeeId).maybeSingle(),
+      includeFinancial
+        ? supabase.from('employee_financial_details').select(EMPLOYEE_FINANCIAL_COLUMNS).eq('employee_id', employeeId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      includeHealth
+        ? supabase.from('employee_health_records').select(EMPLOYEE_HEALTH_COLUMNS).eq('employee_id', employeeId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       supabase.from('employee_notes').select('*').eq('employee_id', employeeId).order('created_at', { ascending: false }),
       supabase.from('employee_attachments').select('*').eq('employee_id', employeeId).order('uploaded_at', { ascending: false }),
       supabase.from('attachment_categories').select('*').order('category_name', { ascending: true }),
@@ -1982,8 +2003,8 @@ export class EmployeeService {
       healthResult,
       rightToWorkResult
     ] = await Promise.all([
-      supabase.from('employee_financial_details').select('*').eq('employee_id', employeeId).maybeSingle(),
-      supabase.from('employee_health_records').select('*').eq('employee_id', employeeId).maybeSingle(),
+      supabase.from('employee_financial_details').select(EMPLOYEE_FINANCIAL_COLUMNS).eq('employee_id', employeeId).maybeSingle(),
+      supabase.from('employee_health_records').select(EMPLOYEE_HEALTH_COLUMNS).eq('employee_id', employeeId).maybeSingle(),
       supabase.from('employee_right_to_work').select('*').eq('employee_id', employeeId).maybeSingle()
     ]);
 
