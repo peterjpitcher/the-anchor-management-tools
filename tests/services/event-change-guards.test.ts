@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { EventService } from '@/services/events'
+import { generateEventMarketingLinks } from '@/app/actions/event-marketing-links'
 import { EMPTY_EVENT_BOOKING_IMPACT, type EventBookingImpact } from '@/lib/events/event-change-guard'
 
 /*
@@ -251,5 +252,31 @@ describe('the writes that follow the main event save', () => {
       expect.stringContaining('online discount could not be saved'),
       expect.stringContaining('booking cutoff could not be saved'),
     ]))
+  })
+
+  it('warns when the marketing links action reports a failure instead of throwing', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { ...current, name: 'Quiz Night Special' }, error: null })
+    let slugCheck = false
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      neq: vi.fn(() => { slugCheck = true; return chain }),
+      update: vi.fn().mockReturnThis(),
+      single: vi.fn(async () => ({ data: current, error: null })),
+      maybeSingle: vi.fn(async () => {
+        const data = slugCheck ? null : current
+        slugCheck = false
+        return { data, error: null }
+      }),
+      in: vi.fn().mockResolvedValue({ count: 0, error: null }),
+    }
+    const from = vi.fn(() => chain)
+    vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as SupabaseClient)
+    vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof createAdminClient>)
+    vi.mocked(generateEventMarketingLinks).mockResolvedValueOnce({ success: false, error: 'Some marketing links could not be generated (Facebook).' })
+
+    const result = await EventService.updateEvent('event', { name: 'Quiz Night Special' })
+
+    expect(result.marketingLinksWarning).toContain('marketing links failed to generate')
   })
 })

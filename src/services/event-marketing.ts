@@ -287,6 +287,14 @@ async function insertShortLinkWithRetries(event: EventRecord, payload: EventMark
   throw new Error(`Failed to create short link for channel ${payload.channel}`);
 }
 
+/** Some channels' links could not be written; the others were. */
+export class EventMarketingLinksPartialError extends Error {
+  constructor(public readonly failedChannels: EventMarketingChannelKey[], labels: string[]) {
+    super(`Some marketing links could not be generated (${labels.join(', ')}). Try regenerating them.`);
+    this.name = 'EventMarketingLinksPartialError';
+  }
+}
+
 export class EventMarketingService {
   static async getSentMessages(eventId: string, limit = 50): Promise<EventMarketingMessage[]> {
     const supabase = createAdminClient();
@@ -462,7 +470,10 @@ export class EventMarketingService {
       }
     }
 
-    for (const channel of EVENT_MARKETING_CHANNELS.filter(shouldAutoGenerateEventMarketingChannel)) {
+    // Each channel is its own short link with its own code prefix, so they are written in
+    // parallel. A channel that fails is collected rather than only logged, so the caller can warn.
+    const failedChannels: EventMarketingChannelKey[] = [];
+    await Promise.all(EVENT_MARKETING_CHANNELS.filter(shouldAutoGenerateEventMarketingChannel).map(async (channel) => {
       const payload = buildEventMarketingLinkPayload(event, channel);
       const metadata = buildMetadata(payload, event);
       const existing = existingByChannel.get(channel.key);
@@ -473,8 +484,9 @@ export class EventMarketingService {
           existingByChannel.set(channel.key, inserted);
         } catch (error) {
           console.error('Failed to create short link for channel', channel.key, error);
+          failedChannels.push(channel.key);
         }
-        continue;
+        return;
       }
 
       if (needsUpdate(existing, payload, metadata)) {
@@ -492,6 +504,7 @@ export class EventMarketingService {
 
         if (updateError) {
           console.error('Failed to update marketing link', channel.key, updateError);
+          failedChannels.push(channel.key);
         } else if (updated) {
           existingByChannel.set(channel.key, updated as ExistingShortLink);
         } else {
@@ -500,9 +513,15 @@ export class EventMarketingService {
             existingByChannel.set(channel.key, inserted);
           } catch (insertError) {
             console.error('Failed to recreate marketing link after stale update', channel.key, insertError);
+            failedChannels.push(channel.key);
           }
         }
       }
+    }));
+
+    if (failedChannels.length > 0) {
+      const labels = failedChannels.map((key) => EVENT_MARKETING_CHANNEL_MAP.get(key)?.label ?? key);
+      throw new EventMarketingLinksPartialError(failedChannels, labels);
     }
 
     return await this.getLinks(eventId);

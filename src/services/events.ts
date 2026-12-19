@@ -316,6 +316,31 @@ async function applyPostSaveEventFields(
   return { savedEvent: cutoffEvent || discountEvent, warnings }
 }
 
+/**
+ * Generates the event's marketing links after a save. The action answers a failure (including
+ * some channels failing) with success false rather than throwing, so the result is what decides
+ * the warning; a throw is caught too. Never fails the save.
+ */
+async function refreshMarketingLinksForSave(eventId: string): Promise<string | null> {
+  const warning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
+  try {
+    const result = await generateEventMarketingLinks(eventId)
+    if (result && result.success === false) {
+      logger.warn('Failed to generate marketing links', {
+        metadata: { eventId, error: result.error ?? null }
+      })
+      return warning
+    }
+    return null
+  } catch (e) {
+    logger.warn('Failed to generate marketing links', {
+      error: e instanceof Error ? e : new Error(String(e)),
+      metadata: { eventId }
+    })
+    return warning
+  }
+}
+
 export function isWorldCup2026Event(input: { name?: string | null; slug?: string | null }): boolean {
   const normalizedSlug = typeof input.slug === 'string' ? normalizeSlugValue(input.slug) : ''
   return normalizedSlug.startsWith('world-cup-2026-') || isWorldCup2026EventName(input.name)
@@ -682,15 +707,8 @@ export class EventService {
 
     // Attempt marketing link generation — non-blocking for save, but capture failures
     const createWarnings = [...postSave.warnings]
-    try {
-      await generateEventMarketingLinks(savedEvent.id)
-    } catch (e) {
-      logger.warn('Failed to generate marketing links', {
-        error: e instanceof Error ? e : new Error(String(e)),
-        metadata: { eventId: savedEvent.id }
-      })
-      createWarnings.push('Event saved but marketing links failed to generate. You can retry from the event detail page.')
-    }
+    const linksWarning = await refreshMarketingLinksForSave(savedEvent.id)
+    if (linksWarning) createWarnings.push(linksWarning)
     const marketingLinksWarning: string | null = createWarnings.length > 0 ? createWarnings.join(' ') : null
 
     return { ...savedEvent, marketingLinksWarning };
@@ -997,16 +1015,7 @@ export class EventService {
     const savedEvent = postSave.savedEvent || event
 
     // Attempt marketing link refresh — non-blocking for save, but capture failures
-    let marketingLinksWarning: string | null = null
-    try {
-      await generateEventMarketingLinks(savedEvent.id)
-    } catch (e) {
-      logger.warn('Failed to refresh marketing links', {
-        error: e instanceof Error ? e : new Error(String(e)),
-        metadata: { eventId: event.id }
-      })
-      marketingLinksWarning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
-    }
+    const marketingLinksWarning: string | null = await refreshMarketingLinksForSave(savedEvent.id)
 
     const before: EventChangeSnapshot = {}
     for (const field of AUDITED_EVENT_FIELDS) {
