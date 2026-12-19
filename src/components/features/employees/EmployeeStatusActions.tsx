@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { revokeEmployeeAccess, resendInvite } from '@/app/actions/employeeInvite';
 import {
@@ -14,10 +14,9 @@ import {
 import { Alert, Badge, Button, ConfirmDialog, Empty, Fieldset, Input, Modal, PageLoading, Radio, SubHeading, Textarea, toast } from '@/ds';
 import { formatDateFull, formatDateInLondon, formatTime12Hour, getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils';
 import { separationCancelRotaSentence, separationCancelledToast } from '@/lib/employees/separation-cancel-copy';
-import { rotaShiftStatusClasses } from '@/lib/rota/status-ui';
 import { SEPARATION_SHIFT_DECISION_TONES } from '@/app/(authenticated)/employees/_shared/status-ui';
 import { ROTA_WEEK_PUBLISH_LABEL, ROTA_WEEK_PUBLISH_TONE } from '@/app/(authenticated)/rota/_shared/status-ui';
-import { EmployeeActionButton, type EmployeeHeaderAction } from './employeeHeaderActions';
+import { EmployeeActionButton, type EmployeeHeaderAction } from './employee-header-action';
 
 interface EmployeeStatusActionsProps {
   employeeId: string;
@@ -47,6 +46,16 @@ function acceptanceLabel(status: EmployeeSeparationShift['acceptanceStatus']): s
   if (!status) return null;
   if (status === 'auto_accepted') return 'Auto accepted';
   return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+/** The acceptance badge in the DS tones, with the rota's meanings: waiting is warning, accepted success, turned down danger. */
+type BadgeTone = NonNullable<ComponentProps<typeof Badge>['tone']>;
+
+function acceptanceTone(status: EmployeeSeparationShift['acceptanceStatus']): BadgeTone {
+  if (status === 'pending') return 'warning';
+  if (status === 'accepted' || status === 'auto_accepted') return 'success';
+  if (status === 'rejected') return 'danger';
+  return 'neutral';
 }
 
 /**
@@ -110,6 +119,8 @@ export function useEmployeeStatusActions({
       const result = await resendInvite(employeeId);
       if (result.type === 'success') {
         toast.success(result.message || 'Invite resent.');
+        // The profile shows when the invite went and when it runs out.
+        router.refresh();
       } else if (result.type === 'warning') {
         // It may have gone (an email we could not confirm), so it is not offered as a failure to
         // retry: the message says what to check first.
@@ -403,7 +414,7 @@ export function useEmployeeStatusActions({
                             {ROTA_WEEK_PUBLISH_LABEL[shift.weekStatus]}
                           </Badge>
                           {acceptance && shift.acceptanceStatus && (
-                            <Badge className={rotaShiftStatusClasses(shift.acceptanceStatus)}>
+                            <Badge tone={acceptanceTone(shift.acceptanceStatus)}>
                               {acceptance}
                             </Badge>
                           )}

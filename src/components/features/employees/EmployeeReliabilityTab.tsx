@@ -9,22 +9,15 @@ import {
   type ReliabilityScoreBreakdown,
 } from '@/lib/employee-reliability-scoring';
 import type { EmployeeReliabilityData } from '@/services/employee-reliability';
-import { formatDateInLondon, formatDateTime, formatTime12Hour } from '@/lib/dateUtils';
+import { formatDateShort, formatDateTime, formatTime12Hour } from '@/lib/dateUtils';
 
 interface EmployeeReliabilityTabProps {
   reliability: EmployeeReliabilityData;
 }
 
-function formatDate(iso: string): string {
-  return formatDateInLondon(iso, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
 
 function formatPercent(value: number | null): string {
-  return value === null ? '--' : `${value}%`;
+  return value === null ? '—' : `${value}%`;
 }
 
 function ScoreCard({ title, score }: { title: string; score: ReliabilityScoreBreakdown }) {
@@ -93,11 +86,11 @@ function eventDetail(event: EmployeeReliabilityEvent): string {
     const time = event.start_time && event.end_time
       ? ` ${formatTime12Hour(event.start_time)}-${formatTime12Hour(event.end_time)}`
       : '';
-    details.push(`Shift: ${formatDate(event.shift_date)}${time}`);
+    details.push(`Shift: ${formatDateShort(event.shift_date)}${time}`);
   }
 
   if (event.leave_start_date && event.leave_end_date) {
-    details.push(`Holiday: ${formatDate(event.leave_start_date)} to ${formatDate(event.leave_end_date)}`);
+    details.push(`Holiday: ${formatDateShort(event.leave_start_date)} to ${formatDateShort(event.leave_end_date)}`);
   }
 
   if (event.notice_days !== null) {

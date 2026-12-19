@@ -33,7 +33,7 @@ import {
   type EmployeePaySettings,
   type EmployeeRateOverride,
 } from '@/app/actions/pay-bands';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateShort, getTodayIsoDate } from '@/lib/dateUtils';
 
 interface EmployeePayTabProps {
   employeeId: string;
@@ -54,9 +54,6 @@ function formatRate(rate: number) {
   return `£${rate.toFixed(2)}/hr`;
 }
 
-function formatDate(iso: string) {
-  return formatDateInLondon(iso, { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 const RATE_OVERRIDE_LABELS: Record<RateOverrideState, string> = {
   upcoming: 'Upcoming',
@@ -395,7 +392,7 @@ export default function EmployeePayTab({
                             value={editOverrideEffectiveFrom}
                             onChange={e => setEditOverrideEffectiveFrom(e.target.value)}
                           />
-                        ) : formatDate(ov.effective_from)}
+                        ) : formatDateShort(ov.effective_from)}
                       </TableCell>
                       <TableCell>
                         <Badge tone={RATE_OVERRIDE_TONES[overrideState]} size="sm">

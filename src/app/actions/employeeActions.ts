@@ -44,6 +44,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder';
 import { computeAgeAt } from '@/lib/worker-agreement';
 import { getTodayIsoDate } from '@/lib/dateUtils';
+import type { NewEmployeeSetupInput } from '@/lib/employees/new-employee-setup';
 
 const EMPLOYEE_ATTACHMENTS_BUCKET_NAME = 'employee-attachments';
 
@@ -447,6 +448,17 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
         return { type: 'error', message: 'Insufficient permissions to create employees.' };
     }
 
+    const result = await createEmployeeFromForm(formData);
+    if (result?.type === 'success') revalidatePath('/employees');
+    return result;
+}
+
+/**
+ * The body of addEmployee, without the permission check or the revalidate, so the New Employee
+ * setup (createEmployeeWithSetup) can create the record inside its own single check. Not exported:
+ * every caller must have checked employees create first.
+ */
+async function createEmployeeFromForm(formData: FormData): Promise<ActionFormState> {
     const cleanedData = cleanFormDataForEmployee(formData);
 
     const financialFields = ['ni_number', 'payee_name', 'bank_name', 'bank_sort_code', 'bank_account_number', 'branch_address'];
@@ -585,7 +597,6 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
           }
       });
 
-      revalidatePath('/employees');
       const followUps = [
           ...(preferredNameWarning ? [`Preferred name: ${preferredNameWarning}`] : []),
           ...(workSafetyNotesWarning ? [`Health: ${workSafetyNotesWarning}`] : []),
@@ -1703,4 +1714,160 @@ export async function getOnboardingProgress(
     console.error('Error fetching onboarding progress:', error);
     return { data: null, error: getErrorMessage(error) };
   }
+}
+
+export type CreateEmployeeWithSetupResult =
+  | { type: 'success'; employeeId: string; followUpErrors: string[] }
+  | { type: 'error'; message: string; errors?: Record<string, string[] | undefined> | null };
+
+/** A placeholder id, so the contact and right to work schemas can check a section before the employee exists. */
+const PENDING_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
+
+function firstFieldError(errors: Record<string, string[] | undefined> | undefined): string | undefined {
+  return errors ? Object.values(errors).flat().find((message): message is string => Boolean(message)) : undefined;
+}
+
+/**
+ * The New Employee page's save: creates the employee, then adds their emergency contacts, right to
+ * work check and office checklist ticks, one after another on the server, with one permission check
+ * and one revalidate. Each step writes the same audit row as its own action does. The sections are
+ * checked before the employee is created, so a bad value never leaves a half-made record; a step
+ * that fails after that (a server fault) is returned in followUpErrors and the employee is kept.
+ * A right to work scan is uploaded by the browser afterwards (it needs the employee's id).
+ */
+export async function createEmployeeWithSetup(
+  employeeForm: FormData,
+  setup: NewEmployeeSetupInput
+): Promise<CreateEmployeeWithSetupResult> {
+  const needsEdit = setup.contacts.length > 0 || setup.rightToWork !== null || setup.checklist.length > 0;
+  const [canCreate, canEdit] = await Promise.all([
+    checkUserPermission('employees', 'create'),
+    needsEdit ? checkUserPermission('employees', 'edit') : Promise.resolve(true),
+  ]);
+  if (!canCreate) {
+    return { type: 'error', message: 'Insufficient permissions to create employees.' };
+  }
+  if (!canEdit) {
+    return {
+      type: 'error',
+      message: 'You can create employees but not add their contacts, right to work or checklist. Clear those sections, or ask a manager. Nothing has been saved.',
+    };
+  }
+
+  // Every section checked first: nothing is created if any of them would be refused.
+  const contacts: Array<z.infer<typeof EmergencyContactSchema>> = [];
+  for (const contact of setup.contacts) {
+    const parsed = EmergencyContactSchema.safeParse({ ...contact, employee_id: PENDING_EMPLOYEE_ID });
+    if (!parsed.success) {
+      const errors = parsed.error.flatten().fieldErrors;
+      return {
+        type: 'error',
+        message: `${contact.priority} emergency contact: ${firstFieldError(errors) ?? 'please check it'}. Nothing has been saved.`,
+        errors,
+      };
+    }
+    contacts.push(parsed.data);
+  }
+  let rightToWork: z.infer<typeof RightToWorkSchema> | null = null;
+  if (setup.rightToWork) {
+    const parsed = RightToWorkSchema.safeParse({ ...setup.rightToWork, employee_id: PENDING_EMPLOYEE_ID });
+    if (!parsed.success) {
+      const errors = parsed.error.flatten().fieldErrors;
+      return {
+        type: 'error',
+        message: `Right to work: ${firstFieldError(errors) ?? 'please check it'}. Nothing has been saved.`,
+        errors,
+      };
+    }
+    rightToWork = parsed.data;
+  }
+  // The agreement tick is the signing feature's alone; anything else not on the checklist is dropped.
+  const checklist: OnboardingChecklistField[] = setup.checklist.filter((field) => {
+    const name: string = field;
+    return (ONBOARDING_CHECKLIST_FIELDS as readonly string[]).includes(name) && name !== 'employee_agreement_accepted';
+  });
+
+  const created = await createEmployeeFromForm(employeeForm);
+  if (!created || created.type !== 'success' || !created.employeeId) {
+    const fieldError = firstFieldError(created?.errors ?? undefined);
+    const message = created?.message ?? 'The employee could not be added. Please try again.';
+    return { type: 'error', message: fieldError ? `${message} ${fieldError}` : message, errors: created?.errors ?? null };
+  }
+
+  const employeeId = created.employeeId;
+  const followUpErrors: string[] = created.followUpError ? [created.followUpError] : [];
+  const userInfo = await getCurrentUser();
+  const auditUser = {
+    ...(userInfo.user_id && { user_id: userInfo.user_id }),
+    ...(userInfo.user_email && { user_email: userInfo.user_email }),
+  };
+
+  for (const contact of contacts) {
+    try {
+      await EmployeeService.addEmergencyContact({ ...contact, employee_id: employeeId });
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: {
+          action: 'add_emergency_contact',
+          contact_name: contact.name,
+          relationship: contact.relationship,
+          priority: contact.priority,
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error adding emergency contact during setup:', errorFields(error));
+      followUpErrors.push(
+        `${contact.priority} emergency contact: ${employeeActionErrorMessage(error, 'it could not be saved')}`
+      );
+    }
+  }
+
+  if (rightToWork) {
+    try {
+      await EmployeeService.upsertRightToWork(employeeId, { ...rightToWork, employee_id: employeeId }, userInfo.user_id ?? null, null);
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: {
+          action: 'update_right_to_work',
+          document_type: rightToWork.document_type,
+          verification_date: rightToWork.verification_date,
+          photo_uploaded: false,
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error saving right to work during setup:', errorFields(error));
+      followUpErrors.push(`Right to work check: ${employeeActionErrorMessage(error, 'it could not be saved')}`);
+    }
+  }
+
+  for (const field of checklist) {
+    try {
+      await EmployeeService.updateOnboardingChecklist(employeeId, field, true);
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: { action: 'update_onboarding_checklist', field, checked: true },
+      });
+    } catch (error: unknown) {
+      console.error('Error ticking onboarding checklist during setup:', errorFields(error));
+      followUpErrors.push(
+        `Checklist "${ONBOARDING_FIELD_CONFIG[field].label}": ${employeeActionErrorMessage(error, 'it could not be ticked')}`
+      );
+    }
+  }
+
+  revalidatePath('/employees');
+  revalidatePath(`/employees/${employeeId}`);
+  return { type: 'success', employeeId, followUpErrors };
 }

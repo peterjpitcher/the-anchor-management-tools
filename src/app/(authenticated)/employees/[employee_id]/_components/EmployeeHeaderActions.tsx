@@ -1,12 +1,14 @@
 'use client'
 
-import { Button, Dropdown, DropdownItem, Icon, LinkButton } from '@/ds'
+import { useState } from 'react'
+import { Button, Dropdown, DropdownItem, Icon, LinkButton, toast } from '@/ds'
+import { sendPortalInvite } from '@/app/actions/employeeInvite'
 import { useDeleteEmployeeAction } from '@/components/features/employees/DeleteEmployeeButton'
 import { useEmployeeStatusActions } from '@/components/features/employees/EmployeeStatusActions'
 import {
   EmployeeActionButton,
   type EmployeeHeaderAction,
-} from '@/components/features/employees/employeeHeaderActions'
+} from '@/components/features/employees/employee-header-action'
 
 interface EmployeeHeaderActionsProps {
   employeeId: string
@@ -20,6 +22,40 @@ interface EmployeeHeaderActionsProps {
   separationShiftPolicy?: string | null
   canEdit: boolean
   canDelete: boolean
+  /** Whether they already have a staff portal login; without one, Send portal invite is offered. */
+  hasLogin?: boolean
+}
+
+/**
+ * Send portal invite, for a current employee with no login: the same action as the roster row's
+ * button, with the same once-only rule (after a sent or may-have-gone answer it is not offered
+ * again on this page, so nobody sends a second email).
+ */
+function usePortalInviteAction(employeeId: string): EmployeeHeaderAction | null {
+  const [pending, setPending] = useState(false)
+  const [done, setDone] = useState(false)
+  if (done) return null
+  return {
+    key: 'portal-invite',
+    label: 'Send portal invite',
+    icon: <Icon name="mail" size={16} />,
+    loading: pending,
+    onSelect: async () => {
+      if (pending) return
+      setPending(true)
+      try {
+        const result = await sendPortalInvite(employeeId)
+        if (result.type === 'success') { setDone(true); toast.success(result.message) }
+        else if (result.type === 'warning') { setDone(true); toast.warning(result.message, { duration: 10000 }) }
+        else toast.error(result.message)
+      } catch {
+        setDone(true)
+        toast.warning('We could not tell whether the invite went. Check with them before sending it again.', { duration: 10000 })
+      } finally {
+        setPending(false)
+      }
+    },
+  }
 }
 
 interface DocumentLink {
@@ -49,9 +85,15 @@ export function EmployeeHeaderActions({
   employmentStartDate,
   employmentEndDate,
   separationShiftPolicy = null,
-  canEdit,
+  canEdit: canEditRecord,
   canDelete,
+  hasLogin = true,
 }: EmployeeHeaderActionsProps): React.JSX.Element {
+  // A former employee's record is history and read-only (business rule): no Edit, no status
+  // actions. Their documents can still be downloaded.
+  const isFormer = status === 'Former'
+  const canEdit = canEditRecord && !isFormer
+  const portalInvite = usePortalInviteAction(employeeId)
   const statusActions = useEmployeeStatusActions({
     employeeId,
     status,
@@ -70,15 +112,23 @@ export function EmployeeHeaderActions({
   // An onboarding employee has no details to put in their starter pack or contract yet. Both PDFs
   // print personal details (address, date of birth, NI number, pay), so they need employees edit,
   // the same permission that shows those details on the record.
-  const documents: DocumentLink[] = status === 'Onboarding' || !canEdit
+  const documents: DocumentLink[] = status === 'Onboarding' || !canEditRecord
     ? []
     : [
         { key: 'starter-pack', label: 'New Starter PDF', href: `/api/employees/${employeeId}/starter-pack` },
-        { key: 'contract', label: 'Casual Worker Agreement', href: `/api/employees/${employeeId}/employment-contract` },
+        // The blank agreement for printing; the signed copy is on the Signing tab.
+        { key: 'contract', label: 'Download agreement (unsigned)', href: `/api/employees/${employeeId}/employment-contract` },
       ]
 
+  const showPortalInvite =
+    canEdit && !hasLogin && (status === 'Active' || status === 'Started Separation') && portalInvite !== null
+  const secondaryActions: EmployeeHeaderAction[] = [
+    ...(showPortalInvite && portalInvite ? [portalInvite] : []),
+    ...statusActions.actions,
+  ]
+
   const actionCount =
-    documents.length + statusActions.actions.length + (canEdit ? 1 : 0) + (showDelete ? 1 : 0)
+    documents.length + secondaryActions.length + (canEdit ? 1 : 0) + (showDelete ? 1 : 0)
   const useMenu = actionCount > MAX_HEADER_ACTIONS
 
   const editLink = canEdit ? (
@@ -105,7 +155,7 @@ export function EmployeeHeaderActions({
           {document.label}
         </DropdownItem>
       ))}
-      {statusActions.actions.map((action: EmployeeHeaderAction) => (
+      {secondaryActions.map((action: EmployeeHeaderAction) => (
         <DropdownItem
           key={action.key}
           icon={action.icon}
@@ -138,7 +188,7 @@ export function EmployeeHeaderActions({
                 {document.label}
               </LinkButton>
             ))}
-            {statusActions.actions.map((action) => (
+            {secondaryActions.map((action) => (
               <EmployeeActionButton key={action.key} action={action} />
             ))}
           </>

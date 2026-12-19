@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeesRoster } from '@/app/actions/employeeQueries'
 import { getRightToWorkEnforceSwitch } from '@/app/actions/right-to-work-settings'
+import { getPendingOnboardingInvites } from '@/app/actions/employeeInvite'
 import { RightToWorkEnforceSwitch } from '@/components/features/employees/RightToWorkEnforceSwitch'
 import EmployeesClient from './_components/EmployeesClient'
 
@@ -44,8 +45,13 @@ export default async function EmployeesPage({ searchParams }: PageProps) {
     pageSize: 50
   })
 
-  // The right to work switch is for people who can manage employees only.
-  const enforceSwitch = canManage ? await getRightToWorkEnforceSwitch() : null
+  // Invite dates for the Onboarding rows on this page, so an expired link stands out. The right
+  // to work switch is for people who can manage employees only.
+  const onboardingIds = initialData.employees.filter((e) => e.status === 'Onboarding').map((e) => e.employee_id)
+  const [invites, enforceSwitch] = await Promise.all([
+    onboardingIds.length > 0 ? getPendingOnboardingInvites(onboardingIds) : Promise.resolve({ data: {} }),
+    canManage ? getRightToWorkEnforceSwitch() : Promise.resolve(null),
+  ])
 
   return (
     <EmployeesClient
@@ -56,7 +62,8 @@ export default async function EmployeesPage({ searchParams }: PageProps) {
         canExport,
         canEdit,
       }}
-      footerSlot={
+      pendingInvites={invites.data}
+      settingsSlot={
         enforceSwitch ? (
           <RightToWorkEnforceSwitch
             enabled={enforceSwitch.data?.enabled ?? null}

@@ -70,6 +70,7 @@ import { AuthService } from '@/services/auth';
 import { formatPhoneForStorage } from '@/lib/utils';
 import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
 import { getAppUrl } from '@/lib/env';
+import type { PendingInviteInfo } from '@/lib/employees/invite-status';
 import { startNewStarterDocuments } from '@/lib/signing/new-starter';
 
 // DEF-015 verified: the employee_invite_tokens table column is defined as
@@ -659,6 +660,47 @@ export async function resendInvite(employeeId: string): Promise<InviteActionResu
     return { type: 'warning', message: olderLinksStillWorkMessage(employee.email_address) };
   }
   return { type: 'success', message: `Invite resent to ${employee.email_address}.` };
+}
+
+/**
+ * The latest unused onboarding invite for each of these employees, so the roster and the profile
+ * can say when it was sent and when it runs out. Someone with no entry has no pending link.
+ * Read-only.
+ */
+export async function getPendingOnboardingInvites(
+  employeeIds: string[]
+): Promise<{ data: Record<string, PendingInviteInfo>; error?: string }> {
+  const canView = await checkUserPermission('employees', 'view');
+  if (!canView) {
+    return { data: {}, error: 'You do not have permission to view employees.' };
+  }
+  const ids = z.array(z.string().uuid()).max(200).safeParse(employeeIds);
+  if (!ids.success) {
+    return { data: {}, error: 'Invalid employee list.' };
+  }
+  if (ids.data.length === 0) return { data: {} };
+
+  const { data, error } = await createAdminClient()
+    .from('employee_invite_tokens')
+    .select('employee_id, created_at, expires_at')
+    .in('employee_id', ids.data)
+    .eq('invite_type', 'onboarding')
+    .is('completed_at', null)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('[getPendingOnboardingInvites] Failed to read invites:', { code: error.code, message: error.message });
+    return { data: {}, error: 'Invite dates could not be loaded.' };
+  }
+
+  // Newest first, so the first row seen for each employee is their latest link.
+  const latest: Record<string, PendingInviteInfo> = {};
+  for (const row of data ?? []) {
+    if (!latest[row.employee_id]) {
+      latest[row.employee_id] = { sentAt: row.created_at, expiresAt: row.expires_at };
+    }
+  }
+  return { data: latest };
 }
 
 // ---------------------------------------------------------------------------
