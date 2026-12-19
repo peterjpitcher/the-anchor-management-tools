@@ -1,6 +1,6 @@
 import { Suspense } from 'react'
 import { notFound, redirect } from 'next/navigation'
-import { formatDate } from '@/lib/dateUtils'
+import { formatDate, getTodayIsoDate } from '@/lib/dateUtils'
 import { calculateAge, calculateLengthOfService } from '@/lib/employeeUtils'
 import { Alert, Badge, Card, CardBody, CardHeader, DescriptionList, PageLayout, Stat } from '@/ds'
 import { EmployeeDetailTabs } from './_components/EmployeeDetailTabs'
