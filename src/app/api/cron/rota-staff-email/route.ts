@@ -5,6 +5,14 @@ import { sendRotaWeekEmails } from '@/lib/rota/send-rota-emails';
 import { authorizeCronRequest } from '@/lib/cron-auth';
 import { getRotaWeekReadiness, readinessWeekFromRow } from '@/lib/rota/week-readiness';
 import type { PublishedShiftSnapshot, RotaPublishShift } from '@/lib/rota/publish-status';
+import { alertManagerRotaNotReady } from '@/lib/rota/staff-email-not-ready-alert';
+import { reportCronFailure } from '@/lib/cron/alerting';
+
+/**
+ * Each employee's Sunday email is claimed under this prefix (plus week and employee),
+ * so a re-run of the cron never emails anybody twice.
+ */
+const STAFF_EMAIL_ONCE_KEY_PREFIX = 'rota_staff_email_cron';
 
 // Its own time limit rather than the 15-second project default (BK-212).
 export const maxDuration = 60;
@@ -53,7 +61,14 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   if (!week) {
-    return NextResponse.json({ ok: true, action: 'skipped_no_week', weekStart, localTime });
+    // Nobody has started next week's rota. Staff get nothing, so the manager is told.
+    const alert = await alertManagerRotaNotReady(supabase, {
+      weekId: null,
+      weekStart,
+      state: 'missing',
+      reasons: ['There is no rota for next week yet, so staff have not been sent their shifts.'],
+    });
+    return NextResponse.json({ ok: true, action: 'skipped_no_week', weekStart, managerAlert: alert, localTime });
   }
 
   // `status = 'published'` on its own is not enough to email 20 people their week.
@@ -96,10 +111,18 @@ export async function GET(request: Request): Promise<NextResponse> {
   );
 
   // Emailing a rota we already know is wrong is worse than emailing nothing: staff
-  // plan their week around it. The manager alert has flagged the same week three
-  // hours earlier, so this is not a silent stop.
+  // plan their week around it. The cron that used to warn the manager earlier on
+  // Sunday was retired on 18 September 2026, so the manager is told here instead
+  // (once per week, through the email kill switches).
   if (readiness.state !== 'published_current') {
+    const alert = await alertManagerRotaNotReady(supabase, {
+      weekId: week.id,
+      weekStart,
+      state: readiness.state,
+      reasons: readiness.reasons,
+    });
     return NextResponse.json({
+      managerAlert: alert,
       ok: true,
       action: 'skipped_not_current',
       weekStart,
@@ -111,14 +134,25 @@ export async function GET(request: Request): Promise<NextResponse> {
     });
   }
 
-  const { sent, errors } = await sendRotaWeekEmails(week.id, weekStart);
+  const { sent, errors, alreadySent = 0 } = await sendRotaWeekEmails(week.id, weekStart, {
+    onceKeyPrefix: STAFF_EMAIL_ONCE_KEY_PREFIX,
+  });
+
+  if (errors > 0) {
+    await reportCronFailure(
+      'rota-staff-email',
+      new Error(`${errors} staff rota email${errors === 1 ? '' : 's'} could not be sent`),
+      { weekStart, sent, errors, alreadySent },
+    );
+  }
 
   return NextResponse.json({
-    ok: true,
+    ok: errors === 0,
     action: 'emails_sent',
     weekStart,
     sent,
     errors,
+    alreadySent,
     localTime,
   });
 }
