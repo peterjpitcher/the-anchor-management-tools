@@ -266,3 +266,79 @@ describe('proxy login redirect cookie from the requested path', () => {
     expect(await storedRedirect(`${OTHER_ORIGIN}/employees/123?tab=notes`)).toBe('/employees/123?tab=notes')
   })
 })
+
+/**
+ * Public pages and files never read a staff session, so the proxy makes no Supabase Auth call for
+ * them. Sign-in, password reset and onboarding read it, so they keep the check and its refresh.
+ */
+describe('proxy session check on public paths', () => {
+  it.each(['/table-booking/abc', '/sign/token-1', '/invoice-portal/token-1', '/timeclock', '/g/token-1', '/error', '/logo.png'])(
+    'makes no session check for %s',
+    async (path) => {
+      const response = await proxy(request(path))
+
+      expect(mocks.getUserCalls).toBe(0)
+      expect(response.headers.get('location')).toBeNull()
+    },
+  )
+
+  it.each(['/auth/login', '/auth/reset', '/onboarding/success', '/'])('still checks the session for %s', async (path) => {
+    await proxy(request(path))
+
+    expect(mocks.getUserCalls).toBe(1)
+  })
+
+  it('refreshes the session cookies on the password reset page', async () => {
+    mocks.user = { id: 'user-1' }
+    mocks.cookiesWrittenByGetUser = [{ name: 'sb-abc-auth-token', value: 'fresh-session', options: { path: '/' } }]
+
+    const response = await proxy(request('/auth/reset'))
+
+    expect(sentCookies(response).get('sb-abc-auth-token')?.value).toBe('fresh-session')
+  })
+})
+
+describe('proxy sign-in page for a signed-in visitor', () => {
+  it('sends them on to the dashboard, keeping refreshed cookies', async () => {
+    mocks.user = { id: 'user-1' }
+    mocks.cookiesWrittenByGetUser = [{ name: 'sb-abc-auth-token', value: 'fresh-session', options: { path: '/' } }]
+
+    const response = await proxy(request('/auth/login'))
+
+    expect(response.status).toBe(307)
+    expect(new URL(response.headers.get('location') ?? '').pathname).toBe('/dashboard')
+    expect(sentCookies(response).get('sb-abc-auth-token')?.value).toBe('fresh-session')
+  })
+
+  it('shows the form to a signed-out visitor', async () => {
+    const response = await proxy(request('/auth/login'))
+
+    expect(response.headers.get('location')).toBeNull()
+  })
+})
+
+describe('proxy matcher', () => {
+  // Next.js compiles the matcher with path-to-regexp; this is the same library and the same call.
+  async function matches(path: string): Promise<boolean> {
+    // @ts-expect-error -- Next.js ships its compiled copy without type declarations.
+    const { pathToRegexp } = (await import('next/dist/compiled/path-to-regexp')) as {
+      pathToRegexp: (pattern: string, keys: unknown[]) => RegExp
+    }
+    const { config } = await import('@/proxy')
+    return config.matcher.some((pattern: string) => pathToRegexp(pattern, []).test(path))
+  }
+
+  it.each(['/logo.png', '/orange-jelly/logo-horizontal.PNG', '/icons/a.svg', '/photo.webp', '/favicon.ico', '/x.woff2', '/doc.pdf', '/chunk.js.map'])(
+    'skips the static file %s',
+    async (path) => {
+      expect(await matches(path)).toBe(false)
+    },
+  )
+
+  it.each(['/dashboard', '/', '/api/training/images/v1/photo.png', '/fonts/signing/Allura-Regular.ttf', '/pdfjs/cmaps/78-EUC-H.bcmap'])(
+    'still runs for %s',
+    async (path) => {
+      expect(await matches(path)).toBe(true)
+    },
+  )
+})
