@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
+import { clampEmployeeRosterPageSize } from '@/lib/employees/roster-paging';
 import { normalizePersonName } from '@/lib/names';
 import { isSigningOwnedChecklistField } from '@/lib/employees/checklist-rules';
 import {
@@ -366,20 +367,24 @@ function sanitizeEmployeeSearchTerm(value: string): string {
 
 /**
  * The status tab and search box filters, shared by the roster and the export so the file holds
- * exactly the people the list is showing. "Active" includes staff on notice, who are still working.
+ * exactly the people the list is showing.
+ *
+ * "Active" is the Active status only. Staff working their notice have their own On Notice tab
+ * ("Started Separation"); counting them under Active too made the tab counts overlap.
+ *
+ * The search is split into words and every word must match some column, so "Jane Smith" finds
+ * Jane Smith (first name matches one word, last name the other). A single whole-string match
+ * against each column found nobody, because no one column holds both names.
  */
 function applyEmployeeListFilters<T>(query: T, statusFilter: EmployeeStatus, searchTerm: string) {
   // any: a PostgREST builder changes type with every filter, and this takes several shapes of it.
   let builder: any = query;
   if (statusFilter !== 'all') {
-    if (statusFilter === 'Active') {
-      builder = builder.in('status', ['Active', 'Started Separation']);
-    } else {
-      builder = builder.eq('status', statusFilter);
-    }
+    builder = builder.eq('status', statusFilter);
   }
-  if (searchTerm) {
-    const searchPattern = `%${searchTerm}%`;
+  // Each .or() is ANDed with the others by PostgREST: one group per word.
+  for (const word of searchTerm.split(' ').filter(Boolean).slice(0, MAX_EMPLOYEE_SEARCH_WORDS)) {
+    const searchPattern = `%${word}%`;
     builder = builder.or(
       [
         `first_name.ilike.${searchPattern}`,
@@ -397,6 +402,9 @@ function applyEmployeeListFilters<T>(query: T, statusFilter: EmployeeStatus, sea
   }
   return builder;
 }
+
+/** More words than this in the search box are ignored; nobody's name has more. */
+const MAX_EMPLOYEE_SEARCH_WORDS = 5;
 
 /**
  * The current holiday year's date bounds.
@@ -2002,8 +2010,8 @@ export class EmployeeService {
   ) {
     const adminClient = createAdminClient();
 
-    const pageSize = typeof request.pageSize === 'number' && request.pageSize > 0 ? request.pageSize : 50;
-    const requestedPage = typeof request.page === 'number' && request.page > 0 ? request.page : 1;
+    const pageSize = clampEmployeeRosterPageSize(request.pageSize);
+    const requestedPage = typeof request.page === 'number' && request.page > 0 ? Math.floor(request.page) : 1;
     const rawStatus = request.statusFilter ?? 'Active';
     const statusFilter: 'all' | 'Active' | 'Former' | 'Onboarding' | 'Started Separation' = rawStatus === 'all' ? 'all' : (['Active', 'Former', 'Onboarding', 'Started Separation'].includes(rawStatus) ? rawStatus as any : 'Active');
     const searchTerm = sanitizeEmployeeSearchTerm(request.searchTerm ?? '');
@@ -2025,32 +2033,35 @@ export class EmployeeService {
       );
     };
 
-    // Two stages instead of five. Stage one runs everything that does not depend on the page in
-    // parallel: the tab counts (only the status column of each row), the page with its filtered
-    // total, the holiday year and the leave types. Stage two reads the leave days for the people
-    // on the page.
-    const [statusResult, firstPageResult, holidayYearRange, allowanceConsuming] = await Promise.all([
-      adminClient.from('employees').select('status'),
+    // Two stages. Stage one runs everything that does not depend on the page in parallel: the tab
+    // counts, the page with its filtered total, the holiday year and the leave types. Stage two
+    // reads the leave days for the people on the page.
+    //
+    // The tab counts are head-only counts, one per status. Reading every row's status and counting
+    // them here stopped at the 1,000 rows Supabase returns in one go, with no error.
+    const countStatus = (status?: string) => {
+      const query = adminClient.from('employees').select('employee_id', { count: 'exact', head: true });
+      return status ? query.eq('status', status) : query;
+    };
+    const [countResults, firstPageResult, holidayYearRange, allowanceConsuming] = await Promise.all([
+      Promise.all([
+        countStatus(),
+        countStatus('Active'),
+        countStatus('Former'),
+        countStatus('Onboarding'),
+        countStatus('Started Separation'),
+      ]),
       readPage(requestedPage),
       getCurrentHolidayYearDateRange(adminClient),
       getAllowanceConsumingTypes(adminClient),
     ]);
 
-    const { data: statusRows, error: statusCountError } = statusResult;
-    if (statusCountError) {
-      throw statusCountError;
+    const countError = countResults.find((result) => result.error)?.error;
+    if (countError) {
+      throw countError;
     }
-
-    const statusMap = new Map<string, number>();
-    let allCount = 0;
-    for (const row of statusRows ?? []) {
-      const s = (row.status as string) ?? '';
-      statusMap.set(s, (statusMap.get(s) ?? 0) + 1);
-      allCount += 1;
-    }
-    const activeCount = (statusMap.get('Active') ?? 0) + (statusMap.get('Started Separation') ?? 0);
-    const formerCount = statusMap.get('Former') ?? 0;
-    const onboardingCount = statusMap.get('Onboarding') ?? 0;
+    const [allCount, activeCount, formerCount, onboardingCount, startedSeparationCount] =
+      countResults.map((result) => result.count ?? 0);
 
     let pageResult = firstPageResult;
     // A page past the end (an old link, or the list shrank) comes back empty, or PostgREST refuses
@@ -2157,10 +2168,13 @@ export class EmployeeService {
       },
       statusCounts: {
         all: allCount,
+        // Active status only, so it no longer overlaps On Notice.
         active: activeCount,
         former: formerCount,
         onboarding: onboardingCount,
-        startedSeparation: statusMap.get('Started Separation') ?? 0,
+        startedSeparation: startedSeparationCount,
+        // Everyone still working (Active plus On Notice): what "active" used to mean.
+        working: activeCount + startedSeparationCount,
       },
       filters: {
         statusFilter,
@@ -2171,21 +2185,32 @@ export class EmployeeService {
 
   static async exportEmployeesData(options: ExportOptions): Promise<Employee[]> {
     const adminClient = createAdminClient();
+    const filter = options.statusFilter ?? 'all';
+    const searchTerm = sanitizeEmployeeSearchTerm(options.searchTerm ?? '');
 
-    // The export used to ignore the search box, so searching for one person and exporting
-    // gave a file of everyone on the tab.
-    const query = applyEmployeeListFilters(
-      adminClient.from('employees').select('*').order('last_name').order('first_name'),
-      options.statusFilter ?? 'all',
-      sanitizeEmployeeSearchTerm(options.searchTerm ?? '')
-    );
-
-    const { data: employees, error } = await query;
-
-    if (error) {
+    // Only the allowlisted columns are read, never select('*'), and the read is paged: a single
+    // request stops at 1,000 rows with no error, so a big export came out quietly short. The
+    // employee id breaks ties on name so a page never repeats or skips anyone.
+    try {
+      const employees = await fetchAllRows<Employee>(
+        (rangeFrom, rangeTo) =>
+          applyEmployeeListFilters(
+            adminClient
+              .from('employees')
+              .select(EMPLOYEE_EXPORT_FIELDS.join(', '))
+              .order('last_name')
+              .order('first_name')
+              .order('employee_id'),
+            filter,
+            searchTerm,
+          ).range(rangeFrom, rangeTo),
+        { label: 'employee export' },
+      );
+      return employees;
+    } catch (error) {
+      console.error('[EmployeeService] Export read failed:', error);
       throw new Error('Failed to fetch employees for export');
     }
-    return (employees ?? []) as Employee[];
   }
 
   static generateCSV(employees: Employee[], includeFields?: string[]): string {
