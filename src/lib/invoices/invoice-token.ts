@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { getCustomerLinkSigningSecret } from '@/lib/customer-link-secret'
 
 /**
  * Signed, time-limited tokens for the public invoice payment page.
@@ -35,7 +36,7 @@ const TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000
  * need re-sending.
  */
 function getSigningSecret(): string {
-  return process.env.PRIVATE_BOOKING_TOKEN_SECRET || process.env.CRON_SECRET || 'dev-secret'
+  return getCustomerLinkSigningSecret()
 }
 
 function sign(payload: string): string {
