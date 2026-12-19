@@ -16,10 +16,9 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/private-bookings/new',
 }))
 vi.mock('@/app/actions/privateBookingActions', () => ({ createPrivateBooking }))
-vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn(async () => true) }))
 vi.mock('@/components/features/customers/CustomerSearchInput', () => ({ default: () => null }))
 
-import NewPrivateBookingPage from '@/app/(authenticated)/private-bookings/new/page'
+import { NewPrivateBookingForm as NewPrivateBookingPage } from '@/app/(authenticated)/private-bookings/new/NewPrivateBookingForm'
 
 /** Every entry the form at HEAD (before this change) sent for the same short-list inputs below, captured by running it. */
 const HEAD_PAYLOAD_FOR_SHORT_INPUTS: Array<[string, string]> = [

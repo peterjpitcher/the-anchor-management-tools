@@ -9007,7 +9007,7 @@
    },
    {
     "name": "variant",
-    "type": "'detail' | 'edit' | 'items' | 'messages'",
+    "type": "'detail' | 'edit' | 'messages'",
     "optional": true
    }
   ],

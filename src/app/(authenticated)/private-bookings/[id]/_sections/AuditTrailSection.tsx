@@ -4,7 +4,7 @@ import { formatDateTime12Hour } from "@/lib/dateUtils";
 import type { PrivateBookingWithDetails } from "@/types/private-bookings";
 import { Card, CardBody, CardHeader, Empty, Icon, LinkButton } from '@/ds';
 
-export type AuditEntry = NonNullable<PrivateBookingWithDetails['audit_trail']>[number]
+type AuditEntry = NonNullable<PrivateBookingWithDetails['audit_trail']>[number]
 
 const getAuditActor = (entry: AuditEntry): string => {
   const profile = entry.performed_by_profile
