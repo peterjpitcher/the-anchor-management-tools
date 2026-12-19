@@ -25,13 +25,9 @@ export interface DrawerProps {
   /** @deprecated Accepted for backward compatibility */
   footer?: React.ReactNode
   side?: 'right' | 'left' | 'bottom'
-  /** @deprecated Use `side` instead */
-  position?: string
   width?: string
   /** @deprecated Use `width` instead */
   size?: string
-  /** @deprecated Accepted for backward compatibility */
-  mobileFullscreen?: boolean
 }
 
 const CloseIcon = () => (
@@ -57,12 +53,10 @@ export function Drawer({
   children,
   footer,
   side,
-  position,
   width,
   size,
-  mobileFullscreen: _mfs,
 }: DrawerProps) {
-  const resolvedSide = side ?? (position === 'left' || position === 'bottom' ? position : 'right')
+  const resolvedSide = side ?? 'right'
   const isRight = resolvedSide === 'right'
   const isBottom = resolvedSide === 'bottom'
   const resolvedWidth = width ?? (size ? sizeWidths[size] ?? size : sizeWidths.sm)

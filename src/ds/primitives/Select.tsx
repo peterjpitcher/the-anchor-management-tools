@@ -16,12 +16,10 @@ interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   placeholder?: string
   /** @deprecated Accepted for backward compatibility */
   selectSize?: string
-  /** @deprecated Accepted for backward compatibility */
-  fullWidth?: boolean
 }
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
-  ({ label, error, hint, options, placeholder, selectSize: _selectSize, fullWidth: _fullWidth, id: idProp, className, disabled, children, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
+  ({ label, error, hint, options, placeholder, selectSize: _selectSize, id: idProp, className, disabled, children, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
     const autoId = useId()
     const id = idProp ?? autoId
     const errorId = `${id}-error`

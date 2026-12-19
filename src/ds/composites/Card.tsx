@@ -13,18 +13,10 @@ interface CardProps {
   title?: string
   /** @deprecated Use CardHeader subcomponent instead */
   subtitle?: string
-  /** @deprecated Accepted for backward compatibility */
-  header?: React.ReactNode
-  /** @deprecated Accepted for backward compatibility */
-  id?: string
-  /** @deprecated Accepted for backward compatibility */
-  onClick?: () => void
   /** 'secondary' (or 'subtle') tints the card; 'ghost' drops the frame; anything else is the default card. */
   variant?: string
   /** Inner padding when the card does not use CardHeader/CardBody/CardFooter: none, sm, md (default) or lg. */
   padding?: string
-  /** @deprecated Accepted for backward compatibility */
-  interactive?: boolean
 }
 
 const cardPadding: Record<string, string> = {
@@ -40,8 +32,7 @@ function cardVariant(variant?: string): string | undefined {
   return undefined
 }
 
-export function Card({ children, className, title, subtitle, header, id: _id, onClick, variant, padding, interactive: _interactive }: CardProps) {
-  const hasLegacyHeader = Boolean(header) || Boolean(title)
+export function Card({ children, className, title, subtitle, variant, padding }: CardProps) {
   const usesSubcomponents = React.Children.toArray(children).some(
     (child) =>
       React.isValidElement(child) &&
@@ -51,16 +42,8 @@ export function Card({ children, className, title, subtitle, header, id: _id, on
 
   return (
     <div
-      className={cn('bg-surface border border-border rounded-lg shadow-sm overflow-hidden', cardVariant(variant), onClick && 'cursor-pointer', className)}
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
+      className={cn('bg-surface border border-border rounded-lg shadow-sm overflow-hidden', cardVariant(variant), className)}
     >
-      {header && (
-        <div className="px-pad-card py-3 border-b border-border">
-          {header}
-        </div>
-      )}
       {title && <CardHeader title={title} subtitle={subtitle} />}
       {/*
         This wrapper is rendered unconditionally, and switches to `display: contents`

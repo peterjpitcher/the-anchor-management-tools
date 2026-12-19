@@ -4,12 +4,8 @@ type SpinnerSize = 'sm' | 'md' | 'lg'
 
 export interface SpinnerProps {
   size?: SpinnerSize
-  /** @deprecated Accepted for backward compatibility */
-  showLabel?: boolean
-  /** @deprecated Accepted for backward compatibility */
+  /** Read out by screen readers (not shown), for a spinner with no visible words beside it. */
   label?: string
-  /** @deprecated Accepted for backward compatibility */
-  color?: string
   className?: string
 }
 
@@ -19,7 +15,7 @@ const sizeMap: Record<SpinnerSize, number> = {
   lg: 24,
 }
 
-export function Spinner({ size = 'md', showLabel, label, color: _color, className }: SpinnerProps) {
+export function Spinner({ size = 'md', label, className }: SpinnerProps) {
   const px = sizeMap[size]
 
   return (
@@ -46,7 +42,7 @@ export function Spinner({ size = 'md', showLabel, label, color: _color, classNam
           fill="currentColor"
         />
       </svg>
-      {showLabel && label && <span className="text-sm text-text-muted">{label}</span>}
+      {label && <span className="sr-only">{label}</span>}
     </span>
   )
 }

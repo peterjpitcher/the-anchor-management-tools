@@ -363,7 +363,6 @@ export function ContactsClient({
                 options={tagOptions}
                 value={filters.tag}
                 onChange={(event) => applyFilters({ ...filters, tag: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -372,7 +371,6 @@ export function ContactsClient({
                 options={clusterOptions}
                 value={filters.cluster}
                 onChange={(event) => applyFilters({ ...filters, cluster: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -381,7 +379,6 @@ export function ContactsClient({
                 options={ELIGIBILITY_OPTIONS}
                 value={filters.eligibility}
                 onChange={(event) => applyFilters({ ...filters, eligibility: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -390,7 +387,6 @@ export function ContactsClient({
                 options={STATUS_OPTIONS}
                 value={filters.status}
                 onChange={(event) => applyFilters({ ...filters, status: event.target.value })}
-                fullWidth
               />
             </div>
             {hasFilters && (
@@ -916,26 +912,22 @@ function EditContactModal({
           label="Contact name"
           value={form.contactName}
           onChange={(event) => setForm((prev) => ({ ...prev, contactName: event.target.value }))}
-          fullWidth
         />
         <Input
           label="Company name"
           value={form.companyName}
           onChange={(event) => setForm((prev) => ({ ...prev, companyName: event.target.value }))}
-          fullWidth
         />
         <Input
           label="Job title"
           value={form.jobTitle}
           onChange={(event) => setForm((prev) => ({ ...prev, jobTitle: event.target.value }))}
-          fullWidth
         />
         <Input
           label="Tags"
           hint="Separate tags with commas. Tags decide who a campaign goes to."
           value={form.tags}
           onChange={(event) => setForm((prev) => ({ ...prev, tags: event.target.value }))}
-          fullWidth
         />
       </div>
     </ContactModalShell>
