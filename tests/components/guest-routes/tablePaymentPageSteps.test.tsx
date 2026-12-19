@@ -160,10 +160,11 @@ describe('deposit pay page: steps recorded on the server', () => {
 
     await openPage()
 
-    expect(logger.error).toHaveBeenCalledWith(
+    expect(logger.warn).toHaveBeenCalledWith(
       'Table deposit pay link was blocked',
       expect.objectContaining({ metadata: { reason: 'hold_expired', decidedBy: 'link_check' } }),
     )
+    expect(logger.error).not.toHaveBeenCalledWith('Table deposit pay link was blocked', expect.anything())
     expect(state.inserts).toHaveLength(1)
     expect(state.inserts[0]).toMatchObject({
       event_type: 'deposit_pay_link_blocked',
@@ -171,6 +172,18 @@ describe('deposit pay page: steps recorded on the server', () => {
       metadata: { step: 'link_blocked', reason: 'hold_expired', decidedBy: 'link_check' },
     })
     expect(alertMoneyNeedsAPerson).not.toHaveBeenCalled()
+  })
+
+  it('logs a blocked link that looks like our fault as an error, so it reaches Sentry', async () => {
+    state.preview = { state: 'blocked', reason: 'internal_error' }
+
+    await openPage()
+
+    expect(logger.error).toHaveBeenCalledWith(
+      'Table deposit pay link was blocked',
+      expect.objectContaining({ metadata: { reason: 'internal_error', decidedBy: 'link_check' } }),
+    )
+    expect(logger.warn).not.toHaveBeenCalledWith('Table deposit pay link was blocked', expect.anything())
   })
 
   it('records a link blocked by the redirect, keeping only a reason it knows', async () => {
@@ -185,7 +198,8 @@ describe('deposit pay page: steps recorded on the server', () => {
 
     await openPage()
 
-    expect(logger.error).toHaveBeenCalledWith('Table deposit pay link was blocked', expect.anything())
+    expect(logger.warn).toHaveBeenCalledWith('Table deposit pay link was blocked', expect.anything())
+    expect(logger.error).not.toHaveBeenCalledWith('Table deposit pay link was blocked', expect.anything())
     expect(state.inserts).toEqual([])
   })
 
@@ -194,7 +208,7 @@ describe('deposit pay page: steps recorded on the server', () => {
 
     await openPage()
 
-    expect(logger.error).toHaveBeenCalledWith(
+    expect(logger.warn).toHaveBeenCalledWith(
       'Table deposit pay link was blocked',
       expect.objectContaining({ metadata: { reason: 'rate_limited', decidedBy: 'rate_limit' } }),
     )
