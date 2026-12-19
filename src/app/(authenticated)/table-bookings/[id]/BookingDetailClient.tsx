@@ -9,6 +9,7 @@ import {
   Alert,
   Badge,
   Button,
+  LinkButton,
   Card,
   CardBody,
   CardHeader,
@@ -46,19 +47,19 @@ import { RefundDialog } from '@/components/features/invoices/RefundDialog'
 import { RefundHistoryTable } from '@/components/features/invoices/RefundHistoryTable'
 import { getCanonicalDeposit } from '@/lib/table-bookings/deposit'
 import {
-  DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT,
   formatChristmasCourseTally,
   formatChristmasSeatsAndDiners,
 } from '@/lib/table-bookings/christmas'
 import {
   formatGbp,
-  getTableBookingDepositBadgeClasses,
+  getTableBookingDepositBadgeTone,
   getTableBookingDepositState,
-  getTableBookingStatusBadgeClasses,
   getTableBookingStatusLabel,
   getTableBookingVisualState,
 } from '@/lib/table-bookings/ui'
 import { requestTableBookingAction } from '@/lib/table-bookings/client-actions'
+import { parseStaffPartySizeInput, staffPartySizeInputMax } from '@/lib/table-bookings/party-size-input'
+import { TableBookingStatusBadge } from '@/components/features/table-bookings/TableBookingStatusBadge'
 import { describePartySizeStaffNotice } from '@/lib/table-bookings/party-size-staff-notice'
 import { formatDateTimeInLondon, londonLocalInputToUtcIso, utcIsoToLondonLocalInput } from '@/lib/dateUtils'
 import { staffStatusActionsFor } from '@/lib/table-bookings/staff-status-actions'
@@ -245,9 +246,7 @@ function orDash(value: string | number | null | undefined): string | number {
 function StatusBadge({ booking }: { booking: Booking }) {
   const visualState = getTableBookingVisualState(booking)
   return (
-    <Badge className={getTableBookingStatusBadgeClasses(visualState)}>
-      {getTableBookingStatusLabel(visualState)}
-    </Badge>
+    <TableBookingStatusBadge state={visualState} />
   )
 }
 
@@ -585,11 +584,13 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
     { label: 'Cancelled', at: booking.cancelled_at },
     { label: 'Completed', at: booking.completed_at },
     { label: 'Deposit captured', at: booking.card_capture_completed_at },
-    { label: 'Reminder sent', at: booking.reminder_sent ? booking.updated_at : null },
     { label: 'Review SMS sent', at: booking.review_sms_sent_at },
     { label: 'Review clicked', at: booking.review_clicked_at },
     { label: 'Sunday pre-order completed', at: booking.sunday_preorder_completed_at },
   ].filter((event): event is { label: string; at: string } => Boolean(event.at))
+  // The booking records only that a reminder went, not when (reminder_sent is a flag), so it is
+  // listed without a time. It used to borrow updated_at, which is the last change of any kind.
+  const reminderSent = booking.reminder_sent === true
 
   const operationalFlags = [
     depositState.kind === 'pending'
@@ -810,15 +811,14 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
   }
 
   async function handleSubmitPartySize() {
-    const nextSize = Number.parseInt(partySizeEditValue, 10)
     // A typo guard only; the server checks the real limit from the settings. A Christmas booking
-    // goes up to christmas_staff_max_party (60, A3): a fixed 20 here stopped staff changing a
-    // Christmas party of 21 or more at all.
-    const maxSize = booking.booking_type === 'christmas' ? DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT : 20
-    if (!Number.isFinite(nextSize) || nextSize < 1 || nextSize > maxSize) {
-      toast.error(`Enter a party size between 1 and ${maxSize}`)
+    // goes up to christmas_staff_max_party (60, A3). The same rule as Front of House.
+    const parsedSize = parseStaffPartySizeInput(partySizeEditValue, booking.booking_type)
+    if (!parsedSize.ok) {
+      toast.error(parsedSize.message)
       return
     }
+    const nextSize = parsedSize.value
     // Grow+move is a single server-side step: the party-size endpoint auto-moves
     // the booking when it outgrows the current table (honouring the selected
     // setup below when one is picked) and reverts the move if the size change
@@ -1016,6 +1016,11 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
 
   const emailChosen = Boolean(emailOption?.enabled) && messageChannel === 'email'
 
+  const assignedTableKey = (booking.table_booking_tables ?? [])
+    .map((assignment) => assignment.table?.id ?? '')
+    .sort()
+    .join(',')
+
   useEffect(() => {
     let cancelled = false
 
@@ -1063,18 +1068,24 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
     return () => {
       cancelled = true
     }
-  }, [booking.id, canEdit])
+    // Reloaded whenever the booking changes (a move, a new time or size): keyed only on the id, the
+    // list stayed as it was when the page opened, offering tables that were no longer free.
+  }, [booking.id, canEdit, booking.updated_at, assignedTableKey])
 
   // The destructive actions sit in the page header, as on every other detail page. Mark No-Show
   // is secondary: Mark Confirmed puts it back, so it is not destructive.
   // data-touch-targets: the page is reached from BOH on a tablet, so these buttons get the 44px
   // floor on a touch screen, like the rest of the page. See the note in FohScheduleClient.
-  const headerActions = canManage ? (
+  //
+  // Who sees what matches the routes behind them (review 19 December 2026): the sheet is for anyone
+  // who can see the booking, No-Show and Cancel need table_bookings edit (as on FOH and BOH, and as
+  // the status route checks), and Delete needs manage (the delete route's check).
+  const headerActions = (
     <div className="flex flex-wrap items-center justify-end gap-2" data-touch-targets>
-      <Button size="sm" variant="secondary" onClick={() => router.push(`/table-bookings/${booking.id}/sheet`)}>Booking sheet</Button>
+      <LinkButton size="sm" variant="secondary" href={`/table-bookings/${booking.id}/sheet`}>Booking sheet</LinkButton>
       {/* Opens the sheet and its print window in one go, for printing the pre-order on a laptop. */}
-      <Button size="sm" variant="secondary" onClick={() => router.push(`/table-bookings/${booking.id}/sheet?print=1`)}>Print sheet</Button>
-      {!bookingClosed && !eventLink && (
+      <LinkButton size="sm" variant="secondary" href={`/table-bookings/${booking.id}/sheet?print=1`}>Print sheet</LinkButton>
+      {canEdit && !bookingClosed && !eventLink && (
         <Button
           size="sm"
           variant="secondary"
@@ -1084,7 +1095,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
           Mark No-Show
         </Button>
       )}
-      {!bookingClosed && !eventLink && (
+      {canEdit && !bookingClosed && !eventLink && (
         <Button
           size="sm"
           variant="danger"
@@ -1098,7 +1109,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
           Cancel Booking
         </Button>
       )}
-      {(!eventLink || booking.status === 'cancelled') && (
+      {canManage && (!eventLink || booking.status === 'cancelled') && (
         <Button
           size="sm"
           variant="danger"
@@ -1113,7 +1124,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
         </Button>
       )}
     </div>
-  ) : undefined
+  )
 
   // A child page: the back button, not the section's tab row. Its parent, Back of House, is
   // titled "Table Bookings".
@@ -1136,7 +1147,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge booking={booking} />
               {depositState.kind !== 'none' && (
-                <Badge className={getTableBookingDepositBadgeClasses(depositState.kind)}>
+                <Badge tone={getTableBookingDepositBadgeTone(depositState.kind)}>
                   {depositState.label}
                   {depositState.amount != null ? ` · ${formatGbp(depositState.amount)}` : ''}
                 </Badge>
@@ -1359,14 +1370,17 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
 
             <Card>
               <CardHeader title="Lifecycle" />
-              {lifecycleEvents.length > 0 ? (
+              {lifecycleEvents.length > 0 || reminderSent ? (
                 <CardBody>
                   <DescriptionList
-                    items={lifecycleEvents.map((event) => ({
-                      key: `${event.label}-${event.at}`,
-                      label: event.label,
-                      value: formatLondonDateTime(event.at),
-                    }))}
+                    items={[
+                      ...lifecycleEvents.map((event) => ({
+                        key: `${event.label}-${event.at}`,
+                        label: event.label,
+                        value: formatLondonDateTime(event.at),
+                      })),
+                      ...(reminderSent ? [{ key: 'reminder-sent', label: 'Reminder sent', value: 'Yes (time not recorded)' }] : []),
+                    ]}
                   />
                 </CardBody>
               ) : (
@@ -1539,7 +1553,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
               <CardBody className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                   {depositState.kind !== 'none' ? (
-                    <Badge className={getTableBookingDepositBadgeClasses(depositState.kind)}>
+                    <Badge tone={getTableBookingDepositBadgeTone(depositState.kind)}>
                       {depositState.label}
                       {depositState.amount != null ? ` · ${formatGbp(depositState.amount)}` : ''}
                     </Badge>
@@ -1774,9 +1788,9 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
                       <div className="lg:text-right">
                         {entry.new_status ? (
                           // The booking status colour map, as on every other status badge.
-                          <Badge className={getTableBookingStatusBadgeClasses(entry.new_status)}>
+                          <TableBookingStatusBadge state={entry.new_status}>
                             {formatLabel(entry.new_status)}
-                          </Badge>
+                          </TableBookingStatusBadge>
                         ) : (
                           <span className="text-xs text-text-soft">No status change</span>
                         )}
@@ -2158,7 +2172,7 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
               type="number"
               min={1}
               // A staff Christmas booking can be up to christmas_staff_max_party (60, A3).
-              max={booking.booking_type === 'christmas' ? DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT : 20}
+              max={staffPartySizeInputMax(booking.booking_type)}
               value={partySizeEditValue}
               onChange={(e) => setPartySizeEditValue(e.target.value)}
             />
