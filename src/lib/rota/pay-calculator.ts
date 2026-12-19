@@ -132,12 +132,13 @@ export interface RateResolver {
  *
  * Use this instead of calling getHourlyRate() in a loop.
  */
-export async function getBatchHourlyRates(employeeId: string): Promise<RateResolver> {
-  const supabase = await createClient();
+export async function getBatchHourlyRates(employeeId: string, client?: SupabaseClient): Promise<RateResolver> {
+  // The staff portal passes the service-role client: staff cannot read pay tables themselves, and
+  // the portal has already resolved the employee id from the signed-in session.
+  const supabase = client ?? await createClient();
 
   // Fetch employee-specific data and age bands in parallel
-  // Note: pay_type default 'hourly' must match the same default in portal/shifts/page.tsx
-  // maybeSingle: an employee with no pay settings row is normal, and .single() logged a 406.
+    // maybeSingle: an employee with no pay settings row is normal, and .single() logged a 406.
   const [paySettingsRes, overridesRes, employeeRes, bandsRes] = await Promise.all([
     supabase
       .from('employee_pay_settings')

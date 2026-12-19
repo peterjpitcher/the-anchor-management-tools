@@ -22,6 +22,7 @@ const REFUSALS: Record<string, string> = {
   agreement_text_changed: 'This page is out of date. Please reload it and try again.',
   document_not_viewed: 'Please open the document before you sign it.',
   already_signed: 'You have already signed this document.',
+  already_declined: 'You declined this document. Ask your manager to send it again.',
   document_voided: 'This document has been withdrawn. There is nothing for you to sign.',
 }
 

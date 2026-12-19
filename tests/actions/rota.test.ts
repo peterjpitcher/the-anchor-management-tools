@@ -628,18 +628,17 @@ describe('Rota actions', () => {
         data: null,
         error: { message: publishedUpdateError },
       })
-      const publishedUpdate = vi.fn().mockReturnValue({
-        eq: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            select: vi.fn().mockReturnValue({
-              maybeSingle: publishedUpdateMaybeSingle,
-            }),
-          }),
+      // id, employee and the acceptance status it was read with.
+      const publishedUpdate = vi.fn().mockReturnValue(makeEqChain(3, {
+        select: vi.fn().mockReturnValue({
+          maybeSingle: publishedUpdateMaybeSingle,
         }),
-      })
+      }))
       const liveUpdate = vi.fn()
       const adminClient = {
         from: vi.fn().mockImplementation((table: string) => {
+          // The portal worker is resolved with the service role.
+          if (table === 'employees') return serverClient.from('employees')
           if (table === 'rota_published_shifts') {
             return {
               select: vi.fn().mockReturnValue(makeEqChain(4, {

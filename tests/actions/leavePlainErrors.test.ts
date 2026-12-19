@@ -80,7 +80,7 @@ type Result = { data: unknown; error: unknown }
 /** A session client. A list of results for a table is used one per query, in order. */
 function sessionClient(tables: Record<string, Result | Result[]>) {
   const queues = new Map(Object.entries(tables).map(([table, result]) => [table, Array.isArray(result) ? [...result] : result]))
-  mockedCreateClient.mockResolvedValue({
+  const client = {
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1', email: 'manager@example.com' } } }) },
     from: vi.fn((table: string) => {
       const entry = queues.get(table)
@@ -89,7 +89,15 @@ function sessionClient(tables: Record<string, Result | Result[]>) {
       if (!result) throw new Error(`No result left for table: ${table}`)
       return query(result)
     }),
-  })
+  }
+  mockedCreateClient.mockResolvedValue(client)
+  return client
+}
+
+/** The staff portal resolves the worker, and cancels their request, with the service role. */
+function portalClient(tables: Record<string, Result | Result[]>) {
+  const client = sessionClient(tables)
+  mockedCreateAdminClient.mockReturnValue(client)
 }
 
 /** The service role client: an employee who can be given leave, and the guarded functions. */
@@ -208,7 +216,7 @@ describe('the staff portal holiday request', () => {
   })
 
   it('says so plainly when a cancellation fails', async () => {
-    sessionClient({
+    portalClient({
       employees: { data: { employee_id: EMPLOYEE_ID, status: 'Active', employment_end_date: null }, error: null },
       leave_requests: { data: null, error: TIMEOUT },
     })
@@ -220,7 +228,7 @@ describe('the staff portal holiday request', () => {
   })
 
   it('says so plainly when their employee record cannot be read', async () => {
-    sessionClient({ employees: { data: null, error: TIMEOUT } })
+    portalClient({ employees: { data: null, error: TIMEOUT } })
 
     const result = await cancelOwnLeaveRequest(REQUEST_ID)
 

@@ -170,8 +170,10 @@ describe('manager writes to the rota', () => {
 
 describe('the staff portal', () => {
   function portalClients(employee: Record<string, unknown>, shiftDate: string) {
-    const session = fakeClient({ employees: { data: employee, error: null } })
+    const session = fakeClient({})
+    // The portal worker is resolved with the service role (src/lib/portal/worker.ts).
     const admin = fakeClient({
+      employees: { data: employee, error: null },
       rota_published_shifts: {
         data: { id: SHIFT_ID, shift_date: shiftDate, start_time: '09:00', end_time: '17:00', department: 'bar', is_open_shift: true, status: 'scheduled' },
         error: null,
@@ -214,7 +216,8 @@ describe('the staff portal', () => {
 
     await expect(acceptPortalShift(SHIFT_ID)).resolves.toEqual({ success: false, error: 'Unauthorized' })
     await expect(requestOpenShift({ shiftId: SHIFT_ID })).resolves.toEqual({ success: false, error: 'Unauthorized' })
-    expect(admin.from).not.toHaveBeenCalled()
+    expect(admin.queries.rota_published_shifts).toBeUndefined()
+    expect(admin.queries.rota_open_shift_requests).toBeUndefined()
   })
 
   it('still lets them in on their last working day', async () => {

@@ -172,12 +172,17 @@ describe('changing dates when the request cannot be read', () => {
 describe('the self-service check', () => {
   it('logs a failed read of the employee record, and still refuses', async () => {
     mockedPermission.mockResolvedValue(false)
-    sessionClient({ employees: { data: null, error: TIMEOUT } })
+    sessionClient({})
+    // The worker is resolved with the service role (src/lib/portal/worker.ts).
+    mockedCreateAdminClient.mockReturnValue({ from: vi.fn(() => query({ data: null, error: TIMEOUT })) })
 
     const result = await getLeaveRequests({ employeeId: EMPLOYEE_ID })
 
     expect(result).toEqual({ success: false, error: 'Permission denied' })
-    expect(consoleError).toHaveBeenCalledWith('[leave] Failed to check the employee record for self-service:', TIMEOUT)
+    expect(consoleError).toHaveBeenCalledWith(
+      '[leave] Failed to check the employee record for self-service:',
+      expect.objectContaining({ message: expect.stringContaining(TIMEOUT.message) }),
+    )
   })
 })
 

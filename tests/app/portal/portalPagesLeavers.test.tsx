@@ -14,25 +14,20 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: { id: 'user-1' } } }) },
-    from: () => {
+  }),
+}))
+// The worker is resolved with the service role (src/lib/portal/worker.ts). Nothing past the
+// employee check may run for someone who has left.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'employees') throw new Error('the page went past the employee check')
       const query: Record<string, unknown> = {}
       for (const method of ['select', 'eq', 'in']) query[method] = () => query
-      query.single = async () => ({ data: state.employee, error: null })
+      query.maybeSingle = async () => ({ data: state.employee, error: null })
       return query
     },
   }),
-}))
-// Nothing past the employee check may run for someone who has left.
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => {
-    throw new Error('the page went past the employee check')
-  },
-}))
-vi.mock('@/app/actions/leave', () => ({
-  getLeaveRequests: vi.fn(() => {
-    throw new Error('the page went past the employee check')
-  }),
-  getHolidayUsage: vi.fn(),
 }))
 vi.mock('@/app/actions/rota-settings', () => ({
   getRotaSettings: vi.fn(() => {
