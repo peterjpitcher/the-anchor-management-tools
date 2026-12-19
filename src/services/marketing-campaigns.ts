@@ -1577,10 +1577,14 @@ export interface MarketingSettingsPatch {
   batchSize?: number
 }
 
+/**
+ * Applies a settings patch. Returns the settings as they were too, read once here, so the
+ * caller can audit old and new values without a second read.
+ */
 export async function updateSettings(
   patch: MarketingSettingsPatch,
   userId: string,
-): Promise<MarketingSettings> {
+): Promise<{ previous: MarketingSettings; settings: MarketingSettings }> {
   const supabase = createAdminClient()
   const existing = await getSettings()
 
@@ -1624,5 +1628,5 @@ export async function updateSettings(
 
   if (error) throw new Error(error.message)
   if (!data) throw new Error('Marketing settings row is missing')
-  return mapMarketingSettings(data)
+  return { previous: existing, settings: mapMarketingSettings(data) }
 }
