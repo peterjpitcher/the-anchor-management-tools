@@ -33,7 +33,7 @@ const SIX_PAGES = [
   'src/app/(authenticated)/quotes/_components/QuotesClient.tsx',
   'src/app/(authenticated)/invoices/recurring/page.tsx',
   'src/app/(authenticated)/invoices/catalog/page.tsx',
-  'src/app/(authenticated)/invoices/vendors/page.tsx',
+  'src/app/(authenticated)/invoices/vendors/VendorsClient.tsx',
   'src/app/(authenticated)/invoices/export/page.tsx',
 ]
 

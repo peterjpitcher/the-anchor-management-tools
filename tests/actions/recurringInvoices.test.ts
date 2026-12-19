@@ -15,11 +15,23 @@ vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/services/invoices', () => ({ InvoiceService: { createInvoice: vi.fn() } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({})) }))
+vi.mock('@/lib/api/idempotency', () => ({
+  claimIdempotencyKey: vi.fn(),
+  computeIdempotencyRequestHash: vi.fn(() => 'hash'),
+  persistIdempotencyResponse: vi.fn(),
+  releaseIdempotencyClaim: vi.fn(),
+}))
 
 import { generateInvoiceFromRecurring } from '@/app/actions/recurring-invoices'
 import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { InvoiceService } from '@/services/invoices'
+import {
+  claimIdempotencyKey,
+  persistIdempotencyResponse,
+  releaseIdempotencyClaim,
+} from '@/lib/api/idempotency'
 
 const mockedCreateClient = createClient as unknown as Mock
 const mockedPermission = checkUserPermission as unknown as Mock
@@ -92,6 +104,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockedPermission.mockResolvedValue(true)
   mockedCreateInvoice.mockResolvedValue({ id: 'inv-1', invoice_number: 'INV-001' })
+  ;(claimIdempotencyKey as Mock).mockResolvedValue({ state: 'claimed' })
+  ;(persistIdempotencyResponse as Mock).mockResolvedValue(undefined)
+  ;(releaseIdempotencyClaim as Mock).mockResolvedValue(undefined)
 })
 
 describe('generateInvoiceFromRecurring', () => {
@@ -173,7 +188,7 @@ describe('generateInvoiceFromRecurring', () => {
 
     const result = await generateInvoiceFromRecurring('rec-1')
 
-    expect(result.error).toMatch(/changed before schedule update completed/i)
+    expect(result.error).toMatch(/schedule had been changed meanwhile/i)
     expect(result.success).toBeUndefined()
   })
 
@@ -182,7 +197,7 @@ describe('generateInvoiceFromRecurring', () => {
 
     const result = await generateInvoiceFromRecurring('rec-1')
 
-    expect(result.error).toMatch(/Failed to update recurring invoice schedule/i)
+    expect(result.error).toMatch(/could not move to its next date/i)
   })
 
   it('passes the line items through with numeric coercion', async () => {
@@ -211,5 +226,40 @@ describe('generateInvoiceFromRecurring', () => {
     const result = await generateInvoiceFromRecurring('rec-1')
 
     expect(result.error).toMatch(/vendor is archived/i)
+  })
+
+  it('takes the same claim as the cron and refuses a date already generated', async () => {
+    mockSupabase()
+    ;(claimIdempotencyKey as Mock).mockResolvedValue({ state: 'replay', response: {} })
+
+    const result = await generateInvoiceFromRecurring('rec-1')
+
+    expect(claimIdempotencyKey).toHaveBeenCalledWith(
+      expect.anything(),
+      'cron:recurring-invoice:rec-1:2026-01-31',
+      'hash',
+      24 * 90
+    )
+    expect(result.error).toMatch(/already been generated for 2026-01-31/)
+    expect(mockedCreateInvoice).not.toHaveBeenCalled()
+  })
+
+  it('guards the schedule update on the date it generated for', async () => {
+    const { updateChain } = mockSupabase()
+
+    await generateInvoiceFromRecurring('rec-1')
+
+    expect(updateChain.eq).toHaveBeenCalledWith('next_invoice_date', '2026-01-31')
+    expect(persistIdempotencyResponse).toHaveBeenCalled()
+    expect(releaseIdempotencyClaim).not.toHaveBeenCalled()
+  })
+
+  it('releases the claim when the invoice could not be created', async () => {
+    mockSupabase()
+    mockedCreateInvoice.mockRejectedValue(new Error('vendor is archived'))
+
+    await generateInvoiceFromRecurring('rec-1')
+
+    expect(releaseIdempotencyClaim).toHaveBeenCalledTimes(1)
   })
 })
