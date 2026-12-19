@@ -126,13 +126,14 @@ describe('employees pages on the page contract', () => {
     const user = userEvent.setup()
     render(<NewEmployeeOnboardingClient />)
     expect(screen.getByRole('button', { name: /Create Employee/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/employees')
+    // Cancel is a button now: it asks first when something has been typed.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Health Information' }))
     expect(screen.getByRole('radio', { name: 'Yes' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Agreement & Setup' }))
     expect(screen.getByText('Zero Tolerance')).toBeInTheDocument()
     render(
-      <EmployeeEditClient employee={employee} financialDetails={null} healthRecord={null} rightToWork={null} canViewDocuments canUploadDocuments canDeleteDocuments />,
+      <EmployeeEditClient employee={employee} financialDetails={null} healthRecord={null} />,
     )
     expect(screen.getAllByRole('heading', { level: 1, name: 'Edit Employee' }).length).toBeGreaterThan(0)
     // The employee's name is the subtitle, as their page is titled.

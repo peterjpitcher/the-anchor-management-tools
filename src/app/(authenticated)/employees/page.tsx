@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeesRoster } from '@/app/actions/employeeQueries'
 import { getRightToWorkEnforceSwitch } from '@/app/actions/right-to-work-settings'
+import { getPendingOnboardingInvites } from '@/app/actions/employeeInvite'
 import { RightToWorkEnforceSwitch } from '@/components/features/employees/RightToWorkEnforceSwitch'
 import EmployeesClient from './_components/EmployeesClient'
 
@@ -37,16 +38,21 @@ export default async function EmployeesPage({ searchParams }: PageProps) {
     statusFilter = statusParam as EmployeeStatus
   }
 
-  // The roster and the right to work switch are independent, so they load side by side.
-  // The switch is for people who can manage employees only.
-  const [initialData, enforceSwitch] = await Promise.all([
-    getEmployeesRoster({
-      statusFilter,
-      searchTerm,
-      page,
-      pageSize: 50
-    }),
-    canManage ? getRightToWorkEnforceSwitch() : Promise.resolve(null),
+  // The right to work switch does not depend on the roster, so it starts loading straight away.
+  // It is for people who can manage employees only.
+  const enforceSwitchPromise = canManage ? getRightToWorkEnforceSwitch() : Promise.resolve(null)
+  const initialData = await getEmployeesRoster({
+    statusFilter,
+    searchTerm,
+    page,
+    pageSize: 50
+  })
+
+  // Invite dates for the Onboarding rows on this page, so an expired link stands out.
+  const onboardingIds = initialData.employees.filter((e) => e.status === 'Onboarding').map((e) => e.employee_id)
+  const [invites, enforceSwitch] = await Promise.all([
+    onboardingIds.length > 0 ? getPendingOnboardingInvites(onboardingIds) : Promise.resolve({ data: {} }),
+    enforceSwitchPromise,
   ])
 
   return (
@@ -58,7 +64,8 @@ export default async function EmployeesPage({ searchParams }: PageProps) {
         canExport,
         canEdit,
       }}
-      footerSlot={
+      pendingInvites={invites.data}
+      settingsSlot={
         enforceSwitch ? (
           <RightToWorkEnforceSwitch
             enabled={enforceSwitch.data?.enabled ?? null}

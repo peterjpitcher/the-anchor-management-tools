@@ -17,7 +17,7 @@ import {
   getHolidayYear,
 } from '@/lib/leave/working-days';
 import type { EmployeeLeaveDay } from '@/app/actions/leave';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateShort, getTodayIsoDate } from '@/lib/dateUtils';
 import { leaveTypeLabel, ONBOARDING_LEAVE_ORIGIN_LABEL } from '@/lib/employees/leave-type-labels';
 
 interface EmployeeHolidaysTabProps {
@@ -51,9 +51,6 @@ interface EmployeeHolidaysTabProps {
   onChanged?: () => void;
 }
 
-function formatDate(iso: string) {
-  return formatDateInLondon(iso, { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 export default function EmployeeHolidaysTab({
   employeeId,
@@ -115,7 +112,7 @@ export default function EmployeeHolidaysTab({
   const onboardingTimeOffText = onboardingTimeOff
     ? `${onboardingTimeOff.answer === 'none'
         ? 'At onboarding they said they had no time off already booked'
-        : 'At onboarding they listed time off already booked, shown in the requests below'} (answered ${formatDate(onboardingTimeOff.answeredAt)}).`
+        : 'At onboarding they listed time off already booked, shown in the requests below'} (answered ${formatDateShort(onboardingTimeOff.answeredAt)}).`
     : null;
 
   const handleBook = () => {
@@ -286,8 +283,8 @@ export default function EmployeeHolidaysTab({
                 <li key={r.id} className="flex items-center justify-between gap-3 px-pad-card py-2.5">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-text">
-                      {formatDate(r.start_date)}
-                      {r.start_date !== r.end_date && <> – {formatDate(r.end_date)}</>}
+                      {formatDateShort(r.start_date)}
+                      {r.start_date !== r.end_date && <> – {formatDateShort(r.end_date)}</>}
                     </p>
                     <p className="text-xs text-text-muted">{details}</p>
                   </div>

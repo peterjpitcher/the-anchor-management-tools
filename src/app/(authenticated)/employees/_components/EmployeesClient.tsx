@@ -6,13 +6,15 @@ import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { toast } from '@/ds'
 import { exportEmployees } from '@/app/actions/employeeExport'
-import { sendPortalInvite } from '@/app/actions/employeeInvite'
+import { resendInvite, sendPortalInvite } from '@/app/actions/employeeInvite'
 import type { EmployeeRosterResult } from '@/app/actions/employeeQueries'
 import type { EmployeeRosterEmployee } from '@/services/employees'
 import { formatDate } from '@/lib/dateUtils'
 import { calculateLengthOfService } from '@/lib/employeeUtils'
 import { displayName, displayNameWithLegal } from '@/lib/employees/display-name'
 import InviteEmployeeModal from '@/components/features/employees/InviteEmployeeModal'
+import { describeInviteStatus, isInviteExpired, type PendingInviteInfo } from '@/lib/employees/invite-status'
+import { AddEmployeeDialog } from './AddEmployeeDialog'
 
 import {
   PageLayout,
@@ -21,21 +23,16 @@ import {
   StatGrid,
   Badge,
   Button,
-  LinkButton,
   Avatar,
   SearchInput,
   Segmented,
   Empty,
   Dropdown,
   DropdownItem,
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
+  DataTable,
   TablePagination,
   Icon,
+  type Column,
 } from '@/ds'
 import { EMPLOYEES_NAV } from '../_shared/nav'
 import { employmentStatusLabel, employmentStatusTone } from '../_shared/status-ui'
@@ -47,9 +44,14 @@ interface EmployeesClientProps {
   initialData: EmployeeRosterResult
   initialError?: string | null
   permissions: { canCreate: boolean; canExport: boolean; canEdit: boolean }
-  /** Optional card shown under the roster (the right to work switch, for people who can manage employees). */
-  footerSlot?: React.ReactNode
+  /** The latest unused onboarding invite for each Onboarding row on this page, by employee id. */
+  pendingInvites?: Record<string, PendingInviteInfo>
+  /** Optional settings card shown above the roster (the right to work switch, for people who can manage employees). */
+  settingsSlot?: React.ReactNode
 }
+
+/** The DS "no value" marker, the same dash DescriptionList shows. */
+const NO_VALUE = '—'
 
 // Onboarding rows have no name on them yet, so the email address stays the fallback.
 // A preferred name on its own is enough to name someone, even before the legal name
@@ -100,12 +102,49 @@ function PortalInviteButton({ employeeId }: { employeeId: string }) {
   )
 }
 
-export default function EmployeesClient({ initialData, initialError, permissions, footerSlot }: EmployeesClientProps) {
+// The same once-only rule as the portal invite: after a warning the button stays away.
+function ResendInviteButton({ employeeId }: { employeeId: string }) {
+  const router = useRouter()
+  const [pending, setPending] = useState(false)
+  const [outcome, setOutcome] = useState<'sent' | 'check' | null>(null)
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.preventDefault(); e.stopPropagation()
+    if (pending || outcome) return
+    setPending(true)
+    const result = await resendInvite(employeeId)
+    setPending(false)
+    if (result.type === 'success') { setOutcome('sent'); toast.success(result.message); router.refresh() }
+    else if (result.type === 'warning') { setOutcome('check'); toast.warning(result.message, { duration: 10000 }) }
+    else { toast.error(result.message) }
+  }
+
+  if (outcome === 'sent') return <span className="text-xs text-success-fg">Invite sent</span>
+  if (outcome === 'check') return <span className="text-xs text-warning-fg">Check before resending</span>
+  return (
+    <Button type="button" variant="link" size="sm" onClick={handleClick} loading={pending}>
+      Resend Invite
+    </Button>
+  )
+}
+
+/** "Invite sent 3 Dec 2026, expires 10 Dec 2026": red once the link has run out. */
+function InviteStatusLine({ invite }: { invite: PendingInviteInfo | undefined }) {
+  if (!invite) return <p className="text-meta text-warning-fg">No invite link pending</p>
+  return (
+    <p className={isInviteExpired(invite) ? 'text-meta text-danger-fg' : 'text-meta text-text-soft'}>
+      {describeInviteStatus(invite)}
+    </p>
+  )
+}
+
+export default function EmployeesClient({ initialData, initialError, permissions, pendingInvites = {}, settingsSlot }: EmployeesClientProps) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
   const [showInviteModal, setShowInviteModal] = useState(false)
+  const [showAddDialog, setShowAddDialog] = useState(false)
   const { hasPermission } = usePermissions()
   const canManageSettings = hasPermission('settings', 'manage')
 
@@ -155,8 +194,7 @@ export default function EmployeesClient({ initialData, initialError, permissions
     } catch { toast.error('Failed to export.') }
   }, [permissions.canExport, searchTerm, selectedStatus])
 
-  // Pay Bands and the two exports are the extras: with Invite and New Employee they would make
-  // more than three header actions, so they sit in one labelled "More" menu.
+  // Pay Bands and the two exports are the extras, in one labelled "More" menu beside Add employee.
   const hasMoreMenu = canManageSettings || permissions.canExport
   const headerActions = (
     <>
@@ -187,16 +225,77 @@ export default function EmployeesClient({ initialData, initialError, permissions
         </Dropdown>
       )}
       {permissions.canCreate && (
-        <>
-          <Button variant="secondary" size="sm" icon={<Icon name="mail" size={15} />} onClick={() => setShowInviteModal(true)}>
-            Invite Employee
-          </Button>
-          <LinkButton href="/employees/new" variant="primary" size="sm" icon={<Icon name="plus" size={15} />}>
-            New Employee
-          </LinkButton>
-        </>
+        <Button variant="primary" size="sm" icon={<Icon name="plus" size={15} />} onClick={() => setShowAddDialog(true)}>
+          Add employee
+        </Button>
       )}
     </>
+  )
+
+  const nameCell = (emp: EmployeeRosterEmployee) => (
+    <div className="flex items-center gap-2.5">
+      <Avatar name={employeeDisplayName(emp)} size="md" />
+      <div className="min-w-0">
+        <Link href={`/employees/${emp.employee_id}`} className="text-ui font-semibold text-text-strong hover:text-primary">
+          {employeeListName(emp)}
+        </Link>
+        {/* Pending only while the email address stands in for a name; a preferred
+            name on its own is enough to name someone. */}
+        {!hasNameToShow(emp) && <span className="text-meta text-text-soft ml-1">(pending)</span>}
+      </div>
+    </div>
+  )
+
+  // The status badge, then what can be done about it: an Onboarding row says when its invite went
+  // and when it runs out, with Resend; a current employee with no login gets Send Portal Invite.
+  const statusCell = (emp: EmployeeRosterEmployee) => (
+    <>
+      <Badge tone={employmentStatusTone(emp.status)} dot>{employmentStatusLabel(emp.status)}</Badge>
+      {emp.status === 'Onboarding' && (
+        <div className="mt-1">
+          <InviteStatusLine invite={pendingInvites[emp.employee_id]} />
+          {permissions.canEdit && <ResendInviteButton employeeId={emp.employee_id} />}
+        </div>
+      )}
+      {emp.right_to_work_expiry && (
+        <div className="mt-1"><RightToWorkExpiryBadge flag={emp.right_to_work_expiry} /></div>
+      )}
+      {!emp.auth_user_id && permissions.canEdit && ['Active', 'Started Separation'].includes(emp.status) && (
+        <div className="mt-1"><PortalInviteButton employeeId={emp.employee_id} /></div>
+      )}
+    </>
+  )
+
+  const rosterColumns: Column<EmployeeRosterEmployee>[] = [
+    { key: 'employee', header: 'Employee', cell: nameCell },
+    { key: 'role', header: 'Role', cell: (emp) => emp.job_title || NO_VALUE },
+    {
+      key: 'start',
+      header: 'Start Date',
+      cell: (emp) => (
+        <>
+          <div className="text-ui">{emp.employment_start_date ? formatDate(emp.employment_start_date) : NO_VALUE}</div>
+          <div className="text-meta text-text-soft">{calculateLengthOfService(emp.employment_start_date)}</div>
+        </>
+      ),
+    },
+    { key: 'holiday', header: 'Holiday', cell: (emp) => countOf(emp.holiday_days_current_year ?? 0, 'day', 'days') },
+    { key: 'status', header: 'Status', cell: statusCell },
+  ]
+
+  const renderRosterCard = (emp: EmployeeRosterEmployee) => (
+    <div className="space-y-2 border-b border-border p-4">
+      {nameCell(emp)}
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-meta">
+        <dt className="text-text-muted">Role</dt>
+        <dd className="text-text">{emp.job_title || NO_VALUE}</dd>
+        <dt className="text-text-muted">Start date</dt>
+        <dd className="text-text">{emp.employment_start_date ? formatDate(emp.employment_start_date) : NO_VALUE}</dd>
+        <dt className="text-text-muted">Holiday</dt>
+        <dd className="text-text">{countOf(emp.holiday_days_current_year ?? 0, 'day', 'days')}</dd>
+      </dl>
+      <div>{statusCell(emp)}</div>
+    </div>
   )
 
   return (
@@ -210,6 +309,8 @@ export default function EmployeesClient({ initialData, initialError, permissions
         error={initialError ?? null}
         onRetry={() => router.refresh()}
       >
+        {settingsSlot}
+
         <StatGrid columns={4}>
           <Stat label="Active" value={String(roster.statusCounts.active)} />
           <Stat label="Onboarding" value={String(roster.statusCounts.onboarding)} />
@@ -257,59 +358,22 @@ export default function EmployeesClient({ initialData, initialError, permissions
               description={
                 roster.statusCounts.all > 0
                   ? 'Try another search or status.'
-                  : 'Add your first employee with New Employee.'
+                  : 'Add your first employee with Add employee.'
               }
             />
           ) : (
             <>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Employee</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Start Date</TableHead>
-                    <TableHead>Holiday</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {currentEmployees.map(emp => (
-                    <TableRow
-                      key={emp.employee_id}
-                      onClick={() => router.push(`/employees/${emp.employee_id}`)}
-                    >
-                      <TableCell>
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={employeeDisplayName(emp)} size="md" />
-                          <div>
-                            <Link href={`/employees/${emp.employee_id}`} className="text-ui font-semibold text-text-strong hover:text-primary">
-                              {employeeListName(emp)}
-                            </Link>
-                            {/* Pending only while the email address stands in for a name; a preferred
-                                name on its own is enough to name someone. */}
-                            {!hasNameToShow(emp) && <span className="text-meta text-text-soft ml-1">(pending)</span>}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-ui">{emp.job_title || '--'}</TableCell>
-                      <TableCell>
-                        <div className="text-ui">{emp.employment_start_date ? formatDate(emp.employment_start_date) : '--'}</div>
-                        <div className="text-meta text-text-soft">{calculateLengthOfService(emp.employment_start_date)}</div>
-                      </TableCell>
-                      <TableCell className="text-ui">{countOf(emp.holiday_days_current_year ?? 0, 'day', 'days')}</TableCell>
-                      <TableCell>
-                        <Badge tone={employmentStatusTone(emp.status)} dot>{employmentStatusLabel(emp.status)}</Badge>
-                        {emp.right_to_work_expiry && (
-                          <div className="mt-1"><RightToWorkExpiryBadge flag={emp.right_to_work_expiry} /></div>
-                        )}
-                        {!emp.auth_user_id && permissions.canEdit && ['Active', 'Started Separation'].includes(emp.status) && (
-                          <div className="mt-1"><PortalInviteButton employeeId={emp.employee_id} /></div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTable<EmployeeRosterEmployee>
+                data={currentEmployees}
+                columns={rosterColumns}
+                getRowKey={(emp) => emp.employee_id}
+                clickableRows
+                onRowClick={(emp) => router.push(`/employees/${emp.employee_id}`)}
+                bordered={false}
+                // Cards below the sm breakpoint: five columns do not fit a phone.
+                mobileBreakpoint={640}
+                renderMobileCard={renderRosterCard}
+              />
               {roster.pagination.totalPages > 1 && (
                 <TablePagination
                   page={currentPage}
@@ -322,8 +386,14 @@ export default function EmployeesClient({ initialData, initialError, permissions
             </>
           )}
         </Card>
-        {footerSlot}
       </PageLayout>
+
+      <AddEmployeeDialog
+        open={showAddDialog}
+        onClose={() => setShowAddDialog(false)}
+        onInvite={() => { setShowAddDialog(false); setShowInviteModal(true) }}
+        onEnterDetails={() => { setShowAddDialog(false); router.push('/employees/new') }}
+      />
 
       {showInviteModal && (
         <InviteEmployeeModal

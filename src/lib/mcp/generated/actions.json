@@ -2341,6 +2341,31 @@
   "readOnly": false
  },
  {
+  "name": "employeeActions.createEmployeeWithSetup",
+  "module": "employeeActions",
+  "export": "createEmployeeWithSetup",
+  "params": [
+   {
+    "name": "employeeForm",
+    "type": "FormData",
+    "optional": false
+   },
+   {
+    "name": "setup",
+    "type": "NewEmployeeSetupInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "NewEmployeeSetupInput": "interface NewEmployeeSetupInput {\n  contacts: Array<{\n    priority: 'Primary' | 'Secondary'\n    name: string\n    relationship: string | null\n    phone_number: string | null\n    mobile_number: string | null\n    address: string | null\n  }>\n  rightToWork: {\n    document_type: RightToWorkDocumentType\n    check_method: RightToWorkCheckMethod\n    document_reference: string | null\n    document_details: string | null\n    verification_date: string\n    document_expiry_date: string | null\n    follow_up_date: string | null\n  } | null\n  checklist: NewEmployeeChecklistField[]\n}",
+   "RightToWorkDocumentType": "type RightToWorkDocumentType = 'Passport' | 'Biometric Residence Permit' | 'Share Code' | 'Other' | 'List A' | 'List B'",
+   "RightToWorkCheckMethod": "type RightToWorkCheckMethod = 'manual' | 'online' | 'digital'",
+   "NewEmployeeChecklistField": "type NewEmployeeChecklistField =\n  | 'private_whatsapp_added'\n  | 'team_whatsapp_added'\n  | 'till_system_setup'\n  | 'training_flow_setup'"
+  },
+  "doc": "The New Employee page's save: creates the employee, then adds their emergency contacts, right to\nwork check and office checklist ticks, one after another on the server, with one permission check\nand one revalidate. Each step writes the same audit row as its own action does. The sections are\nchecked before the employee is created, so a bad value never leaves a half-made record; a step\nthat fails after that (a server fault) is returned in followUpErrors and the employee is kept.\nA right to work scan is uploaded by the browser afterwards (it needs the employee's id).",
+  "readOnly": false
+ },
+ {
   "name": "employeeActions.createRightToWorkDocumentUploadUrl",
   "module": "employeeActions",
   "export": "createRightToWorkDocumentUploadUrl",
@@ -2766,6 +2791,21 @@
   ],
   "typeRefs": {},
   "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "employeeInvite.getPendingOnboardingInvites",
+  "module": "employeeInvite",
+  "export": "getPendingOnboardingInvites",
+  "params": [
+   {
+    "name": "employeeIds",
+    "type": "string[]",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The latest unused onboarding invite for each of these employees, so the roster and the profile\ncan say when it was sent and when it runs out. Someone with no entry has no pending link.\nRead-only.",
   "readOnly": true
  },
  {

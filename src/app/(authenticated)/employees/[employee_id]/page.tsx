@@ -29,6 +29,8 @@ import { EmployeeAuditTrail } from '@/components/features/employees/EmployeeAudi
 import { EmployeeRecentChanges, EmployeeRecentChangesFallback } from '@/components/features/employees/EmployeeRecentChanges'
 import { getEmployeeDetailData } from '@/app/actions/employeeDetails'
 import { rightToWorkExpiryAlert, rightToWorkExpiryFlag } from '@/lib/employees/right-to-work-expiry'
+import { getPendingOnboardingInvites } from '@/app/actions/employeeInvite'
+import { describeInviteStatus, isInviteExpired } from '@/lib/employees/invite-status'
 
 export const dynamic = 'force-dynamic'
 // Sending a document for signature renders its PDF in a headless browser, in a server action
@@ -84,6 +86,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     redacted,
   } = result.data
 
+  // Only an Onboarding record has an invite worth describing.
+  const invitesResult = employee.status === 'Onboarding' ? await getPendingOnboardingInvites([employeeId]) : null
+  const pendingInvite = invitesResult?.data[employeeId] ?? null
+
   const attachmentCategoryMap = attachmentCategories.reduce<Record<string, string>>((acc, category) => {
     acc[category.category_id] = category.category_name
     return acc
@@ -93,17 +99,19 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
   // A former employee's record is history: no new holiday, pay changes or documents to sign.
   // The leave and pay actions refuse them on the server as well.
   const isFormer = employee.status === 'Former'
+  // Former records are read-only (business rule): every section's edit controls go, except notes.
+  const canEditRecord = permissions.canEdit && !isFormer
   // The record's name (preferred, then legal in brackets), or the email address before onboarding.
   const headerName = employeePageTitle(employee)
   const age = calculateAge(employee.date_of_birth ?? null)
 
-  // Missing values fall back to the DS dash; the rest keep their own "N/A" or "No".
+  // Missing values fall back to the DS dash (null); a keyholder answer is always Yes or No.
   const phoneValue = (value: string | null | undefined) =>
     value ? (
       <a href={`tel:${value}`} className="text-primary hover:underline">
         {value}
       </a>
-    ) : 'N/A'
+    ) : null
 
   const detailItems = [
     {
@@ -126,15 +134,15 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       label: 'Employment Status',
       value: <Badge tone={employmentStatusTone(employee.status)}>{employmentStatusLabel(employee.status)}</Badge>,
     },
-    { key: 'first_shift_date', label: 'First Shift Date', value: employee.first_shift_date ? formatDate(employee.first_shift_date) : 'N/A' },
-    { key: 'employment_start_date', label: 'Start Date', value: employee.employment_start_date ? formatDate(employee.employment_start_date) : 'N/A' },
-    { key: 'employment_end_date', label: 'End Date', value: employee.employment_end_date ? formatDate(employee.employment_end_date) : 'N/A' },
+    { key: 'first_shift_date', label: 'First Shift Date', value: employee.first_shift_date ? formatDate(employee.first_shift_date) : null },
+    { key: 'employment_start_date', label: 'Start Date', value: employee.employment_start_date ? formatDate(employee.employment_start_date) : null },
+    { key: 'employment_end_date', label: 'End Date', value: employee.employment_end_date ? formatDate(employee.employment_end_date) : null },
     {
       key: 'date_of_birth',
       label: 'Date of Birth',
       value: employee.date_of_birth
         ? `${formatDate(employee.date_of_birth)}${age === null ? '' : ` (${age} years old)`}`
-        : 'N/A',
+        : null,
     },
     // Only for a worker under 18, or while a parent or guardian is on the record.
     ...(typeof age === 'number' && age < 18 || employee.guardian_name || employee.guardian_email
@@ -145,10 +153,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       : []),
     { key: 'phone_number', label: 'Telephone', value: phoneValue(employee.phone_number) },
     { key: 'mobile_number', label: 'Mobile', value: phoneValue(employee.mobile_number) },
-    { key: 'post_code', label: 'Post Code', value: employee.post_code || 'N/A' },
-    { key: 'uniform_preference', label: 'Uniform Preference', value: employee.uniform_preference || 'N/A' },
+    { key: 'post_code', label: 'Post Code', value: employee.post_code || null },
+    { key: 'uniform_preference', label: 'Uniform Preference', value: employee.uniform_preference || null },
     { key: 'keyholder_status', label: 'Keyholder', value: employee.keyholder_status ? 'Yes' : 'No' },
-    { key: 'address', label: 'Address', value: employee.address || 'N/A', span: 2 as const },
+    { key: 'address', label: 'Address', value: employee.address || null, span: 2 as const },
   ]
 
   // Each item checks the fields themselves, not just that a row exists: a saved row with a blank
@@ -196,7 +204,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <FinancialDetailsTab
           employeeId={employee.employee_id}
           financialDetails={financialDetails}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           redacted={redacted.financial}
           loadError={loadErrors.financial ?? null}
         />
@@ -209,7 +217,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <HealthRecordsTab
           employeeId={employee.employee_id}
           healthRecord={healthRecord}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           redacted={redacted.health}
           loadError={loadErrors.health ?? null}
         />
@@ -222,7 +230,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <EmergencyContactsTab
           employeeId={employee.employee_id}
           contacts={emergencyContacts}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
         />
       )
     },
@@ -233,10 +241,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <RightToWorkTab
           employeeId={employee.employee_id}
           rightToWork={rightToWork}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           canViewDocuments={permissions.canViewDocuments}
-          canUploadDocuments={permissions.canUploadDocuments}
-          canDeleteDocuments={permissions.canDeleteDocuments}
+          canUploadDocuments={permissions.canUploadDocuments && !isFormer}
+          canDeleteDocuments={permissions.canDeleteDocuments && !isFormer}
           documentWithheld={redacted.rightToWorkDocument && rightToWork !== null}
         />
       )
@@ -247,7 +255,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       content: (
         <OnboardingChecklistTab
           employeeId={employee.employee_id}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           rightToWorkNoticeAt={onboardingAnswers.rightToWorkNotice?.answeredAt ?? null}
           answersLoadError={loadErrors.onboardingAnswers ?? null}
         />
@@ -323,6 +331,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         separationShiftPolicy={employee.separation_shift_policy ?? null}
         canEdit={permissions.canEdit}
         canDelete={permissions.canDelete}
+        hasLogin={Boolean(employee.auth_user_id)}
       />
     ),
   }
@@ -351,8 +360,23 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
           </Card>
 
           {isOnboarding && (
-            <Alert tone="info" title="Onboarding in progress">
-              This employee has been invited but has not yet completed their profile. Use the &ldquo;Resend Invite&rdquo; button to send them a new invite link.
+            // Only says they were invited when there is an unused invite link on record.
+            <Alert
+              tone={pendingInvite && !isInviteExpired(pendingInvite) ? 'info' : 'warning'}
+              title="Onboarding in progress"
+            >
+              {pendingInvite
+                ? `${describeInviteStatus(pendingInvite)}. They have not yet completed their profile.`
+                : 'They have not yet completed their profile, and there is no unused invite link on record.'}{' '}
+              {pendingInvite && !isInviteExpired(pendingInvite)
+                ? 'Use Resend Invite if the email has gone astray.'
+                : 'Use Resend Invite to send them a new link.'}
+            </Alert>
+          )}
+
+          {isFormer && (
+            <Alert tone="info" title="Read-only record">
+              They no longer work here, so this record can no longer be changed. You can still add notes.
             </Alert>
           )}
 
@@ -411,16 +435,16 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                   employeeId={employee.employee_id}
                   attachments={attachments}
                   categoryLookup={attachmentCategoryMap}
-                  canDelete={permissions.canDeleteDocuments}
+                  canDelete={permissions.canDeleteDocuments && !isFormer}
                   hasMore={attachmentsHasMore}
                 />
               ) : (
                 <p className="text-sm text-text-muted">
-                  Document visibility requires `employees:view_documents`.
+                  Ask a manager if you need to see this employee&rsquo;s documents.
                 </p>
               )}
 
-              {permissions.canUploadDocuments && (
+              {permissions.canUploadDocuments && !isFormer && (
                 <div className="border-t border-border pt-4">
                   <AddEmployeeAttachmentForm
                     employeeId={employee.employee_id}
