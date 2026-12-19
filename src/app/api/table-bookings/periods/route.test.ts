@@ -59,7 +59,7 @@ async function sqlDeposit(args: Record<string, unknown>): Promise<QueryResult> {
         : true
   const period =
     state.period && args.p_period_id === state.period.id
-      ? mapBookingPeriodRow({ ...(state.period as never), menu_items: state.menu as never })
+      ? mapBookingPeriodRow({ ...(state.period as Record<string, unknown>), menu_items: state.menu } as never)
       : null
   const result = resolveTableBookingDeposit({
     partySize: args.p_party_size as number,
