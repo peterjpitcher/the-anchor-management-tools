@@ -5,7 +5,7 @@ import { generatePhoneVariants } from '@/lib/utils'
  * search term is both a broken-query risk and a filter-injection one. Quoting the value and
  * escaping what PostgREST treats as special inside quotes makes the term inert.
  */
-export function quoteOrFilterValue(value: string): string {
+function quoteOrFilterValue(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 

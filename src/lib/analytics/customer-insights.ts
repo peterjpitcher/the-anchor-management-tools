@@ -22,7 +22,7 @@ const NON_PRODUCTION_NAME_CANDIDATE_FILTER = NON_PRODUCTION_MARKERS.flatMap((mar
 
 /** The snapshot is cached per window for this long (seconds), and dropped early by the tag. */
 const CUSTOMER_INSIGHTS_REVALIDATE_SECONDS = 600
-export const CUSTOMER_INSIGHTS_CACHE_TAG = 'customer-insights'
+const CUSTOMER_INSIGHTS_CACHE_TAG = 'customer-insights'
 
 const WINDOW_DAYS: Record<CustomerInsightsWindow, number> = {
   '30d': 30,
