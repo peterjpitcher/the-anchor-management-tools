@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Every expense must come back, not the first 1,000 Supabase hands over (spec 5.2 B5).
+// The expense list reads one page at a time on the server, with the filters applied there and
+// the receipt count done by the database.
 
 type Row = Record<string, unknown>
 
@@ -10,11 +11,15 @@ const state = vi.hoisted(() => ({
   ranges: [] as Array<[number, number]>,
   orders: [] as Array<[string, unknown]>,
   filters: [] as Array<[string, string, string]>,
+  selects: [] as Array<[string, unknown]>,
 }))
 
 function expensesTable() {
   const builder: Record<string, unknown> = {}
-  builder.select = vi.fn(() => builder)
+  builder.select = vi.fn((columns: string, options: unknown) => {
+    state.selects.push([columns, options])
+    return builder
+  })
   builder.order = vi.fn((column: string, options: unknown) => {
     state.orders.push([column, options])
     return builder
@@ -34,9 +39,9 @@ function expensesTable() {
   builder.range = vi.fn(async (from: number, to: number) => {
     state.ranges.push([from, to])
     if (state.failOnPage !== null && state.ranges.length === state.failOnPage) {
-      return { data: null, error: { message: 'statement timeout' } }
+      return { data: null, error: { message: 'statement timeout' }, count: null }
     }
-    return { data: state.rows.slice(from, to + 1), error: null }
+    return { data: state.rows.slice(from, to + 1), error: null, count: state.rows.length }
   })
   return builder
 }
@@ -69,7 +74,7 @@ function makeRows(count: number): Row[] {
     created_by: null,
     created_at: '2026-09-01T10:00:00Z',
     updated_at: '2026-09-01T10:00:00Z',
-    expense_files: index % 2 === 0 ? [{ id: `file-${index}` }] : [],
+    expense_files: [{ count: index % 2 === 0 ? 2 : 0 }],
   }))
 }
 
@@ -80,55 +85,65 @@ beforeEach(() => {
   state.ranges = []
   state.orders = []
   state.filters = []
+  state.selects = []
 })
 
 describe('getExpenses', () => {
-  it('returns every expense when there are more than 1,000', async () => {
+  it('reads one page with explicit columns, a database file count and the matching total', async () => {
     state.rows = makeRows(2345)
 
     const result = await getExpenses()
 
     expect(result.success).toBe(true)
-    expect(result.data).toHaveLength(2345)
-    expect(result.data?.[2344].id).toBe('exp-02344')
-    expect(result.data?.[0].file_count).toBe(1)
+    expect(result.data).toHaveLength(50)
+    expect(result.total).toBe(2345)
+    expect(result.page).toBe(1)
+    expect(result.pageSize).toBe(50)
+    expect(result.data?.[0].file_count).toBe(2)
     expect(result.data?.[1].file_count).toBe(0)
-    expect(state.ranges).toEqual([
-      [0, 999],
-      [1000, 1999],
-      [2000, 2999],
-    ])
+    expect(state.ranges).toEqual([[0, 49]])
+    expect(state.selects).toHaveLength(1)
+    expect(state.selects[0][0]).not.toContain('*')
+    expect(state.selects[0][0]).toContain('expense_files(count)')
+    expect(state.selects[0][1]).toEqual({ count: 'exact' })
   })
 
-  it('orders newest first and then by id on every page, so pages neither overlap nor skip', async () => {
-    state.rows = makeRows(1500)
+  it('reads the requested page and caps the page size', async () => {
+    state.rows = makeRows(500)
+
+    const result = await getExpenses({ page: 3, pageSize: 1000 })
+
+    expect(state.ranges).toEqual([[400, 599]])
+    expect(result.data).toHaveLength(100)
+    expect(result.pageSize).toBe(200)
+  })
+
+  it('orders newest first and then by id, so pages neither overlap nor skip', async () => {
+    state.rows = makeRows(10)
 
     await getExpenses()
 
     expect(state.orders).toEqual([
       ['expense_date', { ascending: false }],
       ['id', { ascending: false }],
-      ['expense_date', { ascending: false }],
-      ['id', { ascending: false }],
     ])
   })
 
-  it('applies the date and company filters to every page', async () => {
-    state.rows = makeRows(1200)
+  it('applies the date and company filters on the server, escaping LIKE wildcards', async () => {
+    state.rows = makeRows(10)
 
-    await getExpenses({ dateFrom: '2026-07-01', dateTo: '2026-09-30', companySearch: 'Book' })
+    await getExpenses({ dateFrom: '2026-07-01', dateTo: '2026-09-30', companySearch: ' 50%_off ' })
 
-    const perPage = [
+    expect(state.filters).toEqual([
       ['gte', 'expense_date', '2026-07-01'],
       ['lte', 'expense_date', '2026-09-30'],
-      ['ilike', 'company_ref', '%Book%'],
-    ]
-    expect(state.filters).toEqual([...perPage, ...perPage])
+      ['ilike', 'company_ref', '%50\\%\\_off%'],
+    ])
   })
 
-  it('fails with the usual message instead of returning a partial list when a page fails', async () => {
-    state.rows = makeRows(1500)
-    state.failOnPage = 2
+  it('fails with the usual message when the read fails', async () => {
+    state.rows = makeRows(10)
+    state.failOnPage = 1
 
     const result = await getExpenses()
 

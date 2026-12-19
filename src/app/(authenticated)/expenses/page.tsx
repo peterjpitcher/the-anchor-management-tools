@@ -59,6 +59,8 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps):
     <ExpensesClient
       key={`${initialFilters.dateFrom ?? ''}|${initialFilters.dateTo ?? ''}`}
       initialExpenses={expensesResult.data ?? []}
+      initialTotal={expensesResult.total}
+      initialPageSize={expensesResult.pageSize}
       initialFilters={initialFilters}
       initialStats={statsResult.data ?? { quarterTotal: 0, vatReclaimable: 0, missingReceipts: 0, supplierSpend: [] }}
     />
