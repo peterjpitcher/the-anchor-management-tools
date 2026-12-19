@@ -41,15 +41,16 @@ export async function exportUserData(userId?: string) {
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user && !userId) {
+    // Always needs a signed-in caller, even with a userId: the export holds a person's whole record.
+    if (!user) {
       return { error: 'User not authenticated' }
     }
-    
-    const targetUserId = userId || user!.id
-    
+
+    const targetUserId = userId || user.id
+
     // Check permission if exporting another user's data
-    if (userId && userId !== user?.id) {
-      if (!(await callerIsSuperAdmin(user!.id))) {
+    if (userId && userId !== user.id) {
+      if (!(await callerIsSuperAdmin(user.id))) {
         return { error: 'Insufficient permissions' }
       }
     }
@@ -143,6 +144,57 @@ export async function exportGuestData(subjectIdentifier: string): Promise<{
     return { success: true, data: exportJson, fileName: result.fileName, mimeType: result.mimeType }
   } catch (error: unknown) {
     console.error('Error exporting guest data:', error)
+    return { error: getErrorMessage(error) }
+  }
+}
+
+export interface ErasurePreview {
+  customers: Array<{ id: string; name: string }>
+  hasStaffProfile: boolean
+  counts: Record<string, number>
+}
+
+/**
+ * Read-only: what an erasure for this identifier would reach, so the screen can show the
+ * resolved guest and their record counts before anyone confirms. Super admins only, like the
+ * erasure itself. Changes nothing.
+ */
+export async function previewGuestErasure(
+  subjectIdentifier: string,
+): Promise<{ success: true; preview: ErasurePreview } | { error: string }> {
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) {
+      return { error: 'User not authenticated' }
+    }
+
+    if (!(await callerIsSuperAdmin(user.id))) {
+      return { error: 'Insufficient permissions' }
+    }
+
+    const subject = await GdprService.resolveErasureSubject(subjectIdentifier)
+    if (!subject) {
+      return { error: 'No customer or user found with that email address, phone number or record id' }
+    }
+
+    const result = await GdprService.exportSubjectData(subject, user.id)
+    const parsed = JSON.parse(result.data) as {
+      customers?: Array<{ id?: string; first_name?: string | null; last_name?: string | null }>
+    }
+    const customers = (parsed.customers ?? [])
+      .filter((row): row is { id: string; first_name?: string | null; last_name?: string | null } => typeof row?.id === 'string')
+      .map((row) => ({
+        id: row.id,
+        name: [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || 'Unnamed guest',
+      }))
+
+    return {
+      success: true,
+      preview: { customers, hasStaffProfile: Boolean(subject.profileId), counts: result.counts },
+    }
+  } catch (error: unknown) {
+    console.error('Error previewing guest erasure:', error)
     return { error: getErrorMessage(error) }
   }
 }
