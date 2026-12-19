@@ -890,6 +890,21 @@ export async function createEmployeeAccount(
     };
   }
 
+  // The login now exists and is linked: record it, as every other account change is recorded.
+  // A failed audit write must not undo or hide the account.
+  try {
+    await logAuditEvent({
+      user_email: validation.email ?? undefined,
+      operation_type: 'create_account',
+      resource_type: 'employee',
+      resource_id: validation.employee_id,
+      operation_status: 'success',
+      additional_info: { auth_user_id: authUserId, invite_type: validation.inviteType ?? null },
+    });
+  } catch (auditError) {
+    console.error('[createEmployeeAccount] Audit log failed:', auditError);
+  }
+
   // Portal access ends here: linking completes that link, so it cannot be reused anyway.
   if (validation.inviteType !== 'onboarding') {
     return { success: true };
