@@ -37,8 +37,7 @@ describe('findOldestCustomerByPhone', () => {
   it('asks for the oldest record first, with id breaking a tie', async () => {
     const { client, calls } = fakeClient({ mobile_e164: [{ id: 'oldest' }] })
 
-    const row = await findOldestCustomerByPhone<{ id: string }>(client, {
-      select: 'id',
+    const row = await findOldestCustomerByPhone(client, {
       e164Values: ['+447700900123'],
       legacyValues: ['07700900123'],
     })
@@ -54,8 +53,7 @@ describe('findOldestCustomerByPhone', () => {
   it('falls back to the legacy column and leaves out the excluded customer', async () => {
     const { client, calls } = fakeClient({ mobile_number: [{ id: 'legacy' }] })
 
-    const row = await findOldestCustomerByPhone<{ id: string }>(client, {
-      select: 'id',
+    const row = await findOldestCustomerByPhone(client, {
       e164Values: ['+447700900123'],
       legacyValues: ['07700900123', '07700900123', ''],
       excludeCustomerId: 'self',

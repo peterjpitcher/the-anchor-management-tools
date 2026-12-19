@@ -192,8 +192,7 @@ async function findExistingCustomerByPhone(
   canonicalPhone: string,
   excludeCustomerId?: string
 ): Promise<CustomerPhoneLookupRow | null> {
-  return findOldestCustomerByPhone<CustomerPhoneLookupRow>(supabase, {
-    select: 'id, mobile_number, mobile_e164',
+  return findOldestCustomerByPhone(supabase, {
     e164Values: [canonicalPhone],
     legacyValues: generatePhoneVariants(canonicalPhone),
     excludeCustomerId,

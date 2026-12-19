@@ -194,8 +194,7 @@ async function lookup(
     // so the website and the app could name different people for one number.
     let matchedCustomer: CustomerLookupRow | null
     try {
-      matchedCustomer = await findOldestCustomerByPhone<CustomerLookupRow>(supabase, {
-        select: 'id, first_name, last_name, email, mobile_number, mobile_e164, created_at',
+      matchedCustomer = await findOldestCustomerByPhone(supabase, {
         e164Values: mobileE164Variants,
         legacyValues: uniqueVariants,
       })

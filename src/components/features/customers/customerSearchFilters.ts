@@ -9,8 +9,9 @@ export function quoteOrFilterValue(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-function ilike(column: string, value: string): string {
-  return `${column}.ilike.${quoteOrFilterValue(`%${value}%`)}`
+/** `%value%`, quoted for an .or() filter. Column names stay written out so the query guard can read them. */
+function contains(value: string): string {
+  return quoteOrFilterValue(`%${value}%`)
 }
 
 export function isPhoneSearchTerm(term: string): boolean {
@@ -24,8 +25,8 @@ export function isPhoneSearchTerm(term: string): boolean {
  */
 function buildFullNameClauses(words: string[]): string[] {
   if (words.length < 2) return []
-  const first = quoteOrFilterValue(`%${words[0]}%`)
-  const rest = quoteOrFilterValue(`%${words.slice(1).join(' ')}%`)
+  const first = contains(words[0])
+  const rest = contains(words.slice(1).join(' '))
   return [
     `and(first_name.ilike.${first},last_name.ilike.${rest})`,
     `and(first_name.ilike.${rest},last_name.ilike.${first})`,
@@ -39,8 +40,8 @@ export function buildCustomerSearchFilter(term: string): string {
   if (isPhoneSearchTerm(trimmed)) {
     const variants = generatePhoneVariants(trimmed, { defaultCountryCode: '44' })
     const clauses = variants.flatMap((variant) => [
-      ilike('mobile_number', variant),
-      ilike('mobile_e164', variant),
+      `mobile_number.ilike.${contains(variant)}`,
+      `mobile_e164.ilike.${contains(variant)}`,
     ])
 
     return Array.from(new Set(clauses)).join(',')
@@ -49,7 +50,7 @@ export function buildCustomerSearchFilter(term: string): string {
   const words = trimmed.toLowerCase().split(/\s+/).filter(Boolean)
 
   if (words.length === 1) {
-    return [ilike('first_name', words[0]), ilike('last_name', words[0])].join(',')
+    return `first_name.ilike.${contains(words[0])},last_name.ilike.${contains(words[0])}`
   }
 
   return buildFullNameClauses(words).join(',')
@@ -69,10 +70,10 @@ export function buildCustomerListSearchFilter(term: string): string {
   if (!trimmed) return ''
 
   const clauses = [
-    ilike('first_name', trimmed),
-    ilike('last_name', trimmed),
-    ilike('email', trimmed),
-    ilike('mobile_number', trimmed),
+    `first_name.ilike.${contains(trimmed)}`,
+    `last_name.ilike.${contains(trimmed)}`,
+    `email.ilike.${contains(trimmed)}`,
+    `mobile_number.ilike.${contains(trimmed)}`,
   ]
 
   const words = trimmed.split(/\s+/).filter(Boolean)
@@ -81,7 +82,7 @@ export function buildCustomerListSearchFilter(term: string): string {
   // Only worth generating variants when the term looks like a phone number.
   if (/[0-9]/.test(trimmed) && trimmed.replace(/[^0-9]/g, '').length >= 5) {
     for (const variant of generatePhoneVariants(trimmed)) {
-      clauses.push(ilike('mobile_number', variant))
+      clauses.push(`mobile_number.ilike.${contains(variant)}`)
     }
   }
 
