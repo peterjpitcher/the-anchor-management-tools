@@ -22,7 +22,7 @@
    "PATCH",
    "DELETE"
   ],
-  "auth": "other"
+  "auth": "session"
  },
  {
   "path": "/api/boh/table-bookings/[id]/convert-to-christmas",
