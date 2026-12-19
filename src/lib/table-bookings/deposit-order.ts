@@ -142,9 +142,16 @@ export async function ensureTableDepositOrder(
 
   // The order id only. Deliberately not deposit_amount: the canonical reader is the source of
   // truth, and the capture locks what was actually charged in deposit_amount_locked.
+  // The sweep's two marks belong to the order they were made about, so a new order starts with
+  // neither: a closed mark left over from a dead order would keep the sweep away from this one
+  // for good, and a cleared check time puts it at the front of the sweep's queue.
   const { error: persistError } = await supabase
     .from('table_bookings')
-    .update({ paypal_deposit_order_id: orderId })
+    .update({
+      paypal_deposit_order_id: orderId,
+      paypal_deposit_order_closed_at: null,
+      paypal_deposit_checked_at: null,
+    })
     .eq('id', bookingId)
 
   if (persistError) {

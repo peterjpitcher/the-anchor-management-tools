@@ -7,6 +7,12 @@ import { isChristmasBookingType, isChristmasFoodDeadlinePassed } from '@/lib/tab
 import { formatBookingMomentForEmail } from '@/lib/table-bookings/guest-emails'
 import { tablePaymentBlockedReasonMessage } from '@/lib/table-bookings/table-payment-blocked-reason'
 import { GuestBlockedState, GuestShell } from '@/components/features/guest'
+import { GuestBadge } from '@/components/features/guest/GuestBadge'
+import { GuestButton } from '@/components/features/guest/GuestButton'
+import { GuestCard } from '@/components/features/guest/GuestCard'
+import { GuestIntro } from '@/components/features/guest/GuestIntro'
+import { GuestStatusMark } from '@/components/features/guest/GuestStatusMark'
+import { GUEST_MESSAGE_CLASS, GUEST_MUTED_CLASS } from '@/components/features/guest/styles'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
 import { ensureTableDepositOrder } from '@/lib/table-bookings/deposit-order'
 import { TablePaymentClient, type TablePaymentCaptureResult } from './TablePaymentClient'
@@ -87,6 +93,41 @@ function PaymentSetupFailedScreen({ lead }: { lead: string }): React.JSX.Element
         }}
       />
     </GuestShell>
+  )
+}
+
+/**
+ * PayPal has taken the guest's payment on the stored order, but it has not been checked against
+ * the booking and recorded yet. Never says the booking is confirmed: the check can still refuse
+ * the payment, and a person then sorts it out with the guest.
+ */
+function PaymentBeingCheckedPanel({ guestFirstName }: { guestFirstName: string | null }): React.JSX.Element {
+  return (
+    <>
+      <GuestIntro
+        kicker="Table booking"
+        title="Payment received"
+        lead={formatGuestGreeting(guestFirstName, "we've received your payment from PayPal.")}
+      />
+      <GuestCard variant="accent">
+        <div className="flex flex-col gap-guest-md">
+          <div className="flex items-center gap-3">
+            <GuestStatusMark tone="notice" />
+            <GuestBadge tone="outstanding">Being checked</GuestBadge>
+          </div>
+          <p className={GUEST_MESSAGE_CLASS}>
+            We&apos;re just checking your payment against your booking. You don&apos;t need to pay again.
+            We&apos;ll send your confirmation once it&apos;s done.
+          </p>
+          <p className={GUEST_MUTED_CLASS}>
+            If your confirmation doesn&apos;t arrive, call {GUEST_CONTACT.phoneDisplay} and we&apos;ll sort it out.
+          </p>
+        </div>
+      </GuestCard>
+      <GuestButton as="a" href={GUEST_CONTACT.telHref} variant="outline" fullWidth>
+        {`Call ${GUEST_CONTACT.phoneDisplay}`}
+      </GuestButton>
+    </>
   )
 }
 
@@ -231,10 +272,25 @@ export default async function TablePaymentPage({ params, searchParams }: TablePa
   })
 
   if (!ensured.ok && ensured.reason === 'order_completed') {
-    // The guest has already paid on the stored order and the capture is still being recorded.
+    // PayPal says the stored order is paid, but that is not the same as a confirmed booking:
+    // the amount has not been checked or recorded yet, and the recording step can still refuse
+    // it (a wrong amount, a lapsed hold). So the booking is only called confirmed when the
+    // database says so. Read again: the webhook may have recorded it while PayPal was asked.
+    const { data: latest } = await supabase
+      .from('table_bookings')
+      .select('payment_status, status')
+      .eq('id', preview.tableBookingId)
+      .single()
+    if (latest?.payment_status === 'completed') {
+      return (
+        <GuestShell>
+          <TablePaymentSuccessPanel {...successDetails} confirmation="earlier" />
+        </GuestShell>
+      )
+    }
     return (
       <GuestShell>
-        <TablePaymentSuccessPanel {...successDetails} confirmation="earlier" />
+        <PaymentBeingCheckedPanel guestFirstName={guestFirstName} />
       </GuestShell>
     )
   }
