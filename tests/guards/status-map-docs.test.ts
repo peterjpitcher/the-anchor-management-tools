@@ -61,6 +61,7 @@ const NOT_STATUS_ELSEWHERE: Record<string, string> = {
   GUEST_MARKETING_WHATSAPP_LABEL: 'consent wording',
   GUEST_MARKETING_SMS_STOP_LABEL: 'consent wording',
   QR_STRIP_LABEL: 'artwork text',
+  CHECKLIST_LABELS: 'onboarding checklist item names on the New Employee form',
   DRIVER_BASIS_LABELS: 'mileage report column words',
   VENDOR_SERVICE_TYPE_LABELS: 'private booking item categories',
   GROUP_LABELS: 'private booking item groups',
