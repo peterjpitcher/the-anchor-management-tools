@@ -5,12 +5,12 @@ import { emailAddressResetFields, isEmailAddressChange } from '@/lib/email/addre
 import { getTodayIsoDate } from '@/lib/dateUtils';
 import { GdprService } from '@/services/gdpr';
 import { eraseCustomers } from '@/services/customer-erasure';
+import { findOldestCustomerByPhone } from '@/lib/customers/phone-match';
 import type { 
   CreateCustomerInput, 
   UpdateCustomerInput, 
   Customer, 
-  CustomerImportResult,
-  BulkDeleteResult
+  CustomerImportResult
 } from '@/types/customers';
 
 type CustomerPhoneLookupRow = {
@@ -192,49 +192,12 @@ async function findExistingCustomerByPhone(
   canonicalPhone: string,
   excludeCustomerId?: string
 ): Promise<CustomerPhoneLookupRow | null> {
-  const phoneVariants = Array.from(new Set(generatePhoneVariants(canonicalPhone)));
-
-  let canonicalQuery = supabase
-    .from('customers')
-    .select('id, mobile_number, mobile_e164')
-    .eq('mobile_e164', canonicalPhone)
-    .order('created_at', { ascending: true })
-    .limit(1);
-
-  if (excludeCustomerId) {
-    canonicalQuery = canonicalQuery.neq('id', excludeCustomerId);
-  }
-
-  const { data: canonicalRows, error: canonicalError } = await canonicalQuery;
-  if (canonicalError) {
-    throw canonicalError;
-  }
-
-  if (canonicalRows && canonicalRows.length > 0) {
-    return canonicalRows[0] as CustomerPhoneLookupRow;
-  }
-
-  if (phoneVariants.length === 0) {
-    return null;
-  }
-
-  let legacyQuery = supabase
-    .from('customers')
-    .select('id, mobile_number, mobile_e164')
-    .in('mobile_number', phoneVariants)
-    .order('created_at', { ascending: true })
-    .limit(1);
-
-  if (excludeCustomerId) {
-    legacyQuery = legacyQuery.neq('id', excludeCustomerId);
-  }
-
-  const { data: legacyRows, error: legacyError } = await legacyQuery;
-  if (legacyError) {
-    throw legacyError;
-  }
-
-  return legacyRows && legacyRows.length > 0 ? (legacyRows[0] as CustomerPhoneLookupRow) : null;
+  return findOldestCustomerByPhone<CustomerPhoneLookupRow>(supabase, {
+    select: 'id, mobile_number, mobile_e164',
+    e164Values: [canonicalPhone],
+    legacyValues: generatePhoneVariants(canonicalPhone),
+    excludeCustomerId,
+  });
 }
 
 export class CustomerService {
@@ -524,74 +487,6 @@ export class CustomerService {
       skippedInvalid: invalidCount, 
       skippedDuplicates: duplicateInFileCount, 
       skippedExisting: Number(result.skippedExisting ?? 0)
-    };
-  }
-
-  static async deleteTestCustomers(): Promise<BulkDeleteResult> {
-    const supabase = await createClient();
-
-    // Find all customers with 'test' in first or last name (case-insensitive)
-    const { data: testCustomers, error: fetchError } = await supabase
-      .from('customers')
-      .select('id, first_name, last_name')
-      .or('first_name.ilike.%test%,last_name.ilike.%test%');
-
-    if (fetchError) {
-      console.error('Error fetching test customers:', fetchError);
-      throw new Error('Failed to fetch test customers');
-    }
-
-    if (!testCustomers || testCustomers.length === 0) {
-      return { success: true, deletedCount: 0, message: 'No test customers found' };
-    }
-
-    // Batch delete all test customers in one query
-    const ids = testCustomers.map(c => c.id);
-    const { data: deletedRows, error: deleteError } = await supabase
-      .from('customers')
-      .delete()
-      .in('id', ids)
-      .select('id');
-
-    if (deleteError) {
-      return {
-        success: false,
-        deletedCount: 0,
-        failedCount: testCustomers.length,
-        deletedCustomers: [],
-        failedDeletions: testCustomers.map(c => ({
-          id: c.id,
-          name: `${c.first_name} ${c.last_name || ''}`.trim(),
-          error: deleteError.message,
-        })),
-        message: `Failed to delete test customers: ${deleteError.message}`,
-      };
-    }
-
-    const deletedIds = new Set((deletedRows ?? []).map(r => r.id));
-    const deletedCustomers = testCustomers
-      .filter(c => deletedIds.has(c.id))
-      .map(c => ({ id: c.id, name: `${c.first_name} ${c.last_name || ''}`.trim() }));
-    const failedDeletions = testCustomers
-      .filter(c => !deletedIds.has(c.id))
-      .map(c => ({ id: c.id, name: `${c.first_name} ${c.last_name || ''}`.trim(), error: 'Customer was already removed' }));
-
-    if (failedDeletions.length > 0) {
-      return {
-        success: false,
-        deletedCount: deletedCustomers.length,
-        failedCount: failedDeletions.length,
-        deletedCustomers,
-        failedDeletions,
-        message: `Deleted ${deletedCustomers.length} test customers. Failed to delete ${failedDeletions.length} customers.`
-      };
-    }
-
-    return {
-      success: true,
-      deletedCount: deletedCustomers.length,
-      deletedCustomers,
-      message: `Successfully deleted ${deletedCustomers.length} test customers`
     };
   }
 }
