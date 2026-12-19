@@ -33,6 +33,7 @@ import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSignin
 import { getSigningDocumentsForSubject } from '@/app/actions/signing'
 import EmployeeTillTab from '@/components/features/employees/EmployeeTillTab'
 import { getTillStaffAccess } from '@/app/actions/till-staff-access'
+import { rightToWorkExpiryAlert, rightToWorkExpiryFlag } from '@/lib/employees/right-to-work-expiry'
 
 export const dynamic = 'force-dynamic'
 // Sending a document for signature renders its PDF in a headless browser, in a server action
@@ -211,6 +212,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     ...(!employee.post_code ? ['Post code'] : []),
     ...(!employee.mobile_number && !employee.phone_number ? ['Telephone/mobile number'] : []),
   ]
+
+  // An ended or soon-ending permission to work is flagged here, not only on its tab.
+  const rightToWorkExpiry = isFormer || loadErrors.rightToWork ? null : rightToWorkExpiryFlag(rightToWork, getTodayIsoDate())
+  const rightToWorkExpiryNotice = rightToWorkExpiry ? rightToWorkExpiryAlert(rightToWorkExpiry) : null
 
   // A section that failed to load says so on its tab, not as an empty one.
   const sectionError = (message: string | undefined) =>
@@ -426,6 +431,12 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                   <li key={item}>{item} missing</li>
                 ))}
               </ul>
+            </Alert>
+          )}
+
+          {rightToWorkExpiryNotice && (
+            <Alert tone={rightToWorkExpiryNotice.tone} title={rightToWorkExpiryNotice.title}>
+              {rightToWorkExpiryNotice.message}
             </Alert>
           )}
 

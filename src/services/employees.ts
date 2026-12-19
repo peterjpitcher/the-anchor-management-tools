@@ -20,6 +20,7 @@ import { countAllowanceDays, getHolidayYear, getHolidayYearBounds } from '@/lib/
 import { consumesAllowance, getAllowanceConsumingTypes } from '@/lib/leave/leave-types';
 import { formatPhoneForStorage } from '@/lib/utils';
 import { displayName } from '@/lib/employees/display-name';
+import { rightToWorkExpiryFlag, type RightToWorkExpiryFlag } from '@/lib/employees/right-to-work-expiry';
 import {
   ACCOUNT_NUMBER_MESSAGE,
   ACCOUNT_NUMBER_PATTERN,
@@ -66,6 +67,8 @@ export type EmployeeRosterEmployee = Pick<
   | 'auth_user_id'
 > & {
   holiday_days_current_year: number;
+  /** An ended or soon-ending permission to work, for the roster badge. Never set for Former staff. */
+  right_to_work_expiry: RightToWorkExpiryFlag | null;
 };
 
 export interface ExportOptions {
@@ -2045,9 +2048,23 @@ export class EmployeeService {
     const totalPages = totalCount === 0 ? 0 : Math.ceil(totalCount / pageSize);
     const currentPage = totalPages === 0 ? 1 : Math.min(requestedPage, totalPages);
 
-    const employees = (data ?? []) as Omit<EmployeeRosterEmployee, 'holiday_days_current_year'>[];
+    const employees = (data ?? []) as Omit<EmployeeRosterEmployee, 'holiday_days_current_year' | 'right_to_work_expiry'>[];
     const employeeIds = employees.map((employee) => employee.employee_id);
     const holidayCounts = new Map<string, number>();
+
+    // Read beside the leave days, not after them. Only the end date of a time-limited permission
+    // is read, and only the derived flag goes to the browser. Best-effort: the roster still loads
+    // without the badges if this read fails.
+    const rightToWorkIds = employees.filter((employee) => employee.status !== 'Former').map((employee) => employee.employee_id);
+    const rightToWorkPromise = rightToWorkIds.length > 0
+      ? adminClient
+          .from('employee_right_to_work')
+          .select('employee_id, follow_up_date')
+          .in('employee_id', rightToWorkIds)
+          .not('follow_up_date', 'is', null)
+          // A query runs only once something calls then(), so start it now.
+          .then((result) => result)
+      : Promise.resolve({ data: [] as { employee_id: string; follow_up_date: string | null }[], error: null });
 
     if (employeeIds.length > 0) {
       const { startDate, endDate } = holidayYearRange;
@@ -2096,6 +2113,21 @@ export class EmployeeService {
       }
     }
 
+    const rightToWorkFlags = new Map<string, RightToWorkExpiryFlag>();
+    const { data: rightToWorkRows, error: rightToWorkError } = await rightToWorkPromise;
+    if (rightToWorkError) {
+      console.error('[getEmployeesRoster] Failed to read right to work end dates:', {
+        code: rightToWorkError.code,
+        message: rightToWorkError.message,
+      });
+    } else {
+      const today = getTodayIsoDate();
+      for (const row of (rightToWorkRows ?? []) as { employee_id: string; follow_up_date: string | null }[]) {
+        const flag = rightToWorkExpiryFlag(row, today);
+        if (flag) rightToWorkFlags.set(row.employee_id, flag);
+      }
+    }
+
     // The roster is rendered by a client component, so every row here is serialised
     // into the browser payload for anyone holding only `employees:view`. Each field is
     // named rather than spread, so nothing beyond EMPLOYEE_ROSTER_COLUMNS can ride along.
@@ -2110,6 +2142,7 @@ export class EmployeeService {
       status: employee.status,
       auth_user_id: employee.auth_user_id ?? null,
       holiday_days_current_year: holidayCounts.get(employee.employee_id) ?? 0,
+      right_to_work_expiry: rightToWorkFlags.get(employee.employee_id) ?? null,
     }));
 
     return {
