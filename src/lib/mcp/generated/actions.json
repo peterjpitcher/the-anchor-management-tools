@@ -6982,7 +6982,7 @@
   "typeRefs": {
    "MileageGranularity": "type MileageGranularity = 'monthly' | 'quarterly' | 'annually' | 'all'"
   },
-  "doc": "---------------------------------------------------------------------------\nINSIGHTS\n---------------------------------------------------------------------------\nFetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination.",
+  "doc": "Fetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination. The result also carries the bars for every granularity.",
   "readOnly": true
  },
  {

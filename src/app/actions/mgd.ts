@@ -8,7 +8,8 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
 import { getMgdQuarter, getCurrentMgdQuarter } from '@/lib/mgd/quarterMapping'
 import { countCollectionsInPeriod } from '@/lib/mgd/collectionCounts'
-import { fetchAllRows } from '@/lib/supabase/paged-read'
+import { fetchAllRows, type PagedReadResult } from '@/lib/supabase/paged-read'
+import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
 import type { MgdYearlyTotals } from '@/types/cashing-up'
 
 // ---------------------------------------------------------------------------
@@ -69,8 +70,14 @@ interface MgdInsightTotals {
 }
 
 export interface MgdInsightsData {
+  /** Bars for the granularity asked for. */
   bars: MgdInsightBar[]
   totals: MgdInsightTotals
+  /**
+   * Bars for every granularity, worked out from the same single read, so the insights page can
+   * switch period without reading the collections again.
+   */
+  barsByGranularity: Record<MgdGranularity, MgdInsightBar[]>
 }
 
 // ---------------------------------------------------------------------------
@@ -105,11 +112,40 @@ async function requireMgdManagePermission(): Promise<
 // Validation Schemas
 // ---------------------------------------------------------------------------
 
+/** The largest value a numeric(10,2) column holds. */
+const MAX_MONEY = 99_999_999.99
+const MAX_NOTES_LENGTH = 2000
+
+/** True when the number has no more than two decimal places (allowing for float noise). */
+function hasAtMostTwoDecimals(value: number): boolean {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
+}
+
+const moneySchema = (label: string) =>
+  z
+    .number({ required_error: `${label} is required`, invalid_type_error: `${label} must be a number` })
+    .finite(`${label} must be a number`)
+    .min(0, `${label} must be 0 or more`)
+    .max(MAX_MONEY, `${label} is too large`)
+    .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimal places`)
+
+/** A real calendar date (YYYY-MM-DD) that is not after today in London. */
+const pastOrTodayDateSchema = (label: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, `${label}: invalid date format`)
+    .refine(isValidIsoDate, `${label}: not a real date`)
+    .refine((value) => value <= getTodayIsoDate(), `${label} cannot be in the future`)
+
 const collectionSchema = z.object({
-  collection_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format'),
-  net_take: z.number().min(0, 'Net take must be >= 0'),
-  vat_on_supplier: z.number().min(0, 'VAT on supplier must be >= 0'),
-  notes: z.string().optional().nullable(),
+  collection_date: pastOrTodayDateSchema('Collection date'),
+  net_take: moneySchema('Net take'),
+  vat_on_supplier: moneySchema('VAT on supplier'),
+  notes: z
+    .string()
+    .max(MAX_NOTES_LENGTH, `Notes can be at most ${MAX_NOTES_LENGTH} characters`)
+    .optional()
+    .nullable(),
 })
 
 const updateCollectionSchema = collectionSchema.extend({
@@ -119,7 +155,7 @@ const updateCollectionSchema = collectionSchema.extend({
 const updateReturnStatusSchema = z.object({
   id: z.string().uuid(),
   status: z.enum(['open', 'submitted', 'paid']),
-  date_paid: z.string().optional().nullable(),
+  date_paid: pastOrTodayDateSchema('Date paid').optional().nullable(),
   confirm_reopen_from_paid: z.boolean().optional(),
 })
 
@@ -146,22 +182,33 @@ export async function getCollections(
   if ('error' in auth) return { error: auth.error }
 
   const db = createAdminClient()
-  let query = db
-    .from('mgd_collections')
-    .select('*')
-    .order('collection_date', { ascending: false })
+  // Read in pages: an unpaged select stops silently at 1,000 rows. `id` breaks ties between
+  // collections on the same date so pages neither overlap nor skip. The query is rebuilt for each
+  // page because a Supabase builder runs only once.
+  try {
+    const data = await fetchAllRows<MgdCollection>(
+      (from, to) => {
+        let query = db
+          .from('mgd_collections')
+          .select('id, collection_date, net_take, mgd_amount, vat_on_supplier, notes, created_by, created_at, updated_at')
+          .order('collection_date', { ascending: false })
+          .order('id', { ascending: false })
 
-  if (periodStart && periodEnd) {
-    // Filter collections by date range (no FK between tables)
-    query = query
-      .gte('collection_date', periodStart)
-      .lte('collection_date', periodEnd)
+        if (periodStart && periodEnd) {
+          // Filter collections by date range (no FK between tables)
+          query = query
+            .gte('collection_date', periodStart)
+            .lte('collection_date', periodEnd)
+        }
+
+        return query.range(from, to) as unknown as PromiseLike<PagedReadResult<MgdCollection>>
+      },
+      { label: 'MGD collections' }
+    )
+    return { success: true, data }
+  } catch (readError) {
+    return { error: readError instanceof Error ? readError.message : 'Failed to load collections' }
   }
-
-  const { data, error } = await query
-
-  if (error) return { error: error.message }
-  return { success: true, data: data as MgdCollection[] }
 }
 
 /**
@@ -327,6 +374,7 @@ export async function createCollection(formData: {
       net_take,
       vat_on_supplier,
       notes: notes ?? null,
+      created_by: auth.userId,
     })
     .select()
     .single()
@@ -696,22 +744,63 @@ export async function getMgdInsights(
   if ('error' in auth) return { error: auth.error }
 
   const db = createAdminClient()
-  const { data, error } = await db
-    .from('mgd_collections')
-    .select('collection_date, net_take, mgd_amount, vat_on_supplier')
-    .order('collection_date', { ascending: true })
-
-  if (error) return { error: 'Failed to fetch MGD collections' }
-  if (!data || data.length === 0) {
-    return { success: true, data: { bars: [], totals: { totalNetTake: 0, totalMgd: 0, totalVatOnSupplier: 0 } } }
+  // One paged read (an unpaged select stops silently at 1,000 rows); every granularity is
+  // bucketed from it in memory.
+  let rows: Array<{
+    collection_date: string
+    net_take: number | string | null
+    mgd_amount: number | string | null
+    vat_on_supplier: number | string | null
+  }>
+  try {
+    rows = await fetchAllRows(
+      (from, to) =>
+        db
+          .from('mgd_collections')
+          .select('collection_date, net_take, mgd_amount, vat_on_supplier')
+          .order('collection_date', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      { label: 'MGD insights collections' }
+    )
+  } catch {
+    return { error: 'Failed to fetch MGD collections' }
   }
 
-  // Group collections into buckets based on granularity
-  const buckets = new Map<string, { label: string; periodStart: string; netTake: number; mgdAmount: number; vatOnSupplier: number }>()
+  const barsByGranularity: Record<MgdGranularity, MgdInsightBar[]> = {
+    quarterly: bucketMgdCollections(rows, 'quarterly'),
+    annually: bucketMgdCollections(rows, 'annually'),
+    // 'all' shows quarterly bars, so it is the same list.
+    all: [],
+  }
+  barsByGranularity.all = barsByGranularity.quarterly
 
-  for (const row of data) {
-    const [y, m, d] = (row.collection_date as string).split('-').map(Number)
-    const date = new Date(y, m - 1, d)
+  const totals: MgdInsightTotals = rows.reduce(
+    (acc, row) => ({
+      totalNetTake: acc.totalNetTake + Number(row.net_take ?? 0),
+      totalMgd: acc.totalMgd + Number(row.mgd_amount ?? 0),
+      totalVatOnSupplier: acc.totalVatOnSupplier + Number(row.vat_on_supplier ?? 0),
+    }),
+    { totalNetTake: 0, totalMgd: 0, totalVatOnSupplier: 0 }
+  )
+
+  return { success: true, data: { bars: barsByGranularity[granularity] ?? barsByGranularity.quarterly, totals, barsByGranularity } }
+}
+
+/** Groups collections into chart bars: MGD quarters, or calendar years for 'annually'. */
+function bucketMgdCollections(
+  rows: Array<{
+    collection_date: string
+    net_take: number | string | null
+    mgd_amount: number | string | null
+    vat_on_supplier: number | string | null
+  }>,
+  granularity: MgdGranularity
+): MgdInsightBar[] {
+  const buckets = new Map<string, MgdInsightBar>()
+
+  for (const row of rows) {
+    const [y, m, d] = String(row.collection_date).slice(0, 10).split('-').map(Number)
     let key: string
     let label: string
     let periodStart: string
@@ -721,43 +810,20 @@ export async function getMgdInsights(
       label = `${y}`
       periodStart = `${y}-01-01`
     } else {
-      // quarterly (default) and 'all' both show quarterly bars
-      const q = getMgdQuarter(date)
+      const q = getMgdQuarter(new Date(y, m - 1, d))
       key = q.periodStart
       label = q.label
       periodStart = q.periodStart
     }
 
-    const existing = buckets.get(key)
-    if (existing) {
-      existing.netTake += Number(row.net_take)
-      existing.mgdAmount += Number(row.mgd_amount)
-      existing.vatOnSupplier += Number(row.vat_on_supplier)
-    } else {
-      buckets.set(key, {
-        label,
-        periodStart,
-        netTake: Number(row.net_take),
-        mgdAmount: Number(row.mgd_amount),
-        vatOnSupplier: Number(row.vat_on_supplier),
-      })
-    }
+    const bucket = buckets.get(key) ?? { label, periodStart, netTake: 0, mgdAmount: 0, vatOnSupplier: 0 }
+    bucket.netTake += Number(row.net_take ?? 0)
+    bucket.mgdAmount += Number(row.mgd_amount ?? 0)
+    bucket.vatOnSupplier += Number(row.vat_on_supplier ?? 0)
+    buckets.set(key, bucket)
   }
 
-  const bars: MgdInsightBar[] = Array.from(buckets.values()).sort(
-    (a, b) => a.periodStart.localeCompare(b.periodStart)
-  )
-
-  const totals: MgdInsightTotals = bars.reduce(
-    (acc, bar) => ({
-      totalNetTake: acc.totalNetTake + bar.netTake,
-      totalMgd: acc.totalMgd + bar.mgdAmount,
-      totalVatOnSupplier: acc.totalVatOnSupplier + bar.vatOnSupplier,
-    }),
-    { totalNetTake: 0, totalMgd: 0, totalVatOnSupplier: 0 }
-  )
-
-  return { success: true, data: { bars, totals } }
+  return Array.from(buckets.values()).sort((a, b) => a.periodStart.localeCompare(b.periodStart))
 }
 
 /**
