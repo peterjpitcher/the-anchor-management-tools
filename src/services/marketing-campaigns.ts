@@ -682,6 +682,33 @@ export async function assertNoMisleadingClosureCopy(
   )
 }
 
+/** Thrown when the guarded draft-to-locked update matched no row. */
+export const CAMPAIGN_CHANGED_WHILE_SCHEDULING =
+  'This campaign was changed while it was being checked, so nothing was scheduled. Review the latest version and try again.'
+
+/**
+ * Works out why a draft-to-locked update matched no row: either it is no longer a draft, or
+ * somebody saved new copy while the checks ran. Both leave the campaign as it was.
+ */
+export async function campaignChangedWhileLockingError(
+  id: string,
+  verb: 'scheduled' | 'switched on',
+): Promise<Error> {
+  const { data } = await createAdminClient()
+    .from('marketing_campaigns')
+    .select('status')
+    .eq('id', id)
+    .maybeSingle()
+  if (data && data.status !== 'draft') {
+    return new Error(`Campaign was no longer a draft when it was ${verb}`)
+  }
+  return new Error(
+    verb === 'scheduled'
+      ? CAMPAIGN_CHANGED_WHILE_SCHEDULING
+      : 'This campaign was changed while it was being checked, so it was not switched on. Review the latest version and try again.',
+  )
+}
+
 export async function scheduleCampaign(
   id: string,
   scheduledFor: string,
@@ -764,11 +791,15 @@ export async function scheduleCampaign(
     })
     .eq('id', id)
     .eq('status', 'draft')
+    // The checks above ran against the copy read at the top. An edit saved while they ran
+    // bumps updated_at (trigger marketing_campaigns_touch_updated_at), so this refuses to
+    // freeze copy nobody checked.
+    .eq('updated_at', existing.updatedAt)
     .select('*')
     .maybeSingle()
 
   if (error) throw new Error(error.message)
-  if (!data) throw new Error('Campaign was no longer a draft when it was scheduled')
+  if (!data) throw await campaignChangedWhileLockingError(id, 'scheduled')
 
   return { campaign: mapMarketingCampaign(data), approvedRecipientCount: preview.eligibleCount }
 }
