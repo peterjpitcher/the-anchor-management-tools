@@ -993,18 +993,9 @@ export async function createEventManualBooking(input: {
     }
 
     const supabase = createAdminClient()
-    const customerResolution = await ensureCustomerForPhone(supabase, normalizedPhone, {
-      firstName: parsed.data.firstName,
-      lastName: parsed.data.lastName,
-      email: parsed.data.email
-    }, { trustedEntry: true })
 
-    if (!customerResolution.customerId) {
-      return { error: 'Could not create or find customer for this phone number.' }
-    }
-
-    const customerId = customerResolution.customerId
-
+    // The event first: a missing event or a Sunday-lunch-only night must not create or update a
+    // customer record on the way to refusing the booking.
     const { data: eventRow, error: eventError } = await supabase
       .from('events')
       .select('id, name, date, start_datetime, booking_mode')
@@ -1026,6 +1017,18 @@ export async function createEventManualBooking(input: {
     ) {
       return { error: SUNDAY_LUNCH_ONLY_EVENT_MESSAGE }
     }
+
+    const customerResolution = await ensureCustomerForPhone(supabase, normalizedPhone, {
+      firstName: parsed.data.firstName,
+      lastName: parsed.data.lastName,
+      email: parsed.data.email
+    }, { trustedEntry: true })
+
+    if (!customerResolution.customerId) {
+      return { error: 'Could not create or find customer for this phone number.' }
+    }
+
+    const customerId = customerResolution.customerId
 
     const bookingMode = EventBookingService.normalizeBookingMode(eventRow.booking_mode)
 

@@ -135,6 +135,7 @@ import { syncPubOpsEventCalendarByEventId } from '@/lib/google-calendar-events'
 import { sendSMS } from '@/lib/twilio'
 import { sendEventBookingCancelledEmail } from '@/lib/email/event-ticket-emails'
 import { formatPhoneForStorage } from '@/lib/utils'
+import { SUNDAY_LUNCH_ONLY_EVENT_MESSAGE } from '@/lib/events/sunday-lunch-only-policy'
 
 const mockedPermission = checkUserPermission as unknown as Mock
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
@@ -1617,6 +1618,21 @@ describe('Event manual booking: full events, guest details and email (BK-033, BK
     const audit = mockedLogAuditEvent.mock.calls[0]?.[0]
     expect(audit?.additional_info?.guest_details_to_follow).toBe(true)
     expect(JSON.stringify(audit)).not.toContain('900351')
+  })
+
+  it('refuses a missing event before creating or updating a customer', async () => {
+    mockDb(null as unknown as Record<string, unknown>)
+    const result = await createEventManualBooking({ eventId, phone: '+447700900350', seats: 2, firstName: 'Pat' })
+    expect(result).toEqual({ error: 'Event not found.' })
+    expect(mockedEnsureCustomerForPhone).not.toHaveBeenCalled()
+    expect(mockedCreateBooking).not.toHaveBeenCalled()
+  })
+
+  it('refuses a Sunday-lunch-only night before creating or updating a customer', async () => {
+    mockDb({ id: eventId, name: "Mother's Day Sunday Lunch", date: '2027-03-07', start_datetime: '2027-03-07T12:00:00Z', booking_mode: 'table' })
+    const result = await createEventManualBooking({ eventId, phone: '+447700900350', seats: 2, firstName: 'Pat' })
+    expect(result).toEqual({ error: SUNDAY_LUNCH_ONLY_EVENT_MESSAGE })
+    expect(mockedEnsureCustomerForPhone).not.toHaveBeenCalled()
   })
 
   it('refuses an invalid guest answer before booking', async () => {
