@@ -1088,6 +1088,45 @@ export class EventService {
       }
     }
 
+    // The promo rows below reference the event with no cascade, so they must go before the event
+    // does, and that cleanup cannot be undone. Check first what the database would refuse: the
+    // paid-booking delete guard (migration 20260927155048) stops the cascade onto a booking that
+    // still holds a payment, which would otherwise leave the event with its promo history wiped.
+    const { data: eventBookings, error: eventBookingsError } = await supabase
+      .from('bookings')
+      .select('id')
+      .eq('event_id', id);
+
+    if (eventBookingsError) {
+      logger.error('Event deletion booking lookup error', {
+        error: new Error(getSupabaseErrorMessage(eventBookingsError)),
+        metadata: { eventId: id },
+      });
+      throw new Error('Failed to check event bookings');
+    }
+
+    const eventBookingIds = (eventBookings ?? []).map((row: { id: string }) => row.id);
+    if (eventBookingIds.length > 0) {
+      const { count: paidBookings, error: paidBookingsError } = await supabase
+        .from('payments')
+        .select('id', { count: 'exact', head: true })
+        .in('event_booking_id', eventBookingIds)
+        .or('charge_type.is.null,charge_type.neq.refund')
+        .in('status', ['succeeded', 'partially_refunded']);
+
+      if (paidBookingsError) {
+        logger.error('Event deletion payment check error', {
+          error: new Error(getSupabaseErrorMessage(paidBookingsError)),
+          metadata: { eventId: id },
+        });
+        throw new Error('Failed to check event payments');
+      }
+
+      if (paidBookings && paidBookings > 0) {
+        return { error: 'Cannot delete this event: some of its bookings still hold a payment. Refund them first, or keep the event.' };
+      }
+    }
+
     const cleanupTables = ['sms_promo_context', 'promo_sequence'] as const;
     for (const table of cleanupTables) {
       const { error: cleanupError } = await supabase
