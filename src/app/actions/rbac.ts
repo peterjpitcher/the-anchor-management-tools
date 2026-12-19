@@ -488,7 +488,7 @@ async function checkRoleAssignmentAllowed({
   return null;
 }
 
-export async function assignRolesToUser(userId: string, roleIds: string[]) {
+export async function assignRolesToUser(userId: string, roleIds: string[]): Promise<{ success?: boolean; error?: string }> {
   try {
     const permission = await requirePermission('users', 'manage_roles');
     if ('error' in permission) {
