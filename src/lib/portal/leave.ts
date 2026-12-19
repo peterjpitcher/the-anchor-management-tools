@@ -12,7 +12,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
  * show: only the days taken this holiday year and their own requests.
  */
 
-export type PortalLeaveData = {
+type PortalLeaveData = {
   holidayYearLabel: string
   requests: LeaveRequest[] | null
   usedDays: number | null

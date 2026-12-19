@@ -25,10 +25,10 @@ export type PortalPeriod = {
 }
 
 /** How far either side of the current pay period a member of staff can browse. */
-export const PORTAL_PERIOD_RANGE_MONTHS = 12
+const PORTAL_PERIOD_RANGE_MONTHS = 12
 
 /** The Upcoming list: today and the next 28 days, whatever the pay period. */
-export const UPCOMING_DAYS = 28
+const UPCOMING_DAYS = 28
 
 /** The published-shift columns My Shifts shows and works pay from. */
 export const PORTAL_SHIFT_COLUMNS = [
@@ -104,13 +104,13 @@ export function isWithinPortalRange(month: PayrollMonth, current: PayrollMonth):
 }
 
 /** The first and last dates a member of staff can browse to, as default period dates. */
-export function portalDateWindow(current: PayrollMonth): { from: string; to: string } {
+function portalDateWindow(current: PayrollMonth): { from: string; to: string } {
   const first = defaultPeriod(addPayrollMonths(current, -PORTAL_PERIOD_RANGE_MONTHS))
   const last = defaultPeriod(addPayrollMonths(current, PORTAL_PERIOD_RANGE_MONTHS))
   return { from: first.period_start, to: last.period_end }
 }
 
-export interface AdjacentPeriodsInput {
+interface AdjacentPeriodsInput {
   employeeId: string
   /** A portal shift manager browses everyone's shifts, so any published shift counts. */
   canViewAllShifts: boolean
