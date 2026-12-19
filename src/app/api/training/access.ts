@@ -2,7 +2,7 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 
 /**
- * Who is asking, for the training file routes. /api is public at the middleware level, so each
+ * Who is asking, for the training file routes. /api is public at the proxy level, so each
  * route checks the session itself. Managers are judged by the `training` permissions; a portal
  * worker by their own employee record (the image route only), never by a permission.
  */

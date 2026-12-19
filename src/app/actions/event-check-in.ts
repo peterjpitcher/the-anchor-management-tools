@@ -911,7 +911,7 @@ async function completeCheckIn(input: {
 
   revalidatePath(`/events/${input.event.id}`)
   revalidatePath(`/events/${input.event.id}/check-in`)
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 
   return {
     success: true,

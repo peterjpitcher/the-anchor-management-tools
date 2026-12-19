@@ -14,7 +14,7 @@ type RouteContext = { params: Promise<{ draftId: string }> }
 
 /**
  * The draft's processed original, for the owner's own screens (the viewer and the placement
- * canvas). Super admin only, checked here because /api is public at the middleware level. The
+ * canvas). Super admin only, checked here because /api is public at the proxy level. The
  * bytes are checked against the fingerprint stored with the draft, so a file that was swapped or
  * damaged in storage is never shown as the owner's document. Streamed: a PDF can pass 4.5 MB.
  */

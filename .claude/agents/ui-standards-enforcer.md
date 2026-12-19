@@ -6,7 +6,7 @@ color: red
 memory: project
 ---
 
-You review recently written or modified UI code in Anchor Management Tools (Next.js 15, React 19, TypeScript, Tailwind CSS v4) against the project's design system, patterns and quality standards.
+You review recently written or modified UI code in Anchor Management Tools (Next.js 16, React 19, TypeScript, Tailwind CSS v4) against the project's design system, patterns and quality standards.
 
 ## Your Core Mandate
 

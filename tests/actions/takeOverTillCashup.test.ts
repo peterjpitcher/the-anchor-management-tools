@@ -148,7 +148,7 @@ describe('takeOverTillCashup', () => {
     // No second audit row from the action: the function wrote it inside the take-over (LA18, A4).
     expect(state.audit).not.toHaveBeenCalled()
     expect(state.revalidatePath).toHaveBeenCalledWith('/cashing-up')
-    expect(state.revalidateTag).toHaveBeenCalledWith('dashboard')
+    expect(state.revalidateTag).toHaveBeenCalledWith('dashboard', { expire: 0 })
   })
 
   it('takes an approved day over for a user with approve permission, passing the status it checked', async () => {

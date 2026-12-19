@@ -47,7 +47,7 @@ export default function LoginClient() {
   const searchParams = useSearchParams()
 
   // `next` (a link that asks for sign-in on purpose), the legacy `redirectedFrom`, or the cookie
-  // the middleware sets when it sends a signed-out visitor here from the page they wanted.
+  // the proxy sets when it sends a signed-out visitor here from the page they wanted.
   const nextParam = searchParams.get('next')
   const redirectedFrom = searchParams.get('redirectedFrom')
   const redirectTo = useMemo(() => {

@@ -266,7 +266,7 @@ function applyOnboardingTokenRateLimit(request: NextRequest) {
   )
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const hostname = request.headers.get('host') || ''
   if (isShortLinkHost(hostname) && isShortLinkPath(request.nextUrl.pathname)) {
     return NextResponse.next()

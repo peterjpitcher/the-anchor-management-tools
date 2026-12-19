@@ -413,7 +413,7 @@ export async function createPrivateBooking(formData: FormData) {
 
     revalidatePath('/private-bookings')
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     // D24: diners, event seats or events already in the rooms that night are warned about, not refused.
     // BK-163: a contact phone that is not the customer's mobile is noted, so a typo is caught.
     const warning = joinWarnings(await hireNightWarning(booking.id), await contactPhoneDiffersNote(booking.id).catch(() => null))
@@ -580,7 +580,7 @@ export async function updatePrivateBooking(id: string, formData: FormData) {
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${id}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     // D24: diners, event seats or events already in the rooms that night are warned about, not refused.
     // BK-163: a contact phone that is not the customer's mobile is noted, so a typo is caught.
     const warning = joinWarnings(await hireNightWarning(id), await contactPhoneDiffersNote(id).catch(() => null))
@@ -611,7 +611,7 @@ export async function updateBookingStatus(id: string, status: BookingStatus) {
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${id}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     // Confirming or reinstating a hire (BK-070, D24): warn about diners, event seats or events
     // already in its rooms that night.
     const warning = status === 'confirmed' || status === 'draft' ? await hireNightWarning(id) : null
@@ -647,7 +647,7 @@ export async function addPrivateBookingNote(bookingId: string, note: string) {
   try {
     await PrivateBookingService.addNote(bookingId, trimmedNote, user.id, user.email || undefined)
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error recording booking note:', error)
@@ -989,7 +989,7 @@ export async function deletePrivateBooking(id: string) {
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${id}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error deleting private booking:', error)
@@ -1187,7 +1187,7 @@ export async function recordDepositPayment(bookingId: string, formData: FormData
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     // Review BK-005: the person recording the money is told when it did not confirm the booking,
     // and why, rather than the modal simply closing.
     return result.confirmationBlocked
@@ -1255,7 +1255,7 @@ export async function recordFinalPayment(bookingId: string, formData: FormData) 
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result
   } catch (error: unknown) {
     logger.error('Error recording balance payment', {
@@ -1327,7 +1327,7 @@ export async function cancelPrivateBooking(
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result
   } catch (error: unknown) {
     logger.error('Error cancelling private booking', {
@@ -1379,7 +1379,7 @@ export async function extendBookingHold(bookingId: string, days: 7 | 14 | 30, re
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result
   } catch (error: unknown) {
     logPrivateBookingActionError('Error extending booking hold', error, { bookingId, days })
@@ -1428,7 +1428,7 @@ export async function applyBookingDiscount(bookingId: string, data: {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error applying discount: ', error)
@@ -1930,7 +1930,7 @@ export async function addBookingItem(data: {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${data.booking_id}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error adding booking item:', error)
@@ -1987,7 +1987,7 @@ export async function updateBookingItem(itemId: string, data: {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error updating booking item:', error)
@@ -2031,7 +2031,7 @@ export async function deleteBookingItem(itemId: string) {
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${result.bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error deleting booking item:', error)
@@ -2075,7 +2075,7 @@ export async function reorderBookingItems(bookingId: string, orderedIds: string[
 
     revalidatePath('/private-bookings')
     revalidatePath(`/private-bookings/${bookingId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error updating booking item order:', error)
@@ -2473,7 +2473,7 @@ export async function captureDepositPayment(
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath('/private-bookings')
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     if (finalizeResult.paidAfterClose) {
       return {
         success: true,
@@ -2786,7 +2786,7 @@ export async function confirmPrivateBookingDeposit(
 
   revalidatePath('/private-bookings')
   revalidatePath(`/private-bookings/${bookingId}`)
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 
   if (outcome.status === 'not_sent') {
     return { error: outcome.message }
@@ -3522,7 +3522,7 @@ export async function closeOutPrivateBooking(
     })
     revalidatePath(`/private-bookings/${bookingId}`)
     revalidatePath('/private-bookings')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error: unknown) {
     logger.error('Error closing out a private hire', {

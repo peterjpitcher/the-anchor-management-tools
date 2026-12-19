@@ -20,7 +20,7 @@ export type CurrentUserResult = {
  * fewer checks.
  *
  * It goes through `createClient()`, so an /api/mcp request still resolves to its acting account.
- * The middleware keeps its own `getUser()` because it refreshes the session cookie.
+ * The proxy keeps its own `getUser()` because it refreshes the session cookie.
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUserResult> => {
   const supabase = await createClient();

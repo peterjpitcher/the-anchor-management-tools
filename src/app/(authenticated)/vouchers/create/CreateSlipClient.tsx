@@ -162,6 +162,7 @@ export function CreateSlipClient({ context, canOpenVoucher = true }: CreateSlipC
                   Print at the bar
                 </Button>
               )}
+              {/* eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full reload to reset the form */}
               <Button variant="secondary" onClick={() => window.location.assign('/vouchers/create')}>
                 Make another
               </Button>

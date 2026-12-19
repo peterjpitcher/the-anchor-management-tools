@@ -6,7 +6,7 @@ A comprehensive venue management system for The Anchor, featuring event scheduli
 
 ## 🚀 Tech Stack
 
-- **Frontend**: Next.js 15.3.3, React 19.1.0, TypeScript, Tailwind CSS
+- **Frontend**: Next.js 16.5.2, React 19.1.0, TypeScript, Tailwind CSS
 - **Backend**: Supabase (PostgreSQL with RLS, Auth, Storage)
 - **SMS**: Twilio
 - **Email**: Microsoft Graph API (Office 365)

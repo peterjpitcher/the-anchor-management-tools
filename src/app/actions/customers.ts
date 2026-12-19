@@ -406,7 +406,7 @@ export async function createCustomer(formData: FormData) {
     })
 
     revalidatePath('/customers')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, data: customer }
   } catch (error) {
     console.error('Unexpected error creating customer:', error)
@@ -490,7 +490,7 @@ export async function updateCustomer(id: string, formData: FormData) {
 
     revalidatePath('/customers')
     revalidatePath(`/customers/${id}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     // Never fails the save: the customer is already updated.
     let privateBookingsWithOldContact: BookingContactOffer[] = []
@@ -592,7 +592,7 @@ export async function deleteCustomer(id: string) {
 
     revalidatePath('/customers')
     revalidatePath(`/customers/${id}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, message: result.message, incomplete: result.incomplete }
   } catch (error) {
     console.error('Unexpected error deleting customer:', error)
@@ -644,7 +644,7 @@ export async function importCustomers(entries: ImportCustomerInput[]) {
     }
 
     revalidatePath('/customers')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -951,7 +951,7 @@ async function deleteTestCustomers() {
     }
 
     revalidatePath('/customers')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return result
   } catch (error) {

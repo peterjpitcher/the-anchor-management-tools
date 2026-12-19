@@ -1655,6 +1655,7 @@ function AttendeesTab({
                   icon={<Icon name="check" size={14} />}
                   onClick={() => {
                     // A full page load: check-in is the event kiosk, outside the staff shell.
+                    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full page load
                     window.location.href = `/events/${event.id}/check-in`
                   }}
                 >

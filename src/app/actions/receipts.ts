@@ -220,7 +220,7 @@ function revalidateReceiptPaths(): void {
   revalidatePath('/receipts/bank-balance')
   revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 function optionalRuleFormText(formData: FormData, key: string): string | undefined {
@@ -693,7 +693,7 @@ export async function markReceiptTransaction(input: {
     revalidatePath('/receipts')
     revalidatePath('/receipts/monthly')
     revalidatePath('/receipts/pnl')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -739,7 +739,7 @@ export async function updateReceiptClassification(input: {
     revalidatePath('/receipts/missing-expense')
     revalidatePath('/receipts/vendors')
     revalidatePath('/receipts/pnl')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -807,7 +807,7 @@ export async function completeReceiptUpload(input: {
       },
     })
     revalidatePath('/receipts')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -860,7 +860,7 @@ export async function deleteReceiptFile(fileId: string) {
       },
     })
     revalidatePath('/receipts')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -917,7 +917,7 @@ export async function createReceiptRule(formData: FormData): Promise<RuleMutatio
     })
     revalidatePath('/receipts')
     revalidatePath('/receipts/rules')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -949,7 +949,7 @@ export async function updateReceiptRule(ruleId: string, formData: FormData): Pro
     })
     revalidatePath('/receipts')
     revalidatePath('/receipts/rules')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -975,7 +975,7 @@ export async function toggleReceiptRule(ruleId: string, isActive: boolean) {
     })
     revalidatePath('/receipts')
     revalidatePath('/receipts/rules')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result
@@ -1244,7 +1244,7 @@ export async function createReceiptRuleFromGroup(input: {
 
   if ('success' in result) {
     revalidatePath('/receipts/bulk')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
   }
 
   return result

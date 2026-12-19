@@ -40,7 +40,7 @@ import {
  *
  * Everything below is synthetic. No database, no token, no real booking.
  *
- * Note: this route sits behind the app's normal auth middleware, so view it
+ * Note: this route sits behind the app's normal auth proxy, so view it
  * while logged in on a dev server. It 404s outright in production.
  */
 

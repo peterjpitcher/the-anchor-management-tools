@@ -8,6 +8,6 @@ export async function refreshDashboard() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return
 
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 

@@ -15,7 +15,7 @@ type RouteContext = { params: Promise<{ id: string }> }
 /**
  * Staff download of a signing document: the signed copy with its signing record once everyone
  * has signed, otherwise the document as it was sent. Session and permission checked here,
- * because /api is public at the middleware level.
+ * because /api is public at the proxy level.
  */
 export async function GET(_request: NextRequest, context: RouteContext): Promise<Response> {
   const { id } = await context.params

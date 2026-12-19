@@ -13,6 +13,6 @@ export async function refreshInsightsReport(): Promise<{ success?: boolean; erro
   if (!(await currentUserCanViewInsights())) {
     throw new Error('Insufficient permissions')
   }
-  revalidateTag(INSIGHTS_REPORT_CACHE_TAG)
+  revalidateTag(INSIGHTS_REPORT_CACHE_TAG, { expire: 0 })
   return { success: true }
 }
