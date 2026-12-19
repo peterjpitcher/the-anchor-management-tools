@@ -628,6 +628,40 @@ export function FohScheduleClient({
       ? 'Closed all day'
       : `Open ${formatTime12Hour(serviceWindow.start_time || '09:00')} to ${formatTime12Hour(serviceWindow.end_time || '23:00')}${serviceWindow.end_next_day ? ' (next day)' : ''}`
 
+  // Mini-modal confirm handlers read the latest state through a ref so the
+  // memoised modals get stable props.
+  const miniModalActions = {
+    confirmPartySizeEdit: (submittedValue: string) => {
+      const parsed = parseStaffPartySizeInput(submittedValue, partySizeEditBookingType)
+      if (!parsed.ok) { setMiniModalError(parsed.message); return }
+      const nextSize = parsed.value
+      const bid = partySizeEditBookingId
+      if (!bid) return
+      setPartySizeEditOpen(false)
+      void (async () => {
+        const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/party-size`, { party_size: nextSize, christmas_course_counts: christmasPartyChange?.courseCounts, removed_seats: christmasPartyChange?.removedSeats, expected_course_counts: christmasPartyChange?.expectedCourseCounts }), 'Party size updated', 'party_size')
+        if (ok) closeBookingDetails()
+      })()
+    },
+    confirmWalkout: () => {
+      const amount = Number(walkoutAmountValue)
+      if (!Number.isFinite(amount) || amount <= 0) { setMiniModalError('Please enter a valid walkout amount.'); return }
+      const bid = walkoutBookingId
+      if (!bid) return
+      setWalkoutModalOpen(false)
+      void (async () => {
+        const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/walkout`, { amount }), `Walkout recorded (${formatGbp(amount)})`, 'walkout')
+        if (ok) closeBookingDetails()
+      })()
+    },
+    confirmTimeChange: (time: string) => { void submitTimeChange(time) },
+  }
+  const miniModalActionsRef = useRef(miniModalActions)
+  miniModalActionsRef.current = miniModalActions
+  const confirmPartySizeEdit = useCallback((value: string) => miniModalActionsRef.current.confirmPartySizeEdit(value), [])
+  const confirmWalkout = useCallback(() => miniModalActionsRef.current.confirmWalkout(), [])
+  const confirmTimeChange = useCallback((time: string) => miniModalActionsRef.current.confirmTimeChange(time), [])
+
   return (
     /*
      * data-touch-targets opts this screen into the `pointer: coarse` rule in globals.css,
@@ -804,18 +838,7 @@ export function FohScheduleClient({
         error={partySizeEditOpen ? miniModalError : null}
         onClose={closePartySizeEdit}
         onPartySizeChange={setPartySizeEditValue}
-        onConfirm={(submittedValue) => {
-          const parsed = parseStaffPartySizeInput(submittedValue, partySizeEditBookingType)
-          if (!parsed.ok) { setMiniModalError(parsed.message); return }
-          const nextSize = parsed.value
-          const bid = partySizeEditBookingId
-          if (!bid) return
-          setPartySizeEditOpen(false)
-          void (async () => {
-            const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/party-size`, { party_size: nextSize, christmas_course_counts: christmasPartyChange?.courseCounts, removed_seats: christmasPartyChange?.removedSeats, expected_course_counts: christmasPartyChange?.expectedCourseCounts }), 'Party size updated', 'party_size')
-            if (ok) closeBookingDetails()
-          })()
-        }}
+        onConfirm={confirmPartySizeEdit}
       />
 
       <FohWalkoutModal
@@ -825,17 +848,7 @@ export function FohScheduleClient({
         error={walkoutModalOpen ? miniModalError : null}
         onClose={closeWalkoutModal}
         onAmountChange={setWalkoutAmountValue}
-        onConfirm={() => {
-          const amount = Number(walkoutAmountValue)
-          if (!Number.isFinite(amount) || amount <= 0) { setMiniModalError('Please enter a valid walkout amount.'); return }
-          const bid = walkoutBookingId
-          if (!bid) return
-          setWalkoutModalOpen(false)
-          void (async () => {
-            const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/walkout`, { amount }), `Walkout recorded (${formatGbp(amount)})`, 'walkout')
-            if (ok) closeBookingDetails()
-          })()
-        }}
+        onConfirm={confirmWalkout}
       />
       <FohChangeTimeModal
         open={changeTimeOpen && Boolean(changeTimeBooking)}
@@ -851,7 +864,7 @@ export function FohScheduleClient({
         submitting={bookingActionInFlight === 'change_time'}
         error={changeTimeError}
         onClose={closeChangeTime}
-        onConfirm={(time) => { void submitTimeChange(time) }}
+        onConfirm={confirmTimeChange}
       />
     </div>
   )
