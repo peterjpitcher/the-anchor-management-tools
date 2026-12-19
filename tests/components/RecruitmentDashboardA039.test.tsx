@@ -285,7 +285,7 @@ describe('RecruitmentDashboardClient A-039', () => {
     expect(formData.get('slot_id')).toBe('slot-1')
   })
 
-  it('routes booked slots to the appointment instead of allowing deletion', () => {
+  it('routes booked slots to the appointment instead of allowing deletion', async () => {
     const data = makeInitialData()
     data.slots = [{
       id: 'slot-1',
@@ -313,7 +313,8 @@ describe('RecruitmentDashboardClient A-039', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Manage Booking' }))
-    expect(screen.getByRole('dialog', { name: 'Megan Daily' })).toBeInTheDocument()
+    // The appointment drawer is loaded the first time it is opened.
+    expect(await screen.findByRole('dialog', { name: 'Megan Daily' })).toBeInTheDocument()
   })
 
   it('lets managers schedule an interview from the candidate drawer', () => {
