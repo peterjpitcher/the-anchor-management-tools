@@ -64,4 +64,24 @@ describe('generateWeeklyCashupHTML', () => {
     expect(html).not.toMatch(/https?:\/\//)
     expect(html).toContain('.text-fine { font-size: 9px; }')
   })
+
+  it('escapes notes and the site name, and says cashing up rather than Z report', () => {
+    const html = generateWeeklyCashupHTML({
+      weekData: [{
+        date: '2026-05-18', status: 'approved', notes: '<img src=x onerror=alert(1)> & "quoted"',
+        cash_expected: 0, cash_actual: 0, card_expected: 0, card_actual: 0, stripe_actual: 0,
+        total_expected: 0, total_actual: 0, total_variance: 0, daily_target: 0,
+        accumulated_target: 0, accumulated_revenue: 0, cash_counts: [],
+      }],
+      siteName: '<script>x</script>',
+      weekStartDate: '2026-05-18',
+    })
+
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot;')
+    expect(html).not.toContain('<script>x</script>')
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;')
+    expect(html).not.toMatch(/Z Report/i)
+    expect(html).toContain('Till Cashing Up Total')
+  })
 })

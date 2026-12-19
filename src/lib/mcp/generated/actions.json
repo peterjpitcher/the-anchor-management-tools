@@ -694,9 +694,9 @@
    }
   ],
   "typeRefs": {
-   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Z Report Cash' or 'Expected Cash'\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
+   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Expected Cash' (or the older 'Z Report Cash' header)\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
   },
-  "doc": "",
+  "doc": "Import past cash-ups from a spreadsheet (the import screen sends up to 100 rows a call). Needs\n`cashing_up` create. Rows are imported as approved only when the caller also has approve;\notherwise as submitted, for an approver to check. A date that already has a cash-up is refused,\nnever overwritten. Dates are YYYY-MM-DD or the UK DD/MM/YYYY; anything else is refused.",
   "readOnly": false
  },
  {
@@ -931,7 +931,7 @@
   "export": "upsertAndSubmitSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -946,7 +946,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save and submit a cash-up for approval. Needs `cashing_up` create or edit, and submit. Changing a\nday that is already approved also needs approve (it goes back to submitted); a locked or voided\nday cannot be changed.",
   "readOnly": false
  },
  {
@@ -955,7 +955,7 @@
   "export": "upsertSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -970,7 +970,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save a cash-up from the daily screen without submitting it. The status the screen sends is\nignored: a new day is saved as a draft, an existing draft or submitted day goes back to draft,\nand an approved day stays approved, which only someone with `cashing_up` approve may do. A\nlocked or voided day cannot be saved. Needs `cashing_up` create (new day) or edit (existing).",
   "readOnly": false
  },
  {

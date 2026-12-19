@@ -66,6 +66,9 @@ type ExistingCashupRow = {
  * never let through on a row whose source is unknown. A row that is not there passes: the write
  * that follows reports it in its own words.
  */
+export const CASHUP_DELETE_DRAFT_ONLY_MESSAGE =
+  'Only a draft cash-up can be deleted. Void a submitted or approved day instead, so the record is kept.';
+
 async function refuseTillSent(
   supabase: SupabaseClient,
   id: string,
@@ -831,12 +834,14 @@ export class CashingUpService {
       .from('cashup_sessions')
       .delete()
       .eq('id', id)
-      .neq('status', 'locked')
+      // Only a draft is ever deleted. A submitted, approved or locked day is money someone has
+      // signed off: it is voided instead, which keeps the record for audit.
+      .eq('status', 'draft')
       .select('id')
       .maybeSingle();
 
     if (error) throw error;
-    if (!deletedRow) throw new Error('Session not found or locked');
+    if (!deletedRow) throw new Error(CASHUP_DELETE_DRAFT_ONLY_MESSAGE);
     return deletedRow;
   }
 

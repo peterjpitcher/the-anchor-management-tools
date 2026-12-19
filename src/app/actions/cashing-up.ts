@@ -6,9 +6,12 @@ import { getCurrentUser } from '@/lib/supabase/current-user';
 import { PermissionService } from '@/services/permission';
 import { checkUserPermission } from '@/app/actions/rbac';
 import { getMgdYearlyTotals } from '@/app/actions/mgd';
-import { getTodayIsoDate } from '@/lib/dateUtils';
+import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
+import { getDefaultSiteId } from '@/lib/cashing-up/default-site';
 import { CashingUpService } from '@/services/cashing-up.service';
-import { type CashupInsightsPeriod, type YearOnYearData, UpsertCashupSessionDTO } from '@/types/cashing-up';
+import { type CashupInsightsPeriod, type CashupStatus, type YearOnYearData, UpsertCashupSessionDTO } from '@/types/cashing-up';
+import { parseUpsertCashupSession } from '@/lib/cashing-up/upsert-schema';
+import { z } from 'zod';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { AuditService } from '@/services/audit';
@@ -23,28 +26,62 @@ function isCashupAlreadyExistsError(error: unknown): boolean {
   return getErrorCode(error) === 'P0001' && getErrorMessage(error) === CASHUP_ALREADY_EXISTS_MESSAGE;
 }
 
-async function getSessionByIdAction(id: string) {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
+type CashupSupabase = Awaited<ReturnType<typeof createClient>>;
 
-  if (!user) {
-    return { success: false, error: 'Unauthorized' };
+/**
+ * The status a save writes, worked out on the server (the screen's own status is never used):
+ * - a new day, or an existing draft or submitted day, gets `intent` (a draft save, or a submit);
+ * - an approved day needs `cashing_up` approve to change at all; a draft save keeps it approved,
+ *   a submit sends it back to submitted;
+ * - a locked or voided day is refused.
+ */
+async function resolveCashupSaveStatus(
+  supabase: CashupSupabase,
+  userId: string,
+  existingId: string | undefined,
+  intent: 'draft' | 'submitted',
+): Promise<{ status: CashupStatus } | { error: string }> {
+  if (!existingId) return { status: intent };
+
+  const { data: existing, error } = await supabase
+    .from('cashup_sessions')
+    .select('status, voided_at')
+    .eq('id', existingId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!existing) return { error: 'Session not found' };
+  if (existing.voided_at) return { error: 'Voided sessions cannot be edited' };
+  if (existing.status === 'locked') return { error: 'Locked sessions cannot be edited' };
+
+  if (existing.status === 'approved') {
+    const canApprove = await PermissionService.checkUserPermission('cashing_up', 'approve', userId);
+    if (!canApprove) {
+      return { error: 'This day is approved. Only someone who can approve cash-ups can change it.' };
+    }
+    return { status: intent === 'draft' ? 'approved' : 'submitted' };
   }
 
-  const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'view', user.id);
-  if (!hasPermission) {
-    return { success: false, error: 'Forbidden' };
-  }
-
-  try {
-    const data = await CashingUpService.getSession(supabase, id);
-    return { success: true, data };
-  } catch (error: unknown) {
-    return { success: false, error: getErrorMessage(error) };
-  }
+  return { status: intent };
 }
 
-export async function upsertSessionAction(data: UpsertCashupSessionDTO, existingId?: string) {
+const dailyTargetSchema = z.object({
+  siteId: z.string().uuid('Choose a valid site'),
+  date: z.string().refine(isValidIsoDate, 'The date must be a real date (YYYY-MM-DD)'),
+  amount: z
+    .number({ invalid_type_error: 'The target must be a number' })
+    .finite('The target must be a number')
+    .min(0, 'The target cannot be negative')
+    .max(1_000_000, 'The target is too large')
+    .transform((value) => Math.round(value * 100) / 100),
+});
+
+/**
+ * Save a cash-up from the daily screen without submitting it. The status the screen sends is
+ * ignored: a new day is saved as a draft, an existing draft or submitted day goes back to draft,
+ * and an approved day stays approved, which only someone with `cashing_up` approve may do. A
+ * locked or voided day cannot be saved. Needs `cashing_up` create (new day) or edit (existing).
+ */
+export async function upsertSessionAction(input: UpsertCashupSessionDTO, existingId?: string) {
   const supabase = await createClient();
   const { user } = await getCurrentUser();
 
@@ -58,11 +95,24 @@ export async function upsertSessionAction(data: UpsertCashupSessionDTO, existing
     return { success: false, error: 'Forbidden' };
   }
 
+  const parsed = parseUpsertCashupSession(input);
+  if (!parsed.success) return { success: false, error: parsed.error };
+  const data = parsed.data;
+
   try {
-    const result = await CashingUpService.upsertSession(supabase, data, user.id, existingId);
+    const resolved = await resolveCashupSaveStatus(supabase, user.id, existingId, 'draft');
+    if ('error' in resolved) return { success: false, error: resolved.error };
+
+    const result = await CashingUpService.upsertSession(supabase, { ...data, status: resolved.status }, user.id, existingId);
     revalidatePath('/cashing-up');
     revalidateTag('dashboard', { expire: 0 });
-    void logAuditEvent({ operation_type: existingId ? 'update' : 'create', resource_type: 'cashup_session', operation_status: 'success' });
+    void logAuditEvent({
+      operation_type: existingId ? 'update' : 'create',
+      resource_type: 'cashup_session',
+      resource_id: result?.id,
+      operation_status: 'success',
+      additional_info: { status: resolved.status },
+    });
     return { success: true, data: result };
   } catch (error: unknown) {
     console.error('Upsert error:', error);
@@ -70,7 +120,12 @@ export async function upsertSessionAction(data: UpsertCashupSessionDTO, existing
   }
 }
 
-export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO, existingId?: string) {
+/**
+ * Save and submit a cash-up for approval. Needs `cashing_up` create or edit, and submit. Changing a
+ * day that is already approved also needs approve (it goes back to submitted); a locked or voided
+ * day cannot be changed.
+ */
+export async function upsertAndSubmitSessionAction(input: UpsertCashupSessionDTO, existingId?: string) {
   const supabase = await createClient();
   const { user } = await getCurrentUser();
 
@@ -87,6 +142,10 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
   if (!hasUpsertPermission || !hasSubmitPermission) {
     return { success: false, error: 'Forbidden' };
   }
+
+  const parsed = parseUpsertCashupSession(input);
+  if (!parsed.success) return { success: false, error: parsed.error };
+  const data = parsed.data;
 
   // A gap over £5 between till sales and takings needs the member of staff's own note (D33).
   const salesGap = cashupSalesGap(data);
@@ -111,6 +170,11 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
 
         return { success: false, error: CASHUP_ALREADY_EXISTS_HELP };
       }
+    }
+
+    if (existingId) {
+      const resolved = await resolveCashupSaveStatus(supabase, user.id, existingId, 'submitted');
+      if ('error' in resolved) return { success: false, error: resolved.error };
     }
 
     const result = await CashingUpService.upsertSession(
@@ -150,26 +214,6 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
     }
 
     console.error('Submit cashup error:', error);
-    return { success: false, error: getErrorMessage(error) };
-  }
-}
-
-async function submitSessionAction(id: string) {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
-
-  if (!user) return { success: false, error: 'Unauthorized' };
-
-  const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'submit', user.id);
-  if (!hasPermission) return { success: false, error: 'Forbidden' };
-
-  try {
-    const result = await CashingUpService.submitSession(supabase, id, user.id);
-    revalidatePath('/cashing-up');
-    revalidateTag('dashboard', { expire: 0 });
-    void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_session', operation_status: 'success' });
-    return { success: true, data: result };
-  } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) };
   }
 }
@@ -453,8 +497,7 @@ export async function getInsightsDataAction(siteId?: string, year?: number, peri
     // Default site if not provided
     let targetSiteId = siteId;
     if (!targetSiteId) {
-      const { data: site } = await supabase.from('sites').select('id').limit(1).single();
-      targetSiteId = site?.id;
+      targetSiteId = (await getDefaultSiteId(supabase)) ?? undefined;
     }
 
     if (!targetSiteId) {
@@ -490,12 +533,12 @@ export async function getYearOnYearAction(): Promise<{ success: true; data: Year
     const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'view', user.id);
     if (!hasPermission) return { success: false, error: 'Forbidden' };
 
-    const { data: site } = await supabase.from('sites').select('id').limit(1).single();
-    if (!site?.id) {
+    const siteId = await getDefaultSiteId(supabase);
+    if (!siteId) {
       return { success: false, error: 'No site found' };
     }
 
-    const comparison = await CashingUpService.getYearlyComparison(supabase, site.id, getTodayIsoDate());
+    const comparison = await CashingUpService.getYearlyComparison(supabase, siteId, getTodayIsoDate());
 
     // Machine figures are a separate permission. Check it here and never build them otherwise.
     const canViewMgd = comparison.lastSessionDate ? await checkUserPermission('mgd', 'view', user.id) : false;
@@ -552,35 +595,22 @@ export async function setDailyTargetAction(siteId: string, date: string, amount:
   const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'edit', user.id);
   if (!hasPermission) return { success: false, error: 'Insufficient permissions' };
 
+  const parsed = dailyTargetSchema.safeParse({ siteId, date, amount });
+  if (!parsed.success) return { success: false, error: parsed.error.errors[0]?.message ?? 'The target is not valid' };
+
   try {
-    await CashingUpService.setDailyTarget(supabase, siteId, date, amount, user.id);
-    void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_target', operation_status: 'success' });
+    await CashingUpService.setDailyTarget(supabase, parsed.data.siteId, parsed.data.date, parsed.data.amount, user.id);
+    revalidatePath('/cashing-up');
+    revalidateTag('dashboard', { expire: 0 });
+    void logAuditEvent({
+      operation_type: 'update',
+      resource_type: 'cashup_target',
+      operation_status: 'success',
+      additional_info: { site_id: parsed.data.siteId, date: parsed.data.date, amount: parsed.data.amount },
+    });
     return { success: true };
   } catch (error: unknown) {
     console.error('Error setting daily target:', error);
-    return { success: false, error: getErrorMessage(error) };
-  }
-}
-
-async function updateWeeklyTargetsAction(siteId: string, targets: Record<number, number>, effectiveDate: string) {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
-  if (!user) return { success: false, error: 'Unauthorized' };
-
-  const hasPermission = await PermissionService.checkUserPermission('cashing_up', 'edit', user.id);
-  if (!hasPermission) return { success: false, error: 'Forbidden' };
-
-  try {
-    const targetArray = Object.entries(targets).map(([day, amount]) => ({
-      dayOfWeek: parseInt(day),
-      amount: Number(amount)
-    }));
-
-    await CashingUpService.setWeeklyTargets(supabase, siteId, targetArray, effectiveDate, user.id);
-    void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_targets', operation_status: 'success' });
-    return { success: true };
-  } catch (error: unknown) {
-    console.error('Error setting weekly targets:', error);
     return { success: false, error: getErrorMessage(error) };
   }
 }

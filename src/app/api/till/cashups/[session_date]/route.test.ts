@@ -35,8 +35,11 @@ const state = vi.hoisted(() => ({
   audit: vi.fn(),
   logError: vi.fn(),
   logWarn: vi.fn(),
+  revalidateTag: vi.fn(),
+  revalidatePath: vi.fn(),
 }))
 
+vi.mock('next/cache', () => ({ revalidateTag: state.revalidateTag, revalidatePath: state.revalidatePath }))
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => state.headers) }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: state.audit }))
 vi.mock('@/lib/logger', () => ({ logger: { error: state.logError, warn: state.logWarn, info: vi.fn() } }))
@@ -288,6 +291,8 @@ describe('PUT create and replace', () => {
     // The full envelope is stored for a replay.
     const stored = [...state.idem.values()][0] as IdemRow
     expect((stored.response as { success: boolean }).success).toBe(true)
+     // The staff dashboard's cached cashing-up card is refreshed, as after a hand-entered save.
+    expect(state.revalidateTag).toHaveBeenCalledWith('dashboard', { expire: 0 })
   })
 
   it('replaces a till-sent submitted day: replaced true, the existing id passed to the RPC', async () => {
