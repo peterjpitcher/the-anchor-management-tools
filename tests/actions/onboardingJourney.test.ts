@@ -659,6 +659,28 @@ describe('employee onboarding journey', () => {
     expect(result.success === false && result.fieldErrors?.preferred_name).toMatch(/already goes by/i)
   })
 
+  it('does not treat a wildcard in a preferred name as matching somebody else', async () => {
+    db.employees.push({
+      employee_id: 'existing-1', email_address: 'peter@example.com', status: 'Active',
+      preferred_name: 'Peter', first_name: 'Peter', last_name: 'Pitcher', auth_user_id: 'auth-existing',
+    })
+    const token = await invite('wild.card@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+
+    const result = await savePersonal(token, { first_name: 'Pat', last_name: 'Smith', preferred_name: 'P%' })
+
+    expect(result.success).toBe(true)
+  })
+
+  it('refuses free text over its length limit on the personal step', async () => {
+    const token = await invite('long.address@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+
+    const result = await savePersonal(token, { first_name: 'Pat', last_name: 'Smith', address: 'x'.repeat(501) })
+
+    expect(result.success).toBe(false)
+  })
+
   it('turns a preferred name clash at submission into advice rather than constraint text', async () => {
     // Belt and braces for the race: two starters, only one can have the name. Whoever loses must
     // be told what to change, not shown the name of a database index.

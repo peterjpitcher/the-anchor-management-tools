@@ -15,7 +15,7 @@ import {
   type LoginMoveAuthority,
 } from '@/lib/employees/login-email';
 import { z } from 'zod';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateInLondon, getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
 import { countAllowanceDays, getHolidayYear, getHolidayYearBounds } from '@/lib/leave/working-days';
 import { consumesAllowance, getAllowanceConsumingTypes } from '@/lib/leave/leave-types';
 import { formatPhoneForStorage } from '@/lib/utils';
@@ -30,6 +30,9 @@ import {
   normaliseAccountNumber,
   normaliseNiNumber,
   normaliseSortCode,
+  dateOfBirthError,
+  EMPLOYEE_TEXT_LIMITS,
+  tooLongMessage,
 } from '@/lib/employees/field-rules';
 import {
   isAllowedAttachmentType,
@@ -269,28 +272,60 @@ export class LoginLeftMovedError extends EmployeeServiceError {
   }
 }
 
+const L = EMPLOYEE_TEXT_LIMITS;
+
+/** A real calendar date as YYYY-MM-DD. "2026-02-30" and "next week" are refused. */
+function isoDate(label: string) {
+  return z.string().trim().refine(isValidIsoDate, `Enter a real ${label}.`);
+}
+
+/** Optional free text: absent, null, or one character up to `limit`. */
+function optionalText(label: string, limit: number) {
+  return z.union([z.string().min(1).max(limit, tooLongMessage(label, limit)), z.null()]).optional();
+}
+
+export const EMPLOYEE_STATUSES = ['Onboarding', 'Active', 'Former', 'Started Separation'] as const;
+
+/** A new employee is either being onboarded or already working. Former and on notice come later. */
+export const CREATABLE_EMPLOYEE_STATUSES = ['Active', 'Onboarding'] as const;
+
 export const employeeSchema = z.object({
-  first_name: z.string().min(1, 'First name is required'),
-  last_name: z.string().min(1, 'Last name is required'),
+  first_name: z.string().min(1, 'First name is required').max(L.name, tooLongMessage('First name', L.name)),
+  last_name: z.string().min(1, 'Last name is required').max(L.name, tooLongMessage('Last name', L.name)),
   // Lower-cased like the invite path does it, so "Sam@Example.com" and "sam@example.com" are
   // one address to the login, the invite links and the unique index.
   email_address: z.string().trim().toLowerCase().email('Invalid email address'),
-  job_title: z.string().min(1, 'Job title is required'),
-  employment_start_date: z.string().min(1, 'Start date is required'),
-  status: z.enum(['Onboarding', 'Active', 'Former', 'Started Separation']),
-  date_of_birth: z.union([z.string().min(1), z.null()]).optional(),
+  job_title: z.string().min(1, 'Job title is required').max(L.job_title, tooLongMessage('Job title', L.job_title)),
+  employment_start_date: z.string().min(1, 'Start date is required').pipe(isoDate('start date')),
+  status: z.enum(EMPLOYEE_STATUSES),
+  // The same 16 to 100 rule as onboarding (field-rules.ts). Without it an unreadable date gave no
+  // age, so the under-18 keyholder guard was skipped.
+  date_of_birth: z.union([
+    z.string().trim().min(1).superRefine((value, ctx) => {
+      const problem = dateOfBirthError(value);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    }),
+    z.null(),
+  ]).optional(),
   // A parent or guardian, for a worker under 18. Optional here (a manager may add the date of birth
   // first); onboarding requires them, and the daily job tells the manager while they are missing.
   guardian_name: z.union([z.string().trim().min(2, 'Enter their full name').max(120), z.null()]).optional(),
   guardian_email: z.union([z.string().trim().toLowerCase().email('Enter a valid email address').max(254), z.null()]).optional(),
-  address: z.union([z.string().min(1), z.null()]).optional(),
-  post_code: z.union([z.string().min(1), z.null()]).optional(),
+  address: optionalText('Address', L.address),
+  post_code: optionalText('Post code', L.post_code),
   phone_number: phoneNumberSchema.optional(),
   mobile_number: phoneNumberSchema.optional(),
-  first_shift_date: z.union([z.string().min(1), z.null()]).optional(),
-  uniform_preference: z.union([z.string().min(1), z.null()]).optional(),
+  first_shift_date: z.union([isoDate('first shift date'), z.null()]).optional(),
+  uniform_preference: optionalText('Uniform preference', L.uniform_preference),
   keyholder_status: z.union([z.boolean(), z.null()]).optional(),
-  employment_end_date: z.union([z.string().min(1), z.null()]).optional(),
+  employment_end_date: z.union([isoDate('employment end date'), z.null()]).optional(),
+});
+
+/** The New Employee form: as the edit form, but only Active or Onboarding to start with. */
+export const createEmployeeSchema = employeeSchema.extend({
+  status: z.enum(CREATABLE_EMPLOYEE_STATUSES, {
+    errorMap: () => ({ message: 'A new employee must start as Active or Onboarding.' }),
+  }),
 });
 
 const OPERATIONALLY_ACTIVE_EMPLOYEE_STATUSES = ['Active', 'Started Separation'] as const;
@@ -414,12 +449,12 @@ export const deleteAttachmentSchema = z.object({
 
 export const EmergencyContactSchema = z.object({
   employee_id: z.string().uuid(),
-  name: z.string().trim().min(1, 'Name is required'),
-  relationship: z.union([z.string().min(1), z.null()]).optional(),
+  name: z.string().trim().min(1, 'Name is required').max(L.name, tooLongMessage('Name', L.name)),
+  relationship: optionalText('Relationship', L.relationship),
   phone_number: phoneNumberSchema.optional(),
   mobile_number: phoneNumberSchema.optional(),
   priority: z.enum(['Primary', 'Secondary', 'Other']).optional(),
-  address: z.union([z.string().min(1), z.null()]).optional(),
+  address: optionalText('Address', L.address),
 }).superRefine((contact, ctx) => {
   // The same rule as the new starter's own form: the first person we would ring in an
   // emergency must have a number we can ring.
@@ -453,16 +488,16 @@ export const FinancialDetailsSchema = z.object({
   ni_number: normalisedFinancialField(normaliseNiNumber, NI_NUMBER_PATTERN, NI_NUMBER_MESSAGE),
   bank_account_number: normalisedFinancialField(normaliseAccountNumber, ACCOUNT_NUMBER_PATTERN, ACCOUNT_NUMBER_MESSAGE),
   bank_sort_code: normalisedFinancialField(normaliseSortCode, SORT_CODE_PATTERN, SORT_CODE_MESSAGE),
-  bank_name: z.union([z.string().min(1), z.null()]).optional(),
-  payee_name: z.union([z.string().min(1), z.null()]).optional(),
-  branch_address: z.union([z.string().min(1), z.null()]).optional(),
+  bank_name: optionalText('Bank name', L.bank_name),
+  payee_name: optionalText('Payee name', L.payee_name),
+  branch_address: optionalText('Branch address', L.branch_address),
 });
 
 export const HealthRecordSchema = z.object({
   employee_id: z.string().uuid(),
   doctor_name: z.union([z.string().min(1), z.null()]).optional(),
   doctor_address: z.union([z.string().min(1), z.null()]).optional(),
-  allergies: z.union([z.string().min(1), z.null()]).optional(),
+  allergies: z.union([z.string().min(1).max(L.health_text, tooLongMessage('Allergies', L.health_text)), z.null()]).optional(),
   has_allergies: z.boolean().optional(),
   had_absence_over_2_weeks_last_3_years: z.boolean(),
   had_outpatient_treatment_over_3_months_last_3_years: z.boolean(),
@@ -489,8 +524,8 @@ export const HealthRecordSchema = z.object({
 export const CurrentHealthRecordSchema = z.object({
   employee_id: z.string().uuid(),
   has_allergies: z.boolean(),
-  allergies: z.union([z.string().min(1), z.null()]),
-  work_safety_notes: z.union([z.string().min(1), z.null()]),
+  allergies: z.union([z.string().min(1).max(L.health_text, tooLongMessage('Allergies', L.health_text)), z.null()]),
+  work_safety_notes: z.union([z.string().min(1).max(L.health_text, tooLongMessage('This answer', L.health_text)), z.null()]),
 });
 
 const RIGHT_TO_WORK_DOCUMENT_TYPES = [
@@ -584,7 +619,7 @@ export type CreateEmployeeInput = {
   email_address: string;
   job_title: string;
   employment_start_date: string;
-  status: 'Onboarding' | 'Active' | 'Former' | 'Started Separation';
+  status: (typeof CREATABLE_EMPLOYEE_STATUSES)[number];
   date_of_birth?: string | null;
   guardian_name?: string | null;
   guardian_email?: string | null;

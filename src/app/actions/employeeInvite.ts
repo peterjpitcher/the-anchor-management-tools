@@ -63,6 +63,8 @@ import {
   normaliseAccountNumber,
   normaliseNiNumber,
   normaliseSortCode,
+  EMPLOYEE_TEXT_LIMITS,
+  tooLongMessage,
 } from '@/lib/employees/field-rules';
 import { inviteTokenProblem, type InviteTokenProblem } from '@/lib/employees/invite-token-rules';
 import { isCurrentStaff, isPastLastWorkingDay } from '@/lib/employees/current-staff';
@@ -1076,10 +1078,12 @@ function onboardingFinancialField(options: {
     });
 }
 
+const L = EMPLOYEE_TEXT_LIMITS;
+
 const PersonalSectionSchema = z.object({
-  first_name: z.string().trim().min(1, 'First name is required'),
-  last_name: z.string().trim().min(1, 'Last name is required'),
-  preferred_name: z.string().optional().nullable(),
+  first_name: z.string().trim().min(1, 'First name is required').max(L.name, tooLongMessage('First name', L.name)),
+  last_name: z.string().trim().min(1, 'Last name is required').max(L.name, tooLongMessage('Last name', L.name)),
+  preferred_name: z.string().max(L.preferred_name, tooLongMessage('Preferred name', L.preferred_name)).optional().nullable(),
   // Required, and a real date that makes them 16 to 100 (field-rules.ts, shared with the staff
   // forms). It was optional and unchecked, so a profile could go Active with no age on record.
   date_of_birth: z
@@ -1089,8 +1093,8 @@ const PersonalSectionSchema = z.object({
       const problem = dateOfBirthError(value);
       if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
     }),
-  address: z.string().optional().nullable(),
-  post_code: z.string().optional().nullable(),
+  address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
+  post_code: z.string().max(L.post_code, tooLongMessage('Post code', L.post_code)).optional().nullable(),
   phone_number: onboardingPhoneSchema,
   mobile_number: onboardingPhoneSchema,
   // A parent or guardian, required below when the date of birth makes them under 18 on the London
@@ -1107,11 +1111,11 @@ const PRIMARY_CONTACT_PHONE_MESSAGE = 'Add a phone or mobile number for your mai
 
 const EmergencyContactsSectionSchema = z.object({
   primary: z.object({
-    name: z.string().trim().min(1, 'Primary contact name is required'),
-    relationship: z.string().optional().nullable(),
+    name: z.string().trim().min(1, 'Primary contact name is required').max(L.name, tooLongMessage('Name', L.name)),
+    relationship: z.string().max(L.relationship, tooLongMessage('Relationship', L.relationship)).optional().nullable(),
     phone_number: onboardingPhoneSchema,
     mobile_number: onboardingPhoneSchema,
-    address: z.string().optional().nullable(),
+    address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
   }).superRefine((contact, ctx) => {
     // An emergency contact with no number cannot be rung in an emergency.
     if (!contact.phone_number && !contact.mobile_number) {
@@ -1119,11 +1123,11 @@ const EmergencyContactsSectionSchema = z.object({
     }
   }),
   secondary: z.object({
-    name: z.string().optional().nullable(),
-    relationship: z.string().optional().nullable(),
+    name: z.string().max(L.name, tooLongMessage('Name', L.name)).optional().nullable(),
+    relationship: z.string().max(L.relationship, tooLongMessage('Relationship', L.relationship)).optional().nullable(),
     phone_number: onboardingPhoneSchema,
     mobile_number: onboardingPhoneSchema,
-    address: z.string().optional().nullable(),
+    address: z.string().max(L.address, tooLongMessage('Address', L.address)).optional().nullable(),
   }).optional(),
 });
 
@@ -1136,9 +1140,9 @@ const FinancialSectionSchema = z.object({
     pattern: NI_NUMBER_PATTERN,
     message: NI_NUMBER_MESSAGE,
   }),
-  bank_name: z.string().optional().nullable(),
-  payee_name: z.string().optional().nullable(),
-  branch_address: z.string().optional().nullable(),
+  bank_name: z.string().max(L.bank_name, tooLongMessage('Bank name', L.bank_name)).optional().nullable(),
+  payee_name: z.string().max(L.payee_name, tooLongMessage('Payee name', L.payee_name)).optional().nullable(),
+  branch_address: z.string().max(L.branch_address, tooLongMessage('Branch address', L.branch_address)).optional().nullable(),
   bank_sort_code: onboardingFinancialField({
     normalise: normaliseSortCode,
     pattern: SORT_CODE_PATTERN,
@@ -1155,9 +1159,9 @@ const FinancialSectionSchema = z.object({
 // the older ones (GP, conditions, disability and so on) stay as they are, so a starter saving
 // this form can never blank an answer a manager still holds.
 const HealthSectionSchema = z.object({
-  allergies: z.string().optional().nullable(),
+  allergies: z.string().max(L.health_text, tooLongMessage('Allergies', L.health_text)).optional().nullable(),
   has_allergies: z.boolean().default(false),
-  work_safety_notes: z.string().optional().nullable(),
+  work_safety_notes: z.string().max(L.health_text, tooLongMessage('This answer', L.health_text)).optional().nullable(),
 });
 
 /**

@@ -29,6 +29,7 @@ import {
   EmployeeServiceError,
   LoginLeftMovedError,
   employeeSchema,
+  createEmployeeSchema,
   noteSchema,
   addAttachmentSchema,
   deleteAttachmentSchema,
@@ -442,7 +443,7 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
       }
     });
 
-    const result = employeeSchema.safeParse(employeeMainData);
+    const result = createEmployeeSchema.safeParse(employeeMainData);
 
     if (!result.success) {
         console.error('Validation errors:', result.error.flatten());
