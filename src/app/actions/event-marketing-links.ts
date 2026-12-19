@@ -10,9 +10,16 @@ export type { EventMarketingLink }
 export interface EventMarketingLinksResult {
   success: boolean
   links?: EventMarketingLink[]
+  /** Channels whose link could not be created or refreshed, when some failed. */
+  failedChannels?: string[]
   error?: string
 }
 
+/**
+ * Creates or refreshes an event's automatic links for the event page. Server code that has
+ * already checked permissions (event save, cron) calls EventMarketingService.generateLinks
+ * directly instead.
+ */
 export async function generateEventMarketingLinks(eventId: string): Promise<EventMarketingLinksResult> {
   try {
     const canManageEvents = await checkUserPermission('events', 'manage')
@@ -20,7 +27,16 @@ export async function generateEventMarketingLinks(eventId: string): Promise<Even
       return { success: false, error: 'Insufficient permissions to manage marketing links' }
     }
 
-    const links = await EventMarketingService.generateLinks(eventId)
+    const { failedChannels } = await EventMarketingService.generateLinks(eventId)
+    const links = await EventMarketingService.getLinks(eventId)
+    if (failedChannels.length > 0) {
+      return {
+        success: false,
+        links,
+        failedChannels,
+        error: `Some marketing links could not be generated (${failedChannels.join(', ')}). Try again.`,
+      }
+    }
     return { success: true, links }
   } catch (error: unknown) {
     console.error('Unexpected error generating marketing links', error)
@@ -41,10 +57,6 @@ export async function getEventMarketingLinks(eventId: string): Promise<EventMark
     console.error('Unexpected error loading marketing links', error)
     return { success: false, error: getErrorMessage(error) }
   }
-}
-
-export async function regenerateEventMarketingLinks(eventId: string): Promise<EventMarketingLinksResult> {
-  return generateEventMarketingLinks(eventId)
 }
 
 export async function generateSingleMarketingLink(

@@ -99,33 +99,34 @@ export default async function EventDetailPage({ params }: PageProps) {
     }
   }
 
-  // Fetch marketing links (non-fatal)
+  // Marketing links and sent messages load together (both non-fatal). Sent messages carry
+  // guests' phones and SMS bodies, so they need messages.view as well; without it the card is
+  // hidden rather than reported as a failed load.
   let marketingLinks: EventMarketingLink[] = []
+  let marketingMessages: EventMarketingMessage[] | null = null
   if (eventData) {
-    try {
-      const linksResult = await getEventMarketingLinks(eventId)
-      if (linksResult.links) {
-        marketingLinks = linksResult.links
-      } else {
-        errors.push('Marketing links could not be loaded.')
-      }
-    } catch {
+    const messagesPermission = await getCurrentUserModuleActions('messages')
+    const canViewMessages =
+      !('error' in messagesPermission) && messagesPermission.actions.includes('view')
+
+    const [linksOutcome, messagesOutcome] = await Promise.allSettled([
+      getEventMarketingLinks(eventId),
+      canViewMessages ? getEventMarketingMessages(eventId) : Promise.resolve(null),
+    ])
+
+    if (linksOutcome.status === 'fulfilled' && linksOutcome.value.links) {
+      marketingLinks = linksOutcome.value.links
+    } else {
       errors.push('Marketing links could not be loaded.')
     }
-  }
 
-  // Fetch sent marketing messages (non-fatal)
-  let marketingMessages: EventMarketingMessage[] = []
-  if (eventData) {
-    try {
-      const messagesResult = await getEventMarketingMessages(eventId)
-      if (messagesResult.messages) {
-        marketingMessages = messagesResult.messages
+    if (canViewMessages) {
+      if (messagesOutcome.status === 'fulfilled' && messagesOutcome.value?.messages) {
+        marketingMessages = messagesOutcome.value.messages
       } else {
+        marketingMessages = []
         errors.push('Sent marketing messages could not be loaded.')
       }
-    } catch {
-      errors.push('Sent marketing messages could not be loaded.')
     }
   }
 

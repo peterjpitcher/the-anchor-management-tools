@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils';
-import { generateEventMarketingLinks } from '@/app/actions/event-marketing-links';
+import { EventMarketingService } from '@/services/event-marketing';
 import { z } from 'zod';
 import { sendSMS } from '@/lib/twilio';
 import { buildEventCancelledSms, buildRefundNote } from '@/lib/sms/templates';
@@ -550,6 +550,32 @@ export const eventSchema = z.object({
   ).optional()
 })
 
+const MARKETING_LINKS_WARNING =
+  'Event saved but marketing links failed to generate. You can retry from the event detail page.'
+
+/**
+ * Creates or refreshes an event's automatic marketing links after a save. Never throws: a link
+ * problem must not fail the save, so it returns a warning for the person instead. The caller
+ * has already checked events.manage, so the service is called directly rather than through
+ * the server action (which re-checked it and reported failure as a value, not a throw).
+ */
+export async function refreshMarketingLinksAfterSave(eventId: string): Promise<string | null> {
+  try {
+    const { failedChannels } = await EventMarketingService.generateLinks(eventId)
+    if (failedChannels.length === 0) return null
+    logger.warn('Some marketing links failed to generate', {
+      metadata: { eventId, failedChannels },
+    })
+    return MARKETING_LINKS_WARNING
+  } catch (e) {
+    logger.warn('Failed to generate marketing links', {
+      error: e instanceof Error ? e : new Error(String(e)),
+      metadata: { eventId },
+    })
+    return MARKETING_LINKS_WARNING
+  }
+}
+
 export class EventService {
   static async createEvent(input: CreateEventInput) {
     const supabase = await createClient();
@@ -655,17 +681,8 @@ export class EventService {
     })
     const savedEvent = cutoffEvent || discountEvent || event
 
-    // Attempt marketing link generation — non-blocking for save, but capture failures
-    let marketingLinksWarning: string | null = null
-    try {
-      await generateEventMarketingLinks(savedEvent.id)
-    } catch (e) {
-      logger.warn('Failed to generate marketing links', {
-        error: e instanceof Error ? e : new Error(String(e)),
-        metadata: { eventId: savedEvent.id }
-      })
-      marketingLinksWarning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
-    }
+    // Marketing link generation: non-blocking for the save, but failures become a warning.
+    const marketingLinksWarning = await refreshMarketingLinksAfterSave(savedEvent.id)
 
     return { ...savedEvent, marketingLinksWarning };
   }
@@ -972,17 +989,8 @@ export class EventService {
     })
     const savedEvent = cutoffEvent || discountEvent || event
 
-    // Attempt marketing link refresh — non-blocking for save, but capture failures
-    let marketingLinksWarning: string | null = null
-    try {
-      await generateEventMarketingLinks(savedEvent.id)
-    } catch (e) {
-      logger.warn('Failed to refresh marketing links', {
-        error: e instanceof Error ? e : new Error(String(e)),
-        metadata: { eventId: event.id }
-      })
-      marketingLinksWarning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
-    }
+    // Marketing link refresh: non-blocking for the save, but failures become a warning.
+    const marketingLinksWarning = await refreshMarketingLinksAfterSave(savedEvent.id)
 
     const before: EventChangeSnapshot = {}
     for (const field of AUDITED_EVENT_FIELDS) {

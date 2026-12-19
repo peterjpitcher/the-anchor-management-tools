@@ -16,7 +16,7 @@ const impact = vi.hoisted(() => ({ value: null as EventBookingImpact | null, cal
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
-vi.mock('@/app/actions/event-marketing-links', () => ({ generateEventMarketingLinks: vi.fn(async () => undefined) }))
+vi.mock('@/services/event-marketing', () => ({ EventMarketingService: { generateLinks: vi.fn(async () => ({ failedChannels: [] })) } }))
 vi.mock('@/lib/events/event-change-guard', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/events/event-change-guard')>()
   return {

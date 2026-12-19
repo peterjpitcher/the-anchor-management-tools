@@ -79,7 +79,7 @@ describe('EventMarketingService mutation guards', () => {
 
         if (table === 'short_links') {
           return {
-            select: vi.fn().mockReturnValue({ contains: linksContains }),
+            select: vi.fn().mockReturnValue({ eq: linksContains }),
             update,
             insert,
           }
@@ -169,7 +169,7 @@ describe('EventMarketingService.getSentMessages', () => {
               if (columns.includes('metadata')) {
                 return {
                   eq: vi.fn().mockReturnValue({
-                    contains: vi.fn().mockReturnValue({
+                    eq: vi.fn().mockReturnValue({
                       order: vi.fn().mockReturnValue({
                         limit: vi.fn().mockResolvedValue({ data: [], error: null }),
                       }),
@@ -215,7 +215,7 @@ describe('EventMarketingService.getSentMessages', () => {
     ])
   })
 
-  it('includes metadata-tagged bulk campaigns when the messages metadata column is available', async () => {
+  it('includes metadata-tagged bulk campaigns', async () => {
     const metadataMessageRows = [
       {
         id: 'message-2',
@@ -261,7 +261,7 @@ describe('EventMarketingService.getSentMessages', () => {
 
               return {
                 eq: vi.fn().mockReturnValue({
-                  contains: vi.fn().mockReturnValue({
+                  eq: vi.fn().mockReturnValue({
                     order: vi.fn().mockReturnValue({
                       limit: vi.fn().mockResolvedValue({ data: metadataMessageRows, error: null }),
                     }),
@@ -365,7 +365,7 @@ describe('EventMarketingService.getSentMessages', () => {
               if (columns.includes('metadata')) {
                 return {
                   eq: vi.fn().mockReturnValue({
-                    contains: vi.fn().mockReturnValue({
+                    eq: vi.fn().mockReturnValue({
                       order: vi.fn().mockReturnValue({
                         limit: vi.fn().mockResolvedValue({ data: [], error: null }),
                       }),

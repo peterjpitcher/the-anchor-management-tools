@@ -46,7 +46,7 @@ import {
   deleteEvent,
 } from '@/app/actions/events'
 import {
-  regenerateEventMarketingLinks,
+  generateEventMarketingLinks,
 } from '@/app/actions/event-marketing-links'
 import { EventTicketTypesCard } from './EventTicketTypesCard'
 import { EventChangesAfterBookingCard } from './EventChangesAfterBookingCard'
@@ -108,7 +108,8 @@ interface EventDetailClientProps {
   event: Event | null
   bookings: EventBookingRow[]
   marketingLinks: EventMarketingLink[]
-  marketingMessages: EventMarketingMessage[]
+  /** Null when the viewer lacks messages.view: the sent-messages card is then hidden. */
+  marketingMessages: EventMarketingMessage[] | null
   categories: EventCategory[]
   transferEvents: Event[]
   permissions: { canEdit: boolean; canDelete: boolean; canManage: boolean }
@@ -540,12 +541,12 @@ export default function EventDetailClient({
 
   const handleRegenerateLinks = useCallback(async () => {
     if (!event) return
-    const result = await regenerateEventMarketingLinks(event.id)
-    if (result.links) {
-      setLinks(result.links)
-      toast.success('Marketing links regenerated')
-    } else if (result.error) {
+    const result = await generateEventMarketingLinks(event.id)
+    if (result.links) setLinks(result.links)
+    if (result.error) {
       toast.error(result.error)
+    } else if (result.links) {
+      toast.success('Marketing links regenerated')
     }
   }, [event])
 
@@ -759,7 +760,7 @@ export default function EventDetailClient({
                 bookings={activeBookings}
                 canManage={permissions.canManage}
               />
-              <MarketingMessagesCard messages={marketingMessages} />
+              {marketingMessages && <MarketingMessagesCard messages={marketingMessages} />}
             </div>
           )}
 
