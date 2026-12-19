@@ -9,7 +9,9 @@ Migrations under test (applied over production's engine as rebuilt by table_book
       - check_table_availability_v06 asks the repack planner for at most table_repack_availability_max_plans
         slots per request.
   * 20261219193310_table_booking_staff_moves.sql
-      - reschedule_table_booking_v07 (BOH date/time change in one transaction);
+      - reschedule_table_booking_v07 (BOH date/time change in one transaction; a length-only change on a
+        booking under way, a joined set kept when a single table is also free, and a staff Christmas
+        party above the online ceiling kept on tables that are not joined);
       - create_table_booking_staff_v07 (preferred tables applied in the same transaction);
       - assign_walk_in_tables_v01 (walk-in assignments under the table_alloc lock).
 """
@@ -189,6 +191,77 @@ def main():
         expect(reschedule(mover, time='19:15')['state'], 'updated',
                'and a booking already in the window does not count against itself')
         sql("UPDATE system_settings SET value = '{\"value\": false}' WHERE key = 'kitchen_pacing_enabled';")
+
+        # ---- 3b. review of PR 533: length-only edits, joined sets, large Christmas parties --------------
+        # A change of length alone on a booking already under way is allowed (the BOH editor sends the
+        # booking's own start with it); moving the arrival into the past is still refused.
+        db.clear()
+        started = sql("SELECT to_char(date_trunc('minute', now()) - interval '30 minutes', 'YYYY-MM-DD HH24:MI');")
+        s_day, s_time = started.split(' ')
+        ongoing = db.book(2, ['high4'], day=s_day, start=s_time, minutes=120)
+        longer = reschedule(ongoing, day=s_day, time=s_time, minutes=150)
+        expect(longer['state'], 'updated', 'reschedule: a longer stay for a booking already under way is accepted')
+        expect(sql(f"SELECT duration_minutes::text || ' ' || (end_datetime - start_datetime)::text FROM table_bookings WHERE id = '{ongoing}';"),
+               '150 02:30:00', 'and the guest window is the new length from the same start')
+        expect(tables_of(ongoing), 'High 4', 'and the table hold is stretched on the same table')
+        db.book(2, ['high4'], day=s_day,
+                start=sql("SELECT to_char(date_trunc('minute', now()) + interval '2 hours 10 minutes', 'HH24:MI');"),
+                minutes=60, customer=OTHER)
+        sql(f"UPDATE table_bookings SET table_pinned = true WHERE id = '{ongoing}';")
+        expect(reschedule(ongoing, day=s_day, time=s_time, minutes=180).get('reason'), 'table_unavailable',
+               'but the tables are still checked for a longer window (pinned, next guest on the table)')
+        earlier = sql("SELECT to_char(date_trunc('minute', now()) - interval '60 minutes', 'HH24:MI');")
+        if sql("SELECT (date_trunc('minute', now()) - interval '60 minutes')::date::text;") == s_day:
+            expect(reschedule(ongoing, day=s_day, time=earlier, minutes=150).get('reason'), 'in_past',
+                   'reschedule: moving the arrival of an ongoing booking to an earlier past time is refused')
+
+        # A booking on a joined set keeps it at a new time even when a single table would seat the party:
+        # the allocator lists no joined set then, so the set is checked table by table.
+        db.clear()
+        joined = db.book(5, ['dr4a', 'dr4b'], start='18:00', minutes=120)
+        sql(f"UPDATE table_bookings SET table_pinned = true WHERE id = '{joined}';")
+        moved = reschedule(joined, time='19:00', bypass_cutoff=True)
+        expect(moved['state'], 'updated', 'reschedule: a pinned joined set that is free at the new time is kept, not refused')
+        expect(tables_of(joined), 'Dining Room 4a + Dining Room 4b', 'and it is still on both tables')
+        expect(moved['tables_changed'], False, 'and the answer says the tables did not change')
+        sql(f"UPDATE table_bookings SET table_pinned = false WHERE id = '{joined}';")
+        moved = reschedule(joined, time='18:30', bypass_cutoff=True)
+        expect((moved['state'], tables_of(joined)), ('updated', 'Dining Room 4a + Dining Room 4b'),
+               'reschedule: an unpinned joined set free at the new time is kept too')
+        sql(f"UPDATE table_bookings SET table_pinned = true WHERE id = '{joined}';")
+        db.book(2, ['dr4b'], start='13:00', minutes=120, customer=OTHER)
+        expect(reschedule(joined, time='13:30').get('reason'), 'table_unavailable',
+               'reschedule: a pinned joined set with one table taken at the new time is refused')
+        expect(tables_of(joined), 'Dining Room 4a + Dining Room 4b', 'and it keeps its tables')
+        sql(f"UPDATE table_bookings SET table_pinned = false WHERE id = '{joined}';")
+        moved = reschedule(joined, time='13:30')
+        expect(moved['state'], 'updated', 'reschedule: unpinned, the same move goes to the best free tables')
+        check(f"(SELECT NOT EXISTS (SELECT 1 FROM booking_table_assignments WHERE table_booking_id = '{joined}' AND table_id = '{KEYS['dr4b']}'))",
+              'and off the taken table')
+
+        # A staff Christmas party above the online Christmas ceiling (26) keeps the allow_unjoined
+        # allowance create_table_booking_staff_v06 seated it with.
+        db.clear()
+        xmas_period = '00000000-0000-0000-0000-00000000eeee'
+        sql(f"INSERT INTO booking_periods(id, code, name, period_kind, is_active, starts_on, ends_on) VALUES "
+            f"('{xmas_period}', 'xmas37', 'Christmas 2037', 'christmas', true, '2037-12-01', '2037-12-24') "
+            "ON CONFLICT (id) DO NOTHING;")
+        xday = '2037-12-02'
+        big_party = db.book(30, ['dr4a', 'dr4b', 'dr6a', 'dr6b', 'dr6c', 'big'], day=xday, start='13:00', minutes=120)
+        sql(f"UPDATE table_bookings SET booking_period_id = '{xmas_period}', booking_period_answer = true, "
+            f"booking_type = 'christmas' WHERE id = '{big_party}';")
+        db.book(2, ['dr4a'], day=xday, start='18:00', minutes=120, customer=OTHER)
+        moved = reschedule(big_party, day=xday, time='18:30', bypass_cutoff=True)
+        expect(moved['state'], 'updated',
+               'reschedule: a staff Christmas party of 30 moves across tables that are not joined (allow_unjoined carried)')
+        expect(moved['tables_unjoined'], True, 'and the answer says the tables are not joined')
+        check(f"(SELECT sum(t.capacity) >= 30 AND NOT bool_or(t.id = '{KEYS['dr4a']}') FROM booking_table_assignments a "
+              f"JOIN tables t ON t.id = a.table_id WHERE a.table_booking_id = '{big_party}')",
+              'and the new tables seat 30 without the taken one')
+        sql(f"UPDATE table_bookings SET booking_period_answer = false, booking_type = 'regular' WHERE id = '{big_party}';")
+        db.book(2, ['low4a'], day=xday, start='20:30', minutes=120, customer=OTHER)
+        expect(reschedule(big_party, day=xday, time='20:30', bypass_cutoff=True).get('reason'), 'no_table',
+               'reschedule: the allowance is only for an accepted Christmas booking (no joined set holds 30)')
 
         # ---- 4. create_table_booking_staff_v07 with preferred tables ------------------------------------
         def staff_v07(party, preferred, customer=CUSTOMER, time='19:00', channel='walkin'):

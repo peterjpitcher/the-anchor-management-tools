@@ -6,7 +6,9 @@
 --    the assignments back if the booking update failed. A new date never met kitchen pacing, the
 --    last-orders cut-off or the seasonal deposit rule. This function does it in one transaction under
 --    the same venue lock the booking function takes (table_alloc):
---      * refuses a time already passed (in_past);
+--      * refuses a start already passed (in_past) when the arrival moves; a change of length alone
+--        (start unchanged) may be made to a booking already under way, and skips the last-orders and
+--        pacing checks too, which are about the arrival;
 --      * refuses a move onto a DATE covered by a different seasonal period than the one the booking
 --        was taken under (seasonal_period_change). Re-pricing a seasonal deposit on a move is not done:
 --        a manager cancels and rebooks instead. A change of time on the same date is never refused for
@@ -15,9 +17,12 @@
 --        unless p_bypass_cutoff, as staff creation already bypasses it;
 --      * kitchen pacing (food), counted exactly as create_table_booking_core_v06 counts it but leaving
 --        this booking out, unless p_bypass_pacing;
---      * keeps the booking's tables when they are free at the new time (the allocator's preferred set),
+--      * keeps the booking's tables when each is free at the new time (checked table by table against
+--        the allocator's reasons, as the allocator lists no joined set when a single table would do),
 --        otherwise picks the best valid tables with the allocator, the staff channel and this booking
---        excluded. A pinned booking keeps its tables or is refused (table_unavailable);
+--        excluded. A pinned booking keeps its tables or is refused (table_unavailable). A staff
+--        Christmas party above the online Christmas ceiling keeps the allow_unjoined allowance
+--        create_table_booking_staff_v06 seated it with (tables_unjoined in the answer);
 --      * an outside booking is checked against the outside table cap instead (outside_full);
 --      * the guest window goes to the booking, the guest window plus the turnaround gap the booking
 --        already carried goes to the table hold, and high chairs are re-granted over the guest window.
@@ -83,6 +88,12 @@ DECLARE
   v_outside_used integer;
   v_high_chairs integer;
   v_date_changed boolean;
+  v_start_moved boolean;
+  v_overrides public.table_allocation_overrides;
+  v_period_kind text;
+  v_keep boolean;
+  v_best_ids uuid[];
+  v_best_names text[];
 BEGIN
   IF p_table_booking_id IS NULL OR p_booking_date IS NULL OR p_booking_time IS NULL OR p_start_datetime IS NULL
      OR p_duration_minutes IS NULL OR p_duration_minutes < 30 THEN
@@ -104,11 +115,19 @@ BEGIN
     RETURN jsonb_build_object('state', 'blocked', 'reason', 'event_linked');
   END IF;
 
-  IF p_start_datetime <= v_now THEN
+  v_date_changed := v_tb.booking_date IS DISTINCT FROM p_booking_date;
+  -- A change of length alone (the BOH editor sends the booking's own start with it) is not a move of
+  -- the guest's arrival: a booking already under way may still be lengthened or shortened. The
+  -- in-past, last-orders and pacing checks are about the arrival, so they apply only when it moves;
+  -- the tables are always checked for the new window.
+  v_start_moved := v_date_changed
+    OR v_tb.booking_time IS DISTINCT FROM p_booking_time
+    OR v_tb.start_datetime IS DISTINCT FROM p_start_datetime;
+
+  IF v_start_moved AND p_start_datetime <= v_now THEN
     RETURN jsonb_build_object('state', 'blocked', 'reason', 'in_past');
   END IF;
 
-  v_date_changed := v_tb.booking_date IS DISTINCT FROM p_booking_date;
   v_purpose := COALESCE(v_tb.booking_purpose, 'food');
 
   -- A seasonal deposit is priced for the period the booking was taken under. A move onto a date under
@@ -121,7 +140,7 @@ BEGIN
   END IF;
 
   -- Last orders: food may not start in the kitchen's final 30 minutes, as create_table_booking_core_v06.
-  IF v_purpose = 'food' AND NOT COALESCE(p_bypass_cutoff, false) THEN
+  IF v_start_moved AND v_purpose = 'food' AND NOT COALESCE(p_bypass_cutoff, false) THEN
     SELECT COALESCE(sh.kitchen_opens, bh.kitchen_opens) AS kitchen_opens,
            COALESCE(sh.kitchen_closes, bh.kitchen_closes) AS kitchen_closes
       INTO v_hours
@@ -145,7 +164,7 @@ BEGIN
   END IF;
 
   -- Kitchen pacing on arrivals, as create_table_booking_core_v06 counts it, without this booking.
-  IF v_purpose = 'food' AND NOT COALESCE(p_bypass_pacing, false)
+  IF v_start_moved AND v_purpose = 'food' AND NOT COALESCE(p_bypass_pacing, false)
      AND public.get_setting_bool('kitchen_pacing_enabled', false) THEN
     v_is_sunday := EXTRACT(DOW FROM p_booking_date)::integer = 0;
     v_window := public.get_setting_int('kitchen_pacing_window_minutes', 30);
@@ -201,19 +220,52 @@ BEGIN
       RETURN jsonb_build_object('state', 'blocked', 'reason', 'outside_full');
     END IF;
   ELSE
-    -- The booking's own tables first (the allocator's preferred set), else the best valid tables.
-    SELECT c.table_ids, c.table_names
-      INTO v_new_ids, v_new_names
-      FROM public.find_table_allocation_candidates(
+    -- A staff Christmas party above the online Christmas ceiling was seated by
+    -- create_table_booking_staff_v06 across tables that are not joined (allow_unjoined, owner decision
+    -- of 10 November 2026): no joined set holds it. The same allowance carries to a move, derived the
+    -- same way: an accepted booking under a Christmas period (the seasonal check above keeps a move
+    -- inside the booking's own period) for more than table_booking_max_party_christmas_online.
+    IF v_tb.booking_period_id IS NOT NULL
+       AND (v_tb.booking_period_answer IS TRUE OR v_tb.booking_type::text = 'christmas')
+       AND v_tb.party_size > public.get_setting_int('table_booking_max_party_christmas_online', 26) THEN
+      SELECT p.period_kind INTO v_period_kind FROM public.booking_periods p WHERE p.id = v_tb.booking_period_id;
+      IF v_period_kind = 'christmas' THEN
+        v_overrides := ROW(false, false, true, false)::public.table_allocation_overrides;
+      END IF;
+    END IF;
+
+    -- One allocator call answers both questions. The booking's own tables are kept when none of
+    -- them is unusable for the new window (this booking left out) and they still seat the party. This
+    -- is checked table by table, not by looking for the set among the ranked candidates: the
+    -- allocator lists no joined set at all when any single table would do, so a booking on joined
+    -- tables would otherwise never find its own set. A walk-in hold bites only on a lone table, as in
+    -- the allocator (held tables may be joined). Otherwise the best valid tables.
+    WITH c AS (
+      SELECT * FROM public.find_table_allocation_candidates(
              p_start_datetime, v_occupancy_end, v_tb.party_size, v_purpose,
              COALESCE(v_tb.high_chair_count, 0), COALESCE(v_tb.requires_accessible_table, false),
-             v_current, 'staff', p_table_booking_id, NULL, v_now) c
-     WHERE c.rank IS NOT NULL AND c.reason_code IS NULL
-       AND (NOT COALESCE(v_tb.table_pinned, false)
-            OR (SELECT array_agg(x ORDER BY x) FROM unnest(c.table_ids) x) = v_current)
-     ORDER BY CASE WHEN (SELECT array_agg(x ORDER BY x) FROM unnest(c.table_ids) x) = v_current THEN 0 ELSE 1 END,
-              c.rank
-     LIMIT 1;
+             v_current, 'staff', p_table_booking_id, v_overrides, v_now)
+    )
+    SELECT v_current IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM c
+                WHERE c.rank IS NULL
+                  AND c.table_ids[1] = ANY (v_current)
+                  AND (c.reason_code IN ('table_not_bookable', 'not_accessible', 'no_high_chair_here', 'table_occupied',
+                                         'table_communal', 'table_private_block', 'table_blocked')
+                       OR (c.reason_code = 'table_held' AND cardinality(v_current) = 1)))
+             AND (SELECT COALESCE(sum(t.capacity), 0) FROM public.tables t WHERE t.id = ANY (v_current)) >= v_tb.party_size,
+           (SELECT c.table_ids FROM c WHERE c.rank IS NOT NULL AND c.reason_code IS NULL ORDER BY c.rank LIMIT 1),
+           (SELECT c.table_names FROM c WHERE c.rank IS NOT NULL AND c.reason_code IS NULL ORDER BY c.rank LIMIT 1)
+      INTO v_keep, v_best_ids, v_best_names;
+
+    IF v_keep THEN
+      v_new_ids := v_current;
+      v_new_names := public.table_names_in_order(v_current);
+    ELSIF NOT COALESCE(v_tb.table_pinned, false) OR v_current IS NULL THEN
+      v_new_ids := v_best_ids;
+      v_new_names := v_best_names;
+    END IF;
 
     IF v_new_ids IS NULL OR cardinality(v_new_ids) = 0 THEN
       RETURN jsonb_build_object('state', 'blocked',
@@ -251,6 +303,8 @@ BEGIN
     'state', 'updated',
     'table_ids', to_jsonb(v_new_ids),
     'table_names', to_jsonb(v_new_names),
+    'tables_unjoined', COALESCE((v_overrides).allow_unjoined, false) AND v_new_ids IS NOT NULL
+      AND cardinality(v_new_ids) > 1 AND NOT public.tables_are_connected(v_new_ids),
     'tables_changed', v_new_ids IS NOT NULL
       AND (SELECT array_agg(x ORDER BY x) FROM unnest(v_new_ids) x) IS DISTINCT FROM v_current,
     'old_booking_date', v_tb.booking_date,
@@ -267,7 +321,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.reschedule_table_booking_v07(uuid, date, time without time zone, integer, timestamptz, boolean, boolean, uuid) IS
-  'Moves a table booking to a new date, time or length in one transaction under the table_alloc lock: in-past, seasonal period, last-orders cut-off and kitchen pacing checks, tables kept when free or re-picked by the allocator, turnaround gap carried, high chairs re-granted.';
+  'Moves a table booking to a new date, time or length in one transaction under the table_alloc lock: in-past, last-orders cut-off and kitchen pacing checks when the arrival moves, seasonal period check on a new date, tables kept when each is free or re-picked by the allocator (allow_unjoined for a staff Christmas party above the online ceiling), turnaround gap carried, high chairs re-granted.';
 
 CREATE OR REPLACE FUNCTION public.create_table_booking_staff_v07(
   p_customer_id uuid, p_booking_date date, p_booking_time time without time zone, p_party_size integer,
