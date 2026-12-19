@@ -1,8 +1,7 @@
-import { Ratelimit } from '@upstash/ratelimit'
-import { Redis } from '@upstash/redis'
 import { NextRequest, NextResponse } from 'next/server'
 import { createRateLimiter } from '@/lib/rate-limit'
 import { logger } from '@/lib/logger'
+import { getUpstashLimiter } from '@/lib/upstash-limiter'
 
 type RateLimitOptions = {
   prefix: string
@@ -28,8 +27,6 @@ export type DistributedRateLimitDecision =
   | { limited: false }
   | { limited: true; retryAfterSeconds: number; limit: number; remaining: number; resetAt: Date }
 
-const limiterCache = new Map<string, Ratelimit>()
-
 function getClientIp(request: NextRequest): string {
   const forwardedFor = request.headers.get('x-forwarded-for')
   if (forwardedFor) {
@@ -37,30 +34,6 @@ function getClientIp(request: NextRequest): string {
   }
 
   return request.headers.get('x-real-ip') || request.headers.get('cf-connecting-ip') || 'unknown'
-}
-
-function getUpstashLimiter(options: RateLimitOptions): Ratelimit | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN
-
-  if (!url || !token) {
-    return null
-  }
-
-  const cacheKey = `${options.prefix}:${options.window}:${options.max}`
-  const existing = limiterCache.get(cacheKey)
-  if (existing) {
-    return existing
-  }
-
-  const limiter = new Ratelimit({
-    redis: new Redis({ url, token }),
-    limiter: Ratelimit.slidingWindow(options.max, options.window),
-    analytics: true,
-    prefix: options.prefix,
-  })
-  limiterCache.set(cacheKey, limiter)
-  return limiter
 }
 
 function windowToMs(window: RateLimitOptions['window']): number {

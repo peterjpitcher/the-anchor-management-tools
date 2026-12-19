@@ -8,6 +8,10 @@ import { toZonedTime } from 'date-fns-tz'
 
 const TIMEZONE = 'Europe/London'
 
+// The website reads this on every page. Hours change rarely, and "open now" moving a minute late
+// at the door is fine, so a shared cache answers most requests without touching the database.
+const CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=300'
+
 type TimeWindow = {
   opens: string | null
   closes: string | null
@@ -24,36 +28,44 @@ export async function GET(_request: NextRequest) {
     const todayIso = toLocalIsoDate(now)
     const yesterdayIso = shiftIsoDate(todayIso, -1) as string
 
-    // The version in force today, not every row: selecting the whole table would
-    // mix versions together once a future schedule has been published.
-    const activeVersion = await getActiveVersion(todayIso, supabase)
-    if (!activeVersion) {
-      return NextResponse.json({ error: 'Failed to fetch business hours' }, { status: 500 })
-    }
-
-    const { data: businessHours, error: hoursError } = await supabase
-      .from('business_hours')
-      .select('day_of_week, opens, closes, kitchen_opens, kitchen_closes, is_closed')
-      .eq('version_id', activeVersion.id)
-      .order('day_of_week', { ascending: true })
-
-    if (hoursError) {
-      return NextResponse.json({ error: 'Failed to fetch business hours' }, { status: 500 })
-    }
-
     const londonNow = toZonedTime(now, TIMEZONE)
     const today = startOfDay(londonNow)
     const thirtyDaysFromNow = addDays(today, 30)
 
-    // Yesterday's row as well: from midnight until an after-midnight close, yesterday's
-    // hours are the ones in force. It is only used for that, never returned below.
-    const { data: specialRows, error: specialError } = await supabase
-      .from('special_hours')
-      .select('date, opens, closes, kitchen_opens, kitchen_closes, is_closed, is_kitchen_closed, schedule_config')
-      .gte('date', yesterdayIso)
-      .lte('date', format(thirtyDaysFromNow, 'yyyy-MM-dd'))
-      .order('date', { ascending: true })
+    // The three reads do not depend on each other, so they run together.
+    const [hoursResult, specialResult, yesterdayRegular] = await Promise.all([
+      // The version in force today, not every row: selecting the whole table would
+      // mix versions together once a future schedule has been published.
+      getActiveVersion(todayIso, supabase).then(async (activeVersion) => {
+        if (!activeVersion) return null
+        return supabase
+          .from('business_hours')
+          .select('day_of_week, opens, closes, kitchen_opens, kitchen_closes, is_closed')
+          .eq('version_id', activeVersion.id)
+          .order('day_of_week', { ascending: true })
+      }),
+      // Yesterday's row as well: from midnight until an after-midnight close, yesterday's
+      // hours are the ones in force. It is only used for that, never returned below.
+      supabase
+        .from('special_hours')
+        .select('date, opens, closes, kitchen_opens, kitchen_closes, is_closed, is_kitchen_closed, schedule_config')
+        .gte('date', yesterdayIso)
+        .lte('date', format(thirtyDaysFromNow, 'yyyy-MM-dd'))
+        .order('date', { ascending: true }),
+      // Yesterday's regular hours, through the version in force yesterday. Only needed when
+      // yesterday had no special row, so a failure here is held until it is needed.
+      getBusinessHoursForDates([yesterdayIso], supabase).then(
+        (byDate) => ({ ok: true as const, hours: byDate.get(yesterdayIso) }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+    ])
 
+    if (!hoursResult || hoursResult.error) {
+      return NextResponse.json({ error: 'Failed to fetch business hours' }, { status: 500 })
+    }
+    const businessHours = hoursResult.data
+
+    const { data: specialRows, error: specialError } = specialResult
     if (specialError) {
       return NextResponse.json({ error: 'Failed to fetch special hours' }, { status: 500 })
     }
@@ -86,8 +98,8 @@ export async function GET(_request: NextRequest) {
     // to 01:00), so from midnight until that close yesterday's hours still apply. Yesterday's
     // regular row is resolved through the version in force yesterday, which is not today's
     // on the day a new schedule starts.
-    const yesterdayHours =
-      yesterdaySpecial ?? (await getBusinessHoursForDates([yesterdayIso], supabase)).get(yesterdayIso)
+    if (!yesterdaySpecial && !yesterdayRegular.ok) throw yesterdayRegular.error
+    const yesterdayHours = yesterdaySpecial ?? (yesterdayRegular.ok ? yesterdayRegular.hours : undefined)
     const { isOpen } = resolveOpenNow(now, { today: todayWindow, yesterday: yesterdayHours })
 
     return NextResponse.json({
@@ -124,7 +136,7 @@ export async function GET(_request: NextRequest) {
         kitchen_close_time: entry.kitchen_closes || entry.closes,
         is_closed: entry.is_closed,
       })),
-    })
+    }, { headers: { 'Cache-Control': CACHE_CONTROL } })
   } catch (error) {
     console.error('Business hours API error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

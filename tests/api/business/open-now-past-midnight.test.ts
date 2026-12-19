@@ -372,3 +372,12 @@ describe('the closing time in force', () => {
     })
   })
 })
+
+describe('the legacy route is cacheable', () => {
+  it('lets a shared cache hold it for a minute and serve it stale while it refreshes', async () => {
+    vi.setSystemTime(new Date('2026-09-11T13:00:00Z'))
+    const response = await getLegacyBusinessHours(new NextRequest('https://management.orangejelly.co.uk/api/business-hours'))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('public, s-maxage=60, stale-while-revalidate=300')
+  })
+})
