@@ -813,8 +813,7 @@ export default function PrivateBookingsClient({
                   {visibleBookings.map((booking) => (
                     <TableRow
                       key={booking.id}
-                      className="cursor-pointer"
-                      onClick={() => router.push(`/private-bookings/${booking.id}`)}
+                      href={`/private-bookings/${booking.id}`}
                     >
                       <TableCell>
                         {booking.is_date_tbd ? (
