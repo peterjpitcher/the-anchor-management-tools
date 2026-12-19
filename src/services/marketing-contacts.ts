@@ -718,21 +718,15 @@ export interface EligibilityInput {
 }
 
 /**
- * Records a human's eligibility decision.
- *
- * The 'eligible' guard is checked here as well as by the database constraint so the person
- * gets a sentence explaining what is missing rather than a raw constraint violation.
+ * Builds the update for one eligibility decision, or throws a sentence saying what is missing.
+ * Shared by the single and bulk paths so every row meets the same evidence rules.
  */
-export async function setEligibility(
-  id: string,
+function buildEligibilityPayload(
+  existing: BusinessContact,
   input: EligibilityInput,
   userId: string,
-): Promise<BusinessContact> {
-  const supabase = createAdminClient()
-
-  const existing = await getContact(id)
-  if (!existing) throw new Error('Contact not found')
-
+  now: string,
+): Record<string, unknown> {
   const marketingBasis =
     input.marketingBasis !== undefined ? input.marketingBasis : existing.marketingBasis
   const basisEvidence =
@@ -748,7 +742,6 @@ export async function setEligibility(
   }
 
   const subscriberType = input.subscriberType ?? existing.subscriberType
-  const now = new Date().toISOString()
 
   const payload: Record<string, unknown> = {
     eligibility_status: input.eligibilityStatus,
@@ -765,6 +758,27 @@ export async function setEligibility(
     payload.subscriber_type_verified_at = now
   }
 
+  return payload
+}
+
+/**
+ * Records a human's eligibility decision.
+ *
+ * The 'eligible' guard is checked here as well as by the database constraint so the person
+ * gets a sentence explaining what is missing rather than a raw constraint violation.
+ */
+export async function setEligibility(
+  id: string,
+  input: EligibilityInput,
+  userId: string,
+): Promise<BusinessContact> {
+  const supabase = createAdminClient()
+
+  const existing = await getContact(id)
+  if (!existing) throw new Error('Contact not found')
+
+  const payload = buildEligibilityPayload(existing, input, userId, new Date().toISOString())
+
   const { data, error } = await supabase
     .from('business_contacts')
     .update(payload)
@@ -777,6 +791,11 @@ export async function setEligibility(
   return mapBusinessContact(data)
 }
 
+/** Ids per `.in()` read, kept well under PostgREST's URL limit. */
+const ELIGIBILITY_READ_CHUNK = 100
+/** Row updates in flight at once. */
+const ELIGIBILITY_WRITE_CONCURRENCY = 10
+
 /**
  * Applies one eligibility decision to many contacts at once.
  *
@@ -785,8 +804,9 @@ export async function setEligibility(
  * individually is the thing most likely to stall a launch, and a stalled review is what leads
  * to somebody marking the whole list eligible without reading it.
  *
- * Each contact still goes through setEligibility, so the same evidence rules apply to every
- * row and each keeps its own reviewer and timestamp. Failures are collected rather than
+ * The rows are read in one go and written in small parallel batches. Each row still goes
+ * through the same evidence rules as setEligibility (a basis kept from the row counts) and
+ * keeps its own reviewer and timestamp. Failures are collected with their reason rather than
  * thrown, so one bad row cannot silently discard the rest of the batch.
  */
 export async function setEligibilityBulk(
@@ -794,15 +814,59 @@ export async function setEligibilityBulk(
   input: EligibilityInput,
   userId: string,
 ): Promise<{ updated: number; failures: Array<{ id: string; error: string }> }> {
+  const supabase = createAdminClient()
+  const uniqueIds = [...new Set(ids)]
   const failures: Array<{ id: string; error: string }> = []
   let updated = 0
 
-  for (const id of ids) {
+  const existingById = new Map<string, BusinessContact>()
+  for (let i = 0; i < uniqueIds.length; i += ELIGIBILITY_READ_CHUNK) {
+    const chunk = uniqueIds.slice(i, i + ELIGIBILITY_READ_CHUNK)
+    const { data, error } = await supabase.from('business_contacts').select('*').in('id', chunk)
+    if (error) throw new Error(error.message)
+    for (const row of data ?? []) {
+      const contact = mapBusinessContact(row)
+      existingById.set(contact.id, contact)
+    }
+  }
+
+  const now = new Date().toISOString()
+  const writes: Array<{ id: string; payload: Record<string, unknown> }> = []
+  for (const id of uniqueIds) {
+    const existing = existingById.get(id)
+    if (!existing) {
+      failures.push({ id, error: 'Contact not found' })
+      continue
+    }
     try {
-      await setEligibility(id, input, userId)
-      updated++
+      writes.push({ id, payload: buildEligibilityPayload(existing, input, userId, now) })
     } catch (error) {
       failures.push({ id, error: error instanceof Error ? error.message : 'Unknown error' })
+    }
+  }
+
+  for (let i = 0; i < writes.length; i += ELIGIBILITY_WRITE_CONCURRENCY) {
+    const batch = writes.slice(i, i + ELIGIBILITY_WRITE_CONCURRENCY)
+    const results = await Promise.all(
+      batch.map(async ({ id, payload }) => {
+        try {
+          const { data, error } = await supabase
+            .from('business_contacts')
+            .update(payload)
+            .eq('id', id)
+            .select('id')
+            .maybeSingle()
+          if (error) return { id, error: error.message }
+          if (!data) return { id, error: 'Contact not found' }
+          return { id, error: null }
+        } catch (error) {
+          return { id, error: error instanceof Error ? error.message : 'Unknown error' }
+        }
+      }),
+    )
+    for (const result of results) {
+      if (result.error) failures.push({ id: result.id, error: result.error })
+      else updated++
     }
   }
 
