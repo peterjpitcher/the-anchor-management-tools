@@ -2398,6 +2398,7 @@ export async function refundEventBookingManual(input: {
       revalidatePath(`/events/${bookingRow.event_id}`)
     }
     revalidatePath('/events')
+    revalidatePath('/table-bookings/foh')
     revalidateTag('dashboard', { expire: 0 })
 
     return {
@@ -3716,7 +3717,15 @@ export async function decideNoEventRefund(input: {
       operation_status: 'success',
       additional_info: { refund_request_id: parsed.data.requestId, note: parsed.data.note },
     })
+    const { data: decidedBooking } = await supabase.from('bookings')
+      .select('event_id')
+      .eq('id', parsed.data.bookingId)
+      .maybeSingle()
+    if (typeof decidedBooking?.event_id === 'string') {
+      revalidatePath(`/events/${decidedBooking.event_id}`)
+    }
     revalidatePath('/events')
+    revalidatePath('/table-bookings/foh')
     return { success: true }
   } catch (error) {
     logger.error('Unexpected decideNoEventRefund error', {
