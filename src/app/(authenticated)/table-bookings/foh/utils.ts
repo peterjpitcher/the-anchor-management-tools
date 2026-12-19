@@ -2,7 +2,6 @@ import { fromZonedTime } from 'date-fns-tz'
 import { formatDateInLondon, formatTime12Hour, formatTimeInLondon, toLocalIsoDate } from '@/lib/dateUtils'
 import { matchesPhoneSearch } from '@/lib/phone/search-match'
 import {
-  getTableBookingStatusBadgeClasses,
   getTableBookingStatusBlockClasses,
   getTableBookingStatusLabel,
   getTableBookingVisualState,
@@ -47,10 +46,6 @@ export function formatBookingWindow(start?: string | null, end?: string | null, 
   const endLabel = formatFohInstant(end)
   if (startLabel && endLabel) return `${startLabel} - ${endLabel}`
   return fallbackTime ? formatFohClock(fallbackTime) : 'Time unknown'
-}
-
-export function statusBadgeClass(status?: string | null): string {
-  return getTableBookingStatusBadgeClasses(status)
 }
 
 export function statusBlockClass(status?: string | null): string {
