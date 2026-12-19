@@ -14,11 +14,11 @@ import type { StaffCalendarNotesResult } from '@/lib/portal/staff-calendar-notes
 import {
   getBatchHourlyRates,
   calculatePaidHours,
-  calculateActualPaidHours,
   computePlannedShiftPremiumPay,
   computeSessionPremiumPay,
   resolveSessionPremium,
   resolveShiftWindowInstants,
+  rotaBoundedPaidInterval,
   premiumLabel,
   hasPremium,
 } from '@/lib/rota/pay-calculator';
@@ -364,6 +364,7 @@ type SessionRow = {
   premium_reason: string | null;
   premium_start_at: string | null;
   premium_end_at: string | null;
+  pay_outside_rota: boolean | null;
 };
 
 async function buildPeriodSummary(
@@ -424,7 +425,7 @@ async function buildPeriodSummary(
   const actualCutoff = period.period_end < todayIso ? period.period_end : todayIso;
   const { data: sessions } = await supabase
     .from('timeclock_sessions')
-    .select('work_date, clock_in_at, clock_out_at, linked_shift_id, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at')
+    .select('work_date, clock_in_at, clock_out_at, linked_shift_id, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at, pay_outside_rota')
     .eq('employee_id', employeeId)
     .gte('work_date', period.period_start)
     .lte('work_date', actualCutoff)
@@ -437,10 +438,18 @@ async function buildPeriodSummary(
   let actualPremiumPay = 0;
 
   for (const session of sessions ?? []) {
-    // Break intentionally not deducted here: matches payroll's actual-session
-    // maths (calculateActualPaidHours called with no break arg in payroll.ts).
-    const hours = calculateActualPaidHours(session.clock_in_at, session.clock_out_at);
-    if (hours === null || session.clock_out_at === null) continue;
+    // Pay sticks to rota times, as payroll does: a session linked to its shift is paid
+    // only inside the shift's times and up to its paid hours, unless a manager agreed
+    // the extra time. A session with no linked shift is paid as clocked.
+    const linkedRotaShift = session.linked_shift_id ? shiftPremiumById.get(session.linked_shift_id) ?? null : null;
+    const paid = rotaBoundedPaidInterval(
+      session.clock_in_at,
+      session.clock_out_at,
+      linkedRotaShift,
+      session.pay_outside_rota === true,
+    );
+    if (!paid || session.clock_out_at === null) continue;
+    const hours = paid.paidHours;
     actualHours += hours;
     const rateInfo = rateResolver.resolve(session.work_date);
     if (!rateInfo) continue;
@@ -484,7 +493,7 @@ async function buildPeriodSummary(
 
     const effectivePremium = resolveSessionPremium(sessionPremium, linkedShiftPremium);
     const result = computeSessionPremiumPay(
-      session.clock_in_at, session.clock_out_at, hours, rateInfo.rate, effectivePremium,
+      paid.paidStartAt, paid.paidEndAt, hours, rateInfo.rate, effectivePremium,
     );
     actualPay = (actualPay ?? 0) + result.pay;
     actualPremiumPay += result.premiumHours * (result.effectiveRate - rateInfo.rate);

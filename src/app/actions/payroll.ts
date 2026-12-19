@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 import {
   calculateActualPaidHours,
   calculatePaidHours,
+  rotaBoundedPaidInterval,
   computeSessionPremiumPay,
   resolveSessionPremium,
   resolveShiftWindowInstants,
@@ -20,9 +21,15 @@ import { differenceInYears, parseISO } from 'date-fns';
 import { toZonedTime, fromZonedTime } from 'date-fns-tz';
 import { logAuditEvent } from '@/app/actions/audit';
 import { getRotaSettings } from '@/app/actions/rota-settings';
-import { PAYROLL_COULDNT_WORK_FLAG } from '@/lib/rota/payroll-flags';
+import {
+  PAYROLL_COULDNT_WORK_FLAG,
+  PAYROLL_NO_CLOCK_IN_FLAG,
+  PAYROLL_NOT_CHECKED_FLAG,
+  PAYROLL_OPEN_FLAG,
+  PAYROLL_OUTSIDE_ROTA_FLAG,
+} from '@/lib/rota/payroll-flags';
 import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
-import { hasPayrollVariance, validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
+import { hasPayrollVariance, payrollApprovalBlockers, validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import {
@@ -351,6 +358,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     actualHours: number | null,
     baseRate: number | null,
     linkedShift: Record<string, unknown> | null,
+    paidInterval: { paidStartAt: Date; paidEndAt: Date } | null = null,
   ): {
     totalPay: number | null;
     standardHours: number | null;
@@ -375,9 +383,11 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     const sessionPremium = sessionPremiumFromRow(session);
     const linkedShiftPremium = linkedShift ? linkedShiftPremiumFromShift(linkedShift) : null;
     const eff = resolveSessionPremium(sessionPremium, linkedShiftPremium);
+    // The premium window is measured against the PAID interval, so time outside the
+    // rota that is not paid cannot earn premium either.
     const res = computeSessionPremiumPay(
-      session.clock_in_at as string,
-      (session.clock_out_at as string | null) ?? (session.clock_in_at as string),
+      paidInterval?.paidStartAt ?? (session.clock_in_at as string),
+      paidInterval?.paidEndAt ?? ((session.clock_out_at as string | null) ?? (session.clock_in_at as string)),
       actualHours,
       baseRate,
       eff,
@@ -487,9 +497,26 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
         : takeLinkedSessionForShift(shift.id) ??
           takeBestUnlinkedSession(shift.employee_id, shift.shift_date, shift.start_time);
 
-    const actualHours = session
+    // Pay sticks to rota times: time clocked before the rota start or after its end,
+    // and an unpaid break, is not paid unless a manager has agreed it.
+    const clockedHours = session
       ? calculateActualPaidHours(session.clock_in_at as string, (session.clock_out_at as string | null) ?? null) ?? null
       : null;
+    const paidInterval = session
+      ? rotaBoundedPaidInterval(
+        session.clock_in_at as string,
+        (session.clock_out_at as string | null) ?? null,
+        {
+          shift_date: shift.shift_date,
+          start_time: shift.start_time,
+          end_time: shift.end_time,
+          unpaid_break_minutes: shift.unpaid_break_minutes ?? 0,
+          is_overnight: Boolean(shift.is_overnight),
+        },
+        session.pay_outside_rota === true,
+      )
+      : null;
+    const actualHours = paidInterval?.paidHours ?? null;
 
     const rateResult = getHourlyRateSync(shift.employee_id, shift.shift_date);
     const hourlyRate = rateResult?.rate ?? null;
@@ -502,13 +529,17 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     const linkedShift = session && (session.linked_shift_id as string | null)
       ? (shift as Record<string, unknown>)
       : null;
-    const cost = costRow(session, actualHours, hourlyRate, linkedShift);
+    const cost = costRow(session, actualHours, hourlyRate, linkedShift, paidInterval);
     const totalPay = cost.totalPay;
 
     const flagParts: string[] = [];
     if (session?.is_auto_close) flagParts.push('auto_close');
     if (session?.is_unscheduled) flagParts.push('unscheduled');
     if (isCouldntWork) flagParts.push(PAYROLL_COULDNT_WORK_FLAG);
+    if (paidInterval?.trimmed) flagParts.push(PAYROLL_OUTSIDE_ROTA_FLAG);
+    if (session && !session.clock_out_at) flagParts.push(PAYROLL_OPEN_FLAG);
+    if (session && session.is_reviewed !== true) flagParts.push(PAYROLL_NOT_CHECKED_FLAG);
+    if (!session && !isCouldntWork && shift.shift_date < todayIso) flagParts.push(PAYROLL_NO_CLOCK_IN_FLAG);
     if (hasPayrollVariance(plannedHours, actualHours, shift.shift_date, todayIso)) {
       flagParts.push('variance');
     }
@@ -542,6 +573,9 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       effectiveRate: cost.effectiveRate,
       premiumReason: cost.premiumReason,
       premiumPay: cost.premiumPay,
+      clockedHours,
+      payOutsideRota: session?.pay_outside_rota === true,
+      sessionReviewed: session ? session.is_reviewed === true : null,
     });
   }
 
@@ -575,6 +609,8 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       flagParts.push('unmatched_session');
     }
     if (session.is_auto_close as boolean) flagParts.push('auto_close');
+    if (!session.clock_out_at) flagParts.push(PAYROLL_OPEN_FLAG);
+    if (session.is_reviewed !== true) flagParts.push(PAYROLL_NOT_CHECKED_FLAG);
 
     rows.push({
       employeeName,
@@ -601,6 +637,10 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       effectiveRate: cost.effectiveRate,
       premiumReason: cost.premiumReason,
       premiumPay: cost.premiumPay,
+      // No rota shift to hold it to: unrostered work is paid as clocked, once checked.
+      clockedHours: actualHours,
+      payOutsideRota: session.pay_outside_rota === true,
+      sessionReviewed: session.is_reviewed === true,
     });
   }
 
@@ -684,6 +724,9 @@ export async function approvePayrollMonth(year: number, month: number): Promise<
   if (reviewData.data.length === 0) {
     return { success: false, error: 'No payroll rows to approve' };
   }
+
+  const blockers = payrollApprovalBlockers(reviewData.data);
+  if (blockers) return { success: false, error: blockers };
 
   const snapshot = {
     rows: reviewData.data,
@@ -908,6 +951,7 @@ export async function updatePayrollRowTimes(
   clockOutTime: string | null, // HH:MM local or null
   year: number,
   month: number,
+  payOutsideRota?: boolean,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
@@ -930,6 +974,23 @@ export async function updatePayrollRowTimes(
   if (!result.success) return result;
 
   const supabase = createAdminClient();
+
+  // Saving times on the payroll screen is a manager checking them, so the clock-in counts
+  // as checked. The "pay time outside rota" choice is only written when the form sends it.
+  const savedSessionId = sessionId ?? (result.data as { id?: string } | undefined)?.id ?? null;
+  if (savedSessionId) {
+    const { error: reviewError } = await supabase
+      .from('timeclock_sessions')
+      .update({
+        is_reviewed: true,
+        ...(payOutsideRota !== undefined ? { pay_outside_rota: payOutsideRota } : {}),
+      })
+      .eq('id', savedSessionId);
+    if (reviewError) {
+      return { success: false, error: 'The new times were saved, but they could not be marked as checked. Please save again.' };
+    }
+  }
+
   const approvalCleared = await invalidatePayrollApproval(supabase, year, month);
 
   revalidatePath('/rota/payroll');
