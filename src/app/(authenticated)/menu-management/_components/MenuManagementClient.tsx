@@ -339,7 +339,7 @@ export default function MenuManagementClient({ initialDishes, initialMenus }: Me
   }, [dishes])
 
   const handleToggleDishActive = useCallback(async (dish: DishListItem) => {
-    const result = await toggleDishActive(dish.id)
+    const result = await toggleDishActive(dish.id, !dish.is_active)
     if (result.error) {
       toast.error(result.error)
       return

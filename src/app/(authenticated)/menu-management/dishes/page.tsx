@@ -558,7 +558,7 @@ export default function MenuDishesPage(): React.ReactElement {
             <StatusToggleCell
               isActive={dish.is_active}
               entityName={dish.name}
-              onToggle={() => toggleDishActive(dish.id)}
+              onToggle={() => toggleDishActive(dish.id, !dish.is_active)}
               onToggled={() => void loadDishes()}
             />
           ) : (
