@@ -96,6 +96,16 @@ vi.mock('@/lib/twilio', () => ({
   sendSMS: vi.fn(),
 }))
 
+// The seat-change guard reads the ticket lines and refuses when it cannot. Single-line bookings
+// by default; a test can make the read fail.
+const { loadBookingItems: mockedLoadBookingItems } = vi.hoisted(() => ({
+  loadBookingItems: vi.fn(),
+}))
+vi.mock('@/lib/events/ticket-type-queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/events/ticket-type-queries')>()),
+  loadBookingItems: mockedLoadBookingItems,
+}))
+
 vi.mock('@/lib/sms/support', () => ({
   ensureReplyInstruction: vi.fn((body: string) => body),
 }))
@@ -142,6 +152,28 @@ describe('Event manual booking seat-update guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockedPermission.mockResolvedValue(true)
+    mockedLoadBookingItems.mockResolvedValue([])
+  })
+
+  it('refuses the seat change when the ticket lines cannot be read', async () => {
+    const bookingId = '550e8400-e29b-41d4-a716-446655440299'
+    const loadMaybeSingle = vi.fn().mockResolvedValue({
+      data: { id: bookingId, event_id: '550e8400-e29b-41d4-a716-446655440201', status: 'confirmed', seats: 2 },
+      error: null,
+    })
+    mockedCreateAdminClient.mockReturnValue({
+      from: vi.fn((table: string) => {
+        if (table === 'bookings') return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: loadMaybeSingle }) }) }
+        throw new Error(`Unexpected table: ${table}`)
+      }),
+    })
+    mockedLoadBookingItems.mockRejectedValueOnce(new Error('connection reset'))
+
+    const result = await updateEventManualBookingSeats({ bookingId, seats: 3, sendSms: true })
+
+    expect(result).toEqual({ error: expect.stringContaining('could not be checked') })
+    expect(mockedUpdateEventBookingSeatsById).not.toHaveBeenCalled()
+    expect(mockedSendEventBookingSeatUpdateSms).not.toHaveBeenCalled()
   })
 
   it('surfaces table sync failures via meta and propagates SMS safety meta', async () => {

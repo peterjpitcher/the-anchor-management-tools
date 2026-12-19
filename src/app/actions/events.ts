@@ -1325,12 +1325,14 @@ export async function updateEventManualBookingSeats(input: {
         }
       }
     } catch (itemsError) {
-      logger.warn('Failed to check booking items before staff seat update', {
+      // Fail closed: without the ticket lines a multi-type booking cannot be told apart.
+      logger.warn('Failed to check booking items before staff seat update; refusing the change', {
         metadata: {
           bookingId: parsed.data.bookingId,
           error: itemsError instanceof Error ? itemsError.message : String(itemsError),
         },
       })
+      return { error: 'The ticket lines for this booking could not be checked, so the seat count was not changed. Please try again.' }
     }
 
     const updateResult = await updateEventBookingSeatsById(supabase, {
