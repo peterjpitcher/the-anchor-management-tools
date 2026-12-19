@@ -5,10 +5,9 @@ import { revalidatePath } from 'next/cache'
 import { fromZonedTime } from 'date-fns-tz'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
-import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
+import { getTodayIsoDate } from '@/lib/dateUtils'
 import { generatePhoneVariants } from '@/lib/utils'
 import { displayName } from '@/lib/employees/display-name'
 import {
@@ -20,7 +19,7 @@ import {
 } from '@/lib/vouchers/constants'
 import { normaliseVoucherNumberInput, isFullVoucherNumber } from '@/lib/vouchers/numbering'
 import { quickAddVoucherCustomer, QuickAddCustomerError } from '@/lib/vouchers/customer-quick-add'
-import { completedLondonDaysSince, ageBucket, humaniseAge } from '@/lib/vouchers/age'
+import { completedLondonDaysSince, humaniseAge } from '@/lib/vouchers/age'
 import { MAX_DISCOUNT_GIVEN_PENCE } from '@/lib/vouchers/discount'
 import {
   TILL_PRODUCT_LIST_UNREADABLE,
@@ -31,7 +30,7 @@ import {
   type RuleNames,
 } from '@/lib/vouchers/till-rules'
 import { getTillCatalogue } from '@/lib/till/catalogue'
-import { computeVoucherResults, type VoucherResults } from '@/lib/vouchers/results'
+import { computeVoucherResultsFromGroups, resultsWindowStart, type ResultsGroupRow, type VoucherResults } from '@/lib/vouchers/results'
 import {
   mapVoucherRow,
   mapVoucherBatchRow,
@@ -1063,14 +1062,21 @@ export async function getTermsVersions(): Promise<{ success?: boolean; error?: s
   return { success: true, data: ((data ?? []) as TermsVersionRow[]).map(mapTermsVersionRow) }
 }
 
-interface SummaryVoucherRow {
-  status: VoucherStatus
+/** One row of voucher_summary_groups: the vouchers of one type, batch and status, counted. */
+interface SummaryGroupRow {
   type_id: string
-  value_pence: number | null
-  issued_at: string | null
-  expiry_date: string | null
-  redeemed_at: string | null
   batch_id: string
+  status: VoucherStatus
+  voucher_count: number
+  value_pence: number
+  age_0_30: number
+  age_31_90: number
+  age_91_180: number
+  age_181_plus: number
+  expiring_soon: number
+  redeemed_this_month: number
+  results_handed_out: number
+  results_past_due: number
 }
 
 /** The voucher type fields the overview reads; the copy, artwork and terms stay in the database. */
@@ -1129,27 +1135,17 @@ export async function getVoucherSummary(): Promise<{
   const readyBatchIds = new Set(batches.filter((b) => b.pdfStatus === 'ready' && !b.slip).map((b) => b.id))
   const batchInfo = new Map(batches.map((b) => [b.id, { slip: b.slip, digital: b.digital }]))
 
-  // Every voucher, read in pages. Without a fixed order Postgres may hand back the rows of one
-  // page again on the next and skip others, so once the table passed 1,000 rows the totals could
-  // silently drift. Ordering by id keeps each page distinct.
-  let vouchers: SummaryVoucherRow[]
-  try {
-    vouchers = await fetchAllRows<SummaryVoucherRow>(
-      (from, to) =>
-        admin
-          .from('vouchers')
-          .select('status, type_id, value_pence, issued_at, expiry_date, redeemed_at, batch_id')
-          .order('id', { ascending: true })
-          .range(from, to),
-      { maxRows: 50_000, label: 'voucher summary' }
-    )
-  } catch {
-    return { error: 'Could not load vouchers.' }
-  }
-
   const todayIso = getTodayIsoDate()
   const monthStartIso = `${todayIso.slice(0, 7)}-01`
-  const expiryHorizon = addDaysIso(todayIso, 14)
+
+  // The counts come grouped by type, batch and status from the database (V1), instead of every
+  // voucher row being read in pages on each load. London dates throughout, today as the app sees it.
+  const groupsResult = await admin.rpc('voucher_summary_groups', {
+    p_today: todayIso,
+    p_results_from: resultsWindowStart(todayIso),
+  })
+  if (groupsResult.error) return { error: 'Could not load vouchers.' }
+  const groups = (groupsResult.data ?? []) as SummaryGroupRow[]
 
   const stockByType = new Map<string, VoucherStockRow>()
   for (const type of types) {
@@ -1176,31 +1172,37 @@ export async function getVoucherSummary(): Promise<{
   let redeemedThisMonth = 0
   let outstandingValuePence = 0
   let expiringSoon = 0
+  const resultGroups: ResultsGroupRow[] = []
 
-  for (const row of vouchers) {
-    const stock = stockByType.get(row.type_id)
+  for (const group of groups) {
+    const count = Number(group.voucher_count) || 0
+    const stock = stockByType.get(group.type_id)
     if (stock) {
-      if (row.status === 'generated' && readyBatchIds.has(row.batch_id)) stock.inStock += 1
-      if (row.status === 'issued') stock.issued += 1
-      if (row.status === 'redeemed') stock.redeemed += 1
-      if (row.status === 'expired') stock.expired += 1
-      if (row.status === 'cancelled') stock.cancelled += 1
+      if (group.status === 'generated' && readyBatchIds.has(group.batch_id)) stock.inStock += count
+      if (group.status === 'issued') stock.issued += count
+      if (group.status === 'redeemed') stock.redeemed += count
+      if (group.status === 'expired') stock.expired += count
+      if (group.status === 'cancelled') stock.cancelled += count
     }
 
-    if (row.status === 'issued') {
-      outstandingValuePence += row.value_pence ?? 0
-      if (row.issued_at) {
-        bucketCounts[ageBucket(completedLondonDaysSince(row.issued_at))] += 1
-      }
-      if (row.expiry_date && row.expiry_date >= todayIso && row.expiry_date <= expiryHorizon) {
-        expiringSoon += 1
-      }
+    if (group.status === 'issued') {
+      outstandingValuePence += Number(group.value_pence) || 0
+      bucketCounts['0-30'] += Number(group.age_0_30) || 0
+      bucketCounts['31-90'] += Number(group.age_31_90) || 0
+      bucketCounts['91-180'] += Number(group.age_91_180) || 0
+      bucketCounts['181+'] += Number(group.age_181_plus) || 0
+      expiringSoon += Number(group.expiring_soon) || 0
     }
 
-    if (row.status === 'redeemed' && row.redeemed_at) {
-      const redeemedLondon = toLocalIsoDate(new Date(row.redeemed_at))
-      if (redeemedLondon >= monthStartIso && redeemedLondon <= todayIso) redeemedThisMonth += 1
-    }
+    if (group.status === 'redeemed') redeemedThisMonth += Number(group.redeemed_this_month) || 0
+
+    resultGroups.push({
+      status: group.status,
+      type_id: group.type_id,
+      batch_id: group.batch_id,
+      handedOut: Number(group.results_handed_out) || 0,
+      pastDue: Number(group.results_past_due) || 0,
+    })
   }
 
   const stock = Array.from(stockByType.values()).map((row) => ({
@@ -1249,7 +1251,7 @@ export async function getVoucherSummary(): Promise<{
       todayIso,
       monthStartIso,
       notPrintable,
-      results: computeVoucherResults(vouchers, batchInfo, types, todayIso),
+      results: computeVoucherResultsFromGroups(resultGroups, batchInfo, types, todayIso),
     },
   }
 }

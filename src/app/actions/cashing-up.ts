@@ -9,6 +9,7 @@ import { getMgdYearlyTotals } from '@/app/actions/mgd';
 import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils';
 import { getDefaultSiteId } from '@/lib/cashing-up/default-site';
 import { CashingUpService } from '@/services/cashing-up.service';
+import { cashupDatabaseError } from '@/lib/cashing-up/database-error';
 import { type CashupInsightsPeriod, type CashupStatus, type YearOnYearData, UpsertCashupSessionDTO } from '@/types/cashing-up';
 import { parseUpsertCashupSession } from '@/lib/cashing-up/upsert-schema';
 import { z } from 'zod';
@@ -332,7 +333,7 @@ export async function voidCashupSession(
       .select('id')
       .maybeSingle();
 
-    if (updateError) throw updateError;
+    if (updateError) throw cashupDatabaseError(updateError);
     if (!voidedRow) return { success: false, error: 'Session not found or already voided' };
 
     revalidatePath('/cashing-up');

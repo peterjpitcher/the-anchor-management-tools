@@ -12,6 +12,7 @@ import {
 } from '@/types/cashing-up';
 import { addDays, endOfMonth, subDays, format, subMonths } from 'date-fns';
 import { normalizeCashCountInputs } from '@/lib/cashing-up/cash-counts';
+import { cashupDatabaseError } from '@/lib/cashing-up/database-error';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { CHART_SERIES } from '@/lib/brand/palette';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -717,7 +718,7 @@ export class CashingUpService {
     });
 
     if (error) {
-      throw error;
+      throw cashupDatabaseError(error);
     }
     if (!sessionId) {
       throw new Error('Failed to save cash-up session');
@@ -776,7 +777,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in draft status');
     return this.getSession(supabase, id);
   }
@@ -795,7 +796,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in submitted status');
     return this.getSession(supabase, id);
   }
@@ -809,7 +810,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in approved status');
     return this.getSession(supabase, id);
   }
@@ -823,7 +824,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not locked');
     return this.getSession(supabase, id);
   }
@@ -840,7 +841,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!deletedRow) throw new Error(CASHUP_DELETE_DRAFT_ONLY_MESSAGE);
     return deletedRow;
   }

@@ -26905,6 +26905,24 @@ export type Database = {
         }
         Returns: Json
       }
+      voucher_summary_groups: {
+        Args: { p_results_from: string; p_today: string }
+        Returns: {
+          age_0_30: number
+          age_181_plus: number
+          age_31_90: number
+          age_91_180: number
+          batch_id: string
+          expiring_soon: number
+          redeemed_this_month: number
+          results_handed_out: number
+          results_past_due: number
+          status: string
+          type_id: string
+          value_pence: number
+          voucher_count: number
+        }[]
+      }
       voucher_till_issue_balance: {
         Args: {
           p_actor_name: string
