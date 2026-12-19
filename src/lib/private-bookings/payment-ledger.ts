@@ -92,7 +92,7 @@ export async function readBookingPaymentLedgers(
   for (const booking of bookings) {
     const bookingInvoiceIds = new Set([...(booking.invoice_id ? [booking.invoice_id] : []), ...links.filter(link => link.booking_id === booking.id && link.kind === 'supplementary').map(link => link.invoice_id)])
     const linkBroken =
-      (booking.invoice_id !== null && !validInvoiceIds.has(booking.invoice_id)) ||
+      (Boolean(booking.invoice_id) && !validInvoiceIds.has(booking.invoice_id as string)) ||
       [...bookingInvoiceIds].some(id => !foundInvoiceIds.has(id))
     const bookingInvoices = invoices.filter(invoice => bookingInvoiceIds.has(invoice.id) && !invoice.deleted_at && !['void', 'written_off'].includes(invoice.status))
     const collectibleInvoiceIds = new Set(bookingInvoices.map(invoice => invoice.id))

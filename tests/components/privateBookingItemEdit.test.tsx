@@ -169,7 +169,7 @@ const permissions = {
   canEditPayments: false,
   canRefund: false,
   canInvoice: false,
-  canViewPricing: false,
+  canViewPricing: true,
 }
 
 beforeEach(() => {
