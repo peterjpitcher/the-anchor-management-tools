@@ -204,6 +204,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/feedback/route': () => import('@/app/api/feedback/route'),
   'api/foh/availability/route': () => import('@/app/api/foh/availability/route'),
   'api/foh/awaiting-confirmation/route': () => import('@/app/api/foh/awaiting-confirmation/route'),
+  'api/foh/booking-lookup/route': () => import('@/app/api/foh/booking-lookup/route'),
   'api/foh/booking-status/route': () => import('@/app/api/foh/booking-status/route'),
   'api/foh/bookings/route': () => import('@/app/api/foh/bookings/route'),
   'api/foh/bookings/[id]/cancel/route': () => import('@/app/api/foh/bookings/[id]/cancel/route'),

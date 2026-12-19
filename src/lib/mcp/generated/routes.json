@@ -357,6 +357,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/foh/booking-lookup",
+  "module": "api/foh/booking-lookup/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/foh/booking-status",
   "module": "api/foh/booking-status/route",
   "methods": [
