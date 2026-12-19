@@ -5,6 +5,7 @@ import {
   privateBookingCountsTowardValue,
   splitEventTableBookings,
 } from '@/lib/customers/booking-history'
+import { parseLondonDateTimeLocalToIso } from '@/lib/dateUtils'
 import { formatLabel, formatLondonDateTime } from './format'
 import type {
   BookingInsights,
@@ -89,9 +90,11 @@ export interface CustomerBookings {
   parking: CustomerParkingBooking[]
 }
 
+// Stored dates and times are London wall time with no zone. This runs on the server (UTC), so
+// they must be read as London explicitly, or a 19:00 booking shows as 20:00 in summer.
 function toDateTimeIso(date: string | null | undefined, time: string | null | undefined): string | null {
   if (!date) return null
-  return time ? `${date}T${time}` : `${date}T00:00:00`
+  return parseLondonDateTimeLocalToIso(time ? `${date}T${time}` : `${date}T00:00:00`)
 }
 
 function toTimestamp(value: string | null | undefined): number {

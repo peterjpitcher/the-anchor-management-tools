@@ -118,4 +118,12 @@ describe('booking rows and insights', () => {
     expect(insights.upcomingCount).toBe(2)
     expect(insights.disruptedBookings).toBe(1)
   })
+
+  it('reads stored event and hire times as London wall time, whatever the server zone', () => {
+    // The display must say 19:00 too.
+    const rows = buildUnifiedBookings(bookings)
+    // 19:00 on 1 May is BST, so the instant is 18:00 UTC and it must display as 19:00.
+    expect(rows.find((row) => row.source === 'event')?.bookingTimestamp).toBe(Date.parse('2026-05-01T18:00:00.000Z'))
+    expect(rows.find((row) => row.source === 'private')?.bookingTimestamp).toBe(Date.parse('2026-06-01T17:00:00.000Z'))
+  })
 })

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Button, Card, CardBody, CardHeader, DescriptionList, Modal, PageLoading, SubHeading, toast } from '@/ds'
 import { updateCustomer } from '@/app/actions/customers'
+import { buildCustomerFormData } from '../../_shared/customer-form-data'
 import { UpdateBookingContactsModal } from '@/components/features/customers/UpdateBookingContactsModal'
 import type { CustomerLabel, CustomerLabelAssignment } from '@/app/actions/customer-labels'
 import type { BookingContactOffer } from '@/services/private-bookings/contact-sync'
@@ -62,14 +63,9 @@ export function CustomerDetailsCard({
   async function handleUpdate(data: Omit<Customer, 'id' | 'created_at'>) {
     setSaving(true)
     try {
-      const formData = new FormData()
-      formData.append('first_name', data.first_name)
-      if (data.last_name) formData.append('last_name', data.last_name)
-      // Always sent, even when blank. Omitting a cleared email made the server treat it as
-      // "not edited" and keep the old address.
-      formData.append('email', data.email ?? '')
-      if (data.mobile_number) formData.append('mobile_number', data.mobile_number)
-      formData.append('default_country_code', '44')
+      // Shared with the list editor: every field is sent, even when blank, so a cleared surname or
+      // email is saved rather than kept (the server leaves fields that are not sent alone).
+      const formData = buildCustomerFormData(data)
 
       const result = await updateCustomer(customer.id, formData)
       if (result.error) {
