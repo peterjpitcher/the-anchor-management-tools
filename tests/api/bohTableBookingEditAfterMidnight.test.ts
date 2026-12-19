@@ -101,7 +101,13 @@ function buildSupabase() {
       throw new Error(`Unexpected table: ${table}`)
     }),
     rpc: vi.fn((fn: string) =>
-      Promise.resolve(fn === 'business_hours_for_date' ? { data: [WEEKLY], error: null } : { data: null, error: null }),
+      Promise.resolve(
+        fn === 'business_hours_for_date'
+          ? { data: [WEEKLY], error: null }
+          : fn === 'reschedule_table_booking_v07'
+            ? { data: { state: 'updated', high_chairs_granted: 0 }, error: null }
+            : { data: null, error: null },
+      ),
     ),
   }
   return { supabase, bookingUpdate, assignmentUpdate }
@@ -122,6 +128,9 @@ async function editTo(bookingDate: string, bookingTime: string) {
     status: response.status,
     booking: (bookingUpdate.mock.calls[0] as unknown[] | undefined)?.[0] as Record<string, unknown> | undefined,
     assignment: (assignmentUpdate.mock.calls[0] as unknown[] | undefined)?.[0] as Record<string, unknown> | undefined,
+    // The move itself: reschedule_table_booking_v07 writes the window, tables and gap in one call.
+    move: (supabase.rpc.mock.calls.find(([fn]) => fn === 'reschedule_table_booking_v07') as unknown[] | undefined)?.[1] as
+      Record<string, unknown> | undefined,
   }
 }
 
@@ -129,25 +138,25 @@ describe('BOH edit to a time after midnight on New Year\'s Eve', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('writes 00:15 on 31 December\'s service as 00:15 on 1 January, keeping the date', async () => {
-    const { status, booking, assignment } = await editTo('2026-12-31', '00:15')
+    const { status, move, assignment } = await editTo('2026-12-31', '00:15')
     expect(status).toBe(200)
-    expect(booking).toMatchObject({
-      booking_date: '2026-12-31',
-      booking_time: '00:15',
-      start_datetime: '2027-01-01T00:15:00.000Z',
-      end_datetime: '2027-01-01T01:45:00.000Z',
+    expect(move).toMatchObject({
+      p_booking_date: '2026-12-31',
+      p_booking_time: '00:15:00',
+      p_start_datetime: '2027-01-01T00:15:00.000Z',
+      p_duration_minutes: 90,
     })
-    expect(assignment).toEqual({ start_datetime: '2027-01-01T00:15:00.000Z', end_datetime: '2027-01-01T01:45:00.000Z' })
+    expect(assignment).toBeUndefined()
   })
 
   it('keeps an evening time on 31 December', async () => {
-    const { booking } = await editTo('2026-12-31', '23:30')
-    expect(booking).toMatchObject({ start_datetime: '2026-12-31T23:30:00.000Z' })
+    const { move } = await editTo('2026-12-31', '23:30')
+    expect(move).toMatchObject({ p_start_datetime: '2026-12-31T23:30:00.000Z' })
   })
 
   it('is unchanged on an ordinary date', async () => {
     // Monday 20 July 2026, BST: 19:30 is 18:30 UTC.
-    const { booking } = await editTo('2026-07-20', '19:30')
-    expect(booking).toMatchObject({ booking_date: '2026-07-20', start_datetime: '2026-07-20T18:30:00.000Z' })
+    const { move } = await editTo('2026-07-20', '19:30')
+    expect(move).toMatchObject({ p_booking_date: '2026-07-20', p_start_datetime: '2026-07-20T18:30:00.000Z' })
   })
 })
