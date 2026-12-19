@@ -20,10 +20,11 @@ const ROLES = [
   { user_id: AUTH_USER_ID, role_id: 'role-staff', assigned_at: '2026-01-01T00:00:00Z', assigned_by: null },
 ]
 
-type StatusOutcome = 'ok' | 'error' | 'empty'
+type StatusOutcome = 'ok' | 'error' | 'empty' | 'raced'
 
 function adminClientFor(statusOutcome: StatusOutcome, invitesFail = false) {
   const calls: QueryCall[] = []
+  let employeeReads = 0
 
   function query(table: string) {
     const methods: string[] = []
@@ -31,7 +32,10 @@ function adminClientFor(statusOutcome: StatusOutcome, invitesFail = false) {
       get(_target, property) {
         if (property === 'then') {
           let result: unknown = { data: [], error: null }
-          if (table === 'employees' && methods.includes('maybeSingle')) {
+          if (table === 'employees' && methods.includes('maybeSingle') && statusOutcome === 'raced' && employeeReads++ > 0) {
+            // The re-read after the update matched no row: another run has finished the separation.
+            result = { data: { status: 'Former' }, error: null }
+          } else if (table === 'employees' && methods.includes('maybeSingle')) {
             result = {
               data: { auth_user_id: AUTH_USER_ID, email_address: 'alex@example.com', status: 'Active', employment_end_date: TODAY },
               error: null,
@@ -41,7 +45,7 @@ function adminClientFor(statusOutcome: StatusOutcome, invitesFail = false) {
               ? { data: [{ employee_id: EMPLOYEE_ID }], error: null }
               : statusOutcome === 'error'
                 ? { data: null, error: { message: 'boom', code: '500' } }
-                : { data: [], error: null }
+                : { data: [], error: null } // 'empty' and 'raced'
           } else if (table === 'user_roles' && methods.includes('select')) {
             result = { data: ROLES, error: null }
           } else if (table === 'employee_invite_tokens' && methods.includes('update') && invitesFail) {
@@ -105,6 +109,13 @@ describe('finalizeEmployeeSeparation role restore', () => {
 
     expect(result).toMatchObject({ success: false, code: 'status_update_empty' })
     expect(roleInserts(calls)[0].args[0]).toEqual(ROLES)
+  })
+
+  it('keeps the roles removed when another run has already marked them Former', async () => {
+    const { result, calls } = await finalize('raced')
+
+    expect(result).toMatchObject({ success: false, code: 'already_former' })
+    expect(roleInserts(calls)).toHaveLength(0)
   })
 
   it('puts the roles back when expiring the invite links fails', async () => {

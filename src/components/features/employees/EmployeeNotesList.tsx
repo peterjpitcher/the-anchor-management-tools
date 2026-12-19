@@ -22,6 +22,14 @@ export default function EmployeeNotesList({ employeeId, notes: newestNotes, hasM
   const [olderNotes, setOlderNotes] = useState<EmployeeNoteWithAuthor[]>([])
   const [moreToLoad, setMoreToLoad] = useState<boolean | null>(null)
   const [loadingMore, startLoadingMore] = useTransition()
+  // When the page sends a new first page (a note added or removed), the older pages loaded so
+  // far no longer join up with it, so they are dropped and loaded again from the new end.
+  const [pageBase, setPageBase] = useState(newestNotes)
+  if (pageBase !== newestNotes) {
+    setPageBase(newestNotes)
+    setOlderNotes([])
+    setMoreToLoad(null)
+  }
 
   // A note added since the page loaded is in the newest list, so older pages never repeat one.
   const newestIds = new Set(newestNotes.map((note) => note.note_id))

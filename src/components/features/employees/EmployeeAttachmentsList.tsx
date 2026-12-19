@@ -107,6 +107,14 @@ export default function EmployeeAttachmentsList({
   const [olderAttachments, setOlderAttachments] = useState<EmployeeAttachment[]>([])
   const [moreToLoad, setMoreToLoad] = useState<boolean | null>(null)
   const [loadingMore, startLoadingMore] = useTransition()
+  // When the page sends a new first page (a document added or removed), the older pages loaded
+  // so far no longer join up with it, so they are dropped and loaded again from the new end.
+  const [pageBase, setPageBase] = useState(newestAttachments)
+  if (pageBase !== newestAttachments) {
+    setPageBase(newestAttachments)
+    setOlderAttachments([])
+    setMoreToLoad(null)
+  }
   const newestIds = new Set(newestAttachments.map((attachment) => attachment.attachment_id))
   const attachments = [
     ...newestAttachments,

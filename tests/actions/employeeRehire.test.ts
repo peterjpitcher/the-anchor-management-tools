@@ -51,6 +51,8 @@ function adminFor(
   const idFilter = vi.fn().mockReturnValue({ eq: statusFilter })
   const updateFn = vi.fn().mockReturnValue({ eq: idFilter })
   const noteInsert = vi.fn().mockResolvedValue({ error: null })
+  const leaveOriginFilter = vi.fn().mockResolvedValue({ error: null })
+  const leaveUpdate = vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ eq: leaveOriginFilter }) })
   mockedAdmin.mockReturnValue({
     from: vi.fn((table: string) => {
       if (table === 'employees') {
@@ -62,11 +64,12 @@ function adminFor(
         }
       }
       if (table === 'employee_notes') return { insert: noteInsert }
+      if (table === 'leave_requests') return { update: leaveUpdate }
       // user_roles and anything else must never be touched: old access is not restored.
       throw new Error(`Unexpected table: ${table}`)
     }),
   })
-  return { updateFn, idFilter, statusFilter, noteInsert }
+  return { updateFn, idFilter, statusFilter, noteInsert, leaveUpdate, leaveOriginFilter }
 }
 
 beforeEach(() => {
@@ -193,5 +196,19 @@ describe('rehireEmployee', () => {
     expect((result as { error: string }).error).toContain('preferred name')
     expect(mockedAudit).not.toHaveBeenCalled()
     errorSpy.mockRestore()
+  })
+
+  it('relabels earlier hire-time leave before reopening onboarding, so a new answer cannot delete it', async () => {
+    const { leaveUpdate, leaveOriginFilter } = adminFor(FORMER)
+    const result = await rehireEmployee(EMPLOYEE_ID, { employmentStartDate: '2027-01-05', status: 'Onboarding' })
+    expect(result.success).toBe(true)
+    expect(leaveUpdate).toHaveBeenCalledWith({ leave_origin: 'normal_request' })
+    expect(leaveOriginFilter).toHaveBeenCalledWith('leave_origin', 'agreed_at_hire')
+  })
+
+  it('leaves earlier leave alone when they come back as Active', async () => {
+    const { leaveUpdate } = adminFor(FORMER)
+    await rehireEmployee(EMPLOYEE_ID, { employmentStartDate: '2027-01-05', status: 'Active' })
+    expect(leaveUpdate).not.toHaveBeenCalled()
   })
 })

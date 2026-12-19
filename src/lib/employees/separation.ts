@@ -419,6 +419,16 @@ export async function finalizeEmployeeSeparation(
     .select('employee_id');
 
   if (updateError || !updatedRows || updatedRows.length === 0) {
+    // No row changed. If that is because another run has already marked them Former, their roles
+    // must stay removed: giving them back would leave a Former employee with access.
+    const { data: current } = await adminClient
+      .from('employees')
+      .select('status')
+      .eq('employee_id', employeeId)
+      .maybeSingle();
+    if (current?.status === 'Former') {
+      return { success: false, error: 'This employee has already been marked as Former.', code: 'already_former' };
+    }
     // They have not been marked as Former, so give their access back.
     await restoreRemovedRoles();
     if (updateError) {

@@ -89,15 +89,17 @@ export function EmployeeHeaderActions({
   canDelete,
   hasLogin = true,
 }: EmployeeHeaderActionsProps): React.JSX.Element {
-  // A former employee's record is history and read-only (business rule): no Edit, no status
-  // actions. Their documents can still be downloaded.
+  // A former employee's record is history and read-only (business rule): no Edit, and the only
+  // status action is Rehire. Their documents can still be downloaded.
   const isFormer = status === 'Former'
   const canEdit = canEditRecord && !isFormer
   const portalInvite = usePortalInviteAction(employeeId)
   const statusActions = useEmployeeStatusActions({
     employeeId,
     status,
-    canEdit,
+    // The underlying permission, not the read-only flag: a Former record offers only Rehire,
+    // which a manager who can edit employees must still see.
+    canEdit: canEditRecord,
     employmentStartDate,
     employmentEndDate,
     separationShiftPolicy,

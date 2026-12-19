@@ -27,6 +27,7 @@ vi.mock('@/app/actions/employeeInvite', () => ({
   sendPortalInvite: mocks.sendPortalInvite,
 }))
 vi.mock('@/app/actions/employeeActions', () => ({ deleteEmployee: vi.fn() }))
+vi.mock('@/app/actions/employeeRehire', () => ({ rehireEmployee: vi.fn() }))
 vi.mock('@/ds', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/ds')>()
   return { ...original, toast: mocks.toast }
@@ -58,6 +59,11 @@ describe('employee header actions', () => {
     expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Download agreement (unsigned)' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Send portal invite' })).not.toBeInTheDocument()
+  })
+
+  it('still offers Rehire on a Former record to someone who can edit employees', () => {
+    renderHeader('Former', false)
+    expect(screen.getAllByRole('button', { name: /Rehire/ }).length).toBeGreaterThan(0)
   })
 
   it('offers Send portal invite to a current employee with no login, once', async () => {

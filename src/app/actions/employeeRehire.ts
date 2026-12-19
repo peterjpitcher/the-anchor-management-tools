@@ -106,6 +106,25 @@ export async function rehireEmployee(employeeId: string, input: RehireEmployeeIn
     }
   }
 
+  // Coming back through onboarding lets them answer the time-off question again, and saving that
+  // answer replaces every 'agreed_at_hire' booking on the record (save_onboarding_time_off). The
+  // bookings from their earlier spell are history, so they are relabelled as ordinary requests
+  // first and can never be swept away by the new answer.
+  if (status === 'Onboarding') {
+    const { error: relabelError } = await admin
+      .from('leave_requests')
+      .update({ leave_origin: 'normal_request' })
+      .eq('employee_id', employeeId)
+      .eq('leave_origin', 'agreed_at_hire')
+    if (relabelError) {
+      console.error('[rehireEmployee] Failed to protect earlier time off:', {
+        code: relabelError.code,
+        message: relabelError.message,
+      })
+      return { success: false, error: 'Failed to rehire the employee. Please try again.' }
+    }
+  }
+
   const actor = await getCurrentUser()
   const now = new Date().toISOString()
 
