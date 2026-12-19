@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition, useMemo, useEffect } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Alert,
@@ -49,38 +50,32 @@ import {
   regenerateEventMarketingLinks,
 } from '@/app/actions/event-marketing-links'
 import { EventTicketTypesCard } from './EventTicketTypesCard'
-import { EventChangesAfterBookingCard } from './EventChangesAfterBookingCard'
-import { EventGuestsNotReachedCard } from './EventGuestsNotReachedCard'
+import { EventChangesAfterBookingCard, type EventChangesAfterBookingResult } from './EventChangesAfterBookingCard'
+import { EventGuestsNotReachedCard, type EventGuestsNotReachedResult } from './EventGuestsNotReachedCard'
 import { EventTicketSettings, type TicketSettingsEvent } from './EventTicketSettings'
 import { EventGuestAnswersCard } from './EventGuestAnswersCard'
-import { EventUnbookedRepliesCard } from './EventUnbookedRepliesCard'
+import { EventUnbookedRepliesCard, type UnbookedEventRepliesResult } from './EventUnbookedRepliesCard'
 import { isOnDoorList } from '@/lib/events/door-list'
 import { requiresGuestDetails } from '@/lib/events/booking-questions'
 import { ticketsMissingDetails } from '@/lib/events/guest-details-edit'
 import type { EventTicketTypeRow } from '@/lib/events/ticket-types'
-import { EventDrawer } from '@/app/(authenticated)/events/_components/EventDrawer'
 import { AddManualBookingForm } from './AddManualBookingForm'
-import { RefundBookingDialog } from './RefundBookingDialog'
-import { TransferBookingDialog, type TransferTarget } from './TransferBookingDialog'
-import { ChangeTicketsDialog } from './ChangeTicketsDialog'
+import type { TransferRequest } from './TransferBookingDialog'
 import type { RefundRequestForDialog } from './RefundBookingDialog'
-import { PaidNeedsActionCard } from './PaidNeedsActionCard'
-import { EventOutcomesCard } from './EventOutcomesCard'
-import { EventNightNotice } from '../_components/EventNightNotice'
+import { PaidNeedsActionCard, type PaymentExceptionsResult } from './PaidNeedsActionCard'
+import { EventOutcomesCard, type EventDoorTakingsResult } from './EventOutcomesCard'
+import { EventNightNotice, type EventNightNoticeResult } from '../_components/EventNightNotice'
 import { KitchenLoadEditor, type KitchenLoadSummary } from '@/components/kitchen/KitchenLoadEditor'
 import { setEventKitchenLoad } from '@/app/actions/kitchen-load'
-import { GuestDetailsModal } from './AddGuestDetailsModal'
-import { RebookBookingDialog } from './RebookBookingDialog'
-import { TextBookersDialog } from './TextBookersDialog'
 import { deleteExpiredEventBooking } from '@/app/actions/event-booking-delete'
 import { describeSeatUpdateBlock, validateSeatsInput } from './manual-booking-helpers'
 import { EventMarketingLinksCard } from '@/components/features/events/EventMarketingLinksCard'
 import { EventPromotionContentCard } from '@/components/features/events/EventPromotionContentCard'
 import { EventArtworkDownloadsCard } from '@/components/features/events/EventArtworkDownloadsCard'
-import { EventChecklistCard } from '@/components/features/events/EventChecklistCard'
+import { EventChecklistCard, type EventChecklistResult } from '@/components/features/events/EventChecklistCard'
 import { BookingContactEmailNotice } from '@/components/features/bookings/BookingContactEmailNotice'
 import { usePermissions } from '@/contexts/PermissionContext'
-import { formatDateInLondon, formatTime12Hour, formatDateTime12Hour, getTodayIsoDate } from '@/lib/dateUtils'
+import { formatDateInLondon, formatTime12Hour, formatDateTime12Hour } from '@/lib/dateUtils'
 import { resolveEventOnlineDiscountAmount, resolveEventPaymentMode, resolveEventPriceAmount, resolveEventTicketPriceAmount } from '@/lib/events/pricing'
 import { buildEventBookingStats } from '@/lib/events/stats'
 import {
@@ -101,8 +96,40 @@ import {
 import { messageDeliveryStatusLabel, messageDeliveryStatusTone } from '@/lib/messages/status-ui'
 
 /* ------------------------------------------------------------------ */
+/*  Lazily loaded parts                                                */
+/* ------------------------------------------------------------------ */
+
+// The edit drawer and the booking dialogs are only needed once someone opens them, so their code
+// is loaded then rather than with the page. Each is mounted only while open.
+const EventDrawer = dynamic(
+  () => import('@/app/(authenticated)/events/_components/EventDrawer').then((mod) => mod.EventDrawer),
+  { ssr: false },
+)
+const RefundBookingDialog = dynamic(() => import('./RefundBookingDialog').then((mod) => mod.RefundBookingDialog), { ssr: false })
+const TransferBookingDialog = dynamic(() => import('./TransferBookingDialog').then((mod) => mod.TransferBookingDialog), { ssr: false })
+const ChangeTicketsDialog = dynamic(() => import('./ChangeTicketsDialog').then((mod) => mod.ChangeTicketsDialog), { ssr: false })
+const GuestDetailsModal = dynamic(() => import('./AddGuestDetailsModal').then((mod) => mod.GuestDetailsModal), { ssr: false })
+const RebookBookingDialog = dynamic(() => import('./RebookBookingDialog').then((mod) => mod.RebookBookingDialog), { ssr: false })
+const TextBookersDialog = dynamic(() => import('./TextBookersDialog').then((mod) => mod.TextBookersDialog), { ssr: false })
+
+/* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
+
+/**
+ * What the page read on the server for the cards that used to read it themselves after the page
+ * loaded. Each card still reloads its own data after a change.
+ */
+export interface EventDetailInitialCards {
+  guestsNotReached: EventGuestsNotReachedResult
+  changesAfterBooking: EventChangesAfterBookingResult
+  unbookedReplies: UnbookedEventRepliesResult
+  paymentExceptions: PaymentExceptionsResult
+  checklist: EventChecklistResult
+  nightNotice: EventNightNoticeResult
+  /** Only on a pay-on-arrival night that has started, where the door money panel shows. */
+  doorTakings?: EventDoorTakingsResult
+}
 
 interface EventDetailClientProps {
   event: Event | null
@@ -110,7 +137,6 @@ interface EventDetailClientProps {
   marketingLinks: EventMarketingLink[]
   marketingMessages: EventMarketingMessage[]
   categories: EventCategory[]
-  transferEvents: Event[]
   permissions: { canEdit: boolean; canDelete: boolean; canManage: boolean }
   ticketTypesEnabled: boolean
   initialTicketTypes: EventTicketTypeRow[]
@@ -118,6 +144,7 @@ interface EventDetailClientProps {
   kitchen?: KitchenLoadSummary | null
   kitchenError?: boolean
   initialError: string | null
+  initialCards?: EventDetailInitialCards
 }
 
 /* ------------------------------------------------------------------ */
@@ -202,13 +229,13 @@ export default function EventDetailClient({
   marketingLinks: initialLinks,
   marketingMessages,
   categories,
-  transferEvents,
   permissions,
   ticketTypesEnabled,
   initialTicketTypes,
   kitchen,
   kitchenError,
   initialError,
+  initialCards,
 }: EventDetailClientProps) {
   const router = useRouter()
   const [event, setEvent] = useState<Event | null>(initialEvent)
@@ -224,6 +251,9 @@ export default function EventDetailClient({
     event?.booking_mode !== 'communal' &&
     event?.booking_mode !== 'mixed'
   const [bookings, setBookings] = useState<EventBookingRow[]>(initialBookings)
+  // Kept here so a ticket saved on the Tickets tab reaches the manual booking form at once.
+  const [ticketTypes, setTicketTypes] = useState<EventTicketTypeRow[]>(initialTicketTypes)
+  useEffect(() => setTicketTypes(initialTicketTypes), [initialTicketTypes])
   const [links, setLinks] = useState<EventMarketingLink[]>(initialLinks)
   const [showCancelled, setShowCancelled] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -272,10 +302,9 @@ export default function EventDetailClient({
   const [cancelRefundOn, setCancelRefundOn] = useState(false)
   const [cancelRefundMode, setCancelRefundMode] = useState<'full' | 'partial'>('full')
   const [cancelRefundAmount, setCancelRefundAmount] = useState('')
-  const [transferringBookingId, setTransferringBookingId] = useState<string | null>(null)
-  const [transferTargetEventId, setTransferTargetEventId] = useState('')
-  // The move itself asks the new night's questions first (BK-028).
-  const [transferTarget, setTransferTarget] = useState<TransferTarget | null>(null)
+  // The booking being moved to another night: the dialog picks the night, then asks the new
+  // night's questions (BK-028).
+  const [transferRequest, setTransferRequest] = useState<TransferRequest | null>(null)
 
   /* ---- Derived data ---- */
 
@@ -322,17 +351,28 @@ export default function EventDetailClient({
     }
   }, [event])
 
+  // Reloads just the event, after a change saved on this page (the ticket settings, say), instead
+  // of re-reading every section with a full page refresh.
+  const refreshEvent = useCallback(async () => {
+    if (!event) return
+    try {
+      const result = await getEventById(event.id)
+      if (result.data) {
+        setEvent(result.data)
+      }
+    } catch {
+      // The change itself was saved; the page shows the old values until it is reloaded.
+    }
+  }, [event])
+
   /* ---- Edit drawer ---- */
 
   const handleDrawerSave = useCallback(async () => {
     setDrawerOpen(false)
     if (!event) return
-    const result = await getEventById(event.id)
-    if (result.data) {
-      setEvent(result.data)
-    }
+    await refreshEvent()
     await refreshBookings()
-  }, [event, refreshBookings])
+  }, [event, refreshEvent, refreshBookings])
 
   /* ---- Edit seats ---- */
 
@@ -524,18 +564,6 @@ export default function EventDetailClient({
     await handleMarkPaid(compBookingId, 'comp', { note: reason })
   }, [compBookingId, compReason, handleMarkPaid])
 
-  const handleTransferBooking = useCallback(() => {
-    if (!transferringBookingId || !transferTargetEventId.trim()) return
-    const targetEvent = transferEvents.find((candidate) => candidate.id === transferTargetEventId.trim())
-    setTransferTarget({
-      bookingId: transferringBookingId,
-      targetEventId: transferTargetEventId.trim(),
-      targetLabel: targetEvent
-        ? `${targetEvent.name} on ${formatDateInLondon(targetEvent.date)}${targetEvent.time ? ` ${formatTime12Hour(targetEvent.time)}` : ''}`
-        : 'the new night',
-    })
-  }, [transferringBookingId, transferTargetEventId, transferEvents])
-
   /* ---- Marketing links ---- */
 
   const handleRegenerateLinks = useCallback(async () => {
@@ -623,7 +651,7 @@ export default function EventDetailClient({
       )}
 
       {/* Private hires that night, and whether a whole-pub hire has stopped ticket sales (D24). */}
-      <EventNightNotice date={event.date} eventId={event.id} />
+      <EventNightNotice date={event.date} eventId={event.id} initialResult={initialCards?.nightNotice} />
 
       {/* The food the kitchen cooks for this event, held back from online food bookings (D29). */}
       <KitchenLoadEditor
@@ -650,14 +678,14 @@ export default function EventDetailClient({
         onTabChange={setActiveTab}
       />
 
-      {/* Main content + checklist sidebar */}
-      <div className="flex gap-6 items-start">
+      {/* Main content + checklist: a sticky right panel from lg up, below the content under lg. */}
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         {/* Tab content, taking the remaining space */}
         <div className={`flex-1 min-w-0 ${isPending ? 'opacity-50 pointer-events-none' : ''}`}>
           {activeTab === 'overview' && (
             <div className="flex flex-col gap-6">
-              <EventGuestsNotReachedCard eventId={event.id} bookings={bookings} />
-              <EventChangesAfterBookingCard eventId={event.id} />
+              <EventGuestsNotReachedCard eventId={event.id} bookings={bookings} initialResult={initialCards?.guestsNotReached} />
+              <EventChangesAfterBookingCard eventId={event.id} initialResult={initialCards?.changesAfterBooking} />
               <OverviewTab
                 event={event}
                 statusBadges={
@@ -683,12 +711,14 @@ export default function EventDetailClient({
                 eventId={event.id}
                 canManage={permissions.canManage}
                 onResolved={refreshBookings}
+                initialResult={initialCards?.paymentExceptions}
               />
               <EventOutcomesCard
                 event={event}
                 bookings={bookings}
                 canManage={permissions.canManage}
                 onChanged={refreshBookings}
+                initialDoorTakings={initialCards?.doorTakings}
               />
               <AttendeesTab
                 event={event}
@@ -702,7 +732,7 @@ export default function EventDetailClient({
                 estimatedRevenue={estimatedRevenue}
                 totalPaidAmount={totalPaidAmount}
                 totalLinkClicks={totalLinkClicks}
-                ticketTypes={initialTicketTypes}
+                ticketTypes={ticketTypes}
                 basketEligible={allowMultipleTicketTypes}
                 onBookingCreated={refreshBookings}
                 editingBookingId={editingBookingId}
@@ -737,22 +767,10 @@ export default function EventDetailClient({
                 onEditNames={setAddDetailsBooking}
                 onRebook={setRebookBookingId}
                 onDeleteExpired={setDeletingBookingId}
-                transferringBookingId={transferringBookingId}
-                transferTargetEventId={transferTargetEventId}
-                transferEvents={transferEvents}
-                onStartTransfer={(bookingId) => {
-                  setTransferringBookingId(bookingId)
-                  setTransferTargetEventId('')
-                }}
-                onTransferTargetEventIdChange={setTransferTargetEventId}
-                onConfirmTransfer={handleTransferBooking}
-                onCancelTransfer={() => {
-                  setTransferringBookingId(null)
-                  setTransferTargetEventId('')
-                }}
+                onStartTransfer={(bookingId) => setTransferRequest({ bookingId, eventId: event.id })}
                 isPending={isPending}
               />
-              <EventUnbookedRepliesCard eventId={event.id} />
+              <EventUnbookedRepliesCard eventId={event.id} initialResult={initialCards?.unbookedReplies} />
               <EventGuestAnswersCard
                 eventId={event.id}
                 questions={event.booking_questions ?? []}
@@ -767,12 +785,13 @@ export default function EventDetailClient({
             <div className="space-y-6">
               <EventTicketTypesCard
                 eventId={event.id}
-                initialTicketTypes={initialTicketTypes}
+                initialTicketTypes={ticketTypes}
                 canManage={permissions.canManage}
                 allowMultiple={allowMultipleTicketTypes}
                 event={event as TicketSettingsEvent}
+                onTicketTypesChange={setTicketTypes}
               />
-              <EventTicketSettings key={JSON.stringify([event.id, event.payment_mode, event.online_discount_type, event.online_discount_value, event.online_discount_ends_at, event.booking_questions, event.collect_guest_details])} event={event as TicketSettingsEvent} canManage={permissions.canManage} activeBookingCount={activeBookings.filter(booking => booking.is_reminder_only !== true).length} />
+              <EventTicketSettings key={JSON.stringify([event.id, event.payment_mode, event.online_discount_type, event.online_discount_value, event.online_discount_ends_at, event.booking_questions, event.collect_guest_details])} event={event as TicketSettingsEvent} canManage={permissions.canManage} activeBookingCount={activeBookings.filter(booking => booking.is_reminder_only !== true).length} onSaved={refreshEvent} />
             </div>
           )}
 
@@ -790,21 +809,14 @@ export default function EventDetailClient({
           )}
         </div>
 
-        {/* Checklist: persistent right panel */}
-        <div className="hidden lg:block w-80 shrink-0 sticky top-6">
+        {/* One checklist for every screen size, so it reads and saves once. */}
+        <div className="w-full lg:sticky lg:top-6 lg:w-80 lg:shrink-0">
           <EventChecklistCard
             eventId={event.id}
             eventName={event.name}
+            initialResult={initialCards?.checklist}
           />
         </div>
-      </div>
-
-      {/* Checklist on mobile and tablet: shown inline below content since the sticky sidebar is hidden below lg */}
-      <div className="lg:hidden">
-        <EventChecklistCard
-          eventId={event.id}
-          eventName={event.name}
-        />
       </div>
 
       {/* Cancel confirmation dialog */}
@@ -962,11 +974,13 @@ export default function EventDetailClient({
       />
 
       {/* Take guests off, add guests or change a ticket type (BK-023) */}
-      <ChangeTicketsDialog
-        booking={changeTicketsBooking}
-        onClose={() => setChangeTicketsBooking(null)}
-        onDone={refreshBookings}
-      />
+      {changeTicketsBooking && (
+        <ChangeTicketsDialog
+          booking={changeTicketsBooking}
+          onClose={() => setChangeTicketsBooking(null)}
+          onDone={refreshBookings}
+        />
+      )}
 
       {/* A manager decides no refund is due on a waiting request (D7) */}
       <ConfirmDialog
@@ -1005,44 +1019,50 @@ export default function EventDetailClient({
       />
 
       {/* Move a booking to another night (BK-028) */}
-      <TransferBookingDialog
-        target={transferTarget}
-        onClose={() => setTransferTarget(null)}
-        onDone={async () => {
-          setTransferTarget(null)
-          setTransferringBookingId(null)
-          setTransferTargetEventId('')
-          await refreshBookings()
-        }}
-      />
+      {transferRequest && (
+        <TransferBookingDialog
+          request={transferRequest}
+          onClose={() => setTransferRequest(null)}
+          onDone={async () => {
+            setTransferRequest(null)
+            await refreshBookings()
+          }}
+        />
+      )}
 
       {/* After-the-fact refund dialog */}
-      <RefundBookingDialog
-        booking={refundingBooking}
-        refundRequest={refundingRequest}
-        onClose={() => {
-          setRefundingBooking(null)
-          setRefundingRequest(null)
-        }}
-        onDone={refreshBookings}
-      />
+      {refundingBooking && (
+        <RefundBookingDialog
+          booking={refundingBooking}
+          refundRequest={refundingRequest}
+          onClose={() => {
+            setRefundingBooking(null)
+            setRefundingRequest(null)
+          }}
+          onDone={refreshBookings}
+        />
+      )}
 
       {/* A booking's guests and their answers, out of the list (owner, 9 November 2026; BK-016) */}
-      <GuestDetailsModal
-        booking={addDetailsBooking}
-        questions={event?.booking_questions ?? []}
-        eventTakesGuestDetails={event ? requiresGuestDetails(event) : false}
-        canEdit={permissions.canManage && addDetailsBooking !== null && canEditEventBookingGuestDetails(addDetailsBooking)}
-        onClose={() => setAddDetailsBooking(null)}
-        onSaved={refreshBookings}
-      />
+      {addDetailsBooking && (
+        <GuestDetailsModal
+          booking={addDetailsBooking}
+          questions={event?.booking_questions ?? []}
+          eventTakesGuestDetails={event ? requiresGuestDetails(event) : false}
+          canEdit={permissions.canManage && canEditEventBookingGuestDetails(addDetailsBooking)}
+          onClose={() => setAddDetailsBooking(null)}
+          onSaved={refreshBookings}
+        />
+      )}
 
       {/* Start a lapsed booking again: tickets, then a payment link or cash or card now (owner, 9 November 2026) */}
-      <RebookBookingDialog
-        bookingId={rebookBookingId}
-        onClose={() => setRebookBookingId(null)}
-        onDone={refreshBookings}
-      />
+      {rebookBookingId && (
+        <RebookBookingDialog
+          bookingId={rebookBookingId}
+          onClose={() => setRebookBookingId(null)}
+          onDone={refreshBookings}
+        />
+      )}
 
       {/* Delete event confirmation dialog */}
       <ConfirmDialog
@@ -1057,7 +1077,7 @@ export default function EventDetailClient({
       />
 
       {/* Edit event drawer */}
-      {permissions.canEdit && (
+      {permissions.canEdit && drawerOpen && (
         <EventDrawer
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
@@ -1288,13 +1308,7 @@ function AttendeesTab({
   onEditNames,
   onRebook,
   onDeleteExpired,
-  transferringBookingId,
-  transferTargetEventId,
-  transferEvents,
   onStartTransfer,
-  onTransferTargetEventIdChange,
-  onConfirmTransfer,
-  onCancelTransfer,
   isPending,
 }: {
   event: Event
@@ -1328,13 +1342,7 @@ function AttendeesTab({
   onEditNames: (booking: EventBookingRow) => void
   onRebook: (bookingId: string) => void
   onDeleteExpired: (bookingId: string) => void
-  transferringBookingId: string | null
-  transferTargetEventId: string
-  transferEvents: Event[]
   onStartTransfer: (id: string) => void
-  onTransferTargetEventIdChange: (v: string) => void
-  onConfirmTransfer: () => void
-  onCancelTransfer: () => void
   isPending: boolean
 }) {
   // Copying a booking's email onto the customer record edits the customer (BK-078).
@@ -1357,25 +1365,6 @@ function AttendeesTab({
     () => matchingBookings.slice((attendeePage - 1) * pageSize, attendeePage * pageSize),
     [matchingBookings, attendeePage],
   )
-  const transferOptions = useMemo(() => {
-    // Past events are never valid transfer targets (the RPC would bounce them
-    // with event_started anyway), so only offer today-or-future events.
-    const todayIso = getTodayIsoDate()
-    return [
-      { value: '', label: 'Select event' },
-      ...transferEvents
-        .filter((candidate) => {
-          if (candidate.id === event.id) return false
-          if (['cancelled', 'draft'].includes(String(candidate.event_status || ''))) return false
-          return String(candidate.date || '') >= todayIso
-        })
-        .map((candidate) => ({
-          value: candidate.id,
-          label: `${candidate.name} · ${formatDateInLondon(candidate.date)}${candidate.time ? ` ${formatTime12Hour(candidate.time)}` : ''}`,
-        })),
-    ]
-  }, [event.id, transferEvents])
-
   useEffect(() => {
     setAttendeePage((current) => Math.min(current, totalAttendeePages))
   }, [totalAttendeePages])
@@ -1423,7 +1412,6 @@ function AttendeesTab({
     ) : null
     if (!canManage) return guestDetailsButton
     const isEditing = editingBookingId === booking.id
-    const isTransferring = transferringBookingId === booking.id
     const isCancelled = booking.status === 'cancelled'
 
     // Paid (confirmed or cancelled) bookings can be refunded after the fact:
@@ -1514,26 +1502,6 @@ function AttendeesTab({
           )}
         </div>
       ) : null
-    }
-
-    if (isTransferring) {
-      return (
-        <div className="flex flex-wrap items-center gap-1">
-          <Select
-            aria-label="Transfer to event"
-            value={transferTargetEventId}
-            onChange={(e) => onTransferTargetEventIdChange(e.target.value)}
-            options={transferOptions}
-            className="w-44"
-          />
-          <Button size="sm" variant="primary" onClick={onConfirmTransfer} disabled={!transferTargetEventId.trim() || isPending}>
-            Transfer
-          </Button>
-          <Button size="sm" variant="ghost" onClick={onCancelTransfer}>
-            Cancel
-          </Button>
-        </div>
-      )
     }
 
     return (
@@ -1632,7 +1600,7 @@ function AttendeesTab({
         />
       )}
 
-      {canTextBookers && (
+      {canTextBookers && textBookersOpen && (
         <TextBookersDialog
           open={textBookersOpen}
           eventId={event.id}

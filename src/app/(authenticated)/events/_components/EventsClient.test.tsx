@@ -1,13 +1,37 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useSyncExternalStore } from 'react'
 
 // The calendar loads its own month (LiveVenueCalendar, covered by its own tests). Here only what
 // the page hands it matters: the month the server loaded, and a way to open a repeating event.
 
 // The picture panel's storage client needs browser env vars; nothing here uploads.
 vi.mock('@/components/providers/SupabaseProvider', () => ({ useSupabase: () => ({ storage: { from: () => ({}) } }) }))
+// The page keeps its view and filters in the URL through window.history.replaceState, which Next
+// keeps useSearchParams in step with. This stand-in does the same for the test.
+const urlStore = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  let search = ''
+  return {
+    get: () => search,
+    set: (next: string) => {
+      search = next
+      listeners.forEach((listener) => listener())
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+})
+function useMockSearchParams(): URLSearchParams {
+  const search = useSyncExternalStore(urlStore.subscribe, urlStore.get, urlStore.get)
+  return new URLSearchParams(search)
+}
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/events',
+  useSearchParams: () => useMockSearchParams(),
 }))
 
 vi.mock('@/app/actions/events', () => ({
@@ -68,10 +92,28 @@ function monthData(month: string): VenueCalendarMonthData {
   }
 }
 
-describe('EventsClient calendar', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
+// The page header may render its actions more than once (wide and narrow layouts).
+function clickView(name: string): void {
+  fireEvent.click(screen.getAllByRole('radio', { name })[0])
+}
+
+function setUrl(search: string): void {
+  window.history.replaceState(null, '', `/events${search ? `?${search}` : ''}`)
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+  setUrl('')
+  urlStore.set('')
+  const original = window.history.replaceState.bind(window.history)
+  vi.spyOn(window.history, 'replaceState').mockImplementation((data, unused, url) => {
+    original(data, unused, url)
+    act(() => urlStore.set(window.location.search.replace(/^\?/, '')))
   })
+})
+
+describe('EventsClient calendar', () => {
 
   it('opens on the calendar with the month the server loaded, and reads no events list for it', () => {
     render(<EventsClient initialEvents={[]} categories={[]} initialCalendarMonth={monthData('2026-03')} />)
@@ -82,12 +124,59 @@ describe('EventsClient calendar', () => {
     expect(vi.mocked(getEvents)).not.toHaveBeenCalled()
   })
 
-  it('opens the Repeating events tab on the repeating event whose night was clicked', () => {
+  it('opens the Repeating events tab on the repeating event whose night was clicked', async () => {
     render(<EventsClient initialEvents={[]} categories={[]} initialCalendarMonth={null} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open repeating night' }))
 
-    expect(screen.getByTestId('repeating-panel')).toHaveTextContent('series-1')
+    // The repeating events tab's code loads when it is first opened.
+    expect(await screen.findByTestId('repeating-panel')).toHaveTextContent('series-1')
     expect(screen.queryByTestId('venue-calendar')).not.toBeInTheDocument()
+  })
+})
+
+describe('EventsClient views in the URL', () => {
+  const pagination = { totalCount: 0, currentPage: 1, pageSize: 25, totalPages: 1 }
+
+  it('loads the list only when the list is opened, and writes the view into the URL', async () => {
+    vi.mocked(getEvents).mockResolvedValue({ data: [], pagination })
+    render(<EventsClient initialEvents={[]} categories={[]} initialCalendarMonth={null} />)
+    expect(vi.mocked(getEvents)).not.toHaveBeenCalled()
+
+    clickView('List')
+
+    await waitFor(() => expect(vi.mocked(getEvents)).toHaveBeenCalledTimes(1))
+    expect(window.location.search).toContain('view=list')
+    expect(vi.mocked(getEvents).mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 25, status: 'all' })
+  })
+
+  it('opens on the view, filters and page in the URL', () => {
+    urlStore.set('view=list&status=cancelled&page=2')
+    render(
+      <EventsClient
+        initialEvents={[]}
+        categories={[]}
+        initialListKey={null}
+        initialPagination={pagination}
+      />,
+    )
+    // No list was loaded on the server for this query, so the page reads it for the URL's filters.
+    return waitFor(() =>
+      expect(vi.mocked(getEvents)).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled', page: 2 })),
+    )
+  })
+
+  it('reads the board from today, soonest first, and does not read it again when reopened', async () => {
+    vi.mocked(getEvents).mockResolvedValue({ data: [], pagination })
+    render(<EventsClient initialEvents={[]} categories={[]} initialCalendarMonth={null} />)
+
+    clickView('Board')
+    await waitFor(() => expect(vi.mocked(getEvents)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(getEvents).mock.calls[0][0]).toMatchObject({ dateFrom: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), pageSize: 200 })
+
+    clickView('Calendar')
+    clickView('Board')
+    await waitFor(() => expect(screen.queryByText('Loading events')).not.toBeInTheDocument())
+    expect(vi.mocked(getEvents)).toHaveBeenCalledTimes(1)
   })
 })

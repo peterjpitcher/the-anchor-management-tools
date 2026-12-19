@@ -11,12 +11,28 @@ interface EventChecklistCardProps {
   eventId: string
   eventName: string
   className?: string
+  /**
+   * The checklist the page read on the server. When given, the card shows it straight away
+   * instead of reading it again after it mounts.
+   */
+  initialResult?: EventChecklistResult
 }
 
-export function EventChecklistCard({ eventId, eventName, className }: EventChecklistCardProps) {
-  const [items, setItems] = useState<EventChecklistItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+export type EventChecklistResult = Awaited<ReturnType<typeof getEventChecklist>>
+
+function initialChecklistError(result: EventChecklistResult | undefined): string | null {
+  if (!result) return null
+  return !result.success || !result.items ? result.error || 'Unable to load checklist' : null
+}
+
+export function EventChecklistCard({ eventId, eventName, className, initialResult }: EventChecklistCardProps) {
+  const [items, setItems] = useState<EventChecklistItem[]>(
+    initialResult?.success && initialResult.items ? initialResult.items : [],
+  )
+  const [loading, setLoading] = useState(initialResult === undefined)
+  const [error, setError] = useState<string | null>(initialChecklistError(initialResult))
+  // Skip the first read only for the event the server read it for.
+  const [initialEventId] = useState(initialResult !== undefined ? eventId : null)
   const pendingTasks = useRef(new Set<string>())
   const [pendingTaskKeys, setPendingTaskKeys] = useState<Set<string>>(new Set())
   const todayIso = getTodayIsoDate()
@@ -42,8 +58,9 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
   }, [eventId])
 
   useEffect(() => {
+    if (initialEventId === eventId) return
     loadChecklist()
-  }, [loadChecklist])
+  }, [loadChecklist, initialEventId, eventId])
 
   const handleToggle = useCallback(async (item: EventChecklistItem) => {
     const pendingKey = `${eventId}:${item.key}`

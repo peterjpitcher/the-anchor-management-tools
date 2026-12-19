@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Alert, Card, CardHeader, CardBody, Badge, Button, Input, Checkbox, Empty, ConfirmDialog, Fieldset, FormFooter, Stat, SubHeading, toast } from '@/ds'
 import { eventTicketTypeSaleTone } from '../_shared/status-ui'
@@ -14,12 +14,17 @@ interface Props {
   canManage: boolean
   allowMultiple?: boolean
   event?: TicketSettingsEvent
+  /**
+   * Told the new list after a save, so the page can update what else uses it (the manual booking
+   * form) without reloading every section. Without it the page is refreshed instead.
+   */
+  onTicketTypesChange?: (types: EventTicketTypeRow[]) => void
 }
 interface DraftRow { name: string; base_price: string; capacity: string; free: boolean }
 const EMPTY: DraftRow = { name: '', base_price: '', capacity: '', free: false }
 const currency = (amount: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
 
-export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, allowMultiple = true, event }: Props) {
+export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, allowMultiple = true, event, onTicketTypesChange }: Props) {
   const router = useRouter()
   const [types, setTypes] = useState(initialTicketTypes)
   const [pending, startTransition] = useTransition()
@@ -31,6 +36,14 @@ export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, a
   // manager agrees (BK-036, BK-143).
   const [confirmation, setConfirmation] = useState<{ lines: string[]; run: () => void } | null>(null)
   useEffect(() => setTypes(initialTicketTypes), [initialTicketTypes])
+  // Set when a save here changes the list, so the change is passed up once it has rendered.
+  const savedHere = useRef(false)
+  useEffect(() => {
+    if (!savedHere.current) return
+    savedHere.current = false
+    if (onTicketTypesChange) onTicketTypesChange(types)
+    else router.refresh()
+  }, [types, onTicketTypesChange, router])
   const activeCount = types.filter(type => type.is_active).length
   const edit = (row?: EventTicketTypeRow) => {
     setError(null)
@@ -54,10 +67,10 @@ export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, a
           : await updateEventTicketType(editing!, values, { confirmed })
         if (result.confirmation) { setConfirmation({ lines: result.confirmation.lines, run: () => save(true) }); return }
         if (result.error || !result.data) { setError(result.error || 'Ticket could not be saved'); return }
+        savedHere.current = true
         setTypes(current => editing === 'new' ? [...current, result.data!] : current.map(row => row.id === editing ? result.data! : row))
         setEditing(null)
         toast.success('Ticket saved')
-        router.refresh()
       } catch { setError('Ticket could not be saved. Please try again.') }
     })
   }
@@ -67,8 +80,8 @@ export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, a
       const result = await updateEventTicketType(row.id, { is_active: !row.is_active }, { confirmed })
       if (result.confirmation) { setConfirmation({ lines: result.confirmation.lines, run: () => toggle(row, true) }); return }
       if (result.error || !result.data) { setError(result.error || 'Ticket could not be updated'); return }
+      savedHere.current = true
       setTypes(current => current.map(type => type.id === row.id ? result.data! : type))
-      router.refresh()
     } catch { setError('Ticket could not be updated. Please try again.') }
   })
   const remove = (confirmed = false) => startTransition(async () => {
@@ -77,10 +90,10 @@ export function EventTicketTypesCard({ eventId, initialTicketTypes, canManage, a
       const result = await deleteEventTicketType(removeId, { confirmed })
       if (result.confirmation) { setConfirmation({ lines: result.confirmation.lines, run: () => remove(true) }); return }
       if (result.error) { setError(result.error); setRemoveId(null); return }
+      savedHere.current = true
       setTypes(current => result.data ? current.map(type => type.id === removeId ? result.data! : type) : current.filter(type => type.id !== removeId))
       setRemoveId(null)
       toast.success('Ticket removed from sale')
-      router.refresh()
     } catch { setError('Ticket could not be removed. Please try again.'); setRemoveId(null) }
   })
   const canAdd = canManage && (allowMultiple || types.length === 0) && editing !== 'new'
