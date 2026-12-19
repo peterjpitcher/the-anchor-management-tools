@@ -15,7 +15,10 @@ vi.mock('@/lib/email/unsubscribe', () => ({
   getOrCreateUnsubscribeUrl: vi.fn(async () => 'https://management.example.test/api/unsubscribe?t=tok'),
   getOrCreateContactUnsubscribeUrl: vi.fn(async () => 'https://management.example.test/api/unsubscribe?t=tok'),
 }))
-vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: vi.fn(async () => true) }))
+vi.mock('@/lib/cron/alerting', () => ({
+  reportCronFailure: vi.fn(async () => true),
+  reportCronFailureThrottled: vi.fn(async () => ({ sent: true, throttled: false })),
+}))
 vi.mock('@/lib/business-hours/day-hours', () => ({ loadDayHours: vi.fn() }))
 // VOUCHER_QR_ENABLED is read through src/lib/env.ts at load (LA18), so the switch is set here.
 const qrSwitch = vi.hoisted(() => ({ on: false }))
@@ -24,7 +27,7 @@ vi.mock('@/lib/vouchers/qr-switch', () => ({ voucherQrEnabled: () => qrSwitch.on
 import { GET } from '@/app/api/cron/marketing-campaigns/route'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/email/emailService'
-import { reportCronFailure } from '@/lib/cron/alerting'
+import { reportCronFailure, reportCronFailureThrottled } from '@/lib/cron/alerting'
 import { loadDayHours } from '@/lib/business-hours/day-hours'
 import { shiftIsoDate, getTodayIsoDate } from '@/lib/dateUtils'
 
@@ -95,6 +98,10 @@ function fakeDb(state: FakeState) {
     state.calls.push(call)
     const resolve = () => {
       if (table === 'marketing_settings') return { data: { batch_size: 25 }, error: null }
+      if (table === 'marketing_campaigns' && call.op === 'list') {
+        // The cron's due check for return-visit campaigns: one due every day from midnight.
+        return { data: [{ send_days: [1, 2, 3, 4, 5, 6, 7], promote_at_local: '00:00:00', last_promoted_on: null }], error: null }
+      }
       if (table === 'marketing_campaigns') {
         return {
           data: {
@@ -136,8 +143,9 @@ function fakeDb(state: FakeState) {
     }
     const chain: Record<string, unknown> = {}
     for (const method of ['eq', 'in', 'gte', 'limit', 'order']) chain[method] = () => chain
-    chain.select = (_cols?: string, options?: { head?: boolean }) => {
+    chain.select = (cols?: string, options?: { head?: boolean }) => {
       if (options?.head) call.op = 'count'
+      else if (table === 'marketing_campaigns' && cols?.includes('send_days')) call.op = 'list'
       return chain
     }
     chain.update = (values: unknown) => {
@@ -353,10 +361,11 @@ describe('marketing cron, return-visit campaigns', () => {
     expect(rpcCalls('promote_due_marketing_campaigns')[0].args).toEqual({ p_include_lifecycle: false })
     expect(rpcCalls('issue_lifecycle_voucher')).toHaveLength(0)
     expect(sendEmail).not.toHaveBeenCalled()
-    expect(reportCronFailure).toHaveBeenCalledWith(
+    expect(reportCronFailureThrottled).toHaveBeenCalledWith(
+      expect.anything(),
       'marketing-campaigns',
       expect.any(Error),
-      expect.objectContaining({ stage: 'return_visit_closure_gate' }),
+      expect.objectContaining({ stage: 'return_visit_closure_gate', everyHours: 1 }),
     )
   })
 
