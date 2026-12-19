@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { getVoucherSummary, listVoucherTypes } from '@/app/actions/vouchers'
+import { getVoucherInStockByType, listVoucherTypes } from '@/app/actions/vouchers'
 import { PageLayout, Alert } from '@/ds'
 import { getVouchersNav } from '../_shared/nav-server'
 import { GenerateClient } from './GenerateClient'
@@ -15,14 +15,13 @@ export default async function GenerateVouchersPage({
   const canManage = await checkUserPermission('vouchers', 'manage')
   if (!canManage) redirect('/unauthorized')
 
-  const params = await searchParams
-  const [typesResult, summaryResult] = await Promise.all([listVoucherTypes(), getVoucherSummary()])
+  const [params, typesResult, navItems] = await Promise.all([searchParams, listVoucherTypes(), getVouchersNav()])
 
   // One form and no table, so the narrow form width. A top-level tab: no back button.
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'Generate: a print batch of physical voucher cards',
-    navItems: await getVouchersNav(),
+    navItems,
     containerSize: 'md' as const,
   }
 
@@ -36,17 +35,16 @@ export default async function GenerateVouchersPage({
     )
   }
 
-  const stockByType = new Map(
-    (summaryResult.data?.stock ?? []).map((row) => [row.typeId, row.inStock])
-  )
-  const types = typesResult.data
-    // Email-only types (the return-visit vouchers) are never printed.
-    .filter((type) => type.active && !type.digitalOnly)
-    .map((type) => ({
-      typeId: type.id,
-      displayTitle: type.displayTitle,
-      inStock: stockByType.get(type.id) ?? 0,
-    }))
+  // Email-only types (the return-visit vouchers) are never printed.
+  const printable = typesResult.data.filter((type) => type.active && !type.digitalOnly)
+  // Only the in-stock count per printable type: count queries, not the whole overview.
+  const stockResult = await getVoucherInStockByType(printable.map((type) => type.id))
+  const stockByType = stockResult.data ?? {}
+  const types = printable.map((type) => ({
+    typeId: type.id,
+    displayTitle: type.displayTitle,
+    inStock: stockByType[type.id] ?? 0,
+  }))
 
   return (
     <PageLayout {...layoutProps}>

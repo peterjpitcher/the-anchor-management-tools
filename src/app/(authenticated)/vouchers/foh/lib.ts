@@ -136,12 +136,8 @@ export function formatPounds(valuePence: number): string {
   return valuePence % 100 === 0 ? `£${pounds}` : `£${pounds.toFixed(2)}`
 }
 
-export function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `foh-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
-}
+// One request-key maker for the whole Vouchers section (management and FOH).
+export { newIdempotencyKey } from '../_shared/voucher-ui'
 
 // ---------------------------------------------------------------------------
 // API helpers
