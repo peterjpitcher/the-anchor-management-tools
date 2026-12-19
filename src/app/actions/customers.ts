@@ -1,11 +1,12 @@
 'use server'
 
+import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { logAuditEvent } from './audit'
-import { customerSchema } from '@/lib/validation'
+import { customerSchema, optionalEmailSchema } from '@/lib/validation'
 import { checkUserPermission } from './rbac'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { CustomerService } from '@/services/customers'
@@ -15,9 +16,15 @@ import { readBulkCustomerLabels } from '@/lib/customers/bulk-labels'
 import { MessageService } from '@/services/messages'
 import { logger } from '@/lib/logger'
 import type { CustomerLabelAssignment } from './customer-labels'
-import { sendBulkSms } from '@/lib/sms/bulk'
+import {
+  isEligibleForMarketingSms,
+  MARKETING_SMS_ELIGIBILITY_COLUMNS,
+  type MarketingSmsEligibilityFields,
+} from '@/lib/sms/bulk'
+import { buildBulkSmsDispatchKey } from '@/lib/sms/bulk-dispatch-key'
+import { jobQueue } from '@/lib/unified-job-queue'
 import { ConsentService } from '@/services/consent'
-import { generatePhoneVariants } from '@/lib/utils'
+import { buildCustomerListSearchFilter } from '@/components/features/customers/customerSearchFilters'
 import { fetchAllRows, type PagedReadResult } from '@/lib/supabase/paged-read'
 import {
   copyCustomerContactToBookings,
@@ -45,41 +52,6 @@ const SMS_DEACTIVATED_STATUSES = ['opted_out', 'sms_deactivated'] as const
  * silently hid every deactivated and opted-out customer.
  */
 export type CustomerSmsFilter = 'all' | 'active' | 'deactivated'
-
-/**
- * PostgREST splits an .or() filter on commas and gives `(`, `)` and `.` meaning,
- * so a raw search term was both a broken-query risk and a filter-injection one:
- * typing a comma silently produced a malformed filter. Quoting the value and
- * escaping what PostgREST treats as special inside quotes makes the term inert.
- */
-function quoteOrFilterValue(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-}
-
-/**
- * Search across name, email and phone.
- *
- * Numbers are stored E.164 (+447...), so a staff member typing a number the way
- * a customer says it (07...) matched nothing at all. generatePhoneVariants is
- * the same helper the rest of the app uses for phone matching.
- */
-function buildCustomerSearchFilter(rawTerm: string): string {
-  const clauses = [
-    `first_name.ilike.${quoteOrFilterValue(`%${rawTerm}%`)}`,
-    `last_name.ilike.${quoteOrFilterValue(`%${rawTerm}%`)}`,
-    `email.ilike.${quoteOrFilterValue(`%${rawTerm}%`)}`,
-    `mobile_number.ilike.${quoteOrFilterValue(`%${rawTerm}%`)}`,
-  ]
-
-  // Only worth generating variants when the term looks like a phone number.
-  if (/[0-9]/.test(rawTerm) && rawTerm.replace(/[^0-9]/g, '').length >= 5) {
-    for (const variant of generatePhoneVariants(rawTerm)) {
-      clauses.push(`mobile_number.ilike.${quoteOrFilterValue(`%${variant}%`)}`)
-    }
-  }
-
-  return Array.from(new Set(clauses)).join(',')
-}
 
 // ---------------------------------------------------------------------------
 // Customer list query types
@@ -116,6 +88,9 @@ export interface CustomerListResult {
   error?: string
 }
 
+const MAX_CUSTOMER_LIST_PAGE_SIZE = 100
+const DEFAULT_CUSTOMER_LIST_PAGE_SIZE = 50
+
 const CUSTOMER_LIST_SELECT =
   'id, first_name, last_name, mobile_number, email, sms_opt_in, sms_status, created_at'
 
@@ -137,7 +112,14 @@ export async function getCustomerList(params: {
   smsFilter: CustomerSmsFilter
   includeTabCounts?: boolean
 }): Promise<CustomerListResult> {
-  const { page, pageSize, searchTerm, smsFilter } = params
+  // The page and size arrive from the URL and the browser, so clamp them: a page of 0 or
+  // less asked for a negative range, and an unbounded size let one request read the whole book.
+  const page = Number.isFinite(params.page) ? Math.max(1, Math.floor(params.page)) : 1
+  const pageSize = Number.isFinite(params.pageSize)
+    ? Math.min(MAX_CUSTOMER_LIST_PAGE_SIZE, Math.max(1, Math.floor(params.pageSize)))
+    : DEFAULT_CUSTOMER_LIST_PAGE_SIZE
+  const searchTerm = typeof params.searchTerm === 'string' ? params.searchTerm : ''
+  const { smsFilter } = params
   const includeTabCounts = params.includeTabCounts ?? true
 
   // Both checks run together. The unread badges need messages:view, which the
@@ -197,7 +179,7 @@ export async function getCustomerList(params: {
 
   // Apply search filter across name, phone, and email
   if (searchTerm.trim()) {
-    const searchFilter = buildCustomerSearchFilter(searchTerm.trim())
+    const searchFilter = buildCustomerListSearchFilter(searchTerm.trim())
     smsActiveCountQuery = smsActiveCountQuery.or(searchFilter)
     smsDeactivatedCountQuery = smsDeactivatedCountQuery.or(searchFilter)
     dataQuery = dataQuery.or(searchFilter)
@@ -235,7 +217,7 @@ export async function getCustomerList(params: {
       totalQuery = totalQuery.in('sms_status', SMS_ACTIVE_STATUSES)
     }
     if (searchTerm.trim()) {
-      totalQuery = totalQuery.or(buildCustomerSearchFilter(searchTerm.trim()))
+      totalQuery = totalQuery.or(buildCustomerListSearchFilter(searchTerm.trim()))
     }
     const { count: fallbackCount, error: fallbackError } = await totalQuery
     if (!fallbackError) {
@@ -285,10 +267,10 @@ export async function getCustomerList(params: {
       .order('times_attended', { ascending: false }),
     // customers:view was checked above, so the labels are read directly rather than
     // through the exported getBulkCustomerLabels action, which would check it again.
-    readBulkCustomerLabels(supabase, customerIds).catch((error: unknown) => {
-      console.error('Error in getBulkCustomerLabels:', error)
-      return { assignments: undefined }
-    }),
+    readBulkCustomerLabels(supabase, customerIds).catch((error: unknown) => ({
+      assignments: undefined,
+      error: error instanceof Error ? error.message : String(error),
+    })),
     // Same for the unread badges: messages:view was checked above, and without it
     // the list shows none, exactly as getUnreadMessageCounts returned {}.
     canViewMessages
@@ -300,6 +282,19 @@ export async function getCustomerList(params: {
         })
       : Promise.resolve({})
   ])
+
+  // The page still renders without preferences or labels, but say so in the log rather than
+  // quietly showing every customer as having none.
+  if (statsResult.error) {
+    logger.warn('Customer list loaded without category preferences', {
+      metadata: { code: statsResult.error.code ?? null, message: statsResult.error.message },
+    })
+  }
+  if (labelResult.error || !labelResult.assignments) {
+    logger.warn('Customer list loaded without labels', {
+      metadata: { error: labelResult.error ?? 'no label data returned' },
+    })
+  }
 
   // Process category stats
   const customerPreferences: Record<string, CustomerCategoryStats[]> = {}
@@ -348,7 +343,7 @@ type ManageContext =
       user: SupabaseUser
     }
 
-async function requireCustomerManageContext(): Promise<ManageContext> {
+async function requireCustomerContext(action: 'manage' | 'delete'): Promise<ManageContext> {
   const supabase = await createClient()
   const { user, error: authError } = await getCurrentUser()
 
@@ -356,12 +351,16 @@ async function requireCustomerManageContext(): Promise<ManageContext> {
     return { error: 'Unauthorized' }
   }
 
-  const canManage = await checkUserPermission('customers', 'manage', user.id)
-  if (!canManage) {
+  const allowed = await checkUserPermission('customers', action, user.id)
+  if (!allowed) {
     return { error: 'Insufficient permissions' }
   }
 
   return { supabase, user }
+}
+
+function requireCustomerManageContext(): Promise<ManageContext> {
+  return requireCustomerContext('manage')
 }
 
 export async function createCustomer(formData: FormData) {
@@ -379,6 +378,7 @@ export async function createCustomer(formData: FormData) {
       first_name: (formData.get('first_name') as string | null)?.trim() || undefined,
       last_name: (formData.get('last_name') as string | null)?.trim() || undefined,
       mobile_number: (formData.get('mobile_number') as string | null)?.trim() || undefined,
+      default_country_code: defaultCountryCode,
       email: (formData.get('email') as string | null)?.trim() || undefined,
       sms_opt_in: true
     }
@@ -428,19 +428,31 @@ export async function updateCustomer(id: string, formData: FormData) {
 
     const serviceSmsPreference = formData.get('sms_opt_in')
 
-    // An absent email key means "not edited"; a key present but blank means the
-    // user cleared it. Collapsing both to undefined made updateCustomer skip the
-    // field, so clearing an address left the old one in place while the UI
-    // reported success.
-    const rawEmail = formData.get('email')
-    const emailWasSubmitted = rawEmail !== null
-    const submittedEmail = typeof rawEmail === 'string' ? rawEmail.trim() : ''
+    // An absent key means "not edited"; a key present but blank means the user cleared it.
+    // Collapsing both to undefined made updateCustomer skip the field, so clearing an address
+    // left the old one in place while the UI reported success.
+    const readSubmitted = (key: string) => {
+      const raw = formData.get(key)
+      return { submitted: raw !== null, value: typeof raw === 'string' ? raw.trim() : '' }
+    }
+    const firstName = readSubmitted('first_name')
+    const lastName = readSubmitted('last_name')
+    const mobile = readSubmitted('mobile_number')
+    const email = readSubmitted('email')
+
+    // The column allows NULL, but every customer is created with a number and the SMS,
+    // booking and duplicate checks all key on it, so it can be changed but not removed.
+    // Blank used to be dropped silently and the old number kept while the save reported success.
+    if (mobile.submitted && !mobile.value) {
+      return { error: 'A mobile number is required. It can be changed but not removed.' }
+    }
 
     const rawData = {
-      first_name: (formData.get('first_name') as string | null)?.trim() || undefined,
-      last_name: (formData.get('last_name') as string | null)?.trim() || undefined,
-      mobile_number: (formData.get('mobile_number') as string | null)?.trim() || undefined,
-      email: submittedEmail || undefined,
+      first_name: firstName.value || undefined,
+      last_name: lastName.value || undefined,
+      mobile_number: mobile.value || undefined,
+      default_country_code: defaultCountryCode,
+      email: email.value || undefined,
       sms_opt_in: false
     }
 
@@ -465,17 +477,30 @@ export async function updateCustomer(id: string, formData: FormData) {
       .maybeSingle()
 
     const customer = await CustomerService.updateCustomer(id, {
-      ...validationResult.data,
+      // The schema turns an absent name into '', which would blank a name the request never
+      // mentioned. Only a submitted key is written; a submitted blank clears it.
+      first_name: firstName.submitted ? validationResult.data.first_name : undefined,
+      last_name: lastName.submitted ? validationResult.data.last_name : undefined,
       // An empty string reaches sanitizeEmail and becomes NULL, which is how a
       // cleared address is actually removed.
-      email: emailWasSubmitted ? submittedEmail : validationResult.data.email,
+      email: email.submitted ? email.value : undefined,
       sms_opt_in: undefined,
-      mobile_number: validationResult.data.mobile_number!,
+      mobile_number: validationResult.data.mobile_number || undefined,
       default_country_code: defaultCountryCode
     })
 
+    // The details are saved by now, so a consent failure must not read as "nothing saved".
+    let smsPreferenceError: string | null = null
     if (serviceSmsPreference === 'on' || serviceSmsPreference === 'off') {
-      await ConsentService.toggleSmsServiceOptIn(id, serviceSmsPreference === 'on', user.id)
+      try {
+        await ConsentService.toggleSmsServiceOptIn(id, serviceSmsPreference === 'on', user.id)
+      } catch (consentError) {
+        logger.error('Customer saved but the SMS preference update failed', {
+          error: consentError instanceof Error ? consentError : new Error(String(consentError)),
+          metadata: { customerId: id },
+        })
+        smsPreferenceError = 'Saved, but the SMS preference failed to update. Try changing it again.'
+      }
     }
 
     await logAuditEvent({
@@ -485,12 +510,17 @@ export async function updateCustomer(id: string, formData: FormData) {
       resource_type: 'customer',
       resource_id: id,
       operation_status: 'success',
-      new_values: customer
+      new_values: customer,
+      ...(smsPreferenceError && { additional_info: { sms_preference_update_failed: true } })
     })
 
     revalidatePath('/customers')
     revalidatePath(`/customers/${id}`)
     revalidateTag('dashboard', { expire: 0 })
+
+    if (smsPreferenceError) {
+      return { error: smsPreferenceError, saved: true, data: customer }
+    }
 
     // Never fails the save: the customer is already updated.
     let privateBookingsWithOldContact: BookingContactOffer[] = []
@@ -561,9 +591,13 @@ export async function updateUpcomingPrivateBookingContacts(
   }
 }
 
+/**
+ * Anonymises a customer. Needs `customers:delete`, the same permission merging needs: both
+ * strip a record of its personal data for good. customers:manage alone used to be enough.
+ */
 export async function deleteCustomer(id: string) {
   try {
-    const context = await requireCustomerManageContext()
+    const context = await requireCustomerContext('delete')
     if ('error' in context) {
       return { error: context.error }
     }
@@ -608,6 +642,24 @@ interface ImportCustomerInput {
   email?: string
 }
 
+const MAX_IMPORT_ROWS = 2000
+
+const blankToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value
+
+/** One CSV row. A row that fails is counted as invalid, as the service counts its own refusals. */
+const ImportCustomerRowSchema = z.object({
+  first_name: z.preprocess(blankToUndefined, z.string().trim().max(100, 'First name is too long').optional()),
+  last_name: z.preprocess(blankToUndefined, z.string().trim().max(100, 'Last name is too long').optional()),
+  mobile_number: z.string().trim().min(1, 'Mobile number is required').max(32, 'Mobile number is too long'),
+  email: z.preprocess(blankToUndefined, optionalEmailSchema),
+})
+
+const ImportCustomersSchema = z
+  .array(z.unknown())
+  .min(1, 'The file has no customers to import')
+  .max(MAX_IMPORT_ROWS, `Import at most ${MAX_IMPORT_ROWS.toLocaleString('en-GB')} customers at a time. Split the file and import each part.`)
+
 export async function importCustomers(entries: ImportCustomerInput[]) {
   try {
     const context = await requireCustomerManageContext()
@@ -616,15 +668,32 @@ export async function importCustomers(entries: ImportCustomerInput[]) {
     }
     const { user } = context
 
-    const serviceInput: CreateCustomerInput[] = entries.map(e => ({
-      first_name: e.first_name,
-      last_name: e.last_name,
-      mobile_number: e.mobile_number,
-      email: e.email,
-      sms_opt_in: true
-    }))
+    const parsedEntries = ImportCustomersSchema.safeParse(entries)
+    if (!parsedEntries.success) {
+      return { error: parsedEntries.error.issues[0]?.message || 'Invalid import file' }
+    }
 
-    const result = await CustomerService.importCustomers(serviceInput)
+    let rejectedRows = 0
+    const serviceInput: CreateCustomerInput[] = []
+    for (const entry of parsedEntries.data) {
+      const row = ImportCustomerRowSchema.safeParse(entry)
+      if (!row.success) {
+        rejectedRows++
+        continue
+      }
+      serviceInput.push({
+        first_name: row.data.first_name,
+        last_name: row.data.last_name,
+        mobile_number: row.data.mobile_number,
+        email: row.data.email,
+        sms_opt_in: true
+      })
+    }
+
+    const serviceResult = serviceInput.length > 0
+      ? await CustomerService.importCustomers(serviceInput)
+      : { created: [], skippedInvalid: 0, skippedDuplicates: 0, skippedExisting: 0 }
+    const result = { ...serviceResult, skippedInvalid: serviceResult.skippedInvalid + rejectedRows }
 
     if (result.created.length > 0) {
       await logAuditEvent({
@@ -634,7 +703,7 @@ export async function importCustomers(entries: ImportCustomerInput[]) {
         resource_type: 'customer',
         operation_status: 'success',
         additional_info: {
-          total_received: entries.length,
+          total_received: parsedEntries.data.length,
           created: result.created.length,
           skipped_invalid: result.skippedInvalid,
           skipped_duplicate_in_file: result.skippedDuplicates,
@@ -660,7 +729,13 @@ export async function importCustomers(entries: ImportCustomerInput[]) {
   }
 }
 
-// L3 fix: destructure supabase from context instead of creating a second client with createClient()
+const MAX_CUSTOMER_NOTES_LENGTH = 5000
+
+/**
+ * Saves the staff-only notes on a customer. The audit row records whether notes were there
+ * before and after, and their length, but not the text: notes can hold anything staff write
+ * about a guest, and the audit log must not become a second copy of it.
+ */
 export async function updateCustomerNotes(id: string, notes: string) {
   try {
     const context = await requireCustomerManageContext()
@@ -669,15 +744,48 @@ export async function updateCustomerNotes(id: string, notes: string) {
     }
     const { supabase, user } = context
 
-    const { error } = await supabase
+    if (!z.string().uuid().safeParse(id).success) {
+      return { error: 'Customer not found' }
+    }
+    if (typeof notes !== 'string') {
+      return { error: 'Notes must be text' }
+    }
+    const trimmedNotes = notes.trim()
+    if (trimmedNotes.length > MAX_CUSTOMER_NOTES_LENGTH) {
+      return { error: `Notes must be ${MAX_CUSTOMER_NOTES_LENGTH.toLocaleString('en-GB')} characters or fewer` }
+    }
+
+    const { data: before, error: beforeError } = await supabase
       .from('customers')
-      .update({ internal_notes: notes.trim() || null })
+      .select('internal_notes')
       .eq('id', id)
+      .maybeSingle()
+
+    if (beforeError) {
+      console.error('Error loading customer notes before update:', beforeError)
+      return { error: 'Failed to save notes' }
+    }
+    if (!before) {
+      return { error: 'Customer not found' }
+    }
+
+    const { data: updated, error } = await supabase
+      .from('customers')
+      .update({ internal_notes: trimmedNotes || null })
+      .eq('id', id)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       console.error('Error updating customer notes:', error)
       return { error: 'Failed to save notes' }
     }
+    // RLS or a concurrent delete can leave nothing updated without an error.
+    if (!updated) {
+      return { error: 'Customer not found' }
+    }
+
+    const previousNotes = typeof before.internal_notes === 'string' ? before.internal_notes : ''
 
     await logAuditEvent({
       user_id: user.id,
@@ -686,6 +794,9 @@ export async function updateCustomerNotes(id: string, notes: string) {
       resource_type: 'customer',
       resource_id: id,
       operation_status: 'success',
+      old_values: { has_internal_notes: previousNotes.length > 0, internal_notes_length: previousNotes.length },
+      new_values: { has_internal_notes: trimmedNotes.length > 0, internal_notes_length: trimmedNotes.length },
+      additional_info: { action: 'internal_notes_updated' },
     })
 
     revalidatePath(`/customers/${id}`)
@@ -724,39 +835,51 @@ export interface WinBackCampaignResult {
   error?: string
   /** Number of eligible customers (returned by both dryRun and live runs) */
   count?: number
-  /** Number of messages actually dispatched (live runs only) */
+  /**
+   * Live runs: the number of customers handed to the bulk SMS job queue. The texts go out in
+   * the background, and each recipient is re-checked against the consent rules and the SMS
+   * safety limits when their batch runs, so a few may still be skipped then.
+   */
+  queued?: number
+  /**
+   * Kept for callers written before the send moved onto the job queue. It now carries the same
+   * number as `queued` (handed over for sending), not a count of delivered texts.
+   */
   sent?: number
-  /** Number of messages skipped or suppressed (live runs only) */
+  /** Always 0 on a live run now: skips happen later, inside the queued jobs. */
   skipped?: number
+  /** The job queue ids, one per batch. */
+  jobIds?: string[]
 }
+
+/** Recipients per queued job; matches enqueueBulkSMSJob so one job stays well inside its time limit. */
+const WIN_BACK_JOB_BATCH_SIZE = 50
 
 /**
  * Manual bulk-SMS win-back campaign.
- * Finds customers who opted in to SMS and to marketing SMS, are not blocked by
- * `sms_status`, have a mobile number, and whose most recent booking (per
- * `customer_scores.last_booking_date`) is older than `inactiveSinceMonths`
- * months ago. Sends the supplied message via the shared
- * `sendBulkSms` helper so every send passes through the full safety pipeline
- * (opt-in enforcement, quiet hours, rate limits, deduplication).
+ * Finds customers whose most recent booking (per `customer_scores.last_booking_date`) is older
+ * than `inactiveSinceMonths` months ago, or who have never booked, and who pass the shared
+ * marketing SMS eligibility rule (`getMarketingSmsIneligibleReason` in `lib/sms/bulk.ts`, the
+ * same rule `sendBulkSms` applies). A dry run returns the count. A live run queues the send on
+ * the bulk SMS job queue in batches of 50, so an audience over the 500-recipient limit of a
+ * single `sendBulkSms` call still goes out and the request does not time out. Every batch's job
+ * key is derived from its recipients and the message, so a double-click or a retry does not
+ * text anyone twice.
  *
- * Requires the `customers.manage` permission.
+ * Requires `messages:send_marketing`, the permission the list's bulk SMS needs.
  */
 export async function sendWinBackCampaign(
   params: WinBackCampaignParams
 ): Promise<WinBackCampaignResult> {
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser()
+    const { user, error: authError } = await getCurrentUser()
 
     if (authError || !user) {
       return { error: 'Unauthorized' }
     }
 
-    const canManage = await checkUserPermission('customers', 'manage', user.id)
-    if (!canManage) {
+    const canSendMarketing = await checkUserPermission('messages', 'send_marketing', user.id)
+    if (!canSendMarketing) {
       return { error: 'Insufficient permissions' }
     }
 
@@ -770,7 +893,7 @@ export async function sendWinBackCampaign(
       return { error: 'inactiveSinceMonths must be a whole number between 1 and 24' }
     }
 
-    const trimmedMessage = message?.trim()
+    const trimmedMessage = typeof message === 'string' ? message.trim() : ''
     if (!trimmedMessage) {
       return { error: 'Message is required' }
     }
@@ -787,21 +910,7 @@ export async function sendWinBackCampaign(
     // Use admin client for the cross-table query so RLS doesn't block the join.
     const admin = createAdminClient()
 
-    // Find customers who:
-    //   1. Pass every consent check sendBulkSms applies (see the filter below)
-    //   2. Have a usable mobile number
-    //   3. Have a customer_scores row with last_booking_date older than the cutoff
-    //      (or have a score row with null last_booking_date, meaning they have never booked)
-    // We join via customer_scores to avoid a slow full-table subquery on private_bookings.
-    type CustomerRelation = {
-      id: string
-      first_name: string
-      mobile_number: string | null
-      mobile_e164: string | null
-      sms_opt_in: boolean | null
-      marketing_sms_opt_in: boolean | null
-      sms_status: string | null
-    }
+    type CustomerRelation = MarketingSmsEligibilityFields & { id: string }
     type ScoreRow = {
       customer_id: string
       last_booking_date: string | null
@@ -820,19 +929,7 @@ export async function sendWinBackCampaign(
             admin
               .from('customer_scores')
               .select(
-                `
-                  customer_id,
-                  last_booking_date,
-                  customer:customers!inner(
-                    id,
-                    first_name,
-                    mobile_number,
-                    mobile_e164,
-                    sms_opt_in,
-                    marketing_sms_opt_in,
-                    sms_status
-                  )
-                `
+                `customer_id, last_booking_date, customer:customers!inner(id, ${MARKETING_SMS_ELIGIBILITY_COLUMNS})`
               )
               .or(`last_booking_date.is.null,last_booking_date.lt.${cutoffIso}`)
               .order('customer_id')
@@ -845,51 +942,73 @@ export async function sendWinBackCampaign(
       return { error: 'Failed to fetch inactive customers' }
     }
 
-    // Apply exactly the consent checks sendBulkSms applies, so the dry-run count
-    // staff see is the number of people who will actually be messaged. Before
-    // this, the preview only checked sms_opt_in and a phone number, while the
-    // send also demands marketing consent and an active sms_status, so the
-    // preview overstated the audience.
-    const eligible = scoreRows.filter((row: ScoreRow) => {
-      const customer = Array.isArray(row.customer)
-        ? (row.customer[0] as CustomerRelation | undefined)
-        : (row.customer as CustomerRelation | undefined)
-      if (!customer) return false
-      if (customer.sms_opt_in !== true) return false
-      if (customer.marketing_sms_opt_in !== true) return false
-      // sms_status is nullable on older rows; only an explicit non-active value blocks.
-      const smsStatus = customer.sms_status ?? null
-      if (smsStatus !== null && smsStatus !== 'active') return false
-      const phone = customer.mobile_e164?.trim() || customer.mobile_number?.trim()
-      return Boolean(phone)
-    })
+    // The same rule sendBulkSms applies, so the dry-run count staff see is the number of
+    // people who will actually be messaged.
+    const customerIds = Array.from(
+      new Set(
+        scoreRows
+          .map((row) => (Array.isArray(row.customer) ? row.customer[0] : row.customer))
+          .filter((customer): customer is CustomerRelation =>
+            Boolean(customer) && isEligibleForMarketingSms(customer as CustomerRelation)
+          )
+          .map((customer) => customer.id)
+      )
+    ).sort()
 
-    const eligibleCount = eligible.length
+    const eligibleCount = customerIds.length
 
     if (dryRun) {
       return { success: true, count: eligibleCount }
     }
 
     if (eligibleCount === 0) {
-      return { success: true, count: 0, sent: 0, skipped: 0 }
+      return { success: true, count: 0, queued: 0, sent: 0, skipped: 0, jobIds: [] }
     }
 
-    const customerIds = eligible.map((row: ScoreRow) => {
-      const customer = Array.isArray(row.customer)
-        ? (row.customer[0] as CustomerRelation)
-        : (row.customer as CustomerRelation)
-      return customer.id
-    })
+    const jobIds: string[] = []
+    for (let i = 0; i < customerIds.length; i += WIN_BACK_JOB_BATCH_SIZE) {
+      const batch = customerIds.slice(i, i + WIN_BACK_JOB_BATCH_SIZE)
+      const batchIndex = i / WIN_BACK_JOB_BATCH_SIZE
+      // Derived from the recipients and the message, never the clock: the same campaign sent
+      // twice (a double-click, a retry) resolves to the same job and the same per-recipient
+      // idempotency keys, so nobody is texted twice.
+      const uniqueKey = buildBulkSmsDispatchKey({ customerIds: batch, message: trimmedMessage, batchIndex })
+      const enqueueResult = await jobQueue.enqueue(
+        'send_bulk_sms',
+        { customerIds: batch, message: trimmedMessage, jobId: uniqueKey },
+        { unique: uniqueKey }
+      )
 
-    const bulkResult = await sendBulkSms({
-      customerIds,
-      message: trimmedMessage,
-      bulkJobId: `win_back_${cutoffIso}_${Date.now()}`,
-    })
+      if (!enqueueResult.success || !enqueueResult.jobId) {
+        logger.error('[WinBackCampaign] Failed to queue a bulk SMS batch', {
+          metadata: { batchIndex, queuedBatches: jobIds.length, error: enqueueResult.error ?? null },
+        })
+        await logAuditEvent({
+          user_id: user.id,
+          user_email: user.email,
+          operation_type: 'win_back_campaign_sent',
+          resource_type: 'customers',
+          operation_status: 'failure',
+          error_message: enqueueResult.error || 'Failed to queue bulk SMS job',
+          additional_info: {
+            inactive_since_months: inactiveSinceMonths,
+            cutoff_date: cutoffIso,
+            eligible_count: eligibleCount,
+            queued_recipients: Math.min(i, eligibleCount),
+            job_ids: jobIds,
+            message_preview: trimmedMessage.slice(0, 80),
+          },
+        })
+        const queuedSoFar = Math.min(i, eligibleCount)
+        return {
+          error:
+            queuedSoFar > 0
+              ? `Queued ${queuedSoFar} of ${eligibleCount} texts, then the rest failed to queue. Send again to queue the rest: nobody already queued will be texted twice.`
+              : 'Failed to queue the campaign. Nothing was sent.',
+        }
+      }
 
-    if (!bulkResult.success) {
-      console.error('[WinBackCampaign] Bulk SMS failed:', bulkResult.error)
-      return { error: bulkResult.error }
+      jobIds.push(enqueueResult.jobId)
     }
 
     await logAuditEvent({
@@ -902,8 +1021,8 @@ export async function sendWinBackCampaign(
         inactive_since_months: inactiveSinceMonths,
         cutoff_date: cutoffIso,
         eligible_count: eligibleCount,
-        sent: bulkResult.sent,
-        failed: bulkResult.failed,
+        queued_recipients: eligibleCount,
+        job_ids: jobIds,
         message_preview: trimmedMessage.slice(0, 80),
       },
     })
@@ -911,52 +1030,13 @@ export async function sendWinBackCampaign(
     return {
       success: true,
       count: eligibleCount,
-      sent: bulkResult.sent,
-      skipped: bulkResult.failed,
+      queued: eligibleCount,
+      sent: eligibleCount,
+      skipped: 0,
+      jobIds,
     }
   } catch (error) {
     console.error('[WinBackCampaign] Unexpected error:', error)
     return { error: 'An unexpected error occurred' }
-  }
-}
-
-async function deleteTestCustomers() {
-  try {
-    const context = await requireCustomerManageContext()
-    if ('error' in context) {
-      return { error: context.error }
-    }
-    const { user } = context
-
-    const result = await CustomerService.deleteTestCustomers()
-
-    if (result.success && result.deletedCount > 0) {
-      // Log the bulk operation
-      await logAuditEvent({
-        user_id: user.id,
-        user_email: user.email,
-        operation_type: 'bulk_delete',
-        resource_type: 'customers',
-        operation_status: result.failedCount ? 'failure' : 'success',
-        additional_info: {
-          total_deleted: result.deletedCount,
-          failed_count: result.failedCount || 0,
-          message: result.message
-        }
-      })
-
-      // We don't log individual audits here to avoid spamming the log if thousands are deleted,
-      // relying on the single bulk audit event.
-      // If individual audits were needed, the service could return the list of deleted items to loop over.
-    }
-
-    revalidatePath('/customers')
-    revalidateTag('dashboard', { expire: 0 })
-
-    return result
-  } catch (error) {
-    console.error('Unexpected error deleting test customers:', error)
-    const message = error instanceof Error ? error.message : 'An unexpected error occurred'
-    return { error: message }
   }
 }

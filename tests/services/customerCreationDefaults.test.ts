@@ -23,13 +23,10 @@ describe('CustomerService creation contact defaults', () => {
   it('creates manual customers with service SMS and WhatsApp active by default', async () => {
     let insertedPayload: Record<string, unknown> | null = null
 
-    const canonicalLimit = vi.fn().mockResolvedValue({ data: [], error: null })
-    const canonicalOrder = vi.fn().mockReturnValue({ limit: canonicalLimit })
-    const canonicalEq = vi.fn().mockReturnValue({ order: canonicalOrder })
-
-    const legacyLimit = vi.fn().mockResolvedValue({ data: [], error: null })
-    const legacyOrder = vi.fn().mockReturnValue({ limit: legacyLimit })
-    const legacyIn = vi.fn().mockReturnValue({ order: legacyOrder })
+    // The phone lookup asks mobile_e164 then mobile_number, each ordered oldest first.
+    const phoneLimit = vi.fn().mockResolvedValue({ data: [], error: null })
+    const phoneChain: { order: Mock; limit: Mock } = { order: vi.fn(() => phoneChain), limit: phoneLimit }
+    const phoneIn = vi.fn().mockReturnValue(phoneChain)
 
     const insertSingle = vi.fn().mockResolvedValue({
       data: { id: 'customer-1' },
@@ -49,8 +46,7 @@ describe('CustomerService creation contact defaults', () => {
 
         return {
           select: vi.fn(() => ({
-            eq: canonicalEq,
-            in: legacyIn,
+            in: phoneIn,
           })),
           insert,
         }
