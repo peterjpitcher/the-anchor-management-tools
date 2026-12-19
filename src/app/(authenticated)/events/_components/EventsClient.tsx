@@ -4,7 +4,7 @@ import { useState, useCallback, useTransition, useEffect, useMemo, useRef, type 
 import dynamic from 'next/dynamic'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { getTodayIsoDate } from '@/lib/dateUtils'
-import { Alert, PageLayout, PageLoading, Segmented, Button } from '@/ds'
+import { Alert, PageLayout, PageLoading, Segmented, Button, Dropdown, DropdownItem } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { cn } from '@/lib/utils'
 import { EventListView } from './EventListView'
@@ -124,6 +124,8 @@ export default function EventsClient({
   const [repeatingRefreshKey, setRepeatingRefreshKey] = useState(0)
   // The repeating event whose night was clicked on the calendar: the Repeating events tab opens on it.
   const [focusSeriesId, setFocusSeriesId] = useState<string | null>(null)
+  // Bumped by New Event > Repeating event, which opens the repeating events tab's create form.
+  const [createSeriesKey, setCreateSeriesKey] = useState(0)
   const [isExporting, setIsExporting] = useState(false)
   const [isBuildingQrPack, setIsBuildingQrPack] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -258,6 +260,11 @@ export default function EventsClient({
     setDrawerOpen(true)
   }, [])
 
+  const handleNewRepeatingEvent = useCallback(() => {
+    setView('repeating')
+    setCreateSeriesKey((key) => key + 1)
+  }, [setView])
+
   const handleDrawerClose = useCallback(() => {
     setDrawerOpen(false)
     setActiveEvent(null)
@@ -322,18 +329,40 @@ export default function EventsClient({
   const handleDeleteSelected = useCallback(() => {
     startTransition(async () => {
       const ids = Array.from(selectedIds)
+      const nameById = new Map(events.map((event) => [event.id, event.name]))
       let deleted = 0
+      const failures: string[] = []
+      const failedIds: string[] = []
       for (const id of ids) {
-        const result = await deleteEvent(id)
-        if ('success' in result && result.success) {
-          deleted++
+        try {
+          const result = await deleteEvent(id)
+          if ('success' in result && result.success) {
+            deleted++
+          } else {
+            const reason = 'error' in result && result.error ? result.error : 'it could not be deleted'
+            failures.push(`${nameById.get(id) ?? 'An event'}: ${reason}`)
+            failedIds.push(id)
+          }
+        } catch {
+          failures.push(`${nameById.get(id) ?? 'An event'}: the request did not reach the server`)
+          failedIds.push(id)
         }
       }
-      toast.success(`Deleted ${deleted} event(s)`)
-      setSelectedIds(new Set())
+      // Say exactly what happened: a partial delete is not a success, and a failed one never
+      // reads as "Deleted 0 events".
+      if (failures.length === 0) {
+        toast.success(`Deleted ${deleted} ${deleted === 1 ? 'event' : 'events'}`)
+      } else {
+        const summary = deleted > 0
+          ? `Deleted ${deleted} of ${ids.length} events. ${failures.length} could not be deleted.`
+          : `${failures.length === 1 ? 'The event' : `None of the ${failures.length} events`} could not be deleted.`
+        toast.error(`${summary} ${failures.join(' ')}`, { duration: 12000 })
+      }
+      // Keep the ones that failed selected, so they can be dealt with.
+      setSelectedIds(new Set(failedIds))
       fetchEvents(requestedPage, filters)
     })
-  }, [selectedIds, fetchEvents, requestedPage, filters])
+  }, [selectedIds, events, fetchEvents, requestedPage, filters])
 
   const handleExportQrPack = useCallback(async () => {
     const startDate = filters.dateFrom
@@ -471,14 +500,29 @@ export default function EventsClient({
             size="sm"
             aria-label="Events view"
           />
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Icon name="plus" size={14} />}
-            onClick={handleNewEvent}
-          >
-            New Event
-          </Button>
+          {canManageEvents ? (
+            // A one-off event, or a night that repeats every week (the repeating events form).
+            <Dropdown
+              width="auto"
+              trigger={
+                <Button variant="primary" size="sm" icon={<Icon name="plus" size={14} />} iconRight={<Icon name="chevronDown" size={14} />}>
+                  New Event
+                </Button>
+              }
+            >
+              <DropdownItem onClick={handleNewEvent}>Single event</DropdownItem>
+              <DropdownItem onClick={handleNewRepeatingEvent}>Repeating event</DropdownItem>
+            </Dropdown>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Icon name="plus" size={14} />}
+              onClick={handleNewEvent}
+            >
+              New Event
+            </Button>
+          )}
         </>
       }
     >
@@ -564,6 +608,7 @@ export default function EventsClient({
                 refreshKey={repeatingRefreshKey}
                 focusSeriesId={focusSeriesId}
                 onSeriesChanged={refreshCalendar}
+                createRequestKey={createSeriesKey}
               />
             )}
 

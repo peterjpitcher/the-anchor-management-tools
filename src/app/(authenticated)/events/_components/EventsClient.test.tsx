@@ -180,3 +180,49 @@ describe('EventsClient views in the URL', () => {
     expect(vi.mocked(getEvents)).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('EventsClient New Event and bulk delete', () => {
+  const pagination = { totalCount: 2, currentPage: 1, pageSize: 25, totalPages: 1 }
+  const events = [
+    { id: 'e1', name: 'Quiz Night', date: '2027-01-10', time: '19:30', event_status: 'scheduled' },
+    { id: 'e2', name: 'Bingo', date: '2027-01-11', time: '19:30', event_status: 'scheduled' },
+  ] as never[]
+
+  it('offers a single or a repeating event, and Repeating opens the repeating events tab', async () => {
+    render(<EventsClient initialEvents={[]} categories={[]} initialCalendarMonth={null} canManageEvents />)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'New Event' })[0])
+    expect(await screen.findByRole('menuitem', { name: 'Single event' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Repeating event' }))
+
+    expect(await screen.findByTestId('repeating-panel')).toBeInTheDocument()
+    expect(window.location.search).toContain('view=repeating')
+  })
+
+  it('reports the events that could not be deleted instead of claiming they all were', async () => {
+    const { deleteEvent } = await import('@/app/actions/events')
+    const { toast } = await import('@/ds')
+    const errorSpy = vi.spyOn(toast, 'error')
+    const successSpy = vi.spyOn(toast, 'success')
+    vi.mocked(deleteEvent)
+      .mockResolvedValueOnce({ success: true } as never)
+      .mockResolvedValueOnce({ error: 'Cancel its bookings first' } as never)
+    vi.mocked(getEvents).mockResolvedValue({ data: events, pagination })
+    urlStore.set('view=list')
+
+    render(<EventsClient initialEvents={[]} categories={[]} initialPagination={pagination} />)
+    await screen.findAllByText('Quiz Night')
+
+    for (const name of ['Quiz Night', 'Bingo']) {
+      fireEvent.click(screen.getAllByRole('checkbox', { name: new RegExp(name) })[0])
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Selected' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(vi.mocked(deleteEvent)).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled())
+    expect(String(errorSpy.mock.calls[0][0])).toContain('Deleted 1 of 2 events')
+    expect(String(errorSpy.mock.calls[0][0])).toContain('Bingo: Cancel its bookings first')
+    expect(successSpy).not.toHaveBeenCalled()
+  })
+})
