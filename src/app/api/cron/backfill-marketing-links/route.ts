@@ -3,14 +3,21 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { authorizeCronRequest } from '@/lib/cron-auth'
 import { EventMarketingService } from '@/services/event-marketing'
 import { getTodayIsoDate } from '@/lib/dateUtils'
-import { EVENT_MARKETING_CHANNELS } from '@/lib/event-marketing-links'
+import { EVENT_MARKETING_CHANNELS, shouldAutoGenerateEventMarketingChannel } from '@/lib/event-marketing-links'
+import { isShortLinkVariant } from '@/lib/short-links/variants'
 
-// Always-on channel keys — we check for these to determine if a backfill is needed
-const ALWAYS_ON_KEYS = EVENT_MARKETING_CHANNELS
-  .filter(c => c.tier === 'always_on')
+// Run by hand over every upcoming event, ten at a time; well past Vercel's 15s default.
+export const maxDuration = 300
+
+// Every channel generateLinks makes on its own (always-on and QR placements). An event missing
+// any of them needs a backfill.
+const AUTO_GENERATED_KEYS = EVENT_MARKETING_CHANNELS
+  .filter(shouldAutoGenerateEventMarketingChannel)
   .map(c => c.key)
 
 const CHUNK_SIZE = 10 // Smaller chunks to avoid DB overload during backfill
+// Events per short_links read: keeps each read's URL short and under PostgREST's row cap.
+const LINK_READ_CHUNK = 50
 
 function chunkArray<T>(arr: T[], size: number): T[][] {
   const chunks: T[][] = []
@@ -62,23 +69,29 @@ export async function GET(request: Request) {
 
     const eventIds = events.map(e => e.id)
 
-    // Find which events are already missing at least one always-on channel
+    // Find which events are already missing at least one auto-generated channel
     // by loading existing short_links metadata for these events
-    const { data: existingLinks, error: linksError } = await supabase
-      .from('short_links')
-      .select('metadata')
-      .filter('metadata->>event_id', 'in', `(${eventIds.map(id => `"${id}"`).join(',')})`)
+    const existingLinks: Array<{ metadata: unknown }> = []
+    for (const idChunk of chunkArray(eventIds, LINK_READ_CHUNK)) {
+      const { data, error: linksError } = await supabase
+        .from('short_links')
+        .select('metadata')
+        .in('metadata->>event_id', idChunk)
 
-    if (linksError) {
-      console.error('[Backfill Marketing Links] Failed to load existing links', linksError)
-      return new NextResponse('Failed to load existing links', { status: 500 })
+      if (linksError) {
+        console.error('[Backfill Marketing Links] Failed to load existing links', linksError)
+        return new NextResponse('Failed to load existing links', { status: 500 })
+      }
+      existingLinks.push(...(data ?? []))
     }
 
     // Build a Set<eventId> for events that have all always-on channels
     const channelsByEvent = new Map<string, Set<string>>()
-    for (const row of existingLinks ?? []) {
-      const meta = row.metadata as { event_id?: string; channel?: string } | null
+    for (const row of existingLinks) {
+      const meta = row.metadata as { event_id?: string; channel?: string; utm_variant?: boolean } | null
       if (!meta?.event_id || !meta?.channel) continue
+      // A per-ad variant is not the event's own link for its channel.
+      if (isShortLinkVariant({ metadata: meta })) continue
       const existing = channelsByEvent.get(meta.event_id) ?? new Set()
       existing.add(meta.channel)
       channelsByEvent.set(meta.event_id, existing)
@@ -86,7 +99,7 @@ export async function GET(request: Request) {
 
     const eventsNeedingBackfill = events.filter(event => {
       const existing = channelsByEvent.get(event.id) ?? new Set()
-      return ALWAYS_ON_KEYS.some(key => !existing.has(key))
+      return AUTO_GENERATED_KEYS.some(key => !existing.has(key))
     })
 
     if (eventsNeedingBackfill.length === 0) {
@@ -96,7 +109,7 @@ export async function GET(request: Request) {
         processed: 0,
         skipped: events.length,
         failed: 0,
-        message: 'All events already have always-on links — no backfill needed'
+        message: 'All events already have their automatic links — no backfill needed'
       })
     }
 
@@ -110,7 +123,16 @@ export async function GET(request: Request) {
       await Promise.all(
         chunk.map(async event => {
           try {
-            await EventMarketingService.generateLinks(event.id)
+            const { failedChannels } = await EventMarketingService.generateLinks(event.id)
+            if (failedChannels.length > 0) {
+              failed++
+              failures.push({
+                id: event.id,
+                name: event.name,
+                error: `Channels failed: ${failedChannels.join(', ')}`
+              })
+              return
+            }
             processed++
           } catch (err) {
             failed++
@@ -126,7 +148,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      success: true,
+      success: failed === 0,
       target,
       total: events.length,
       needingBackfill: eventsNeedingBackfill.length,
