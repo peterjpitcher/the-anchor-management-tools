@@ -11,9 +11,14 @@ type UnreadCountResponse = {
 /**
  * Polls the unread message count API and keeps the value in sync.
  *
- * @param intervalMs polling interval in milliseconds (defaults to 30 seconds)
+ * Polling stops while the tab is hidden and resumes with an immediate refresh when it comes back,
+ * as useOutstandingCounts does: a tab left open all night otherwise kept reading the inbox for a
+ * badge nobody could see. This is the only thing that updates the badge; the message actions no
+ * longer re-render the whole layout for it.
+ *
+ * @param intervalMs polling interval in milliseconds (defaults to 60 seconds)
  */
-export function useUnreadMessageCount(intervalMs = 30_000): number {
+export function useUnreadMessageCount(intervalMs = 60_000): number {
   const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
@@ -60,13 +65,41 @@ export function useUnreadMessageCount(intervalMs = 30_000): number {
       }
     }
 
-    fetchUnreadCount()
-    const interval = window.setInterval(fetchUnreadCount, intervalMs)
+    let interval: number | null = null
+
+    function stopPolling() {
+      if (interval != null) {
+        window.clearInterval(interval)
+        interval = null
+      }
+    }
+
+    function startPolling() {
+      stopPolling()
+      interval = window.setInterval(fetchUnreadCount, intervalMs)
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        stopPolling()
+        return
+      }
+      // Back in view: show the current count straight away, then resume the regular cadence.
+      void fetchUnreadCount()
+      startPolling()
+    }
+
+    void fetchUnreadCount()
+    if (document.visibilityState === 'visible') {
+      startPolling()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       isMounted = false
       controller?.abort()
-      window.clearInterval(interval)
+      stopPolling()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [intervalMs])
 
