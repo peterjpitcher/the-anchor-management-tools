@@ -85,6 +85,11 @@ export type TableBookingRpcResult = {
    * arrives (owner decision of 10 November 2026).
    */
   tables_unjoined?: boolean
+  /**
+   * create_table_booking_staff_v07 and the walk-in assign only, when preferred tables were sent:
+   * whether the booking was put on them in the same transaction.
+   */
+  preferred_tables_applied?: boolean
   party_size?: number
   // Christmas requests are stored as a `food` purpose with booking_type
   // 'christmas'. Neither the RPC nor the walk-in override path ever returns

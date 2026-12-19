@@ -251,6 +251,9 @@ describe('POST /api/foh/bookings — deposit waiver', () => {
       supabase: mockSupabase
     }
     vi.mocked(requireFohPermission).mockResolvedValue(mockResult as unknown as Awaited<ReturnType<typeof requireFohPermission>>)
+    // Without the table_bookings manage permission the override is refused (review of 19 December
+    // 2026: a permission, not the role name).
+    vi.mocked(checkUserPermission).mockResolvedValue(false)
 
     const req = makeRequest({
       customer_id: '00000000-0000-0000-0000-000000000001',
@@ -263,13 +266,14 @@ describe('POST /api/foh/bookings — deposit waiver', () => {
       // for a non-override booking with party_size=12.
     })
     const res = await POST(req)
-    // 403 = override role-check rejected non-super_admin user.
+    // 403 = the override permission check refused the user.
     // We expect 403, NOT 400 (which is what the deposit gate or Zod would
     // return). Either 400 outcome would indicate the override exemption
     // had regressed.
     expect(res.status).toBe(403)
     const json = await res.json()
-    expect(json.error).toMatch(/super_admin/i)
+    expect(json.error).toMatch(/permission/i)
+    expect(checkUserPermission).toHaveBeenCalledWith('table_bookings', 'manage', 'user-mgmt')
   })
 
   it('requires a deposit decision when party_size >= 10 and waive_deposit is false', async () => {
