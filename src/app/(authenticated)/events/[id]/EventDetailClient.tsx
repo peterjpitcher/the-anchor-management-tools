@@ -245,6 +245,13 @@ export default function EventDetailClient({
   useEffect(() => setEvent(initialEvent), [initialEvent])
   const searchParams = useSearchParams()
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'tickets' ? 'ticket-types' : 'overview')
+  // The overview cards unmount when another tab opens. The server snapshot is only for their first
+  // showing; once staff have left Overview, a return re-reads so nothing new is hidden.
+  const [overviewSnapshotUsed, setOverviewSnapshotUsed] = useState(false)
+  useEffect(() => {
+    if (activeTab !== 'overview') setOverviewSnapshotUsed(true)
+  }, [activeTab])
+  const overviewCards = overviewSnapshotUsed ? undefined : initialCards
   useEffect(() => { if (searchParams.get('tab') === 'tickets') setActiveTab('ticket-types') }, [searchParams])
   // Ticket types apply to standard (table/general) events only; communal/mixed
   // events stay single-price. Gated by the server-resolved feature flag.
@@ -756,8 +763,8 @@ export default function EventDetailClient({
         <div className={`flex-1 min-w-0 ${isPending ? 'opacity-50 pointer-events-none' : ''}`}>
           {activeTab === 'overview' && (
             <div className="flex flex-col gap-6">
-              <EventGuestsNotReachedCard eventId={event.id} bookings={bookings} initialResult={initialCards?.guestsNotReached} />
-              <EventChangesAfterBookingCard eventId={event.id} initialResult={initialCards?.changesAfterBooking} />
+              <EventGuestsNotReachedCard eventId={event.id} bookings={bookings} initialResult={overviewCards?.guestsNotReached} />
+              <EventChangesAfterBookingCard eventId={event.id} initialResult={overviewCards?.changesAfterBooking} />
               {isEventDay && attendeesSection}
               <OverviewTab
                 event={event}
@@ -784,17 +791,17 @@ export default function EventDetailClient({
                 eventId={event.id}
                 canManage={permissions.canManage}
                 onResolved={refreshBookings}
-                initialResult={initialCards?.paymentExceptions}
+                initialResult={overviewCards?.paymentExceptions}
               />
               <EventOutcomesCard
                 event={event}
                 bookings={bookings}
                 canManage={permissions.canManage}
                 onChanged={refreshBookings}
-                initialDoorTakings={initialCards?.doorTakings}
+                initialDoorTakings={overviewCards?.doorTakings}
               />
               {!isEventDay && attendeesSection}
-              <EventUnbookedRepliesCard eventId={event.id} initialResult={initialCards?.unbookedReplies} />
+              <EventUnbookedRepliesCard eventId={event.id} initialResult={overviewCards?.unbookedReplies} />
               <EventGuestAnswersCard
                 eventId={event.id}
                 questions={event.booking_questions ?? []}

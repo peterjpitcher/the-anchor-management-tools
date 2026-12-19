@@ -324,6 +324,8 @@ export default function EventsClient({
     } else {
       fetchEvents(requestedPage, filters)
     }
+    // A change made in another view leaves the board stale; re-read it when it is next opened.
+    if (view !== 'board') boardRequested.current = false
   }, [view, refreshCalendar, fetchBoardEvents, fetchEvents, requestedPage, filters])
 
   const handleDeleteSelected = useCallback(() => {
@@ -361,6 +363,7 @@ export default function EventsClient({
       // Keep the ones that failed selected, so they can be dealt with.
       setSelectedIds(new Set(failedIds))
       fetchEvents(requestedPage, filters)
+      if (deleted > 0) boardRequested.current = false
     })
   }, [selectedIds, events, fetchEvents, requestedPage, filters])
 
