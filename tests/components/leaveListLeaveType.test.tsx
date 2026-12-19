@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   reviewLeaveRequest: vi.fn(),
   updateLeaveRequestDates: vi.fn(),
   deleteLeaveRequest: vi.fn(),
-  getRotaSettings: vi.fn(),
+  readRotaSettings: vi.fn(),
   createClient: vi.fn(),
 }))
 
@@ -33,7 +33,7 @@ vi.mock('@/app/actions/leave', () => ({
   updateLeaveRequestDates: mocks.updateLeaveRequestDates,
   deleteLeaveRequest: mocks.deleteLeaveRequest,
 }))
-vi.mock('@/app/actions/rota-settings', () => ({ getRotaSettings: mocks.getRotaSettings }))
+vi.mock('@/lib/rota/rota-settings', () => ({ readRotaSettings: mocks.readRotaSettings }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 vi.mock('@/components/shells/StandaloneShell', () => ({
   StandalonePageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
@@ -113,7 +113,7 @@ describe('the staff portal holiday list', () => {
       auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }) },
       from: () => chain,
     })
-    mocks.getRotaSettings.mockResolvedValue({ holidayYearStartMonth: 4, holidayYearStartDay: 1, defaultHolidayDays: 28 })
+    mocks.readRotaSettings.mockResolvedValue({ holidayYearStartMonth: 4, holidayYearStartDay: 1, defaultHolidayDays: 28 })
     mocks.getLeaveRequests.mockResolvedValue({ success: true, data: [HOLIDAY, CANNOT_WORK] })
     mocks.getHolidayUsage.mockResolvedValue({ success: true, count: 2, pendingCount: 0, allowance: 28, overThreshold: false })
 

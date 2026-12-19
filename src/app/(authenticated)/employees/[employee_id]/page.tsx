@@ -26,7 +26,7 @@ import EmployeeReliabilityTab from '@/components/features/employees/EmployeeReli
 import { getEmployeePaySettings, getEmployeeRateOverrides } from '@/app/actions/pay-bands'
 import { getHourlyRate } from '@/lib/rota/pay-calculator'
 import { getEmployeeLeaveDays, getLeaveRequests } from '@/app/actions/leave'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { readRotaSettings } from '@/lib/rota/rota-settings'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeeReliabilityData } from '@/services/employee-reliability'
 import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSigningTab'
@@ -68,7 +68,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     getEmployeeRateOverrides(employeeId),
     getLeaveRequests({ employeeId }),
     getEmployeeLeaveDays(employeeId),
-    getRotaSettings(),
+    readRotaSettings(),
     checkUserPermission('leave', 'create'),
     getEmployeeReliabilityData(employeeId),
   ])

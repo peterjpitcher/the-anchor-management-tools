@@ -5,7 +5,7 @@ import { Alert, Badge, Card, CardBody, CardHeader, Empty, PageLayout, ProgressBa
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getDepartmentBudgets } from '@/app/actions/budgets';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { readRotaSettings } from '@/lib/rota/rota-settings';
 import { deriveBudgetTargets } from '@/lib/rota/budget-utils';
 import { countsTowardHours } from '@/lib/rota/shift-counting';
 import {
@@ -298,7 +298,7 @@ export default async function RotaDashboardPage() {
     getDepartmentBudgets(month.year),
     // The wage target threshold is configuration, not pay data, but it is only
     // ever displayed alongside cost, so it is only fetched alongside cost.
-    canViewSpend ? getRotaSettings() : Promise.resolve(null),
+    canViewSpend ? readRotaSettings() : Promise.resolve(null),
     getRotaNavItems(),
   ]);
 

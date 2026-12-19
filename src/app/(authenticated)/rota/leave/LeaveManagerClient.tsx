@@ -20,7 +20,7 @@ import {
 } from '@/ds';
 import { deleteLeaveRequest, reviewLeaveRequest, updateLeaveRequestDates } from '@/app/actions/leave';
 import type { LeaveRequest } from '@/app/actions/leave';
-import type { RotaSettings } from '@/app/actions/rota-settings';
+import type { RotaSettings } from '@/lib/rota/rota-settings';
 import { formatDateInLondon } from '@/lib/dateUtils';
 import { ROTA_LEAVE_STATUS_LABEL, rotaLeaveStatusLabel, rotaLeaveStatusTone } from '@/lib/rota/status-ui';
 import { leaveTypeLabel } from '@/lib/employees/leave-type-labels';
