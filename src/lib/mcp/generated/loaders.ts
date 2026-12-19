@@ -62,6 +62,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'event-series': () => import('@/app/actions/event-series'),
   'event-series-images': () => import('@/app/actions/event-series-images'),
   'event-ticket-settings': () => import('@/app/actions/event-ticket-settings'),
+  'event-transfer-targets': () => import('@/app/actions/event-transfer-targets'),
   'eventTicketTypes': () => import('@/app/actions/eventTicketTypes'),
   'events': () => import('@/app/actions/events'),
   'expenses': () => import('@/app/actions/expenses'),
