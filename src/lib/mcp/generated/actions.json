@@ -3481,7 +3481,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Creates or refreshes an event's automatic links for the event page. Server code that has\nalready checked permissions (event save, cron) calls EventMarketingService.generateLinks\ndirectly instead.",
   "readOnly": false
  },
  {
@@ -3520,21 +3520,6 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": true
- },
- {
-  "name": "event-marketing-links.regenerateEventMarketingLinks",
-  "module": "event-marketing-links",
-  "export": "regenerateEventMarketingLinks",
-  "params": [
-   {
-    "name": "eventId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "",
-  "readOnly": false
  },
  {
   "name": "event-marketing-messages.getEventMarketingMessages",
