@@ -565,7 +565,7 @@ export default async function MyShiftsPage({
 
   const { data: employee } = await supabase
     .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name, status, employment_end_date')
+    .select('employee_id, first_name, last_name, preferred_name, status, employment_end_date, calendar_token_version')
     .eq('auth_user_id', user.id)
     .in('status', ['Active', 'Started Separation'])
     .single();
@@ -736,7 +736,7 @@ export default async function MyShiftsPage({
 
   // A greeting, so use the name they go by. 'there' keeps "Hi there" readable
   // when an employee record somehow carries no name at all.
-  const calToken = generateCalendarToken(employee.employee_id);
+  const calToken = generateCalendarToken(employee.employee_id, employee.calendar_token_version ?? 0);
   const feedUrl = `${getAppUrl()}/api/portal/calendar-feed?employee_id=${employee.employee_id}&token=${calToken}`;
 
   return (
