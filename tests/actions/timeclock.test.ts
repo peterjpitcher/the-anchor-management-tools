@@ -49,6 +49,10 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { logAuditEvent } from '@/app/actions/audit'
+import { hashTimeclockPin } from '@/lib/timeclock/pin'
+
+/** The kiosk accepts only a set PIN (the phone last-four fallback is gone). */
+const PIN_HASH = hashTimeclockPin('1234')
 import {
   clockIn,
   clockOut,
@@ -174,7 +178,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_HASH },
                   error: null,
                 }),
               }),
@@ -223,7 +227,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status, mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status, timeclock_pin_hash: PIN_HASH },
                   error: null,
                 }),
               }),
@@ -313,7 +317,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_HASH },
                   error: null,
                 }),
               }),
@@ -385,7 +389,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_HASH },
                   error: null,
                 }),
               }),
@@ -427,7 +431,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_HASH },
                   error: null,
                 }),
               }),

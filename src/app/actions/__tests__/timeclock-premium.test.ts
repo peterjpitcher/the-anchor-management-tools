@@ -29,7 +29,6 @@ vi.mock('next/cache', () => ({
 vi.mock('@/lib/timeclock/pin', () => ({
   normalizeTimeclockPin: (pin: string) => pin ?? '',
   verifyTimeclockPin: () => true,
-  phoneLastFourMatchesPin: () => true,
 }));
 
 import { createAdminClient } from '@/lib/supabase/admin';

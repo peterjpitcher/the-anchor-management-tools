@@ -18,6 +18,10 @@ vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { clockIn, clockOut } from '@/app/actions/timeclock'
+import { hashTimeclockPin } from '@/lib/timeclock/pin'
+
+/** The kiosk accepts only a set PIN (the phone last-four fallback is gone). */
+const PIN_HASH = hashTimeclockPin('1234')
 
 const LAST_DAY = '2026-11-07'
 
@@ -25,8 +29,7 @@ const LEAVER = {
   employee_id: 'emp-1',
   status: 'Started Separation',
   employment_end_date: LAST_DAY,
-  mobile_number: '07700901234',
-  timeclock_pin_hash: null,
+  timeclock_pin_hash: PIN_HASH,
 }
 
 function setLondonNow(iso: string): void {
