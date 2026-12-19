@@ -1,4 +1,6 @@
+import { createHash } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { checkDistributedRateLimit } from '@/lib/distributed-rate-limit'
 import { getAppUrl } from '@/lib/env'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getParkingBooking } from '@/lib/parking/repository'
@@ -9,6 +11,18 @@ import { parkingGuestUrl, parkingPaymentErrorUrl, parkingPaymentReturnUrl } from
 
 function redirectToGuest(baseUrl: string, bookingId: string, payment: string): NextResponse {
   return NextResponse.redirect(parkingGuestUrl(baseUrl, bookingId, payment), { status: 303 })
+}
+
+/**
+ * Each Pay now press can create a PayPal order, so presses are limited per address and per
+ * booking. The booking id is the guest page's credential, so it is hashed before it becomes part
+ * of a Redis key.
+ */
+const RETRY_LIMIT_PER_ADDRESS = { prefix: 'parking-payment-retry:ip', window: '15 m', max: 30 } as const
+const RETRY_LIMIT_PER_BOOKING = { prefix: 'parking-payment-retry:booking', window: '15 m', max: 10 } as const
+
+function hashBookingId(bookingId: string): string {
+  return createHash('sha256').update(bookingId).digest('hex')
 }
 
 export async function POST(request: NextRequest) {
@@ -24,6 +38,14 @@ export async function POST(request: NextRequest) {
 
   if (!bookingId) {
     return NextResponse.redirect(parkingPaymentErrorUrl(baseUrl, 'missing_parameters'), { status: 303 })
+  }
+
+  const [byAddress, byBooking] = await Promise.all([
+    checkDistributedRateLimit(request, { ...RETRY_LIMIT_PER_ADDRESS }),
+    checkDistributedRateLimit(request, { ...RETRY_LIMIT_PER_BOOKING, identifier: hashBookingId(bookingId) }),
+  ])
+  if (byAddress.limited || byBooking.limited) {
+    return redirectToGuest(baseUrl, bookingId, 'rate_limited')
   }
 
   const supabase = createAdminClient()
