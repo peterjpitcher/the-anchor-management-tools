@@ -2,6 +2,8 @@ import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
 import { SCHEMA_AVAILABILITY } from '@/lib/api/schema';
+import { getTodayIsoDate } from '@/lib/dateUtils';
+import { toIsoDate } from '@/lib/menu/new-product-window';
 
 function getGpSortValue(gpPct: unknown): number {
   return typeof gpPct === 'number' && Number.isFinite(gpPct) ? gpPct : Number.NEGATIVE_INFINITY;
@@ -10,7 +12,10 @@ function getGpSortValue(gpPct: unknown): number {
 export async function GET(_request: NextRequest) {
   return withApiAuth(async (_req, _apiKey) => {
     const supabase = createAdminClient();
-    const now = new Date();
+    // available_from and available_until are DATE columns, whole-day inclusive. Compare as
+    // YYYY-MM-DD strings against today in London, as /api/menu/dietary does: parsing them as
+    // UTC midnight dropped a special at the start of its last day.
+    const today = getTodayIsoDate();
 
     const { data: specials, error } = await supabase
       .from('menu_dishes_with_costs')
@@ -26,10 +31,12 @@ export async function GET(_request: NextRequest) {
 
     const formattedSpecials = (specials || [])
       .filter(special => {
-        if (special.available_from && new Date(special.available_from) > now) {
+        const availableFrom = toIsoDate(special.available_from);
+        const availableUntil = toIsoDate(special.available_until);
+        if (availableFrom && availableFrom > today) {
           return false;
         }
-        if (special.available_until && new Date(special.available_until) < now) {
+        if (availableUntil && availableUntil < today) {
           return false;
         }
         return true;
