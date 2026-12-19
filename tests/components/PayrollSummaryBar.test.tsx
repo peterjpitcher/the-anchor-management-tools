@@ -39,7 +39,9 @@ describe('PayrollSummaryBar figures', () => {
 
     expect(screen.getByText('-3.0h')).toHaveClass('text-warning-fg')
     expect(screen.getByText('under planned')).toBeInTheDocument()
-    expect(screen.getByText('£38.13')).toHaveClass('text-success-fg')
+    // £38.13 basic plus 12.07% rolled-up holiday pay (£4.60).
+    expect(screen.getByText('£42.73')).toHaveClass('text-success-fg')
+    expect(screen.getByText('£38.13 basic + £4.60 holiday pay')).toBeInTheDocument()
   })
 
   it('leaves the figures uncoloured before any shift has reached today', () => {
