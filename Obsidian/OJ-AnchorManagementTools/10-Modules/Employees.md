@@ -10,7 +10,7 @@ tags:
 module: employees
 route: /employees
 created: 2026-03-14
-updated: 2026-03-14
+updated: 2026-12-19
 ---
 
 ← [[Modules MOC]]
@@ -25,12 +25,16 @@ Full employee lifecycle management for The Anchor. Covers onboarding through sep
 
 | Route | Purpose |
 |---|---|
-| `/employees` | Employee list with search and filters |
-| `/employees/[id]` | Employee profile overview |
-| `/employees/[id]/financial` | Bank details, NI number, payee name |
-| `/employees/[id]/health` | Medical history, disabilities, allergies |
-| `/employees/[id]/right-to-work` | Visa/passport verification and expiry |
-| `/employees/[id]/attachments` | Certificates, training docs, signed agreements |
+| `/employees` | Roster with status filter and search. **Add employee** asks how: invite them by email (they start as Onboarding) or enter the details yourself (they start as Active). Onboarding rows show when the invite was sent and when it expires, with Resend Invite. |
+| `/employees/new` | Enter a new employee's details yourself (always Active). One save creates the employee with contacts, right to work and checklist ticks; leaving with unsaved changes asks first. |
+| `/employees/[id]` | Profile. Tabs (Details, Financial, Health, Emergency Contacts, Right to Work, Onboarding Checklist, Signing, Training, Pay, Holidays, Till, Reliability) live on the one page; the open tab is kept in `?tab=`. Notes and Documents sit under the tabs. |
+| `/employees/[id]/edit` | Edit personal, financial and health details. Saves return to the matching profile tab. Right to work is edited on the profile's own tab. Not available for Former records. |
+| `/employees/birthdays` | Birthdays by month |
+| `/employees/reliability` | Reliability leaderboard |
+| `/employees/policies` | Policies staff have confirmed |
+| `/employees/training` | Staff training and courses |
+
+There are no separate `/financial`, `/health`, `/right-to-work` or `/attachments` routes: those are tabs and cards on the profile.
 
 ---
 
@@ -52,18 +56,18 @@ Full employee lifecycle management for The Anchor. Covers onboarding through sep
 ## Employee Status Lifecycle
 
 ```
-Onboarding → Active → Separation → Former
+Onboarding → Active → Started Separation → Former
 ```
 
-| Status | Description |
-|---|---|
-| **Onboarding** | Employee added, completing setup steps |
-| **Active** | Fully onboarded, currently employed |
-| **Separation** | Notice period or leaving in progress |
-| **Former** | No longer employed; record retained |
+| Status (stored value) | Shown as | Description |
+|---|---|---|
+| **Onboarding** | Onboarding | Invited by email, has not finished their own profile yet |
+| **Active** | Active | Currently employed (also where someone entered by hand starts) |
+| **Started Separation** | On Notice | Leaving; last working day recorded |
+| **Former** | Former | No longer employed; record kept and **read-only** (notes can still be added) |
 
 > [!NOTE]
-> Status transitions should follow the lifecycle in order. Records are never hard-deleted — former employees are retained for compliance and audit purposes.
+> An **Onboarding** record (an invite that was never taken up) can be deleted from its profile. Anyone who has worked here leaves through the separation flow instead and is kept as Former for compliance and audit.
 
 ---
 
