@@ -39,6 +39,7 @@ import {
 } from '@/ds'
 import { EMPLOYEES_NAV } from '../_shared/nav'
 import { employmentStatusLabel, employmentStatusTone } from '../_shared/status-ui'
+import { RightToWorkExpiryBadge } from './RightToWorkExpiryBadge'
 
 type EmployeeStatus = 'all' | 'Active' | 'Former' | 'Onboarding' | 'Started Separation'
 
@@ -298,6 +299,9 @@ export default function EmployeesClient({ initialData, initialError, permissions
                       <TableCell className="text-ui">{countOf(emp.holiday_days_current_year ?? 0, 'day', 'days')}</TableCell>
                       <TableCell>
                         <Badge tone={employmentStatusTone(emp.status)} dot>{employmentStatusLabel(emp.status)}</Badge>
+                        {emp.right_to_work_expiry && (
+                          <div className="mt-1"><RightToWorkExpiryBadge flag={emp.right_to_work_expiry} /></div>
+                        )}
                         {!emp.auth_user_id && permissions.canEdit && ['Active', 'Started Separation'].includes(emp.status) && (
                           <div className="mt-1"><PortalInviteButton employeeId={emp.employee_id} /></div>
                         )}

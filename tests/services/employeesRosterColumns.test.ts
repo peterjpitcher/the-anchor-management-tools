@@ -31,7 +31,7 @@ function recordingClient(resolve: (table: string, calls: Call[]) => Result) {
     const calls: Call[] = []
     queries.push({ table, calls })
     const builder: Record<string, unknown> = {}
-    for (const method of ['select', 'in', 'eq', 'or', 'gte', 'lte', 'order', 'range', 'limit']) {
+    for (const method of ['select', 'in', 'eq', 'or', 'gte', 'lte', 'order', 'range', 'limit', 'not']) {
       builder[method] = (...args: unknown[]) => {
         calls.push({ method, args })
         return builder
@@ -87,6 +87,8 @@ interface RosterSetup {
   holidayYearStartDay?: number
   /** Overrides the answer to the paged employees read, given the range asked for. */
   pageRange?: (from: number, to: number, employees: Record<string, unknown>[]) => Result
+  /** Answers the employee_right_to_work read for the roster's expiry badges. */
+  rightToWork?: Result
 }
 
 function setupRoster({
@@ -95,6 +97,7 @@ function setupRoster({
   holidayYearStartMonth = 1,
   holidayYearStartDay = 1,
   pageRange,
+  rightToWork = { data: [], error: null },
 }: RosterSetup = {}) {
   return recordingClient((table, calls) => {
     if (table === 'employees') {
@@ -117,6 +120,7 @@ function setupRoster({
       return { data: { value: { value: key === 'rota_holiday_year_start_month' ? holidayYearStartMonth : holidayYearStartDay } }, error: null }
     }
     if (table === 'leave_types') return { data: LEAVE_TYPES, error: null }
+    if (table === 'employee_right_to_work') return rightToWork
     throw new Error(`Unexpected table: ${table}`)
   })
 }
@@ -170,6 +174,7 @@ describe('the roster sends only the columns the list shows (FF-06)', () => {
       status: 'Active',
       auth_user_id: null,
       holiday_days_current_year: 0,
+      right_to_work_expiry: null,
     })
   })
 
@@ -518,5 +523,53 @@ describe('the export (FF-57)', () => {
 
     const [, row] = csv.split('\n')
     expect(row).toBe(`+447700900123,+44 1753 000000,'+SUM(A1:A2),"'=HYPERLINK(""x"")",'+44 then text`)
+  })
+})
+
+describe('the roster flags an ended or soon-ending right to work', () => {
+  // Today is 4 May 2026 (the fake clock above).
+  it('marks expired and expiring permissions, reading only the end date of current staff', async () => {
+    const { queries } = setupRoster({
+      employees: [
+        fullEmployee('employee-1'),
+        fullEmployee('employee-2', { first_name: 'Blake' }),
+        fullEmployee('employee-3', { first_name: 'Casey', status: 'Former' }),
+        fullEmployee('employee-4', { first_name: 'Dee' }),
+      ],
+      rightToWork: {
+        data: [
+          { employee_id: 'employee-1', follow_up_date: '2026-05-03' },
+          { employee_id: 'employee-2', follow_up_date: '2026-06-01' },
+          { employee_id: 'employee-4', follow_up_date: '2026-12-31' },
+        ],
+        error: null,
+      },
+    })
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
+
+    const flags = Object.fromEntries(result.employees.map((employee) => [employee.employee_id, employee.right_to_work_expiry]))
+    expect(flags).toEqual({
+      'employee-1': { state: 'expired', date: '2026-05-03' },
+      'employee-2': { state: 'expiring', date: '2026-06-01', daysLeft: 28 },
+      'employee-3': null,
+      'employee-4': null,
+    })
+
+    const read = queries.find((query) => query.table === 'employee_right_to_work')!
+    expect(argsOf(read.calls, 'select')[0]).toEqual(['employee_id, follow_up_date'])
+    // Former staff are not asked about.
+    expect(argsOf(read.calls, 'in')[0]).toEqual(['employee_id', ['employee-1', 'employee-2', 'employee-4']])
+  })
+
+  it('still loads the roster, without badges, when the right to work read fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    setupRoster({ rightToWork: { data: null, error: { message: 'timeout' } } })
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
+
+    expect(result.employees).toHaveLength(2)
+    expect(result.employees.every((employee) => employee.right_to_work_expiry === null)).toBe(true)
+    errorSpy.mockRestore()
   })
 })

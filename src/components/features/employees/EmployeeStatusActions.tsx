@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { revokeEmployeeAccess, resendInvite } from '@/app/actions/employeeInvite';
+import { revokeEmployeeAccess, resendInvite, sendPortalInvite } from '@/app/actions/employeeInvite';
+import { rehireEmployee, type RehireEmployeeStatus } from '@/app/actions/employeeRehire';
 import {
   beginEmployeeSeparation,
   cancelEmployeeSeparation,
@@ -11,7 +12,7 @@ import {
   type EmployeeSeparationShift,
   type SeparationShiftPolicy,
 } from '@/app/actions/employeeSeparation';
-import { Alert, Badge, Button, ConfirmDialog, Empty, Fieldset, Input, Modal, PageLoading, Radio, SubHeading, Textarea, toast } from '@/ds';
+import { Alert, Badge, Button, Checkbox, ConfirmDialog, Empty, Fieldset, Input, Modal, PageLoading, Radio, SubHeading, Textarea, toast } from '@/ds';
 import { formatDateFull, formatDateInLondon, formatTime12Hour, getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils';
 import { separationCancelRotaSentence, separationCancelledToast } from '@/lib/employees/separation-cancel-copy';
 import { rotaShiftStatusClasses } from '@/lib/rota/status-ui';
@@ -51,7 +52,7 @@ function acceptanceLabel(status: EmployeeSeparationShift['acceptanceStatus']): s
 
 /**
  * The status actions for an employee (Resend Invite, Begin Separation, Cancel Separation, Mark as
- * Former) and the dialogs they open. Returned separately so the page can show the actions as buttons or as items
+ * Former, Rehire) and the dialogs they open. Returned separately so the page can show the actions as buttons or as items
  * in the phone "More" menu while the dialogs stay mounted outside that menu.
  */
 export function useEmployeeStatusActions({
@@ -72,6 +73,19 @@ export function useEmployeeStatusActions({
   const [separationEndDate, setSeparationEndDate] = useState(getTodayIsoDate);
   const [separationNote, setSeparationNote] = useState('');
   const [shiftPolicy, setShiftPolicy] = useState<SeparationShiftPolicy | null>(null);
+  const [rehireOpen, setRehireOpen] = useState(false);
+  const [rehireStartDate, setRehireStartDate] = useState(getTodayIsoDate);
+  const [rehireStatus, setRehireStatus] = useState<RehireEmployeeStatus>('Onboarding');
+  const [rehireJobTitle, setRehireJobTitle] = useState('');
+  const [rehireSendInvite, setRehireSendInvite] = useState(true);
+
+  // A rehire starts after the old employment ended (the server refuses an overlap too).
+  const minimumRehireDate = employmentEndDate ? shiftIsoDate(employmentEndDate.slice(0, 10), 1) : null;
+  const rehireDateError = !rehireStartDate
+    ? 'Enter their new start date.'
+    : minimumRehireDate && rehireStartDate < minimumRehireDate && employmentEndDate
+      ? `The new start date must be after their last working day of ${formatDateFull(employmentEndDate)}.`
+      : null;
 
   const recordedStartDate = preview?.employmentStartDate ?? employmentStartDate;
   const minimumEndDate = recordedStartDate ? shiftIsoDate(recordedStartDate, 1) : null;
@@ -211,6 +225,81 @@ export function useEmployeeStatusActions({
     }
   };
 
+  const openRehire = () => {
+    const today = getTodayIsoDate();
+    setRehireStartDate(minimumRehireDate && minimumRehireDate > today ? minimumRehireDate : today);
+    setRehireStatus('Onboarding');
+    setRehireJobTitle('');
+    setRehireSendInvite(true);
+    setRehireOpen(true);
+  };
+
+  const closeRehire = () => {
+    if (loading) return;
+    setRehireOpen(false);
+  };
+
+  /**
+   * The invite that fits how they came back: someone Onboarding gets the onboarding link again,
+   * someone Active gets a staff portal invite. Reuses the invite actions, so their email failure
+   * handling and audit rows apply unchanged.
+   */
+  const sendRehireInvite = async (rehiredAs: RehireEmployeeStatus, hasLogin: boolean) => {
+    if (rehiredAs === 'Active' && hasLogin) {
+      // A login left behind when they were marked as Former (its delete failed). A portal invite
+      // would be refused, and the login has no permissions until someone grants them.
+      toast.warning(
+        'They were rehired, but no portal invite was sent because an old login is still linked to their record. Ask an administrator to check it and grant access.',
+        WARNING_TOAST,
+      );
+      return;
+    }
+    try {
+      const result = rehiredAs === 'Onboarding'
+        ? await resendInvite(employeeId)
+        : await sendPortalInvite(employeeId);
+      if (result.type === 'success') {
+        toast.success(`They have been rehired. ${result.message}`);
+      } else if (result.type === 'warning') {
+        toast.warning(`They have been rehired. ${result.message}`, WARNING_TOAST);
+      } else {
+        toast.error(`They have been rehired, but the invite was not sent: ${result.message}`);
+      }
+    } catch {
+      toast.warning(
+        'They have been rehired, but we could not tell whether the invite was sent. Check with them before sending it again.',
+        WARNING_TOAST,
+      );
+    }
+  };
+
+  const handleRehire = async () => {
+    if (rehireDateError) return;
+    setLoading(true);
+    try {
+      const result = await rehireEmployee(employeeId, {
+        employmentStartDate: rehireStartDate,
+        status: rehireStatus,
+        jobTitle: rehireJobTitle.trim() || undefined,
+      });
+      if (!result.success) {
+        toast.error(result.error || 'Failed to rehire the employee.');
+        return;
+      }
+      setRehireOpen(false);
+      if (rehireSendInvite) {
+        await sendRehireInvite(result.status, result.hasLogin);
+      } else {
+        toast.success(`They have been rehired as ${result.status}. Their old permissions were not restored.`);
+      }
+      router.refresh();
+    } catch {
+      toast.error('Failed to rehire the employee.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleRevokeAccess = async () => {
     setShowConfirm(null);
     setLoading(true);
@@ -279,6 +368,15 @@ export function useEmployeeStatusActions({
       loading,
       disabled: lastDayAhead,
       tone: 'danger',
+    });
+  }
+
+  if (status === 'Former') {
+    actions.push({
+      key: 'rehire',
+      label: 'Rehire',
+      onSelect: openRehire,
+      disabled: loading,
     });
   }
 
@@ -457,6 +555,78 @@ export function useEmployeeStatusActions({
             rows={3}
             maxLength={500}
             placeholder="Optional reason or handover note"
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={rehireOpen}
+        onClose={closeRehire}
+        title="Rehire"
+        description="Bring them back on their existing record with a new start date. Their old system permissions are not restored, so grant access again once they are back."
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={closeRehire} disabled={loading}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleRehire}
+              disabled={loading || Boolean(rehireDateError)}
+              loading={loading}
+            >
+              Rehire
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            id="rehire-start-date"
+            label="New start date"
+            type="date"
+            value={rehireStartDate}
+            min={minimumRehireDate ?? undefined}
+            onChange={(event) => setRehireStartDate(event.target.value)}
+            error={rehireDateError ?? undefined}
+            required
+          />
+
+          <Fieldset legend="How are they coming back?" required>
+            <Radio
+              name="rehire-status"
+              value="Onboarding"
+              checked={rehireStatus === 'Onboarding'}
+              onChange={() => setRehireStatus('Onboarding')}
+              label="Onboarding"
+              description="They check and update their details through the onboarding link before they start."
+            />
+            <Radio
+              name="rehire-status"
+              value="Active"
+              checked={rehireStatus === 'Active'}
+              onChange={() => setRehireStatus('Active')}
+              label="Active"
+              description="Their details are up to date, so they go straight back on the rota."
+            />
+          </Fieldset>
+
+          <Input
+            id="rehire-job-title"
+            label="Job title"
+            value={rehireJobTitle}
+            onChange={(event) => setRehireJobTitle(event.target.value)}
+            maxLength={200}
+            hint="Leave blank to keep their previous job title."
+          />
+
+          <Checkbox
+            id="rehire-send-invite"
+            checked={rehireSendInvite}
+            onChange={setRehireSendInvite}
+            label={rehireStatus === 'Onboarding' ? 'Email them an onboarding link' : 'Email them a staff portal invite'}
+            description="Sent to the email address on their record once they have been rehired."
           />
         </div>
       </Modal>
