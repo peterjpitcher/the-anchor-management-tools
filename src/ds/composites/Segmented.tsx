@@ -18,6 +18,8 @@ interface SegmentedProps {
   onChange: (id: string) => void
   size?: 'sm' | 'md'
   className?: string
+  /** Extra classes for every option button, such as a touch-height floor. */
+  optionClassName?: string
   /** Names the group for screen readers when no visible heading does. */
   'aria-label'?: string
   /** The id of a visible heading or label that names the group. */
@@ -30,6 +32,7 @@ export function Segmented({
   onChange,
   size = 'md',
   className,
+  optionClassName,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
 }: SegmentedProps) {
@@ -60,6 +63,7 @@ export function Segmented({
               isActive
                 ? 'bg-surface text-text shadow-sm'
                 : 'text-text-muted hover:text-text',
+              optionClassName,
             )}
             onClick={() => onChange(option.id)}
           >

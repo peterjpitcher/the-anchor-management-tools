@@ -828,9 +828,9 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
         </div>
 
         {createMode === 'walk_in' && walkInTargetTable && !createForm.outside_seating && (
-          <div className="rounded-md border border-success-border bg-success-soft px-3 py-2 text-xs text-success-fg">
+          <Alert tone="success" size="sm" role="status">
             Walk-in will be moved to <span className="font-semibold">{walkInTargetTable.name}</span> after creation.
-          </div>
+          </Alert>
         )}
 
         {eventOptions.length > 0 && createForm.purpose !== 'event' && (

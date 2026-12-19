@@ -1,10 +1,10 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Alert, Button, Icon, IconButton, LinkButton, Popover } from '@/ds'
+import { Alert, Button, Icon, IconButton, Input, LinkButton, Popover, Segmented } from '@/ds'
 import { cn } from '@/lib/utils'
 import type { FohUpcomingEvent, FohStyleVariant, FohCreateMode, FohTimelineZoom, FohViewMode } from '../types'
-import { formatDateInLondon } from '@/lib/dateUtils'
+import { formatDateInLondon, isValidIsoDate } from '@/lib/dateUtils'
 import { formatNextEventUrgency, shiftIsoDate } from '../utils'
 
 type FohHeaderProps = {
@@ -119,14 +119,6 @@ export const FohHeader = React.memo(function FohHeader(props: FohHeaderProps) {
     return () => window.clearTimeout(timer)
   }, [confirmingFoodOrder])
 
-  const dateInputClass =
-    'min-h-touch w-36 shrink-0 rounded-sm border border-border-strong bg-surface px-2 text-ui text-text outline-hidden focus:border-border-focus focus:shadow-ring'
-  const segmentGroupClass = 'inline-flex shrink-0 items-center rounded-default border border-border-strong bg-surface-hover p-0.5'
-  const segmentClass = (active: boolean) =>
-    cn(
-      'min-h-touch rounded-sm px-2.5 text-xs font-medium transition focus-visible:outline-hidden focus-visible:shadow-ring',
-      active ? 'bg-surface text-text shadow-sm' : 'text-text-muted hover:text-text'
-    )
   const factClass = 'whitespace-nowrap'
   const alertGap = 'mt-2'
 
@@ -142,14 +134,23 @@ export const FohHeader = React.memo(function FohHeader(props: FohHeaderProps) {
           onClick={() => { setDate((current: string) => shiftIsoDate(current, -1)); touch() }}
           className="size-11 shrink-0"
         />
-        <input
-          id="foh-date"
-          type="date"
-          aria-label="Service date"
-          value={date}
-          onChange={(event) => { setDate(event.target.value); touch() }}
-          className={dateInputClass}
-        />
+        <div className="w-36 shrink-0">
+          <Input
+            id="foh-date"
+            type="date"
+            aria-label="Service date"
+            value={date}
+            onChange={(event) => {
+              // Clearing the box (or a half-typed date) gives no valid day; the screen keeps the
+              // day it has rather than asking for a schedule with no date.
+              const next = event.target.value
+              if (!isValidIsoDate(next)) return
+              setDate(next)
+              touch()
+            }}
+            className="min-h-touch px-2"
+          />
+        </div>
         <IconButton
           type="button"
           variant="secondary"
@@ -173,24 +174,18 @@ export const FohHeader = React.memo(function FohHeader(props: FohHeaderProps) {
         {search ? <div className="min-w-44 max-w-md flex-1">{search}</div> : <div className="flex-1" />}
 
         {/* View toggle: always visible (a view control, not gated by canEdit). */}
-        <div className={segmentGroupClass} role="group" aria-label="Seating view">
-          <button
-            type="button"
-            onClick={() => onViewModeChange('inside')}
-            aria-pressed={viewMode === 'inside'}
-            className={segmentClass(viewMode === 'inside')}
-          >
-            Inside
-          </button>
-          <button
-            type="button"
-            onClick={() => onViewModeChange('outside')}
-            aria-pressed={viewMode === 'outside'}
-            className={segmentClass(viewMode === 'outside')}
-          >
-            Outside ({outsideCount})
-          </button>
-        </div>
+        <Segmented
+          aria-label="Seating view"
+          size="sm"
+          className="shrink-0"
+          optionClassName="min-h-touch px-2.5 text-xs"
+          options={[
+            { id: 'inside', label: 'Inside' },
+            { id: 'outside', label: `Outside (${outsideCount})` },
+          ]}
+          value={viewMode}
+          onChange={(id) => onViewModeChange(id as FohViewMode)}
+        />
 
         {onTimelineZoomChange && viewMode === 'inside' && (
           <div className="inline-flex shrink-0 items-center gap-0.5" role="group" aria-label="Timeline zoom">
@@ -349,10 +344,10 @@ export const FohHeader = React.memo(function FohHeader(props: FohHeaderProps) {
       {freshness && freshnessWide ? <div className={alertGap}>{freshness}</div> : null}
 
       {!viewingToday && (
-        <div className={cn('rounded-lg border border-warning-border bg-warning-soft px-3 py-1 text-sm text-warning-fg', alertGap)}>
+        <Alert tone="warning" size="sm" role="status" className={alertGap}>
           Viewing <span className="font-semibold">{formatDateInLondon(date, { weekday: 'long', day: 'numeric', month: 'long' })}</span>,
           not today. This screen returns to today after 5 minutes of inactivity.
-        </div>
+        </Alert>
       )}
 
       {statusMessage && (

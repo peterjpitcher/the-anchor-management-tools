@@ -5,9 +5,12 @@ import { ChristmasCourseFields, type ChristmasPartyChange } from '@/components/f
 import { Alert, Button, Input, Modal } from '@/ds'
 import { FohPartySizeStepper } from './FohPartySizeStepper'
 import { ModalActions } from '@/ds/compat'
+import { DEFAULT_TABLE_BOOKING_PARTY_LIMIT } from '@/lib/table-bookings/party-size-input'
 
 type FohPartySizeModalProps = {
   bookingId?: string | null
+  /** The largest size offered (staffPartySizeInputMax): 20, or 60 for a Christmas booking. */
+  maxPartySize?: number
   onCoursesChange?: (change: ChristmasPartyChange | undefined) => void
   open: boolean
   bookingActionInFlight: string | null
@@ -64,7 +67,7 @@ export const FohPartySizeModal = React.memo(function FohPartySizeModal(props: Fo
         ref={inputRef}
         label="New party size"
         min={1}
-        max={50}
+        max={props.maxPartySize ?? DEFAULT_TABLE_BOOKING_PARTY_LIMIT}
         value={partySizeEditValue}
         onChange={onPartySizeChange}
       />

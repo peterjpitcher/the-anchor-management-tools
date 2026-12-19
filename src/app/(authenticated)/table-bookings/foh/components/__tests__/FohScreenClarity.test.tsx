@@ -104,7 +104,7 @@ describe('finding a booking by name or reference', () => {
     const onOpen = vi.fn()
     render(<FohBookingSearch schedule={schedule()} onOpen={onOpen} />)
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name or reference' }), 'carter')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }), 'carter')
 
     const found = screen.getByRole('region', { name: 'Bookings found' })
     expect(within(found).getByText('Sam Carter')).toBeInTheDocument()
@@ -119,9 +119,47 @@ describe('finding a booking by name or reference', () => {
   it('says when nothing matches', async () => {
     render(<FohBookingSearch schedule={schedule()} onOpen={vi.fn()} />)
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name or reference' }), 'zzz')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }), 'zzz')
 
-    expect(screen.getByText('No booking with that name or reference on this day.')).toBeInTheDocument()
+    expect(screen.getByText('No booking with that name, phone or reference on this day.')).toBeInTheDocument()
+  })
+
+  it('matches the guest phone number as the guest says it (07 for +44)', () => {
+    const withPhone = schedule({
+      unassigned_bookings: [booking({ id: 'booking-9', guest_name: 'Pat Phone', guest_phone: '+447700900123' })],
+    })
+    expect(searchFohBookings(withPhone, '07700 900123').map((result) => result.booking.id)).toEqual(['booking-9'])
+    expect(searchFohBookings(withPhone, '07700 900999')).toEqual([])
+  })
+
+  it('offers every date for a reference or number, and opens what it finds on its own day', async () => {
+    const onOpenOtherDate = vi.fn()
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: [{ id: 'far-1', booking_reference: 'TB-9999', booking_date: '2027-01-08', booking_time: '19:30:00', party_size: 3, status: 'confirmed', guest_name: 'Far Away' }],
+      }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      render(<FohBookingSearch schedule={schedule()} onOpen={vi.fn()} onOpenOtherDate={onOpenOtherDate} />)
+
+      // A plain name is never sent to the any-date lookup.
+      await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }), 'carter')
+      expect(screen.queryByRole('button', { name: 'Search all dates' })).toBeNull()
+
+      await userEvent.clear(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }))
+      await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }), 'TB-9999')
+      await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }))
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/foh/booking-lookup?q=TB-9999', { cache: 'no-store' })
+      const anyDate = await screen.findByRole('list', { name: 'Bookings on any date' })
+      await userEvent.click(within(anyDate).getByRole('button', { name: /Far Away/ }))
+      expect(onOpenOtherDate).toHaveBeenCalledWith(expect.objectContaining({ id: 'far-1', booking_date: '2027-01-08' }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
@@ -269,6 +307,27 @@ describe('the header', () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
   afterEach(() => vi.useRealTimers())
 
+  it('ignores a cleared or half-typed date and takes a whole one', () => {
+    const props = renderHeader()
+    const dateBox = screen.getByLabelText('Service date')
+
+    fireEvent.change(dateBox, { target: { value: '' } })
+    expect(props.setDate).not.toHaveBeenCalled()
+
+    fireEvent.change(dateBox, { target: { value: '2026-12-02' } })
+    expect(props.setDate).toHaveBeenCalledWith('2026-12-02')
+  })
+
+  it('switches Inside and Outside with the DS segmented control', async () => {
+    const props = renderHeader({ outsideCount: 2 })
+    const group = screen.getByRole('radiogroup', { name: 'Seating view' })
+    expect(within(group).getByRole('radio', { name: 'Inside' })).toHaveAttribute('aria-checked', 'true')
+
+    await userEvent.click(within(group).getByRole('radio', { name: 'Outside (2)' }))
+
+    expect(props.onViewModeChange).toHaveBeenCalledWith('outside')
+  })
+
   it('keeps the date being viewed when adding a booking', async () => {
     const props = renderHeader()
 
@@ -404,12 +463,14 @@ describe('the header', () => {
   it('keeps every toolbar control at the 44px touch height', () => {
     renderHeader({ onTimelineZoomChange: vi.fn() })
 
-    for (const name of ['Today', 'Walk-in', 'Add booking', 'More', 'Day', 'Now', 'Inside']) {
+    for (const name of ['Today', 'Walk-in', 'Add booking', 'More', 'Day', 'Now']) {
       expect(screen.getByRole('button', { name })).toHaveClass('min-h-touch')
     }
     for (const name of ['Previous day', 'Next day']) {
       expect(screen.getByRole('button', { name })).toHaveClass('size-11')
     }
+    // Inside or Outside is the DS Segmented, a radio group, held at the same height.
+    expect(screen.getByRole('radio', { name: 'Inside' })).toHaveClass('min-h-touch')
   })
 })
 

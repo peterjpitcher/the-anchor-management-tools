@@ -3,6 +3,58 @@
 import { useEffect, useRef } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RealtimeChannel } from '@supabase/supabase-js'
+import { shiftIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
+
+type AssignmentRecord = {
+  table_booking_id?: string | null
+  start_datetime?: string | null
+  end_datetime?: string | null
+}
+
+/**
+ * Whether a change to booking_table_assignments can touch the schedule for `date`.
+ * booking_table_assignments has no date column to filter the subscription on, so every table move
+ * on every day arrives here; only these refetch:
+ *
+ *  - a booking already on screen (moved off, shortened, unassigned);
+ *  - an assignment whose time falls on the service date, or before 6am the next morning (an
+ *    after-midnight close);
+ *  - a change that carries neither (a delete with only its id), which cannot be ruled out.
+ */
+export function assignmentChangeTouchesDate(
+  payload: { new?: AssignmentRecord | Record<string, never> | null; old?: AssignmentRecord | Record<string, never> | null },
+  date: string,
+  knownBookingIds: ReadonlySet<string>
+): boolean {
+  const nextDay = shiftIsoDate(date, 1)
+  const records = [payload.new, payload.old].filter(
+    (record): record is AssignmentRecord => Boolean(record && Object.keys(record).length > 0)
+  )
+  if (records.length === 0) return true
+
+  let sawAnything = false
+  for (const record of records) {
+    if (record.table_booking_id) {
+      sawAnything = true
+      if (knownBookingIds.has(record.table_booking_id)) return true
+    }
+    for (const instant of [record.start_datetime, record.end_datetime]) {
+      if (!instant) continue
+      const parsed = new Date(instant)
+      if (!Number.isFinite(parsed.getTime())) continue
+      sawAnything = true
+      const londonDate = toLocalIsoDate(parsed)
+      if (londonDate === date) return true
+      if (londonDate === nextDay) {
+        const londonHour = Number(
+          new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(parsed)
+        )
+        if (londonHour < 6) return true
+      }
+    }
+  }
+  return !sawAnything
+}
 
 /**
  * The ONE mechanism that keeps the FOH schedule up to date (owner decision, 22 November 2026):
@@ -23,8 +75,13 @@ export function useFohRealtime(input: {
   date: string
   isDragging: boolean
   reloadSchedule: (opts?: { requestedDate?: string; surfaceError?: boolean }) => Promise<void>
+  /** The bookings on screen, so a table assignment change for another day is ignored. */
+  knownBookingIds?: ReadonlySet<string>
 }): void {
   const { supabase, date, isDragging, reloadSchedule } = input
+
+  const knownBookingIdsRef = useRef<ReadonlySet<string>>(input.knownBookingIds ?? new Set())
+  knownBookingIdsRef.current = input.knownBookingIds ?? new Set()
 
   // Keep a ref in sync with isDragging so the realtime subscription callback
   // can check drag state without stale closure issues.
@@ -87,7 +144,9 @@ export function useFohRealtime(input: {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'booking_table_assignments' },
-        queueRefresh
+        (payload: { new?: AssignmentRecord | null; old?: AssignmentRecord | null }) => {
+          if (assignmentChangeTouchesDate(payload, date, knownBookingIdsRef.current)) queueRefresh()
+        }
       )
       .on(
         'postgres_changes',
