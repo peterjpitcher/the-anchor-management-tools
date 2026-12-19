@@ -17,10 +17,16 @@ vi.mock('@/ds', () => ({
   PageLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
   Card: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Alert: ({ title, children }: { title: string; children: ReactNode }) => <div role="alert">{title}{children}</div>,
-  Button: ({ children, type }: { children: ReactNode; type?: 'submit' }) => <button type={type}>{children}</button>,
+  Button: ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => <button type="button" onClick={onClick}>{children}</button>,
   LinkButton: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a>,
-  Input: ({ label, ...props }: ComponentProps<'input'> & { label: string }) => <label>{label}<input {...props} /></label>,
-  Select: ({ label, children, ...props }: ComponentProps<'select'> & { label: string }) => <label>{label}<select {...props}>{children}</select></label>,
+  Field: ({ label, children }: { label: string; children: ReactNode }) => <label>{label}{children}</label>,
+  // The DS search box without its debounce: each change reports straight away.
+  SearchInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+    <input type="search" value={value} onChange={(event) => onChange(event.target.value)} />
+  ),
+  Select: ({ label, options, fullWidth: _fullWidth, ...props }: ComponentProps<'select'> & { label: string; fullWidth?: boolean; options: Array<{ value: string; label: string }> }) => (
+    <label>{label}<select {...props}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+  ),
   Empty: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   Table: ({ children }: { children: ReactNode }) => <table>{children}</table>,
@@ -81,14 +87,26 @@ describe('marketing campaign list page', () => {
     expect(screen.getByLabelText('Sort by')).toHaveValue('name_desc')
   })
 
-  it('uses a GET form with Apply and a reset to the default view', async () => {
-    await renderPage()
-    const form = screen.getByRole('form', { name: 'Campaign filters' })
-    expect(form).toHaveAttribute('method', 'get')
-    expect(form).toHaveAttribute('action', '/marketing')
-    expect(screen.getByRole('button', { name: 'Apply' })).toHaveAttribute('type', 'submit')
-    expect(screen.getByRole('link', { name: 'Reset' })).toHaveAttribute('href', '/marketing')
-    expect(form.querySelector('[name="page"]')).toBeNull()
+  it('applies a filter as soon as it changes, keeping the others, and resets to the default view', async () => {
+    await renderPage({ status: 'completed', search: 'Quiz', sort: 'newest' })
+    expect(screen.getByRole('group', { name: 'Campaign filters' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Audience'), { target: { value: 'business' } })
+    const url = new URL(push.mock.calls[0][0] as string, 'https://example.test')
+    expect(url.pathname).toBe('/marketing')
+    // A filter change starts again from page one.
+    expect(Object.fromEntries(url.searchParams)).toEqual({ status: 'completed', sort: 'newest', search: 'Quiz', audience: 'business' })
+
+    push.mockClear()
+    fireEvent.change(screen.getByLabelText('Search campaigns'), { target: { value: 'Christmas' } })
+    expect(new URL(push.mock.calls[0][0] as string, 'https://example.test').searchParams.get('search')).toBe('Christmas')
+
+    push.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(Object.fromEntries(new URL(push.mock.calls[0][0] as string, 'https://example.test').searchParams)).toEqual({
+      status: 'upcoming', sort: 'scheduled_asc',
+    })
   })
 
   it('allows completed emails to be included through All statuses', async () => {
