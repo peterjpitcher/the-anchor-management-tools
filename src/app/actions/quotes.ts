@@ -319,7 +319,7 @@ export async function createQuote(formData: FormData) {
     })
 
     revalidatePath('/quotes')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { quote, success: true }
   } catch (error) {
@@ -403,7 +403,7 @@ export async function updateQuoteStatus(formData: FormData) {
 
     revalidatePath('/quotes')
     revalidatePath(`/quotes/${quoteId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { success: true }
   } catch (error) {
@@ -650,7 +650,7 @@ export async function updateQuote(formData: FormData) {
 
     revalidatePath('/quotes')
     revalidatePath(`/quotes/${quoteId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { success: true }
   } catch (error) {
@@ -720,7 +720,7 @@ export async function deleteQuote(formData: FormData) {
     })
 
     revalidatePath('/quotes')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { success: true }
   } catch (error) {
@@ -791,7 +791,7 @@ export async function convertQuoteToInvoice(quoteId: string) {
 
     revalidatePath('/quotes')
     revalidatePath('/invoices')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { invoice, success: true }
   } catch (error) {

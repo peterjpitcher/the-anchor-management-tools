@@ -57,7 +57,7 @@ export async function markMessagesAsRead(customerId: string) {
     revalidatePath('/customers')
     revalidatePath(`/customers/${customerId}`)
     revalidatePath('/', 'layout') // This revalidates the navigation with unread counts
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     
     return { success: true }
   } catch (error: unknown) {

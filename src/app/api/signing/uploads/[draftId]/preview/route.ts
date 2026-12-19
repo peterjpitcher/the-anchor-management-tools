@@ -18,7 +18,7 @@ type RouteContext = { params: Promise<{ draftId: string }> }
 
 /**
  * The owner-signed copy as the signer will receive it, built in memory and streamed (step 5).
- * Super admin only, checked here because /api is public at the middleware level. Refused with 409
+ * Super admin only, checked here because /api is public at the proxy level. Refused with 409
  * when the owner has not signed off, or when what he signed is no longer the file and fields as
  * they stand. Nothing is stored. Never cached.
  */

@@ -376,7 +376,7 @@
 
 /* The handwriting font for typed signatures. Self-hosted (SIL Open Font Licence 1.1, licence beside
    the file): the content security policy allows font-src 'self' only, and a signer is signed out,
-   so /fonts/signing/ is a public static path in src/middleware.ts. */
+   so /fonts/signing/ is a public static path in src/proxy.ts. */
 @font-face {
   font-family: 'Signing Script';
   src: url('/fonts/signing/Allura-Regular.ttf') format('truetype');

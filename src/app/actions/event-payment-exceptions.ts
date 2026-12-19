@@ -302,7 +302,7 @@ export async function resolveEventPaymentException(input: {
         additional_info: { exception_id: exception.id, reason: exception.reason, amount_paid: paid },
       })
       revalidatePath(`/events/${booking.event_id}`)
-      revalidateTag('dashboard')
+      revalidateTag('dashboard', { expire: 0 })
       return { success: true, data: { resolution: 'confirmed' } }
     }
 
@@ -374,7 +374,7 @@ export async function resolveEventPaymentException(input: {
       additional_info: { exception_id: exception.id, reason: exception.reason, refund_status: refund.status, refund_amount: refund.amount },
     })
     revalidatePath(`/events/${booking.event_id}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, data: { resolution: 'refunded', refundAmount: refund.amount, refundStatus: refund.status } }
   } catch (error) {
     logger.error('Failed to resolve an event payment exception', {

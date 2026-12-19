@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 /**
- * The three training file routes (build contract 5.5). /api is public at the middleware level,
+ * The three training file routes (build contract 5.5). /api is public at the proxy level,
  * so each route checks the session and the training permissions itself; a portal worker may
  * see the images of a course they have a cycle on, and nothing else.
  */

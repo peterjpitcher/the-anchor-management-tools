@@ -20,7 +20,7 @@
  * kind of table: it blocks marketing only, and it exists so a later CSV import cannot
  * quietly re-add somebody who has already objected.
  *
- * The token is the entire authorisation boundary, and `src/middleware.ts` treats the whole
+ * The token is the entire authorisation boundary, and `src/proxy.ts` treats the whole
  * `/api` prefix as public, so this is internet-facing the moment it deploys. It is
  * rate-limited, idempotent, and reveals nothing about whether a token ever existed.
  */

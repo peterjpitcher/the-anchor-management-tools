@@ -19,7 +19,7 @@ Reference material moved out of `CLAUDE.md` on 2026-09-04 so the instruction fil
 
 Root `src/app/layout.tsx` holds global providers, the PWA manifest, robots blocking and service-worker registration.
 
-### Public path prefixes (`PUBLIC_PATH_PREFIXES` in `src/middleware.ts`)
+### Public path prefixes (`PUBLIC_PATH_PREFIXES` in `src/proxy.ts`)
 
 `/_next`, `/static`, `/api` (every handler does its own auth), `/auth`, `/error`, `/privacy`, `/booking-confirmation`, `/booking-portal`, `/booking-success`, `/invoice-portal` (HMAC token in the path, `src/lib/invoices/invoice-token.ts`), `/feedback`, `/table-booking`, `/parking/guest`, `/parking/payment-error`, `/onboarding`, `/recruitment/book` (token-gated slot picker), `/sign` (document signing; one-time token stored only as a hash, `src/lib/signing/tokens.ts`), `/timeclock`, `/g`, `/r`, `/legacy-link`. (`/m` was removed on 26 October 2026, BK-129: nothing is served under it.) Matching is segment-bounded, so `/invoices` stays protected while `/invoice-portal` is open. The matcher excludes `_next/static`, `_next/image` and `favicon.ico`.
 
@@ -64,7 +64,7 @@ node -e 'const v=require("./vercel.json");const fs=require("fs");const dirs=fs.r
 
 `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_APP_URL`, `CRON_SECRET`. The file validates with Zod and applies test defaults when `NODE_ENV=test`.
 
-Optional, read through `getGuestAppUrl()` in the same file: `NEXT_PUBLIC_GUEST_APP_URL`, the base for every link a guest is sent (`/g/<token>/...`). Unset or empty means `NEXT_PUBLIC_APP_URL`, so local and preview builds keep working; production sets `https://l.the-anchor.pub`. Staff links, webhooks, CSP and CORS stay on `getAppUrl()`. On `the-anchor.pub` hosts `src/middleware.ts` serves only `/g/*`, `/api/redirect`, short codes, `/privacy` and static files, and answers 404 for any other path except a bare single-segment path shaped like a short code (such as `/rota`), which passes as a short code and is then sent to login by its own page (`tests/middlewareGuestHost.test.ts`), and `tests/guards/guest-link-base.test.ts` fails if a `/g/` link is built from the app URL.
+Optional, read through `getGuestAppUrl()` in the same file: `NEXT_PUBLIC_GUEST_APP_URL`, the base for every link a guest is sent (`/g/<token>/...`). Unset or empty means `NEXT_PUBLIC_APP_URL`, so local and preview builds keep working; production sets `https://l.the-anchor.pub`. Staff links, webhooks, CSP and CORS stay on `getAppUrl()`. On `the-anchor.pub` hosts `src/proxy.ts` serves only `/g/*`, `/api/redirect`, short codes, `/privacy` and static files, and answers 404 for any other path except a bare single-segment path shaped like a short code (such as `/rota`), which passes as a short code and is then sent to login by its own page (`tests/middlewareGuestHost.test.ts`), and `tests/guards/guest-link-base.test.ts` fails if a `/g/` link is built from the app URL.
 
 ### Groups in `.env.example` (103 names)
 
@@ -96,7 +96,7 @@ Roles are rows in `roles` (`super_admin`, `manager`, `staff`). `checkUserPermiss
 
 ## 5. Dependency inventory (`package.json`, 2026-09-04)
 
-- Framework and tooling: `next ^15.5.14`, `react ^19.1.0`, `typescript ^5.8.3`, `eslint ^9.39.2` with `eslint-config-next 15.5.9`, `vitest ^4.0.17` with `@vitejs/plugin-react`, `@vitest/coverage-v8`, `jsdom ^25`, `@testing-library/react ^16`, `@testing-library/user-event`, `@testing-library/jest-dom`, `tsx ^4.21`, `knip ^6`, `patch-package ^8` (postinstall, patches in `patches/`), `supabase ^2.109` (CLI), `dotenv`.
+- Framework and tooling: `next 16.5.2`, `react ^19.1.0`, `typescript ^5.8.3`, `eslint ^9.39.2` with `eslint-config-next 16.5.2`, `vitest ^4.0.17` with `@vitejs/plugin-react`, `@vitest/coverage-v8`, `jsdom ^25`, `@testing-library/react ^16`, `@testing-library/user-event`, `@testing-library/jest-dom`, `tsx ^4.21`, `knip ^6`, `patch-package ^8` (postinstall, patches in `patches/`), `supabase ^2.109` (CLI), `dotenv`.
 - Styling and UI: `tailwindcss ^4.3` via `@tailwindcss/postcss`, `tailwind-merge`, `clsx`, `@headlessui/react` (the DS overlays), `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities`, `react-hot-toast`, `recharts` (behind the DS chart composites), `qrcode`. Icons are the DS `Icon` only: `lucide-react` and `@heroicons/react` were removed on 26 September 2026, and `tests/guards/page-contract.test.ts` stops them coming back.
 - Data and validation: `@supabase/supabase-js ^2.55`, `@supabase/ssr ^0.10`, `zod ^3.25`, `date-fns ^4` with `date-fns-tz ^3`, `libphonenumber-js`, `server-only`.
 - Documents and files: `pdfkit`, `pdf-lib`, `pdf2json`, `puppeteer` with `@sparticuz/chromium` (headless PDF), `exceljs`, `archiver`, `jszip`, `papaparse`, `mammoth`, `word-extractor`, `officeparser`, `sharp`.

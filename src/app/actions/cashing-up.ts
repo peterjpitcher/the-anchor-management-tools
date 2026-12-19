@@ -61,7 +61,7 @@ export async function upsertSessionAction(data: UpsertCashupSessionDTO, existing
   try {
     const result = await CashingUpService.upsertSession(supabase, data, user.id, existingId);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({ operation_type: existingId ? 'update' : 'create', resource_type: 'cashup_session', operation_status: 'success' });
     return { success: true, data: result };
   } catch (error: unknown) {
@@ -105,7 +105,7 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
       if (existingSession) {
         if (isMatchingCashupSubmissionRetry(existingSession, data, user.id)) {
           revalidatePath('/cashing-up');
-          revalidateTag('dashboard');
+          revalidateTag('dashboard', { expire: 0 });
           return { success: true, data: existingSession, recovered: true };
         }
 
@@ -120,7 +120,7 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
       existingId
     );
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({
       operation_type: 'submit',
       resource_type: 'cashup_session',
@@ -139,7 +139,7 @@ export async function upsertAndSubmitSessionAction(data: UpsertCashupSessionDTO,
 
         if (existingSession && isMatchingCashupSubmissionRetry(existingSession, data, user.id)) {
           revalidatePath('/cashing-up');
-          revalidateTag('dashboard');
+          revalidateTag('dashboard', { expire: 0 });
           return { success: true, data: existingSession, recovered: true };
         }
       } catch (lookupError: unknown) {
@@ -166,7 +166,7 @@ async function submitSessionAction(id: string) {
   try {
     const result = await CashingUpService.submitSession(supabase, id, user.id);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_session', operation_status: 'success' });
     return { success: true, data: result };
   } catch (error: unknown) {
@@ -186,7 +186,7 @@ export async function approveSessionAction(id: string) {
   try {
     const result = await CashingUpService.approveSession(supabase, id, user.id);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_session', operation_status: 'success' });
     return { success: true, data: result };
   } catch (error: unknown) {
@@ -206,7 +206,7 @@ export async function lockSessionAction(id: string) {
   try {
     const result = await CashingUpService.lockSession(supabase, id, user.id);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_session', operation_status: 'success' });
     return { success: true, data: result };
   } catch (error: unknown) {
@@ -226,7 +226,7 @@ export async function unlockSessionAction(id: string) {
   try {
     const result = await CashingUpService.unlockSession(supabase, id, user.id);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({ operation_type: 'update', resource_type: 'cashup_session', operation_status: 'success' });
     return { success: true, data: result };
   } catch (error: unknown) {
@@ -292,7 +292,7 @@ export async function voidCashupSession(
     if (!voidedRow) return { success: false, error: 'Session not found or already voided' };
 
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({
       operation_type: 'void',
       resource_type: 'cashup_session',
@@ -361,7 +361,7 @@ export async function takeOverTillCashup(
     );
 
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     return { success: true };
   } catch (error: unknown) {
     console.error('Take over cashup error:', error);
@@ -381,7 +381,7 @@ export async function deleteSessionAction(id: string) {
   try {
     const result = await CashingUpService.deleteSession(supabase, id);
     revalidatePath('/cashing-up');
-    revalidateTag('dashboard');
+    revalidateTag('dashboard', { expire: 0 });
     void logAuditEvent({
       operation_type: 'delete',
       resource_type: 'cashup_session',

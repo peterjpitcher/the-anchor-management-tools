@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 /**
  * Guard against a whole class of silent bug: a guest-facing page that exists, renders
- * correctly and passes its own tests, but is missing from the middleware allowlist, so
+ * correctly and passes its own tests, but is missing from the proxy allowlist, so
  * every guest who follows the link is bounced to the staff login screen.
  *
  * `/parking/payment-error` shipped in exactly that state. The PayPal return and retry
@@ -12,7 +12,7 @@ import { join } from 'node:path'
  * so a guest whose parking payment failed landed on a login form.
  *
  * Every prefix below is reachable by a member of the public with no account. Adding a new
- * guest surface means adding it here and to PUBLIC_PATH_PREFIXES in src/middleware.ts.
+ * guest surface means adding it here and to PUBLIC_PATH_PREFIXES in src/proxy.ts.
  */
 const GUEST_REACHABLE_PREFIXES = [
   '/feedback',
@@ -25,20 +25,20 @@ const GUEST_REACHABLE_PREFIXES = [
   '/sign',
 ]
 
-function readMiddleware(): string {
-  return readFileSync(join(process.cwd(), 'src/middleware.ts'), 'utf8')
+function readProxy(): string {
+  return readFileSync(join(process.cwd(), 'src/proxy.ts'), 'utf8')
 }
 
 /** The literal entries inside the PUBLIC_PATH_PREFIXES array, comments stripped. */
 function publicPathPrefixes(source: string): string[] {
   const block = source.match(/const PUBLIC_PATH_PREFIXES = \[([\s\S]*?)\]/)
-  expect(block, 'PUBLIC_PATH_PREFIXES array not found in src/middleware.ts').toBeTruthy()
+  expect(block, 'PUBLIC_PATH_PREFIXES array not found in src/proxy.ts').toBeTruthy()
   return Array.from(block![1].matchAll(/'([^']+)'/g)).map((m) => m[1])
 }
 
 describe('guest-facing routes are reachable without a login', () => {
-  it('allowlists every public guest prefix in the middleware', () => {
-    const prefixes = publicPathPrefixes(readMiddleware())
+  it('allowlists every public guest prefix in the proxy', () => {
+    const prefixes = publicPathPrefixes(readProxy())
 
     for (const prefix of GUEST_REACHABLE_PREFIXES) {
       expect(prefixes, `${prefix} must be in PUBLIC_PATH_PREFIXES or guests get redirected to /auth/login`).toContain(prefix)
@@ -46,7 +46,7 @@ describe('guest-facing routes are reachable without a login', () => {
   })
 
   it('keeps the parking payment-error page public, since failed payments redirect to it', () => {
-    const prefixes = publicPathPrefixes(readMiddleware())
+    const prefixes = publicPathPrefixes(readProxy())
     expect(prefixes).toContain('/parking/payment-error')
 
     // The redirect target that makes this mandatory.
@@ -55,7 +55,7 @@ describe('guest-facing routes are reachable without a login', () => {
   })
 
   it('does not allowlist the staff areas that sit next to guest routes', () => {
-    const prefixes = publicPathPrefixes(readMiddleware())
+    const prefixes = publicPathPrefixes(readProxy())
 
     // `/parking` bare would expose the authenticated parking admin screens, and
     // `/recruitment` bare would expose the staff ATS. Only the scoped paths are public.

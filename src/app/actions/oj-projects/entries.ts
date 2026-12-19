@@ -38,7 +38,7 @@ function revalidateOjEntryPaths(projectId?: string | null): void {
   revalidatePath('/oj-projects/entries')
   revalidatePath('/oj-projects/projects')
   if (projectId) revalidatePath(`/oj-projects/projects/${projectId}`)
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 const MileageMilesSchema = z.coerce
@@ -546,7 +546,7 @@ async function recalculateLinkedOjInvoice(input: {
     revalidatePath(`/invoices/${replacementInvoice.id}`)
     revalidatePath('/oj-projects')
     revalidatePath('/oj-projects/entries')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       invoiceRevision: {
@@ -629,7 +629,7 @@ async function recalculateLinkedOjInvoice(input: {
   revalidatePath(`/invoices/${input.invoiceId}`)
   revalidatePath('/oj-projects')
   revalidatePath('/oj-projects/entries')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 
   return {
     invoiceRevision: {

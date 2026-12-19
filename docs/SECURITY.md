@@ -33,7 +33,7 @@ The Anchor Management Tools implements defense-in-depth security with multiple l
 ├─────────────────┤
 │  HTTPS + CSP    │
 ├─────────────────┤
-│   Middleware    │ ← Authentication, Rate Limiting
+│     Proxy       │ ← Authentication, Rate Limiting
 ├─────────────────┤
 │ Server Actions  │ ← Permission Checks, Validation
 ├─────────────────┤
@@ -540,7 +540,7 @@ This is the intended behavior for a management system where all data should be p
 These controls are live in production and must remain in place when modifying auth flows:
 
 - **Password recovery**: Supabase redirect whitelist includes `/auth/recover`. The recovery page handles both `type=recovery` fragments and one-time codes, preserves `redirectedFrom`, and validates that users land back on first-party routes. If users report “link not recognised”, confirm the token survived email relay.
-- **Session refresh**: `src/middleware.ts` refreshes Supabase sessions on every request. Unexpected logouts generally point to revoked refresh tokens or cookies stripped by the browser.
+- **Session refresh**: `src/proxy.ts` refreshes Supabase sessions on every request. Unexpected logouts generally point to revoked refresh tokens or cookies stripped by the browser.
 - **Audit logging**: Login and logout go through server actions that raise `login`, `login_failed`, and `logout` audit events. Maintain these hooks when refactoring auth screens.
 - **Rate limiting**: Authentication endpoints use a 5 attempts/minute per-IP cap through the shared rate limiter. Adjustments should go through `src/lib/rate-limit.ts`.
 - **QA checklist**: Smoke test login, failure states, password reset, and logout on both desktop and mobile after auth changes.

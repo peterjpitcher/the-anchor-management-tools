@@ -493,7 +493,7 @@ export async function createEvent(formData: FormData): Promise<CreateEventResult
     })
 
     revalidatePath('/events');
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, data: event as Event, warning: marketingLinksWarning || undefined };
   } catch (error: unknown) {
     logger.error('Unexpected error creating event', {
@@ -613,7 +613,7 @@ export async function updateEvent(id: string, formData: FormData) {
     revalidatePath('/events');
     revalidatePath(`/events/${id}`);
     revalidatePath(`/events/${id}/edit`);
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true, data: event as Event, warning: warnings.length > 0 ? warnings.join(' ') : undefined };
   } catch (error: unknown) {
     logger.error('Unexpected error updating event', {
@@ -666,7 +666,7 @@ export async function deleteEvent(id: string) {
     })
 
     revalidatePath('/events');
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true };
   } catch (error: unknown) {
     logger.error('Unexpected error deleting event', {
@@ -1176,7 +1176,7 @@ export async function createEventManualBooking(input: {
     revalidatePath(`/events/${parsed.data.eventId}`)
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -1552,7 +1552,7 @@ export async function updateEventManualBookingSeats(input: {
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
     revalidatePath('/table-bookings/boh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -2074,7 +2074,7 @@ export async function cancelEventManualBooking(input: {
     revalidatePath(`/events/${bookingRow.event_id}`)
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -2371,7 +2371,7 @@ export async function refundEventBookingManual(input: {
       revalidatePath(`/events/${bookingRow.event_id}`)
     }
     revalidatePath('/events')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -2689,7 +2689,7 @@ export async function markEventBookingPaidManually(input: {
     }
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -2992,7 +2992,7 @@ export async function transferEventBooking(input: {
     revalidatePath(`/events/${parsed.data.targetEventId}`)
     revalidatePath('/events')
     revalidatePath('/table-bookings/foh')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
 
     return {
       success: true,
@@ -3246,7 +3246,7 @@ async function finishTicketChange(
   }
   revalidatePath('/events')
   revalidatePath('/table-bookings/foh')
-  revalidateTag('dashboard')
+  revalidateTag('dashboard', { expire: 0 })
 }
 
 const removeEventBookingGuestsSchema = z.object({

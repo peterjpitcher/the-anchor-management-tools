@@ -49,7 +49,7 @@ export async function linkUnmatchedCommunicationAction(formData: FormData) {
     revalidatePath('/messages')
     revalidatePath('/messages/holding')
     revalidatePath(`/customers/${customerId}`)
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to link communication'
@@ -94,7 +94,7 @@ export async function ignoreUnmatchedCommunicationAction(formData: FormData) {
     })
     revalidatePath('/messages')
     revalidatePath('/messages/holding')
-    revalidateTag('dashboard')
+    revalidateTag('dashboard', { expire: 0 })
     return { success: true }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to ignore communication'

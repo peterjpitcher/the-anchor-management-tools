@@ -73,13 +73,12 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
-  // On Vercel only, `next build` skips its own lint and type-check. They took about 2 minutes of a
-  // 6 to 7 minute build and the type-check was the build's biggest memory peak (about 6 GB of the
-  // 8 GB machine). The required GitHub check `build-and-lint` already runs `npm run lint` and
-  // `npx tsc --noEmit` before anything can merge to main, so nothing reaches Vercel unchecked.
-  // Local and CI builds (VERCEL unset) still lint and type-check. See
+  // On Vercel only, `next build` skips its own type-check, the build's biggest memory peak (about
+  // 6 GB of the 8 GB machine). The required GitHub check `build-and-lint` already runs
+  // `npm run lint` and `npx tsc --noEmit` before anything can merge to main, so nothing reaches
+  // Vercel unchecked. Local and CI builds (VERCEL unset) still type-check. Next 16 no longer lints
+  // during `next build` at all (the old `eslint.ignoreDuringBuilds` option is gone). See
   // tasks/discovery-2026-12-12-app-weight.md.
-  eslint: { ignoreDuringBuilds: isVercelBuild },
   typescript: { ignoreBuildErrors: isVercelBuild },
   // The recruitment PDFs read the logo off disk and inline it, rather than fetching
   // it over HTTP from inside the function. Next does not trace public/ files on its
@@ -217,7 +216,7 @@ const nextConfig = {
 
 // Sentry error tracking. Browser reports go through our own /api/monitoring route (a tunnel), so the
 // CSP connect-src stays 'self' and ad blockers do not drop them. The route is under /api, which
-// src/middleware.ts treats as public. Source maps upload only when SENTRY_AUTH_TOKEN is set and
+// src/proxy.ts treats as public. Source maps upload only when SENTRY_AUTH_TOKEN is set and
 // SENTRY_UPLOAD_SOURCEMAPS is 'true' (see below) and client source maps are removed from the build
 // output afterwards, so they are never served publicly.
 /** @type {import('next').NextConfig} */

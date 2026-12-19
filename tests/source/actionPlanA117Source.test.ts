@@ -37,7 +37,7 @@ describe('A-117 remaining polish source guards', () => {
   })
 
   it('rate-limits employee onboarding token routes before invite validation', () => {
-    const source = read('src/middleware.ts')
+    const source = read('src/proxy.ts')
     const rateLimitIndex = source.indexOf('applyOnboardingTokenRateLimit(request)')
     const supabaseIndex = source.indexOf('createServerClient(')
 
