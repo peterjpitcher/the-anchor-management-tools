@@ -748,20 +748,56 @@ export async function getEventBookings(eventId: string): Promise<{ data?: EventB
       return { data: bookings }
     }
 
-    const { data: paymentRows, error: paymentsError } = await supabase
-      .from('payments')
-      .select('event_booking_id, amount, status, charge_type, payment_method, payment_provider')
-      .in('event_booking_id', bookingIds)
+    // The four reads below are independent, so they run together. Payments and check-ins must
+    // load; the ticket lines and refund requests are display-only and never block the list.
+    const loadItems = async () => {
+      try {
+        const itemsByBooking = await loadBookingItemsWithTypes(supabase, bookingIds)
+        const defaultTypeId = itemsByBooking.size > 0 ? await getDefaultTicketTypeId(supabase, eventId) : null
+        return { itemsByBooking, defaultTypeId }
+      } catch (breakdownError) {
+        logger.warn('Failed to load ticket-type breakdown for event bookings', {
+          metadata: {
+            eventId,
+            error: breakdownError instanceof Error ? breakdownError.message : String(breakdownError),
+          },
+        })
+        return null
+      }
+    }
 
+    // Refunds waiting for a manager (D7). A failed read shows none rather than blocking the list;
+    // the manager inbox was told about each one when it was raised.
+    const loadRefundRequests = async (): Promise<Map<string, EventRefundRequest[]>> => {
+      try {
+        return await loadOpenEventRefundRequests(supabase, bookingIds)
+      } catch (refundRequestsError) {
+        logger.error('Failed to load open refund requests for event bookings', {
+          error: refundRequestsError instanceof Error ? refundRequestsError : new Error(String(refundRequestsError)),
+          metadata: { eventId },
+        })
+        return new Map<string, EventRefundRequest[]>()
+      }
+    }
+
+    const [paymentsResult, checkInsResult, itemsResult, refundRequestsByBooking] = await Promise.all([
+      supabase
+        .from('payments')
+        .select('event_booking_id, amount, status, charge_type, payment_method, payment_provider')
+        .in('event_booking_id', bookingIds),
+      // Who came (BK-130): a check-in from the door kiosk or ticked from the staff list. One per
+      // guest per event; older rows without a booking are matched to the guest's bookings.
+      supabase
+        .from('event_check_ins')
+        .select('id, booking_id, customer_id, check_in_method')
+        .eq('event_id', eventId),
+      loadItems(),
+      loadRefundRequests(),
+    ])
+
+    const { data: paymentRows, error: paymentsError } = paymentsResult
     if (paymentsError) throw paymentsError
-
-    // Who came (BK-130): a check-in from the door kiosk or ticked from the staff list. One per guest
-    // per event; older rows without a booking are matched to the guest's bookings.
-    const { data: checkInRows, error: checkInsError } = await supabase
-      .from('event_check_ins')
-      .select('id, booking_id, customer_id, check_in_method')
-      .eq('event_id', eventId)
-
+    const { data: checkInRows, error: checkInsError } = checkInsResult
     if (checkInsError) throw checkInsError
 
     const checkInByBooking = new Map<string, { id: string; check_in_method: string | null }>()
@@ -790,44 +826,20 @@ export async function getEventBookings(eventId: string): Promise<{ data?: EventB
     }
 
     // Per-type breakdown (display-only) for genuinely multi-type bookings, plus
-    // each booking's line-item charge total (feeds the revenue stat). One batched
-    // query for all bookings — never blocks the listing on failure.
+    // each booking's line-item charge total (feeds the revenue stat).
     const breakdownByBooking = new Map<string, string>()
     const chargeTotalByBooking = new Map<string, number>()
     // How many ticket lines each booking has: two or more cannot be resized with Edit (BK-143).
     const lineCountByBooking = new Map<string, number>()
-    try {
-      const itemsByBooking = await loadBookingItemsWithTypes(supabase, bookingIds)
-      if (itemsByBooking.size > 0) {
-        const defaultTypeId = await getDefaultTicketTypeId(supabase, eventId)
-        const ticketTypesOn = eventTicketTypesEnabled()
-        for (const [bookingId, items] of itemsByBooking) {
-          chargeTotalByBooking.set(bookingId, resolveBookingChargeAmount(items))
-          lineCountByBooking.set(bookingId, items.length)
-          if (!ticketTypesOn) continue
-          if (!bookingItemsAreMultiType(items, defaultTypeId)) continue
-          breakdownByBooking.set(bookingId, formatTicketBreakdownCompact(buildTicketBreakdownLines(items)))
-        }
+    if (itemsResult && itemsResult.itemsByBooking.size > 0) {
+      const ticketTypesOn = eventTicketTypesEnabled()
+      for (const [bookingId, items] of itemsResult.itemsByBooking) {
+        chargeTotalByBooking.set(bookingId, resolveBookingChargeAmount(items))
+        lineCountByBooking.set(bookingId, items.length)
+        if (!ticketTypesOn) continue
+        if (!bookingItemsAreMultiType(items, itemsResult.defaultTypeId)) continue
+        breakdownByBooking.set(bookingId, formatTicketBreakdownCompact(buildTicketBreakdownLines(items)))
       }
-    } catch (breakdownError) {
-      logger.warn('Failed to load ticket-type breakdown for event bookings', {
-        metadata: {
-          eventId,
-          error: breakdownError instanceof Error ? breakdownError.message : String(breakdownError),
-        },
-      })
-    }
-
-    // Refunds waiting for a manager (D7). A failed read shows none rather than blocking the list;
-    // the manager inbox was told about each one when it was raised.
-    let refundRequestsByBooking = new Map<string, EventRefundRequest[]>()
-    try {
-      refundRequestsByBooking = await loadOpenEventRefundRequests(supabase, bookingIds)
-    } catch (refundRequestsError) {
-      logger.error('Failed to load open refund requests for event bookings', {
-        error: refundRequestsError instanceof Error ? refundRequestsError : new Error(String(refundRequestsError)),
-        metadata: { eventId },
-      })
     }
 
     const paidStatuses = new Set(['succeeded', 'paid', 'partially_refunded', 'refunded'])
