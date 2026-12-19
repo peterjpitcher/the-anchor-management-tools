@@ -33,6 +33,7 @@ import { sanitizeMoneyString } from '@/lib/utils'
 import { logAuditEvent } from './audit'
 import {
   PrivateBookingService,
+  reconcileWaiverForPackage,
   privateBookingSchema,
   bookingNoteSchema,
   formatTimeToHHMM,
@@ -1798,19 +1799,36 @@ export async function updateCateringPackage(id: string, data: {
   const { user } = permission
 
   try {
+    const { data: before, error: beforeError } = await createAdminClient()
+      .from('catering_packages')
+      .select('requires_waiver')
+      .eq('id', id)
+      .maybeSingle()
+    if (beforeError) throw new Error(beforeError.message)
     await PrivateBookingService.updateCateringPackage(
       id,
       data,
       user.id,
       user.email || undefined
     )
+    const requiresWaiver = data.requires_waiver ?? false
     await persistCateringSopColumns(id, {
       vat_rate: data.vat_rate ?? 20,
-      requires_waiver: data.requires_waiver ?? false,
+      requires_waiver: requiresWaiver,
       requires_allergy_capture: data.requires_allergy_capture ?? false,
       seasonal: data.seasonal ?? false,
     })
     revalidatePath('/private-bookings/settings/catering')
+    // The food agreement follows the flag on every live booking using this package.
+    if ((before?.requires_waiver === true) !== requiresWaiver) {
+      const { failed } = await reconcileWaiverForPackage(id, user.id)
+      if (failed > 0) {
+        return {
+          success: true,
+          warning: `Saved, but ${failed} booking${failed === 1 ? '' : 's'} using this package could not be updated for the food agreement. Open them and save to retry.`,
+        }
+      }
+    }
     return { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error updating catering package:', error)

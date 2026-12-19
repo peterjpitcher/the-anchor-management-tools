@@ -47,7 +47,7 @@ vi.mock('@/services/sms-queue', () => ({ SmsQueueService: { queueAndSend: vi.fn(
 import { sendEmail } from '@/lib/email/emailService'
 import { logger } from '@/lib/logger'
 import { effectiveWaiverStatus, waiverIsOutstanding } from '@/lib/private-bookings/waiver-status'
-import { createBooking, reconcileWaiverStatus, updateBooking } from '@/services/private-bookings/mutations'
+import { createBooking, reconcileWaiverForPackage, reconcileWaiverStatus, updateBooking } from '@/services/private-bookings/mutations'
 import { SmsQueueService } from '@/services/sms-queue'
 
 const BOOKING = '33333333-3333-4333-8333-333333333333'
@@ -659,5 +659,60 @@ describe('editing the "Outside food" tick on a booking', () => {
 
     expect(sendEmail).not.toHaveBeenCalled()
     expect(SmsQueueService.queueAndSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('a catering package whose food agreement flag changes', () => {
+  const OTHER = '44444444-4444-4444-8444-444444444444'
+  const DONE = '55555555-5555-4555-8555-555555555555'
+
+  function seedMany(): void {
+    db = createFakeDb({
+      private_bookings: [
+        bookingRow({ outside_food: false, waiver_status: 'not_required' }),
+        bookingRow({ id: OTHER, status: 'confirmed', outside_food: false, waiver_status: 'not_required' }),
+        bookingRow({ id: DONE, status: 'completed', outside_food: false, waiver_status: 'not_required' }),
+      ],
+      private_booking_items: [
+        { id: 'i1', booking_id: BOOKING, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+        { id: 'i2', booking_id: OTHER, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+        { id: 'i3', booking_id: DONE, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+      ],
+    })
+    tablesRead = []
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+  }
+
+  it('makes the agreement required on every live booking using it, and leaves finished ones alone', async () => {
+    seedMany()
+
+    const result = await reconcileWaiverForPackage('pkg-1', USER)
+
+    expect(result).toEqual({ checked: 2, failed: 0 })
+    const byId = new Map(db.rows('private_bookings').map((row) => [row.id, row]))
+    expect(byId.get(BOOKING)).toMatchObject({ waiver_status: 'required', outside_food: true })
+    expect(byId.get(OTHER)).toMatchObject({ waiver_status: 'required', outside_food: true })
+    expect(byId.get(DONE)).toMatchObject({ waiver_status: 'not_required', outside_food: false })
+  })
+
+  it('does nothing when no booking uses the package', async () => {
+    seedMany()
+    expect(await reconcileWaiverForPackage('pkg-unused', USER)).toEqual({ checked: 0, failed: 0 })
+  })
+})
+
+describe('the one food agreement rule reads the package flag as well as the tick', () => {
+  it('a booking whose package needs the agreement is chased even with the tick unset', () => {
+    const booking = {
+      outside_food: false,
+      waiver_status: 'not_required',
+      items: [{ item_type: 'catering', package: { requires_waiver: true } }],
+    }
+    expect(effectiveWaiverStatus(booking)).toBe('required')
+    expect(waiverIsOutstanding(booking)).toBe(true)
+  })
+
+  it('ordinary catering does not need it', () => {
+    expect(effectiveWaiverStatus({ outside_food: false, items: [{ item_type: 'catering', package: { requires_waiver: false } }] })).toBe('not_required')
   })
 })

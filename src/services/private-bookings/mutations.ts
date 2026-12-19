@@ -655,6 +655,48 @@ export async function reconcileWaiverStatus(bookingId: string, performedByUserId
   }
 }
 
+/**
+ * A catering package's requires_waiver flag changed: bring every live (draft or confirmed) booking
+ * using that package into line, so turning the flag on starts the food agreement being chased.
+ * Before 19 December 2026 the change reached a booking only when someone next edited its items,
+ * so a booking could print the annex and never be asked for it. One booking failing does not stop
+ * the rest; the count of failures is returned for the caller to report.
+ */
+export async function reconcileWaiverForPackage(
+  packageId: string,
+  performedByUserId?: string,
+): Promise<{ checked: number; failed: number }> {
+  const admin = createAdminClient()
+  const { data: itemRows, error: itemsError } = await admin
+    .from('private_booking_items')
+    .select('booking_id')
+    .eq('package_id', packageId)
+  if (itemsError) throw new Error(`Could not read the bookings using this package: ${itemsError.message}`)
+  const bookingIds = [...new Set((itemRows ?? []).map((row: { booking_id: string }) => row.booking_id))]
+  if (bookingIds.length === 0) return { checked: 0, failed: 0 }
+
+  const { data: liveRows, error: liveError } = await admin
+    .from('private_bookings')
+    .select('id')
+    .in('id', bookingIds)
+    .in('status', ['draft', 'confirmed'])
+  if (liveError) throw new Error(`Could not read the bookings using this package: ${liveError.message}`)
+
+  let failed = 0
+  for (const row of (liveRows ?? []) as Array<{ id: string }>) {
+    try {
+      await reconcileWaiverStatus(row.id, performedByUserId)
+    } catch (error) {
+      failed += 1
+      logger.error('Failed to reconcile a booking after its catering package waiver flag changed', {
+        error: error instanceof Error ? error : new Error(String(error)),
+        metadata: { bookingId: row.id, packageId },
+      })
+    }
+  }
+  return { checked: (liveRows ?? []).length, failed }
+}
+
 // ---------------------------------------------------------------------------
 // Create booking
 // ---------------------------------------------------------------------------

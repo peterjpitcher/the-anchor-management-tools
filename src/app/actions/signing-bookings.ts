@@ -16,7 +16,7 @@ import {
   type ContractTerms,
   type ContractTermsItem,
 } from '@/lib/private-bookings/contract-terms'
-import { waiverIsOutstanding } from '@/lib/private-bookings/waiver-status'
+import { waiverIsOutstanding, type WaiverRuleInput } from '@/lib/private-bookings/waiver-status'
 import {
   STAFF_RECORDED_ACCEPTANCE_METHODS,
   STAFF_RECORDED_ACCEPTANCE_VOID_REASON,
@@ -133,7 +133,7 @@ export async function getBookingSigningState(bookingId: string): Promise<ActionR
         documents: await listSigningDocumentsForSubject('private_booking', bookingId),
         // Only the fields the check reads are selected, which is less than the full item type.
         waiverRequired: bookingRequiresWaiverAnnex(booking as unknown as Parameters<typeof bookingRequiresWaiverAnnex>[0]),
-        waiverOutstanding: waiverIsOutstanding(booking as { outside_food?: boolean | null; waiver_status?: string | null }),
+        waiverOutstanding: waiverIsOutstanding(booking as WaiverRuleInput),
         waiverStatus: (booking.waiver_status as string | null) ?? null,
         hasEmail: Boolean(booking.contact_email),
         canSend: await canSendSigningKind('private_booking_waiver', user.id),

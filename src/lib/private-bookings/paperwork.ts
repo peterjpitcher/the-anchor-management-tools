@@ -1,5 +1,5 @@
 import { isValidIsoDate, shiftIsoDate } from '@/lib/dateUtils'
-import { effectiveWaiverStatus, waiverIsOutstanding } from './waiver-status'
+import { effectiveWaiverStatus, waiverIsOutstanding, type WaiverRuleInput } from './waiver-status'
 
 /**
  * Paperwork still unsigned close to the event: one rule, used by the booking page and the
@@ -49,6 +49,8 @@ export interface PaperworkBooking {
   contract_out_of_date?: boolean | null
   outside_food?: boolean | null
   waiver_status?: string | null
+  /** The booking's items with their package's requires_waiver flag, when the caller has them. */
+  items?: WaiverRuleInput['items']
 }
 
 export interface PaperworkWarning {
