@@ -24,8 +24,8 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-vi.mock('@/app/actions/timeclock', () => ({
-  getOpenSessions: mocks.getOpenSessions,
+vi.mock('@/lib/timeclock/open-sessions', () => ({
+  loadOpenSessions: mocks.getOpenSessions,
 }))
 
 vi.mock('@/app/(timeclock)/timeclock/_components/TimeclockClient', () => ({

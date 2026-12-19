@@ -23,7 +23,6 @@ vi.mock('@/lib/cron/alerting', () => ({ reportCronFailure: vi.fn() }))
 vi.mock('@/lib/timeclock/pin', () => ({
   normalizeTimeclockPin: (pin: string) => pin ?? '',
   verifyTimeclockPin: () => true,
-  phoneLastFourMatchesPin: () => true,
 }))
 
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -90,7 +89,7 @@ function makeAdmin(options: MockOptions = {}) {
     let mode = 'select'
     let payload: Record<string, unknown> | undefined
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'is', 'limit', 'lte', 'gte', 'order']) {
+    for (const method of ['select', 'eq', 'neq', 'is', 'or', 'lt', 'limit', 'lte', 'gte', 'order']) {
       chain[method] = vi.fn(() => chain)
     }
     chain.insert = vi.fn((value: Record<string, unknown>) => { mode = 'insert'; payload = value; return chain })
