@@ -100,7 +100,7 @@ function mapApiDish(raw: Record<string, unknown>, fallbackTarget: number): DishL
 }
 
 /** The dishes read the server page passes in: the `listMenuDishes` result, made plain. */
-export interface MenuOverviewInitialDishes {
+interface MenuOverviewInitialDishes {
   data: Record<string, unknown>[] | null
   target_gp_pct: number | null
   error: string | null
