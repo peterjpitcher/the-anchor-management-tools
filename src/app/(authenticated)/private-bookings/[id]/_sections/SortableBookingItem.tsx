@@ -13,6 +13,8 @@ export interface SortableBookingItemProps {
   onDelete: (itemId: string) => void
   formatMoney: (value: unknown) => string
   canEdit: boolean
+  /** False without view_pricing: no prices, and no editing (the form would save £0 over them). */
+  showPrices: boolean
 }
 
 export function SortableBookingItem({
@@ -22,6 +24,7 @@ export function SortableBookingItem({
   onDelete,
   formatMoney,
   canEdit,
+  showPrices,
 }: SortableBookingItemProps) {
   const {
     attributes,
@@ -67,8 +70,8 @@ export function SortableBookingItem({
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text-muted">
             <span>Qty: {item.quantity}</span>
-            <span>{formatMoney(item.unit_price)} each</span>
-            {!!item.discount_value && item.discount_value > 0 && (
+            {showPrices && <span>{formatMoney(item.unit_price)} each</span>}
+            {showPrices && !!item.discount_value && item.discount_value > 0 && (
               <>
                 <span className="text-success-fg">
                   -
@@ -92,20 +95,24 @@ export function SortableBookingItem({
         </div>
       </div>
       <div className="flex items-center space-x-2">
-        <span className="text-base font-semibold text-text">
-          {formatMoney(item.line_total)}
-        </span>
+        {showPrices && (
+          <span className="text-base font-semibold text-text">
+            {formatMoney(item.line_total)}
+          </span>
+        )}
         {canEdit && (
           <>
-            <IconButton
-              onClick={() => onEdit(item)}
-              size="sm"
-              label="Edit item"
-              title="Edit item"
-              type="button"
-              icon={<Icon name="edit" size={16} />}
-              className="text-text-muted"
-            />
+            {showPrices && (
+              <IconButton
+                onClick={() => onEdit(item)}
+                size="sm"
+                label="Edit item"
+                title="Edit item"
+                type="button"
+                icon={<Icon name="edit" size={16} />}
+                className="text-text-muted"
+              />
+            )}
             <IconButton
               onClick={() => onDelete(item.id)}
               size="sm"

@@ -31,6 +31,12 @@ export type CancellationFinancialOutcome =
 export type PrivateBookingPaidTotals = {
   deposit_paid: number
   balance_payments_total: number
+  /**
+   * Completed refunds already sent back for this booking (payment_refunds). deposit_paid,
+   * balance_payments_total and total_paid are all net of these: before 19 December 2026 they
+   * were not, so cancelling after a refund told the guest they would get money back twice.
+   */
+  refunds_total: number
   total_paid: number
   has_open_dispute: boolean
   event_date: string | null
@@ -81,21 +87,52 @@ export async function getPrivateBookingPaidTotals(
     throw new Error('Could not load booking payment totals')
   }
 
-  const depositPaid = booking.deposit_paid_date
+  const grossDeposit = booking.deposit_paid_date
     ? Number(booking.deposit_amount ?? 0)
     : 0
 
   const ledger = await readBookingPaymentLedger(bookingId)
-  const balancePaymentsTotal = ledger.balancePaymentsTotal
+  const grossBalance = ledger.balancePaymentsTotal
+
+  // Money already sent back is not money held. A private booking refund is recorded against the
+  // deposit first (it sets deposit_refund_status), so it comes off the deposit and only what is
+  // left over comes off the balance payments.
+  const { data: refunds, error: refundsError } = await db
+    .from('payment_refunds')
+    .select('amount')
+    .eq('source_type', 'private_booking')
+    .eq('source_id', bookingId)
+    .eq('status', 'completed')
+  if (refundsError) {
+    // Without the refunds the outcome could promise money already returned. Fail closed.
+    logger.error('getPrivateBookingPaidTotals: could not read refunds', {
+      metadata: { bookingId, error: refundsError.message },
+    })
+    throw new Error('Could not load booking payment totals')
+  }
+  const refundsTotal = roundMoney(
+    ((refunds ?? []) as Array<{ amount: number | string | null }>).reduce(
+      (sum, row) => sum + (Number(row.amount) || 0),
+      0,
+    ),
+  )
+  const refundFromDeposit = Math.min(grossDeposit, refundsTotal)
+  const depositPaid = roundMoney(grossDeposit - refundFromDeposit)
+  const balancePaymentsTotal = roundMoney(Math.max(0, grossBalance - (refundsTotal - refundFromDeposit)))
 
   return {
     deposit_paid: depositPaid,
     balance_payments_total: balancePaymentsTotal,
-    total_paid: depositPaid + balancePaymentsTotal,
+    refunds_total: refundsTotal,
+    total_paid: roundMoney(depositPaid + balancePaymentsTotal),
     has_open_dispute: booking.has_open_dispute === true,
     event_date: booking.event_date ?? null,
     date_tbd: booking.date_tbd === true,
   }
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100
 }
 
 const CANCELLATION_ADMIN_DEDUCTION_RATE = 0.05

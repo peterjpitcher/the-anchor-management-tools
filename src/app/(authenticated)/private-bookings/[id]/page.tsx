@@ -6,6 +6,7 @@ import { getErrorMessage } from '@/lib/errors'
 import { getBookingDepositRefunds, getBookingPaymentHistory } from '@/services/private-bookings'
 import { currentUserCanInvoicePrivateBookings } from '@/app/actions/privateBookingInvoice'
 import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
+import { canViewPrivateBookingPricing, stripPrivateBookingMoney } from '@/lib/private-bookings/pricing-visibility'
 import { isDepositAwaitingConfirmation, resolveConfirmationHoldExpiry } from '@/lib/private-bookings/deposit-confirmation'
 import type { DepositRefundEntry, PaymentHistoryEntry, PrivateBookingWithDetails } from '@/types/private-bookings'
 import {
@@ -80,7 +81,7 @@ export default async function PrivateBookingDetailPage({ params, searchParams }:
     const actions = new Set(permissionsResult.actions)
 
     canView = hasPrivateBookingPermission(actions, 'view')
-    canViewPricing = actions.has('view_pricing') || actions.has('manage')
+    canViewPricing = canViewPrivateBookingPricing(actions)
     canEdit = hasPrivateBookingPermission(actions, 'edit')
     canDelete = hasPrivateBookingPermission(actions, 'delete')
     canManageDeposits = actions.has('manage_deposits') || actions.has('manage')
@@ -105,7 +106,8 @@ export default async function PrivateBookingDetailPage({ params, searchParams }:
   const fullHistory = resolvedSearchParams?.history === 'all'
   const bookingPromise: Promise<{ data?: PrivateBookingWithDetails | null; error?: string }> = canView
     ? PrivateBookingService.getBookingById(bookingId, { fullHistory }).then(
-        (data) => ({ data }),
+        // The action strips the money for staff without view_pricing; this direct read must too.
+        (data) => ({ data: canViewPricing ? data : stripPrivateBookingMoney(data) }),
         (error: unknown) => {
           console.error('Error fetching private booking:', error)
           return { error: getErrorMessage(error) }
@@ -113,9 +115,10 @@ export default async function PrivateBookingDetailPage({ params, searchParams }:
       )
     : getPrivateBooking(bookingId)
   // Refunds load with the payments: a list missing a refund would show the deposit as still held.
-  const moneyPromise = settle(
-    Promise.all([getBookingPaymentHistory(bookingId), getBookingDepositRefunds(bookingId)]),
-  )
+  // Without view_pricing neither is read at all (owner decision, 19 December 2026).
+  const moneyPromise = canViewPricing
+    ? settle(Promise.all([getBookingPaymentHistory(bookingId), getBookingDepositRefunds(bookingId)]))
+    : null
   const readinessPromise = settle(loadOneHireReadiness(bookingId))
   const hireNightPromise = settle(loadHireNightView(bookingId))
   // Invoicing is super_admin only. The server action re-checks this on every
@@ -145,7 +148,8 @@ export default async function PrivateBookingDetailPage({ params, searchParams }:
 
   let paymentHistory: PaymentHistoryEntry[] = []
   let depositRefunds: DepositRefundEntry[] = []
-  if (bookingData) {
+  // Payments and refunds are money: staff without view_pricing get neither (pricing-visibility.ts).
+  if (bookingData && moneyPromise) {
     const money = await moneyPromise
     if (money.ok) {
       ;[paymentHistory, depositRefunds] = money.value

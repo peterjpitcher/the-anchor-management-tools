@@ -331,6 +331,17 @@ export interface PrivateBookingPayment {
 
 // Extended types with relations
 export interface PrivateBookingWithDetails extends PrivateBooking {
+  /**
+   * True when the money was removed on the server because the user lacks
+   * private_bookings.view_pricing (pricing-visibility.ts). Every amount is then 0 or absent
+   * and must not be shown.
+   */
+  pricing_hidden?: boolean
+  /**
+   * Set by the list query when this booking's invoice link is broken (payment-ledger.ts): its
+   * balance cannot be worked out, and the row says so instead of the whole list failing.
+   */
+  payment_ledger_error?: string | null
   applied_deposit_amount?: number
   items?: PrivateBookingItem[]
   customer?: {

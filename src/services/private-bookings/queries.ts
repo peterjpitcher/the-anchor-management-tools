@@ -398,9 +398,15 @@ export async function fetchPrivateBookings(options: {
     const bookingTotal = toNumber(booking.gross_total ?? booking.calculated_total ?? booking.total_amount);
     const ledger = ledgers.get(booking.id);
     const paymentSum = ledger?.eventPaidTotal ?? 0;
-    const balanceRemaining = ledger?.originalInvoiceId ? ledger.invoiceBalanceTotal : Math.max(0, bookingTotal - paymentSum);
+    // A broken invoice link makes this row's balance unknowable; the row shows the problem and
+    // the rest of the list loads as normal.
+    const ledgerError = ledger?.linkError ?? null;
+    const balanceRemaining = ledgerError
+      ? undefined
+      : ledger?.originalInvoiceId ? ledger.invoiceBalanceTotal : Math.max(0, bookingTotal - paymentSum);
     return {
       ...booking,
+      payment_ledger_error: ledgerError,
       hold_expiry: booking.hold_expiry ?? undefined,
       is_date_tbd: isBookingDateTbd(booking),
       balance_remaining: balanceRemaining,

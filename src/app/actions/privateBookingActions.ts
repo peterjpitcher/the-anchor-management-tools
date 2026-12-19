@@ -8,6 +8,7 @@ import { PAYPAL_DEFAULT_CURRENCY, createSimplePayPalOrder, capturePayPalPayment,
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
 import { logger } from '@/lib/logger'
 import { checkUserPermission } from '@/app/actions/rbac'
+import { stripPrivateBookingMoney } from '@/lib/private-bookings/pricing-visibility'
 import { recordStaffReadOutConsent } from '@/lib/consent/staff-capture'
 import { generateBookingToken } from '@/lib/private-bookings/booking-token'
 import { privateBookingPortalLink } from '@/lib/private-bookings/portal-link'
@@ -219,19 +220,26 @@ export async function getPrivateBooking(
   id: string,
   variant: 'detail' | 'edit' | 'messages' = 'detail'
 ) {
-  const canView = await checkUserPermission('private_bookings', 'view')
-    || await checkUserPermission('private_bookings', 'manage')
-  if (!canView) {
+  const [hasView, hasManage, hasViewPricing] = await Promise.all([
+    checkUserPermission('private_bookings', 'view'),
+    checkUserPermission('private_bookings', 'manage'),
+    checkUserPermission('private_bookings', 'view_pricing'),
+  ])
+  if (!hasView && !hasManage) {
     return { error: 'You do not have permission to view private bookings' }
   }
 
   try {
-    const data =
+    const loaded =
       variant === 'edit'
         ? await PrivateBookingService.getBookingByIdForEdit(id)
         : variant === 'messages'
           ? await PrivateBookingService.getBookingByIdForMessages(id)
           : await PrivateBookingService.getBookingById(id)
+    // Staff without view_pricing never receive the money (owner decision, 19 December 2026).
+    // Not the edit form: it posts deposit_amount and the bar tab fields back, so stripped values
+    // would be saved over the real ones. That form needs its own money-free version first.
+    const data = hasViewPricing || hasManage || variant === 'edit' ? loaded : stripPrivateBookingMoney(loaded)
     return { data };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching private booking:', error);

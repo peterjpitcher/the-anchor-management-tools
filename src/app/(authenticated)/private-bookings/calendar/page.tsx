@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
 import CalendarView from '@/components/private-bookings/CalendarView'
 import { PageLayout } from '@/ds'
 import { checkUserPermission, getCurrentUserModuleActions } from '@/app/actions/rbac'
@@ -19,7 +20,7 @@ export default async function PrivateBookingsCalendarPage() {
   }
 
   const actions = new Set(permissionsResult.actions)
-  const canView = actions.has('view') || actions.has('manage')
+  const canView = hasPrivateBookingPermission(actions, 'view')
 
   if (!canView) {
     redirect('/unauthorized')

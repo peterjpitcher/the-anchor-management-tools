@@ -40,6 +40,8 @@ function mockSupabase(opts: {
   bookingError?: { message: string } | null
   payments?: PaymentRow[]
   paymentsError?: { message: string } | null
+  refunds?: Array<{ amount: number }>
+  refundsError?: { message: string } | null
 }): void {
   const bookingSingle = vi.fn().mockResolvedValue({
     data: opts.booking ?? null,
@@ -63,6 +65,13 @@ function mockSupabase(opts: {
       if (table === 'private_booking_payments') {
         return { select: paymentsSelect }
       }
+      if (table === 'payment_refunds') {
+        const result = { data: opts.refunds ?? [], error: opts.refundsError ?? null }
+        const chain: Record<string, unknown> = {}
+        chain.eq = vi.fn(() => chain)
+        chain.then = (resolve: (value: typeof result) => unknown) => Promise.resolve(result).then(resolve)
+        return { select: vi.fn(() => chain) }
+      }
       throw new Error(`Unexpected table: ${table}`)
     }),
   })
@@ -84,6 +93,7 @@ describe('getPrivateBookingPaidTotals', () => {
     expect(totals).toEqual({
       deposit_paid: 0,
       balance_payments_total: 0,
+      refunds_total: 0,
       total_paid: 0,
       has_open_dispute: false,
       event_date: null,
@@ -148,6 +158,30 @@ describe('getPrivateBookingPaidTotals', () => {
     expect(totals.has_open_dispute).toBe(false)
   })
 
+  it('takes completed refunds off the deposit first, then off the balance payments', async () => {
+    mockSupabase({
+      booking: { deposit_amount: 250, deposit_paid_date: '2026-01-10' },
+      payments: [{ amount: 400, notes: null }],
+      refunds: [{ amount: 200 }, { amount: 100 }],
+    })
+
+    const totals = await getPrivateBookingPaidTotals('booking-refunded')
+
+    expect(totals.refunds_total).toBe(300)
+    expect(totals.deposit_paid).toBe(0)
+    expect(totals.balance_payments_total).toBe(350)
+    expect(totals.total_paid).toBe(350)
+  })
+
+  it('fails closed when the refunds cannot be read', async () => {
+    mockSupabase({
+      booking: { deposit_amount: 250, deposit_paid_date: '2026-01-10' },
+      refundsError: { message: 'down' },
+    })
+
+    await expect(getPrivateBookingPaidTotals('booking-x')).rejects.toThrow('Could not load booking payment totals')
+  })
+
   it('fails closed when booking cannot be loaded', async () => {
     mockSupabase({
       booking: null,
@@ -178,6 +212,33 @@ describe('getPrivateBookingCancellationOutcome', () => {
     expect(outcome.outcome).toBe('no_money')
     expect(outcome.refund_amount).toBe(0)
     expect(outcome.retained_amount).toBe(0)
+  })
+
+  it('promises nothing back for a deposit already refunded in full', async () => {
+    mockSupabase({
+      booking: { deposit_amount: 250, deposit_paid_date: '2026-01-10', event_date: '2099-06-01' },
+      payments: [],
+      refunds: [{ amount: 250 }],
+    })
+
+    const outcome = await getPrivateBookingCancellationOutcome('booking-already-refunded')
+
+    expect(outcome.outcome).toBe('no_money')
+    expect(outcome.refund_amount).toBe(0)
+  })
+
+  it('works the 30-day refund out on what is still held after a part refund', async () => {
+    mockSupabase({
+      booking: { deposit_amount: 250, deposit_paid_date: '2026-01-10', event_date: '2099-06-01' },
+      payments: [],
+      refunds: [{ amount: 50 }],
+    })
+
+    const outcome = await getPrivateBookingCancellationOutcome('booking-part-refunded')
+
+    expect(outcome.outcome).toBe('deposit_partial_refund')
+    expect(outcome.deposit_deduction).toBe(10)
+    expect(outcome.refund_amount).toBe(190)
   })
 
   it('returns gm_review_required when deposit paid within 30 days (retention is a manager decision, SOP §14)', async () => {

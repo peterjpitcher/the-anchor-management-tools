@@ -204,6 +204,10 @@ export default function PrivateBookingDetailClient({
     canInvoice,
     canViewPricing,
   } = permissions;
+  // Prices, totals, the deposit, payments and refunds show only with view_pricing (owner decision,
+  // 19 December 2026). The server already removed them (pricing_hidden); this keeps the empty
+  // money sections off the page.
+  const pricingVisible = canViewPricing === true && booking?.pricing_hidden !== true;
 
   // Refund dialog state
   const [showRefundDialog, setShowRefundDialog] = useState(false);
@@ -804,9 +808,11 @@ export default function PrivateBookingDetailClient({
   };
   const balanceStillOwed = !isDateTbd && closeOutBalance > 0;
   const nextStepControls: Partial<Record<NextStepActionKind, NextStepControl>> = {};
-  if (canRefund) nextStepControls.process_refund = { run: () => setShowRefundDialog(true) };
+  // The money controls (refund, deposit, payments, close-out, adding a priced item) are not on the
+  // page without pricing access, so the bar does not offer them either.
+  if (canRefund && pricingVisible) nextStepControls.process_refund = { run: () => setShowRefundDialog(true) };
   if (canEdit) {
-    nextStepControls.add_room = { run: () => setShowAddItemModal(true) };
+    if (pricingVisible) nextStepControls.add_room = { run: () => setShowAddItemModal(true) };
     nextStepControls.set_guest_count = { run: () => router.push(`/private-bookings/${bookingId}/edit`) };
     nextStepControls.send_contract = {
       run: () => void handleSendContract(),
@@ -816,13 +822,13 @@ export default function PrivateBookingDetailClient({
     nextStepControls.record_acceptance = { run: () => setShowAcceptanceModal(true) };
     nextStepControls.confirm_booking = { run: () => setShowStatusModal(true) };
   }
-  if (canManageDeposits && depositAwaitingConfirmation) {
+  if (pricingVisible && canManageDeposits && depositAwaitingConfirmation) {
     nextStepControls.confirm_deposit = { run: () => setConfirmDepositRequest((count) => count + 1) };
   }
-  if (canManageDeposits && depositRequired && !booking.deposit_paid_date) {
+  if (pricingVisible && canManageDeposits && depositRequired && !booking.deposit_paid_date) {
     nextStepControls.record_deposit_payment = { run: () => setShowDepositModal(true) };
   }
-  if (canManageDeposits && (balanceStillOwed || booking.invoice_id)) {
+  if (pricingVisible && canManageDeposits && (balanceStillOwed || booking.invoice_id)) {
     nextStepControls.record_balance_payment = {
       run: () => (booking.invoice_id ? bringIntoView('booking-billing') : setShowFinalModal(true)),
     };
@@ -831,7 +837,7 @@ export default function PrivateBookingDetailClient({
     nextStepControls.approve_risk = { run: () => bringIntoView('risk-decision-select') };
   }
   nextStepControls.try_again = { run: () => router.refresh() };
-  if (showCloseOut && (canManageDeposits || canEdit)) {
+  if (pricingVisible && showCloseOut && (canManageDeposits || canEdit)) {
     nextStepControls.close_out = { run: () => bringIntoView('close-out-panel') };
   }
 
@@ -928,7 +934,7 @@ export default function PrivateBookingDetailClient({
 
       <RecordLockBanner booking={booking} />
 
-      {showCloseOut && (
+      {pricingVisible && showCloseOut && (
         <CloseOutPanel
           bookingId={bookingId}
           balanceOutstanding={closeOutBalance}
@@ -941,7 +947,7 @@ export default function PrivateBookingDetailClient({
         />
       )}
 
-      {refundOwed > 0 && (
+      {pricingVisible && refundOwed > 0 && (
         <Alert tone="warning" title={`Refund owed: ${formatMoney(refundOwed)}`}>
           <p>
             The cancellation told the guest they&apos;d get {formatMoney(toNumber(booking.refund_due_amount))} back
@@ -964,7 +970,7 @@ export default function PrivateBookingDetailClient({
         </Alert>
       )}
 
-      {refundOwed <= 0 && !booking.refund_due_amount && depositPaidAfterCancellation && (
+      {pricingVisible && refundOwed <= 0 && !booking.refund_due_amount && depositPaidAfterCancellation && (
         <Alert tone="danger" title="Deposit paid after this booking was cancelled">
           <p>
             The guest paid a {formatMoney(depositAmount)} deposit through PayPal after this booking
@@ -984,7 +990,7 @@ export default function PrivateBookingDetailClient({
         </Alert>
       )}
 
-      {depositAwaitingConfirmation && (
+      {pricingVisible && depositAwaitingConfirmation && (
         <ConfirmDepositPanel
           bookingId={bookingId}
           depositAmount={depositAmount}
@@ -1051,6 +1057,7 @@ export default function PrivateBookingDetailClient({
           <BookingItemsSection
             items={items}
             canEdit={canEdit}
+            showPrices={pricingVisible}
             isReordering={isReordering}
             setShowAddItemModal={setShowAddItemModal}
             handleDragEnd={handleDragEnd}
@@ -1093,6 +1100,7 @@ export default function PrivateBookingDetailClient({
           <QuickBookingUpdateSection bookingId={bookingId} canEdit={canEdit} refreshBooking={refreshBooking} />
 
           {/* Financial Summary Card */}
+          {pricingVisible && (
           <Card>
             <CardHeader
               title="Financial Summary"
@@ -1494,10 +1502,11 @@ export default function PrivateBookingDetailClient({
               </div>
             </CardBody>
           </Card>
+          )}
 
           {/* Refund history draws its own card, and nothing when there are no refunds. It fetches
               its own rows once, so the key remounts it when a refund is added or settles. */}
-          {booking.deposit_paid_date && (
+          {pricingVisible && booking.deposit_paid_date && (
             <RefundHistoryTable
               key={depositRefunds.map((refund) => `${refund.id}:${refund.status}`).join('|')}
               sourceType="private_booking"
@@ -1681,7 +1690,7 @@ export default function PrivateBookingDetailClient({
         </div>
       </div>
 
-      {booking.invoice_id && canViewPricing && (
+      {booking.invoice_id && pricingVisible && (
         <>
           <PrivateBookingBilling bookingId={bookingId} canIssue={canInvoice} canRecordPayments={canManageDeposits} canAddExtras={['confirmed', 'completed'].includes(booking.status)} onChanged={refreshBooking} />
           <PrivateBookingReceiptPanel bookingId={bookingId} canGenerate={canInvoice} />
@@ -1706,7 +1715,7 @@ export default function PrivateBookingDetailClient({
       />
 
       {/* Modals */}
-      {canManageDeposits && depositRequired && (
+      {pricingVisible && canManageDeposits && depositRequired && (
         <PaymentModal
           open={showDepositModal}
           onClose={() => setShowDepositModal(false)}
@@ -1717,7 +1726,7 @@ export default function PrivateBookingDetailClient({
         />
       )}
 
-      {canManageDeposits && (() => {
+      {pricingVisible && canManageDeposits && (() => {
         const payments: PrivateBookingPayment[] = booking?.payments ?? [];
         const totalPaid = payments.reduce((sum, p) => sum + (p.amount ?? 0), 0) + appliedDepositAmount;
         // An applied invoice deposit is already included in totalPaid. (gross, inc. VAT)
@@ -1754,7 +1763,7 @@ export default function PrivateBookingDetailClient({
         />
       )}
 
-      {canEdit && addItemModalOpened && (
+      {canEdit && pricingVisible && addItemModalOpened && (
         <AddItemModal
           open={showAddItemModal}
           onClose={() => setShowAddItemModal(false)}
@@ -1763,7 +1772,7 @@ export default function PrivateBookingDetailClient({
         />
       )}
 
-      {canEdit && discountModalOpened && (
+      {canEdit && pricingVisible && discountModalOpened && (
         <DiscountModal
           open={showDiscountModal}
           onClose={() => setShowDiscountModal(false)}
@@ -1773,7 +1782,7 @@ export default function PrivateBookingDetailClient({
         />
       )}
 
-      {canEdit && editingItem && (
+      {canEdit && pricingVisible && editingItem && (
         <EditItemModal
           open={showEditItemModal}
           onClose={() => {
@@ -1882,7 +1891,7 @@ export default function PrivateBookingDetailClient({
         </div>
       </Modal>
 
-      {canRefund && booking && refundDialogOpened && (
+      {canRefund && pricingVisible && booking && refundDialogOpened && (
         <RefundDialog
           open={showRefundDialog}
           onOpenChange={setShowRefundDialog}

@@ -10,6 +10,8 @@ import { SortableBookingItem } from './SortableBookingItem';
 interface BookingItemsSectionProps {
   items: PrivateBookingItem[];
   canEdit: boolean;
+  /** False without view_pricing (or when the server removed the money): no prices, no Add or Edit. */
+  showPrices: boolean;
   isReordering: boolean;
   setShowAddItemModal: (open: boolean) => void;
   handleDragEnd: (event: DragEndEvent) => void;
@@ -35,6 +37,7 @@ const getItemIcon = (type: string) => {
 export function BookingItemsSection({
   items,
   canEdit,
+  showPrices,
   isReordering,
   setShowAddItemModal,
   handleDragEnd,
@@ -52,7 +55,8 @@ export function BookingItemsSection({
       <CardHeader
         title="Booking Items"
         action={
-          canEdit ? (
+          // Adding an item means setting its price, so it needs pricing access too.
+          canEdit && showPrices ? (
             <div className="flex items-center gap-3">
               {isReordering && (
                 <span className="text-xs text-text-muted">Saving order…</span>
@@ -75,7 +79,7 @@ export function BookingItemsSection({
             icon={<Icon name="clipboardList" size={48} />}
             title="No items yet"
             description={
-              canEdit
+              canEdit && showPrices
                 ? "Build this booking with Add Item."
                 : "Items will appear here once added."
             }
@@ -99,6 +103,7 @@ export function BookingItemsSection({
                     getItemIcon={getItemIcon}
                     formatMoney={formatMoney}
                     canEdit={canEdit}
+                    showPrices={showPrices}
                     onEdit={(current) => {
                       setEditingItem(current);
                       setShowEditItemModal(true);

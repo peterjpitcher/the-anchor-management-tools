@@ -5,6 +5,7 @@ import {
   type PrivateBookingDashboardItem
 } from '@/app/actions/private-bookings-dashboard'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
+import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
 import { listQueryOptions, parseListFilters } from './_shared/list-filters'
 
 interface PrivateBookingsPageProps {
@@ -24,11 +25,12 @@ export default async function PrivateBookingsPage({ searchParams }: PrivateBooki
     redirect('/unauthorized')
   }
 
+  // One rule for every private hire page: manage implies the standard actions.
   const actions = new Set(permissionsResult.actions)
-  const canView = actions.has('view') || actions.has('manage')
-  const canCreate = actions.has('create') || actions.has('manage')
-  const canEdit = actions.has('edit') || actions.has('manage')
-  const canDelete = actions.has('delete')
+  const canView = hasPrivateBookingPermission(actions, 'view')
+  const canCreate = hasPrivateBookingPermission(actions, 'create')
+  const canEdit = hasPrivateBookingPermission(actions, 'edit')
+  const canDelete = hasPrivateBookingPermission(actions, 'delete')
 
   if (!canView) {
     redirect('/unauthorized')

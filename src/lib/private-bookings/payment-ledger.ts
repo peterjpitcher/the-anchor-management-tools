@@ -13,7 +13,17 @@ export interface BookingPaymentLedger {
   supplementaryChargesTotal: number
   invoiceBalanceTotal: number
   creditsTotal: number
+  /**
+   * Set when this booking's invoice link is broken (the invoice is missing, deleted, void or
+   * written off). The money figures then leave out that invoice and must not be trusted. It is
+   * per booking so one bad link no longer breaks a whole list; readBookingPaymentLedger still
+   * throws for it, so every single-booking money path keeps failing closed.
+   */
+  linkError: string | null
 }
+
+export const BROKEN_INVOICE_LINK_MESSAGE =
+  'The booking invoice is missing or withdrawn. Review its payment link before continuing.'
 
 interface BookingLink {
   id: string
@@ -73,16 +83,17 @@ export async function readBookingPaymentLedgers(
     if (invoiceResult.error) throw new Error(`Failed to load linked invoice payments: ${invoiceResult.error.message}`)
     if (linkedInvoicesResult.error) throw new Error(`Failed to load linked invoices: ${linkedInvoicesResult.error.message}`)
     invoices = linkedInvoicesResult.data ?? []
-    const validInvoiceIds = new Set(invoices
-      .filter(invoice => !invoice.deleted_at && !['void', 'written_off'].includes(invoice.status))
-      .map(invoice => invoice.id))
-    if (bookings.some(booking => booking.invoice_id && !validInvoiceIds.has(booking.invoice_id)) || invoiceIds.some(id => !invoices.some(invoice => invoice.id === id))) {
-      throw new Error('The booking invoice is missing or withdrawn. Review its payment link before continuing.')
-    }
     invoicePayments = (invoiceResult.data ?? []) as InvoicePaymentRow[]
   }
+  const foundInvoiceIds = new Set(invoices.map(invoice => invoice.id))
+  const validInvoiceIds = new Set(invoices
+    .filter(invoice => !invoice.deleted_at && !['void', 'written_off'].includes(invoice.status))
+    .map(invoice => invoice.id))
   for (const booking of bookings) {
     const bookingInvoiceIds = new Set([...(booking.invoice_id ? [booking.invoice_id] : []), ...links.filter(link => link.booking_id === booking.id && link.kind === 'supplementary').map(link => link.invoice_id)])
+    const linkBroken =
+      (booking.invoice_id !== null && !validInvoiceIds.has(booking.invoice_id)) ||
+      [...bookingInvoiceIds].some(id => !foundInvoiceIds.has(id))
     const bookingInvoices = invoices.filter(invoice => bookingInvoiceIds.has(invoice.id) && !invoice.deleted_at && !['void', 'written_off'].includes(invoice.status))
     const collectibleInvoiceIds = new Set(bookingInvoices.map(invoice => invoice.id))
     const payments: PrivateBookingPayment[] = (paymentsResult.data ?? [])
@@ -119,6 +130,7 @@ export async function readBookingPaymentLedgers(
       supplementaryChargesTotal: money(bookingInvoices.filter(invoice => invoice.id !== booking.invoice_id).reduce((sum, invoice) => sum + money(invoice.total_amount), 0)),
       creditsTotal: money(bookingInvoices.reduce((sum, invoice) => sum + invoiceIssuedCreditTotal(invoice), 0)),
       invoiceBalanceTotal: money(bookingInvoices.reduce((sum, invoice) => sum + invoiceBalanceDue(invoice), 0)),
+      linkError: linkBroken ? BROKEN_INVOICE_LINK_MESSAGE : null,
     })
   }
   return result
@@ -127,5 +139,6 @@ export async function readBookingPaymentLedgers(
 export async function readBookingPaymentLedger(bookingId: string): Promise<BookingPaymentLedger> {
   const ledger = (await readBookingPaymentLedgers([bookingId])).get(bookingId)
   if (!ledger) throw new Error('Booking payment ledger could not be loaded')
+  if (ledger.linkError) throw new Error(ledger.linkError)
   return ledger
 }

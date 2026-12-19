@@ -208,7 +208,7 @@ const CONTRACT_TERM_FIELDS = [
 ] as const
 
 const UPDATE_BOOKING_BASE_SELECT =
-  'status, contact_phone, contact_email, customer_first_name, customer_last_name, customer_name, event_date, start_time, setup_date, setup_time, end_time, end_time_next_day, customer_id, internal_notes, balance_due_date, calendar_event_id, hold_expiry, deposit_paid_date, deposit_amount, guest_count, event_type, source, customer_requests, contract_note, special_requirements, accessibility_needs, has_open_dispute, layout, guest_count_adults, guest_count_under_18, bar_tab_required, bar_tab_limit, bar_tab_prepaid_amount, bar_tab_preauth_reference, outside_food, high_power_equipment, decorations_plan, dogs_expected, special_risk_notes, communication_preference, cleardown_time, risk_status, deposit_waived'
+  'status, contact_phone, contact_email, customer_first_name, customer_last_name, customer_name, event_date, start_time, setup_date, setup_time, end_time, end_time_next_day, customer_id, internal_notes, balance_due_date, calendar_event_id, hold_expiry, deposit_paid_date, deposit_amount, guest_count, event_type, source, customer_requests, contract_note, special_requirements, accessibility_needs, has_open_dispute, layout, guest_count_adults, guest_count_under_18, bar_tab_required, bar_tab_limit, bar_tab_prepaid_amount, bar_tab_preauth_reference, outside_food, high_power_equipment, decorations_plan, dogs_expected, special_risk_notes, communication_preference, cleardown_time, risk_status, deposit_waived, deposit_refund_status'
 
 const CANCELLED_BOOKING_CORRECTION_FIELDS = new Set([
   'contact_email',
@@ -1278,6 +1278,15 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     updatePayload.cancellation_channel = null;
     updatePayload.cancellation_received_at = null;
     updatePayload.cancelled_by = null;
+    // The refund the cancellation promised goes with it. Left behind, the booking went on showing
+    // "Refund owed" and the attention lists chased a refund for a hire that is going ahead. A
+    // refund already made is a fact: 'refunded' and 'partially_refunded' stay, and the cancel
+    // outcome nets them off (financial.ts) if the booking is cancelled again.
+    updatePayload.refund_due_amount = null;
+    updatePayload.refund_due_by = null;
+    if ((currentBooking as { deposit_refund_status?: string | null }).deposit_refund_status === 'refund_due') {
+      updatePayload.deposit_refund_status = null;
+    }
     // A reinstated booking gets a hold it can keep (BK-067). The old one had usually passed, so
     // at 06:00 the next morning the expire-holds job cancelled the booking again and told the
     // guest their hold had lapsed. A hold still in the future is kept; otherwise the rule a new
@@ -2045,6 +2054,10 @@ export async function applyBookingDiscount(
 // Cancel booking
 // ---------------------------------------------------------------------------
 
+/** The statuses a cancel must not overwrite; the write itself checks them (PostgREST list form). */
+const CANCEL_GUARD_STATUSES = '(cancelled,completed)'
+const BOOKING_ALREADY_CANCELLED_MESSAGE = 'This booking has already been cancelled or completed.'
+
 export async function cancelBooking(
   id: string,
   reason: string,
@@ -2163,6 +2176,7 @@ export async function cancelBooking(
     .from('private_bookings')
     .update({ ...cancellationFields, ...refundFields })
     .eq('id', id)
+    .not('status', 'in', CANCEL_GUARD_STATUSES)
     .select('id')
     .maybeSingle();
 
@@ -2176,6 +2190,7 @@ export async function cancelBooking(
       .from('private_bookings')
       .update(cancellationFields)
       .eq('id', id)
+      .not('status', 'in', CANCEL_GUARD_STATUSES)
       .select('id')
       .maybeSingle();
     updateError = retry.error || null;
@@ -2191,6 +2206,7 @@ export async function cancelBooking(
         updated_at: nowIso
       })
       .eq('id', id)
+      .not('status', 'in', CANCEL_GUARD_STATUSES)
       .select('id')
       .maybeSingle();
     updateError = fallback.error || null;
@@ -2202,7 +2218,10 @@ export async function cancelBooking(
   }
 
   if (!updatedBookingRow) {
-    throw new Error('Booking not found');
+    // The write is guarded on the status, so a second cancel that raced past the read above (a
+    // double click, two staff at once) changes nothing and stops here, before any calendar,
+    // message, invoice or refund step runs a second time.
+    throw new Error(BOOKING_ALREADY_CANCELLED_MESSAGE);
   }
 
   // 3. Calendar Cleanup
