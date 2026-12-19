@@ -99,7 +99,7 @@ describe('emergency contacts (FF-22)', () => {
     phone_number: null, mobile_number: '+447561773635', address: null,
   } as unknown as EmployeeEmergencyContact
 
-  it('refreshes once after adding a contact, and the add form opens again afterwards', async () => {
+  it('closes after adding a contact without a second refresh, and the add form opens again afterwards', async () => {
     ;(addEmergencyContact as Mock).mockResolvedValue({ type: 'success', message: 'Emergency contact added successfully.' })
 
     const { rerender } = render(<EmergencyContactsTab employeeId="e1" contacts={[]} canEdit />)
@@ -110,13 +110,14 @@ describe('emergency contacts (FF-22)', () => {
     fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '07561 773635' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add Contact' }))
 
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    // The refresh hands the tab new contacts; that re-render must not refresh again.
+    // The action revalidates the page, which hands the tab new contacts; the client does not
+    // refresh the page a second time, before or after that re-render.
     rerender(<EmergencyContactsTab employeeId="e1" contacts={[contact]} canEdit />)
     rerender(<EmergencyContactsTab employeeId="e1" contacts={[contact]} canEdit />)
     await act(async () => {})
-    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Add Contact' }))
@@ -290,6 +291,7 @@ describe('EmployeeNotesList (FF-38)', () => {
   it('shows the date and the London time each note was added', () => {
     render(
       <EmployeeNotesList
+        employeeId="e1"
         notes={[{ note_id: 'n1', note_text: 'Spoke about shifts', created_at: '2026-07-14T23:30:00.000Z', author_name: 'Peter' } as never]}
       />
     )

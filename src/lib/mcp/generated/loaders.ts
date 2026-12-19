@@ -38,6 +38,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'emailSuppressionActions': () => import('@/app/actions/emailSuppressionActions'),
   'employee-birthdays': () => import('@/app/actions/employee-birthdays'),
   'employee-history': () => import('@/app/actions/employee-history'),
+  'employee-profile': () => import('@/app/actions/employee-profile'),
   'employeeActions': () => import('@/app/actions/employeeActions'),
   'employeeDetails': () => import('@/app/actions/employeeDetails'),
   'employeeExport': () => import('@/app/actions/employeeExport'),

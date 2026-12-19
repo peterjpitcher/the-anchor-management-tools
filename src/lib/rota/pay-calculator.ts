@@ -74,6 +74,22 @@ export async function getHourlyRate(
     return { success: true, data: { rate: Number(override.hourly_rate), source: 'override' } };
   }
 
+  // 3 to 5. The age-band rate
+  return getAgeBandRate(employeeId, shiftDate, supabase);
+}
+
+/**
+ * The age-band rate alone (steps 3 to 5 of getHourlyRate), for a caller that has already read the
+ * employee's pay settings and rate overrides: the Pay tab reads those for display, then works out
+ * the current rate from them with resolveHourlyRate, running this alongside rather than after.
+ */
+export async function getAgeBandRate(
+  employeeId: string,
+  shiftDate: string,
+  client?: SupabaseClient,
+): Promise<HourlyRateLookup> {
+  const supabase = client ?? (await createClient());
+
   // 3. Determine age on shift date
   const { data: employee, error: employeeError } = await supabase
     .from('employees')
@@ -115,6 +131,30 @@ export async function getHourlyRate(
   if (!bandRate) return { success: true, data: null };
 
   return { success: true, data: { rate: Number(bandRate.hourly_rate), source: 'age_band' } };
+}
+
+/**
+ * getHourlyRate's answer from rows already loaded: the pay type, every rate override (any order)
+ * and the age-band lookup. Salaried has no rate; the latest override on or before the date wins;
+ * otherwise the age-band rate. A failed age-band lookup is only an error when it is needed.
+ */
+export function resolveHourlyRate(input: {
+  payType: 'hourly' | 'salaried' | null | undefined;
+  overrides: ReadonlyArray<{ hourly_rate: number | string; effective_from: string }>;
+  shiftDate: string;
+  ageBand: HourlyRateLookup;
+}): HourlyRateLookup {
+  if (input.payType === 'salaried') return { success: true, data: null };
+
+  let latest: { hourly_rate: number | string; effective_from: string } | null = null;
+  for (const override of input.overrides) {
+    if (override.effective_from <= input.shiftDate && (!latest || override.effective_from > latest.effective_from)) {
+      latest = override;
+    }
+  }
+  if (latest) return { success: true, data: { rate: Number(latest.hourly_rate), source: 'override' } };
+
+  return input.ageBand;
 }
 
 export interface RateResolver {

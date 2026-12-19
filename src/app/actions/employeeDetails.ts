@@ -142,6 +142,7 @@ export async function getEmployeeDetailData(employeeId: string): Promise<Employe
         healthRecord: filteredHealthRecord,
         rightToWork: filteredRightToWork,
         attachments: filteredAttachments,
+        attachmentsHasMore: canViewDocuments && employeeData.attachmentsHasMore,
         attachmentCategories: filteredCategories,
         loadErrors,
         permissions,

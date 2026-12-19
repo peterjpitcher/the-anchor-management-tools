@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
 import { Alert, Button, Card, CardBody, CardHeader, FormFooter, Input, Select, Switch, toast } from '@/ds'
 import { updateTillStaffAccess, type TillStaffAccessSettings } from '@/app/actions/till-staff-access'
 import type { TillRole } from '@/lib/till/staff'
@@ -25,7 +24,6 @@ const ROLE_OPTIONS: Array<{ value: TillRole; label: string }> = [
  * to. The till picks changes up on its next staff sync.
  */
 export default function EmployeeTillTab({ employeeId, settings, loadError }: EmployeeTillTabProps) {
-  const router = useRouter()
   const [tillRole, setTillRole] = useState<TillRole>(settings?.tillRole ?? 'staff')
   const [isEnabled, setIsEnabled] = useState<boolean>(settings?.isEnabled ?? true)
   const [approvalPhone, setApprovalPhone] = useState<string>(settings?.approvalPhone ?? '')
@@ -54,8 +52,8 @@ export default function EmployeeTillTab({ employeeId, settings, loadError }: Emp
           setError(result.error ?? 'Could not save till access. Please try again.')
           return
         }
+        // The form already shows what was saved, and the action revalidates the page.
         toast.success('Till access saved.')
-        router.refresh()
       } catch {
         setError('Could not save till access. Please try again.')
       }

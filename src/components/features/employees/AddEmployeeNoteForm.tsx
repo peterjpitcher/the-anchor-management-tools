@@ -1,43 +1,14 @@
 'use client'
 
-import { startTransition, useActionState, useEffect, useRef, type FormEvent } from 'react'
-import { useRouter } from 'next/navigation'
-import { addEmployeeNote } from '@/app/actions/employeeActions'
-import type { NoteFormState } from '@/types/actions'
-import { Alert, Button, FormFooter, Textarea, toast } from '@/ds'
+import { Alert, Button, FormFooter, Textarea } from '@/ds'
+import { useEmployeeNoteForm } from './useEmployeeNoteForm'
 
 interface AddEmployeeNoteFormProps {
   employeeId: string
 }
 
 export default function AddEmployeeNoteForm({ employeeId }: AddEmployeeNoteFormProps) {
-  const router = useRouter()
-  const initialState: NoteFormState = null
-  const [state, dispatch, pending] = useActionState(addEmployeeNote, initialState)
-  const formRef = useRef<HTMLFormElement>(null)
-  const handledState = useRef<NoteFormState>(null)
-
-  useEffect(() => {
-    if (!state || handledState.current === state) return
-    handledState.current = state
-
-    if (state.type === 'success') {
-      formRef.current?.reset()
-      router.refresh()
-    }
-
-    if (state.type === 'error' && state.message && !state.errors?.note_text) {
-      toast.error(state.message)
-    }
-  }, [state, router])
-
-  // onSubmit rather than a form action: a React 19 form action clears the box on every submit,
-  // so a refused note was lost. The box is cleared above only once the note has saved.
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const formData = new FormData(event.currentTarget)
-    startTransition(() => dispatch(formData))
-  }
+  const { state, pending, formRef, handleSubmit, noteError } = useEmployeeNoteForm()
 
   return (
     <form onSubmit={handleSubmit} ref={formRef} className="space-y-3">
@@ -48,7 +19,7 @@ export default function AddEmployeeNoteForm({ employeeId }: AddEmployeeNoteFormP
         aria-label="Add a note"
         placeholder="Add a note..."
         defaultValue=""
-        error={state?.errors?.note_text?.join(' ') || undefined}
+        error={noteError}
       />
 
       <input type="hidden" name="employee_id" value={employeeId} />

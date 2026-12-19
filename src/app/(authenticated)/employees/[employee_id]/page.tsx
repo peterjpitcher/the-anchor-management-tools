@@ -1,10 +1,18 @@
+import { Suspense } from 'react'
 import { notFound, redirect } from 'next/navigation'
-import { formatDate, getTodayIsoDate } from '@/lib/dateUtils'
+import { formatDate } from '@/lib/dateUtils'
 import { calculateAge, calculateLengthOfService } from '@/lib/employeeUtils'
 import { Alert, Badge, Card, CardBody, CardHeader, DescriptionList, PageLayout, Stat } from '@/ds'
 import { EmployeeDetailTabs } from './_components/EmployeeDetailTabs'
 import { EmployeeHeaderActions } from './_components/EmployeeHeaderActions'
 import { QuickAddNoteSheet } from './_components/QuickAddNoteSheet'
+import {
+  LazyEmployeeHolidaysTab,
+  LazyEmployeePayTab,
+  LazyEmployeeReliabilityTab,
+  LazyEmployeeSigningTab,
+  LazyEmployeeTillTab,
+} from './_components/LazyEmployeeTabs'
 import { EMPLOYEES_BACK_TO_LIST } from '../_shared/nav'
 import { employeePageTitle } from '../_shared/employee-title'
 import { employmentStatusLabel, employmentStatusTone } from '../_shared/status-ui'
@@ -18,21 +26,8 @@ import HealthRecordsTab from '@/components/features/employees/HealthRecordsTab'
 import RightToWorkTab from '@/components/features/employees/RightToWorkTab'
 import OnboardingChecklistTab from '@/components/features/employees/OnboardingChecklistTab'
 import { EmployeeAuditTrail } from '@/components/features/employees/EmployeeAuditTrail'
-import { EmployeeRecentChanges } from '@/components/features/employees/EmployeeRecentChanges'
+import { EmployeeRecentChanges, EmployeeRecentChangesFallback } from '@/components/features/employees/EmployeeRecentChanges'
 import { getEmployeeDetailData } from '@/app/actions/employeeDetails'
-import EmployeePayTab from '@/components/features/employees/EmployeePayTab'
-import EmployeeHolidaysTab from '@/components/features/employees/EmployeeHolidaysTab'
-import EmployeeReliabilityTab from '@/components/features/employees/EmployeeReliabilityTab'
-import { getEmployeePaySettings, getEmployeeRateOverrides } from '@/app/actions/pay-bands'
-import { getHourlyRate } from '@/lib/rota/pay-calculator'
-import { getEmployeeLeaveDays, getLeaveRequests } from '@/app/actions/leave'
-import { getRotaSettings } from '@/app/actions/rota-settings'
-import { checkUserPermission } from '@/app/actions/rbac'
-import { getEmployeeReliabilityData } from '@/services/employee-reliability'
-import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSigningTab'
-import { getSigningDocumentsForSubject } from '@/app/actions/signing'
-import EmployeeTillTab from '@/components/features/employees/EmployeeTillTab'
-import { getTillStaffAccess } from '@/app/actions/till-staff-access'
 
 export const dynamic = 'force-dynamic'
 // Sending a document for signature renders its PDF in a headless browser, in a server action
@@ -53,25 +48,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     notFound()
   }
 
-  const [
-    result,
-    paySettingsResult,
-    rateOverridesResult,
-    leaveRequestsResult,
-    leaveDaysResult,
-    rotaSettings,
-    hasLeaveCreatePermission,
-    reliabilityData,
-  ] = await Promise.all([
-    getEmployeeDetailData(employeeId),
-    getEmployeePaySettings(employeeId),
-    getEmployeeRateOverrides(employeeId),
-    getLeaveRequests({ employeeId }),
-    getEmployeeLeaveDays(employeeId),
-    getRotaSettings(),
-    checkUserPermission('leave', 'create'),
-    getEmployeeReliabilityData(employeeId),
-  ])
+  // The record and the viewer's permissions come first: getEmployeeDetailData checks employees
+  // view before it reads anything. The heavier tabs (Pay, Holidays, Signing, Till, Reliability)
+  // are not read here at all; each loads its own data when it is opened.
+  const result = await getEmployeeDetailData(employeeId)
 
   if (result.unauthorized) {
     redirect('/unauthorized')
@@ -90,7 +70,9 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     financialDetails,
     healthRecord,
     notes,
+    notesHasMore,
     attachments,
+    attachmentsHasMore,
     attachmentCategories,
     emergencyContacts,
     rightToWork,
@@ -101,31 +83,6 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     redacted,
   } = result.data
 
-  const paySettings = paySettingsResult.success ? paySettingsResult.data : null
-  const rateOverrides = rateOverridesResult.success ? rateOverridesResult.data : []
-  const leaveRequests = leaveRequestsResult.success ? leaveRequestsResult.data : []
-  const leaveDays = leaveDaysResult.success ? leaveDaysResult.data : []
-  // A failed load is shown on its tab as an error, never as an empty list of rates or holidays.
-  // The Holidays tab also needs the pay settings, which hold the employee's own allowance.
-  const paySettingsError = paySettingsResult.success ? null : paySettingsResult.error
-  const payLoadError = paySettingsError ?? (rateOverridesResult.success ? null : rateOverridesResult.error)
-  const holidaysLoadError =
-    (leaveRequestsResult.success ? null : leaveRequestsResult.error) ??
-    (leaveDaysResult.success ? null : leaveDaysResult.error) ??
-    paySettingsError
-
-  // Resolve current rate for display (today's date in London timezone)
-  const today = getTodayIsoDate()
-  const [currentRateResult, signingResult, tillAccessResult] = await Promise.all([
-    getHourlyRate(employeeId, today),
-    getSigningDocumentsForSubject('employee', employeeId),
-    // The Till tab is for whoever may edit employees, the same permission the save checks.
-    permissions.canEdit ? getTillStaffAccess(employeeId) : Promise.resolve(null),
-  ])
-  // A failed read is shown as an error on the Pay tab, never as the age-band rate in its place.
-  const currentRate = currentRateResult.success ? currentRateResult.data : null
-  const currentRateError = currentRateResult.success ? null : currentRateResult.error
-
   const attachmentCategoryMap = attachmentCategories.reduce<Record<string, string>>((acc, category) => {
     acc[category.category_id] = category.category_name
     return acc
@@ -135,7 +92,6 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
   // A former employee's record is history: no new holiday, pay changes or documents to sign.
   // The leave and pay actions refuse them on the server as well.
   const isFormer = employee.status === 'Former'
-  const canCreateLeave = hasLeaveCreatePermission && !isFormer
   // The record's name (preferred, then legal in brackets), or the email address before onboarding.
   const headerName = employeePageTitle(employee)
   const age = calculateAge(employee.date_of_birth ?? null)
@@ -296,16 +252,14 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'signing',
       label: 'Signing',
       content: (
-        <EmployeeSigningTab
+        <LazyEmployeeSigningTab
           employeeId={employee.employee_id}
           isUnder18={typeof age === 'number' ? age < 18 : null}
           hasEmail={Boolean(employee.email_address)}
           guardianName={employee.guardian_name}
           guardianEmail={employee.guardian_email}
           isKeyholder={employee.keyholder_status === true}
-          documents={signingResult.data ?? []}
           canSend={permissions.canEdit && !isFormer}
-          loadError={signingResult.error ?? null}
           closedReason={isFormer ? 'They no longer work here, so nothing new can be sent for signature. Anything still waiting to be signed is withdrawn.' : null}
         />
       )
@@ -314,15 +268,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'pay',
       label: 'Pay',
       content: (
-        <EmployeePayTab
+        <LazyEmployeePayTab
           employeeId={employee.employee_id}
           canEdit={permissions.canEdit && !isFormer}
-          initialPaySettings={paySettings}
-          initialOverrides={rateOverrides}
-          currentRate={currentRate}
-          currentRateError={currentRateError}
           readOnlyReason={isFormer && permissions.canEdit ? 'They no longer work here, so their pay can no longer be changed.' : null}
-          loadError={payLoadError}
         />
       )
     },
@@ -330,37 +279,27 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'holidays',
       label: 'Holidays',
       content: (
-        <EmployeeHolidaysTab
+        <LazyEmployeeHolidaysTab
           employeeId={employee.employee_id}
-          canCreateLeave={canCreateLeave}
-          leaveRequests={leaveRequests}
-          leaveDays={leaveDays}
-          paySettings={paySettings}
-          rotaSettings={rotaSettings}
-          loadError={holidaysLoadError}
+          isFormer={isFormer}
           onboardingTimeOff={onboardingAnswers.bookedTimeOff}
         />
       )
     },
-    ...(tillAccessResult
+    // The Till tab is for whoever may edit employees, the same permission the save checks.
+    ...(permissions.canEdit
       ? [
           {
             key: 'till',
             label: 'Till',
-            content: (
-              <EmployeeTillTab
-                employeeId={employee.employee_id}
-                settings={tillAccessResult.data ?? null}
-                loadError={tillAccessResult.error ?? null}
-              />
-            ),
+            content: <LazyEmployeeTillTab employeeId={employee.employee_id} />,
           },
         ]
       : []),
     {
       key: 'reliability',
       label: 'Reliability',
-      content: <EmployeeReliabilityTab reliability={reliabilityData} />
+      content: <LazyEmployeeReliabilityTab employeeId={employee.employee_id} />
     }
   ]
 
@@ -440,7 +379,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                 </div>
               )}
 
-              {sectionError(loadErrors.notes) ?? <EmployeeNotesList notes={notes} />}
+              {sectionError(loadErrors.notes) ?? <EmployeeNotesList employeeId={employee.employee_id} notes={notes} hasMore={notesHasMore} />}
             </CardBody>
           </Card>
 
@@ -462,6 +401,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                   attachments={attachments}
                   categoryLookup={attachmentCategoryMap}
                   canDelete={permissions.canDeleteDocuments}
+                  hasMore={attachmentsHasMore}
                 />
               ) : (
                 <p className="text-sm text-text-muted">
@@ -482,6 +422,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         </div>
 
         <div className="min-w-0 space-y-6">
+          {/* The same notes array as the Notes card, so it is sent to the browser once. */}
           <EmployeeAuditTrail
             employeeId={employee.employee_id}
             employeeName={headerName}
@@ -491,7 +432,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
             loadError={loadErrors.auditLogs ?? null}
           />
 
-          <EmployeeRecentChanges employeeId={employee.employee_id} />
+          {/* Loads on the server and streams in, so the rest of the page does not wait for it. */}
+          <Suspense fallback={<EmployeeRecentChangesFallback />}>
+            <EmployeeRecentChanges employeeId={employee.employee_id} />
+          </Suspense>
         </div>
       </div>
     </PageLayout>

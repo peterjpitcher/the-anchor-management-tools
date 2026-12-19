@@ -91,6 +91,8 @@ export interface EmployeeSigningTabProps {
    * says why, so the missing button is not a mystery.
    */
   closedReason?: string | null
+  /** Called after a send, so the tab's loader reads the list again. Left out, the page refreshes. */
+  onChanged?: () => void
 }
 
 /**
@@ -98,8 +100,9 @@ export interface EmployeeSigningTabProps {
  * options for the five staff document kinds. Policies are sent to everyone at once from the
  * policies page, and listed here once sent.
  */
-export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianName: savedGuardianName, guardianEmail: savedGuardianEmail, isKeyholder = false, documents, canSend, loadError, closedReason }: EmployeeSigningTabProps): React.JSX.Element {
+export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianName: savedGuardianName, guardianEmail: savedGuardianEmail, isKeyholder = false, documents, canSend, loadError, closedReason, onChanged }: EmployeeSigningTabProps): React.JSX.Element {
   const router = useRouter()
+  const refresh = (): void => (onChanged ? onChanged() : router.refresh())
   const [kind, setKind] = useState<StaffKind | null>(null)
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -157,7 +160,7 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianNa
         // details are kept for a resend once staff have checked.
         toast.warning(result.error)
         setKind(null)
-        router.refresh()
+        refresh()
         return
       }
       if (result.error || !result.data) {
@@ -173,7 +176,7 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianNa
       setDeductionDetails('')
       setGuardianName('')
       setGuardianEmail('')
-      router.refresh()
+      refresh()
     })
   }
 
@@ -255,6 +258,7 @@ export function EmployeeSigningTab({ employeeId, isUnder18, hasEmail, guardianNa
         canSend={canSend}
         sendActions={sendActions}
         emptyText="Nothing has been sent to this person for signature yet."
+        onChanged={onChanged}
       />
 
       <Modal
