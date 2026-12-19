@@ -111,6 +111,8 @@ type Props = {
     canSend: boolean
     canDelete: boolean
     canExport?: boolean
+    /** Erasing a candidate is for super admins only (the server refuses anyone else). */
+    isSuperAdmin?: boolean
   }
 }
 
@@ -843,25 +845,25 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
   const [talentSourceFilter, setTalentSourceFilter] = useState('')
   const [talentLoading, setTalentLoading] = useState(false)
   const talentSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const statusFormAction = transitionRecruitmentStatusAction as unknown as (formData: FormData) => Promise<void>
-  const bookingInviteFormAction = issueRecruitmentBookingInviteAction as unknown as (formData: FormData) => Promise<void>
-  const hireFormAction = inviteRecruitmentCandidateAsEmployeeAction as unknown as (formData: FormData) => Promise<void>
-  const erasureFormAction = eraseRecruitmentCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const rescoreFormAction = rescoreRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const matchFormAction = matchRecruitmentCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const outcomeFormAction = recordRecruitmentAppointmentOutcomeAction as unknown as (formData: FormData) => Promise<void>
-  const bulkFormAction = bulkRecruitmentApplicationsAction as unknown as (formData: FormData) => Promise<void>
-  const archiveApplicationFormAction = archiveRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const restoreApplicationFormAction = restoreRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const cancelSlotFormAction = cancelRecruitmentSlotAction as unknown as (formData: FormData) => Promise<void>
-  const restoreSlotFormAction = restoreRecruitmentSlotAction as unknown as (formData: FormData) => Promise<void>
-  const cancelAppointmentFormAction = cancelRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const rescheduleAppointmentFormAction = rescheduleRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const scheduleInterviewFormAction = scheduleRecruitmentInterviewForCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const scheduleTrialFormAction = scheduleRecruitmentTrialForCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const archiveAppointmentFormAction = archiveRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const restoreAppointmentFormAction = restoreRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const retryCommunicationFormAction = retryRecruitmentCommunicationAction as unknown as (formData: FormData) => Promise<void>
+  const statusFormAction: RecruitmentFormAction = transitionRecruitmentStatusAction
+  const bookingInviteFormAction: RecruitmentFormAction = issueRecruitmentBookingInviteAction
+  const hireFormAction: RecruitmentFormAction = inviteRecruitmentCandidateAsEmployeeAction
+  const erasureFormAction: RecruitmentFormAction = eraseRecruitmentCandidateAction
+  const rescoreFormAction: RecruitmentFormAction = rescoreRecruitmentApplicationAction
+  const matchFormAction: RecruitmentFormAction = matchRecruitmentCandidateAction
+  const outcomeFormAction: RecruitmentFormAction = recordRecruitmentAppointmentOutcomeAction
+  const bulkFormAction: RecruitmentFormAction = bulkRecruitmentApplicationsAction
+  const archiveApplicationFormAction: RecruitmentFormAction = archiveRecruitmentApplicationAction
+  const restoreApplicationFormAction: RecruitmentFormAction = restoreRecruitmentApplicationAction
+  const cancelSlotFormAction: RecruitmentFormAction = cancelRecruitmentSlotAction
+  const restoreSlotFormAction: RecruitmentFormAction = restoreRecruitmentSlotAction
+  const cancelAppointmentFormAction: RecruitmentFormAction = cancelRecruitmentAppointmentAction
+  const rescheduleAppointmentFormAction: RecruitmentFormAction = rescheduleRecruitmentAppointmentAction
+  const scheduleInterviewFormAction: RecruitmentFormAction = scheduleRecruitmentInterviewForCandidateAction
+  const scheduleTrialFormAction: RecruitmentFormAction = scheduleRecruitmentTrialForCandidateAction
+  const archiveAppointmentFormAction: RecruitmentFormAction = archiveRecruitmentAppointmentAction
+  const restoreAppointmentFormAction: RecruitmentFormAction = restoreRecruitmentAppointmentAction
+  const retryCommunicationFormAction: RecruitmentFormAction = retryRecruitmentCommunicationAction
   const cvRetryFormAction = (formData: FormData) => retryRecruitmentCvExtractionAction(null, formData)
 
   const applications = initialData.applications ?? []
@@ -3385,7 +3387,7 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
                           )}
                         </TableCell>
                         <TableCell className="align-top">
-                          {permissions.canDelete && !candidate.anonymised_at ? (
+                          {permissions.canDelete && permissions.isSuperAdmin && !candidate.anonymised_at ? (
                             <ActionFeedbackForm
                               action={erasureFormAction}
                               className="flex gap-2"
@@ -3529,7 +3531,7 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
                 </form>
               </div>
 
-              {permissions.canDelete && !selectedTalentCandidate.anonymised_at && (
+              {permissions.canDelete && permissions.isSuperAdmin && !selectedTalentCandidate.anonymised_at && (
                 <ActionFeedbackForm
                   action={erasureFormAction}
                   className="flex flex-wrap gap-2 border-t border-border pt-4"
