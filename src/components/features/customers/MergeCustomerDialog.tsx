@@ -111,7 +111,7 @@ export function MergeCustomerDialog({ open, onClose, customerId, customerName }:
     <Modal
       open={open}
       onClose={close}
-      title={`Merge ${customerName} into another record`}
+      title={`Merge ${customerName} into Another Record`}
       description="Use this when one guest has two records, for example after changing phone number."
       footer={
         <>
@@ -124,7 +124,7 @@ export function MergeCustomerDialog({ open, onClose, customerId, customerName }:
             </Button>
           ) : (
             <Button variant="primary" type="button" onClick={checkMerge} loading={checking} disabled={!target}>
-              Check what moves
+              Check What Moves
             </Button>
           )}
         </>
