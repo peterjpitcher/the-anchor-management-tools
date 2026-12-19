@@ -57,6 +57,7 @@ const CONTENT = {
       },
     },
     { type: 'cta_outline', data: { label: 'Book a table', url: 'https://www.the-anchor.pub/book-table?source=return_visit_email' } },
+    { type: 'footer', data: { unsubscribe_url: '%%unsubscribe%%', reason_for_contact: 'You booked a table with us.', year: '2026' } },
   ],
 }
 

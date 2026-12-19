@@ -1,3 +1,4 @@
+import { UNSUBSCRIBE_TOKEN } from './blocks/shared'
 import { renderShellFoot, renderShellHead } from './blocks/shell'
 import { toPlainText } from './escape'
 import {
@@ -27,7 +28,9 @@ import {
 /** Gmail clips around 100KB and hides everything after the cut, unsubscribe link included. */
 const MAX_HTML_BYTES = 80 * 1024
 
-export const UNSUBSCRIBE_TOKEN = '%%unsubscribe%%'
+// Defined beside the footer blocks, whose schemas require it, and re-exported here because
+// this is where callers have always found it.
+export { UNSUBSCRIBE_TOKEN }
 
 /** Pure stage. No I/O, no substitutions. */
 export function renderCampaignHtml(content: MarketingContent): string {
@@ -174,32 +177,68 @@ function withPartySize(url: string, partySize: number | null | undefined): strin
   }
 }
 
-/** Delivery stage. Substitutes the unsubscribe URL and rewrites campaign links. */
-export function applyDeliveryTransforms(html: string, context: DeliveryContext): string {
+/** The URL as it has to appear inside an HTML attribute. */
+function escapeAttributeUrl(url: string): string {
+  return url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
+ * Where one campaign link goes for this recipient: its short link when the campaign has one
+ * (stamped with the recipient), otherwise the destination with UTM tags. Shared by the HTML
+ * and plain-text parts so a click is measured whichever part the guest reads.
+ */
+function deliveredUrl(decoded: string, context: DeliveryContext): string {
+  const partySize = BOOKING_PAGE.test(decoded) ? context.bookingPartySize : null
+  const mapped = context.linkMap?.[decoded]
+  if (mapped) {
+    return withPartySize(withRecipientRef(mapped, context.recipientRef), partySize)
+  }
+  return withPartySize(applyUtm(decoded, context.utm), partySize)
+}
+
+function requireUnsubscribeUrl(context: DeliveryContext): void {
   if (!context.unsubscribeUrl) {
     throw new Error('A marketing email cannot be rendered without an unsubscribe URL')
   }
+}
 
-  let out = html.split(UNSUBSCRIBE_TOKEN).join(context.unsubscribeUrl)
+/** Delivery stage. Substitutes the unsubscribe URL and rewrites campaign links. */
+export function applyDeliveryTransforms(html: string, context: DeliveryContext): string {
+  requireUnsubscribeUrl(context)
+
+  // Escaped for the attribute: the attributed URL carries a second query parameter, and a raw
+  // `&` inside an href is invalid HTML that some clients mangle.
+  let out = html.split(UNSUBSCRIBE_TOKEN).join(escapeAttributeUrl(context.unsubscribeUrl))
 
   out = out.replace(HREF_PATTERN, (match, rawUrl: string) => {
+    const decoded = rawUrl.replace(/&amp;/g, '&')
+
     // The unsubscribe link is never shortened or tagged. It has to keep working for years
     // and must not depend on the redirector still existing.
-    if (rawUrl === context.unsubscribeUrl) return match
+    if (decoded === context.unsubscribeUrl) return match
 
-    const decoded = rawUrl.replace(/&amp;/g, '&')
-    const partySize = BOOKING_PAGE.test(decoded) ? context.bookingPartySize : null
-    const mapped = context.linkMap?.[decoded]
-    if (mapped) {
-      const tracked = withPartySize(withRecipientRef(mapped, context.recipientRef), partySize)
-      return `href="${tracked.replace(/&/g, '&amp;')}"`
-    }
-
-    const tagged = withPartySize(applyUtm(decoded, context.utm), partySize)
-    return `href="${tagged.replace(/&/g, '&amp;')}"`
+    return `href="${escapeAttributeUrl(deliveredUrl(decoded, context))}"`
   })
 
   return out
+}
+
+/** Bare URLs in the plain-text part. Trailing sentence punctuation is not part of the link. */
+const TEXT_URL_PATTERN = /https?:\/\/[^\s<>"]+?(?=[.,;:!?)\]]*(?:\s|$))/g
+
+/**
+ * The plain-text counterpart of `applyDeliveryTransforms`: every placeholder becomes the
+ * recipient's unsubscribe URL, and campaign links get the same short link or UTM tags as
+ * the HTML part.
+ */
+export function applyTextDeliveryTransforms(text: string, context: DeliveryContext): string {
+  requireUnsubscribeUrl(context)
+
+  const out = text.split(UNSUBSCRIBE_TOKEN).join(context.unsubscribeUrl)
+  return out.replace(TEXT_URL_PATTERN, (url) => {
+    if (url === context.unsubscribeUrl) return url
+    return deliveredUrl(url, context)
+  })
 }
 
 export interface RenderedMarketingEmail {
@@ -208,12 +247,27 @@ export interface RenderedMarketingEmail {
   sizeBytes: number
 }
 
-/** Both stages, plus the size guard. This is what the sender calls. */
+/**
+ * The recipient-independent first stage of a campaign: its HTML and plain text with the
+ * placeholder still in place. A bulk send computes this once per campaign and passes it to
+ * `renderMarketingEmail` for each recipient, rather than rebuilding every block per person.
+ */
+export interface PreparedCampaign {
+  html: string
+  text: string
+}
+
+export function prepareCampaign(content: MarketingContent): PreparedCampaign {
+  return { html: renderCampaignHtml(content), text: renderCampaignText(content) }
+}
+
+/** Both stages, plus the size and opt-out guards. This is what the sender calls. */
 export function renderMarketingEmail(
   content: MarketingContent,
   context: DeliveryContext,
+  prepared: PreparedCampaign = prepareCampaign(content),
 ): RenderedMarketingEmail {
-  const html = applyDeliveryTransforms(renderCampaignHtml(content), context)
+  const html = applyDeliveryTransforms(prepared.html, context)
 
   if (html.includes(UNSUBSCRIBE_TOKEN)) {
     throw new Error('The unsubscribe placeholder survived rendering')
@@ -227,7 +281,17 @@ export function renderMarketingEmail(
     )
   }
 
-  const text = renderCampaignText(content).replace(UNSUBSCRIBE_TOKEN, context.unsubscribeUrl)
+  // No visible opt-out, no send. A campaign without a footer (or one whose footer lost the
+  // placeholder) would otherwise go out with nothing but the List-Unsubscribe header, which
+  // many clients never show.
+  if (!html.includes(`href="${escapeAttributeUrl(context.unsubscribeUrl)}"`)) {
+    throw new Error('The rendered email has no visible unsubscribe link')
+  }
+
+  const text = applyTextDeliveryTransforms(prepared.text, context)
+  if (!text.includes(context.unsubscribeUrl)) {
+    throw new Error('The plain-text part has no unsubscribe link')
+  }
 
   return { html, text, sizeBytes }
 }

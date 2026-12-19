@@ -2,9 +2,9 @@ import { z } from 'zod'
 
 import { GUEST } from '@/lib/brand/palette'
 
-import { escapeEmailText } from '../escape'
+import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
-import { FONT_SANS, VENUE, venueContactRows } from './shared'
+import { FONT_SANS, HTTPS_URL, UNSUBSCRIBE_SLOT_MESSAGE, UNSUBSCRIBE_TOKEN, VENUE, venueContactRows } from './shared'
 
 /**
  * Cream footer: address, phone, socials, why this email arrived, and the unsubscribe link.
@@ -25,9 +25,9 @@ import { FONT_SANS, VENUE, venueContactRows } from './shared'
  */
 
 export const footerSchema = z.object({
-  unsubscribe_url: z.string().min(1),
+  unsubscribe_url: z.literal(UNSUBSCRIBE_TOKEN, { errorMap: () => ({ message: UNSUBSCRIBE_SLOT_MESSAGE }) }),
   reason_for_contact: z.string().min(1).max(300),
-  privacy_notice_url: z.string().url().optional(),
+  privacy_notice_url: z.string().url().regex(HTTPS_URL, 'Must be an https link').optional(),
   year: z.string().regex(/^\d{4}$/),
 })
 
@@ -50,7 +50,7 @@ export const footer = defineBlock<FooterData>({
   fixture: 'footer.html',
   schema: footerSchema,
   sample: {
-    unsubscribe_url: '%%unsubscribe%%',
+    unsubscribe_url: UNSUBSCRIBE_TOKEN,
     reason_for_contact: 'You are receiving this because you enquired about a booking or an event with us.',
     year: '2026',
   },
@@ -59,7 +59,7 @@ export const footer = defineBlock<FooterData>({
     // before it reaches any block, and the fidelity fixture carries the designer's
     // placeholder token rather than a real absolute URL.
     const privacyLink = data.privacy_notice_url
-      ? ` &nbsp;&middot;&nbsp; <a href="${escapeEmailText(data.privacy_notice_url)}" style="color:#8f897e;text-decoration:underline">Privacy notice</a>`
+      ? ` &nbsp;&middot;&nbsp; <a href="${escapeEmailUrl(data.privacy_notice_url)}" style="color:#8f897e;text-decoration:underline">Privacy notice</a>`
       : ''
 
     return `<tr><td bgcolor="${GUEST.sunk}" align="center" style="background-color:${GUEST.sunk};padding:30px 32px 34px">

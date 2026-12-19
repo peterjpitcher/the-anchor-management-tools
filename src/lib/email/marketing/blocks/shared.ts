@@ -7,6 +7,21 @@
  * is the point: the font stack or the venue's address is then fixed in one place.
  */
 
+/**
+ * The send-time placeholder for the recipient's unsubscribe URL. Both footer blocks require
+ * exactly this value, and stage two of rendering swaps it for the real link.
+ */
+export const UNSUBSCRIBE_TOKEN = '%%unsubscribe%%'
+
+/**
+ * The footers' unsubscribe slot. Only the placeholder is accepted, so a campaign cannot carry
+ * a hard-coded, stale or empty link in place of the recipient's own.
+ */
+export const UNSUBSCRIBE_SLOT_MESSAGE = `Must be the placeholder ${UNSUBSCRIBE_TOKEN}, which is replaced with each recipient's own link`
+
+/** An https link the renderer may put in an href. */
+export const HTTPS_URL = /^https:\/\//i
+
 /** Body copy: Outfit, then system sans fallbacks. */
 export const FONT_SANS = "'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif"
 
