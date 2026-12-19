@@ -9016,23 +9016,6 @@
   "readOnly": true
  },
  {
-  "name": "privateBookingActions.getPrivateBookings",
-  "module": "privateBookingActions",
-  "export": "getPrivateBookings",
-  "params": [
-   {
-    "name": "filters",
-    "type": "{\n  status?: BookingStatus\n  fromDate?: string\n  toDate?: string\n  customerId?: string\n}",
-    "optional": true
-   }
-  ],
-  "typeRefs": {
-   "BookingStatus": "type BookingStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'"
-  },
-  "doc": "Get all private bookings with optional filtering (this should use PrivateBookingService.getBookings)",
-  "readOnly": true
- },
- {
   "name": "privateBookingActions.getVendorRate",
   "module": "privateBookingActions",
   "export": "getVendorRate",

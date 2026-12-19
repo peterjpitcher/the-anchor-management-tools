@@ -1777,13 +1777,6 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
   if (!abortSmsSideEffects && shouldSendSetupReminder) {
     const eventDateReadable = formatPrivateBookingDate(updatedBooking.event_date);
 
-    const setupTimeReadable = updatedBooking.setup_time
-      ? new Date(`1970-01-01T${updatedBooking.setup_time}`).toLocaleTimeString('en-GB', {
-          hour: 'numeric',
-          minute: '2-digit'
-        })
-      : '';
-
     const firstName =
       updatedBooking.customer_first_name || updatedBooking.customer_name?.split(' ')[0] || 'there';
 

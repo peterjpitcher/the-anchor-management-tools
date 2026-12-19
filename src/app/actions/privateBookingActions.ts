@@ -195,27 +195,6 @@ function joinWarnings(first: string | null | undefined, second: string | null | 
   return [first, second].filter((part): part is string => Boolean(part)).join(' ') || null
 }
 
-// Get all private bookings with optional filtering (this should use PrivateBookingService.getBookings)
-export async function getPrivateBookings(filters?: {
-  status?: BookingStatus
-  fromDate?: string
-  toDate?: string
-  customerId?: string
-}) {
-  try {
-    const hasPermission = await checkUserPermission('private_bookings', 'view')
-      || await checkUserPermission('private_bookings', 'manage');
-    if (!hasPermission) {
-      return { error: 'You do not have permission to view private bookings' };
-    }
-    const { data } = await PrivateBookingService.getBookings(filters);
-    return { data };
-  } catch (error: unknown) {
-    logPrivateBookingActionError('Error fetching private bookings:', error);
-    return { error: getErrorMessage(error) };
-  }
-}
-
 // Get single private booking by ID
 export async function getPrivateBooking(
   id: string,
@@ -1439,32 +1418,6 @@ export async function applyBookingDiscount(bookingId: string, data: {
     return result.warning ? { success: true, warning: result.warning } : { success: true }
   } catch (error: unknown) {
     logPrivateBookingActionError('Error applying discount: ', error)
-    return { error: getErrorMessage(error) }
-  }
-}
-
-// SMS Queue Management (already using SmsQueueService directly, so no change needed here)
-async function getPrivateBookingSmsQueue(statusFilter?: string[]) {
-  const [{ user }, canView] = await Promise.all([
-    getCurrentUser(),
-    checkUserPermission('private_bookings', 'view_sms_queue'),
-  ])
-
-  if (!user) {
-    return { error: 'Not authenticated' }
-  }
-
-  if (!canView) {
-    return { error: 'Insufficient permissions' }
-  }
-
-  try {
-    const queue = await SmsQueueService.getQueue(statusFilter)
-    return { success: true, data: queue }
-  } catch (error: unknown) {
-    logger.error('Error fetching private booking SMS queue', {
-      error: error instanceof Error ? error : new Error(String(error))
-    })
     return { error: getErrorMessage(error) }
   }
 }

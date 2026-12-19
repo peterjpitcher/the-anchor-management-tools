@@ -170,7 +170,6 @@ import {
   recordDepositPayment,
   recordFinalPayment,
   addPrivateBookingNote,
-  getPrivateBookings,
   getPrivateBooking,
   extendBookingHold,
   applyBookingDiscount,
@@ -1006,44 +1005,6 @@ describe('privateBookingActions', () => {
       const result = await addPrivateBookingNote('booking-1', 'Valid note text')
 
       expect(result).toEqual({ error: 'DB error' })
-    })
-  })
-
-  // -------------------------------------------------------------------------
-  // getPrivateBookings
-  // -------------------------------------------------------------------------
-  describe('getPrivateBookings', () => {
-    it('should return bookings data on success', async () => {
-      const mockData = [{ id: 'b1' }, { id: 'b2' }]
-      mockedGetBookings.mockResolvedValue({ data: mockData })
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ data: mockData })
-    })
-
-    it('should return error when permission denied', async () => {
-      mockedPermission.mockResolvedValue(false)
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ error: 'You do not have permission to view private bookings' })
-    })
-
-    it('should pass filters through to service', async () => {
-      mockedGetBookings.mockResolvedValue({ data: [] })
-
-      await getPrivateBookings({ status: 'confirmed', fromDate: '2026-01-01' })
-
-      expect(mockedGetBookings).toHaveBeenCalledWith({ status: 'confirmed', fromDate: '2026-01-01' })
-    })
-
-    it('should handle service error', async () => {
-      mockedGetBookings.mockRejectedValue(new Error('Timeout'))
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ error: 'Timeout' })
     })
   })
 

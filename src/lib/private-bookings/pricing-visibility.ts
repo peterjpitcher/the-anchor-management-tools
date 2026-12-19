@@ -79,11 +79,6 @@ export function stripPrivateBookingMoney<T extends Partial<PrivateBookingWithDet
         : entry,
     )
   }
-  // Fields the list view adds that are not on the shared type.
-  const loose = stripped as Record<string, unknown>
-  for (const key of ['line_items_net_total', 'calculated_total', 'items_total'] as const) {
-    if (key in loose) loose[key] = undefined
-  }
   return stripped
 }
 
