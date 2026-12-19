@@ -103,4 +103,12 @@ describe('CustomersInsightsPage, London clock', () => {
     // Rendered twice: the desktop table and the phone cards.
     expect(screen.getAllByText('2 Oct 2026')).toHaveLength(2)
   })
+
+  it('links each win-back candidate to their customer page', async () => {
+    render(await CustomersInsightsPage({ searchParams: Promise.resolve({}) }))
+
+    const links = screen.getAllByRole('link', { name: 'Jane Regular' })
+    expect(links).toHaveLength(2)
+    for (const link of links) expect(link).toHaveAttribute('href', '/customers/customer-1')
+  })
 })
