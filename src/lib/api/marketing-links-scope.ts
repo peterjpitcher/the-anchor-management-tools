@@ -5,7 +5,7 @@ import type { ApiKeyScope } from '@/lib/api/scopes'
  * The scope for the routes that create marketing short links (/api/marketing/meta-ads-link and
  * /api/marketing/social-post-links). Held by name: the `*` wildcard does not open it.
  */
-export const MARKETING_LINKS_SCOPE: ApiKeyScope = 'write:marketing_links'
+const MARKETING_LINKS_SCOPE: ApiKeyScope = 'write:marketing_links'
 
 /**
  * The scopes those routes asked for before December 2026. Both are read scopes, yet the routes
