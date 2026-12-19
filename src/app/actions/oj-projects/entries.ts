@@ -605,53 +605,34 @@ async function recalculateLinkedOjInvoice(input: {
     }
   }
 
-  const { data: updatedInvoice, error: updateError } = await admin
-    .from('invoices')
-    .update({
+  // Totals, line items and the detach of non-billable entries in one
+  // transaction, so a failure part-way cannot leave a draft whose total
+  // disagrees with its lines. Until that function is deployed the old
+  // step-by-step writes run instead.
+  const { data: revisedDraft, error: reviseError } = await (admin as any).rpc('revise_oj_draft_invoice_transaction', {
+    p_invoice_id: input.invoiceId,
+    p_invoice_data: {
       subtotal_amount: revision.totals.subtotalBeforeInvoiceDiscount,
       discount_amount: revision.totals.invoiceDiscountAmount,
       vat_amount: revision.totals.vatAmount,
       total_amount: revision.totals.totalAmount,
       notes: revision.notes,
       internal_notes: revision.internalNotes,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', input.invoiceId)
-    .not('status', 'in', '(paid,partially_paid,void,written_off)')
-    .is('deleted_at', null)
-    .select('id, invoice_number, total_amount')
-    .maybeSingle()
+    },
+    p_line_items: revision.lineItems,
+  })
 
-  if (updateError) return { error: updateError.message }
-  if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
-
-  const { error: deleteLineItemsError } = await admin
-    .from('invoice_line_items')
-    .delete()
-    .eq('invoice_id', input.invoiceId)
-
-  if (deleteLineItemsError) return { error: deleteLineItemsError.message }
-
-  const { error: insertLineItemsError } = await admin
-    .from('invoice_line_items')
-    .insert(serializeInvoiceLineItems(input.invoiceId, revision.lineItems))
-
-  if (insertLineItemsError) return { error: insertLineItemsError.message }
-
-  const { error: detachNonBillableEntriesError } = await admin
-    .from('oj_entries')
-    .update({
-      invoice_id: null,
-      billing_run_id: null,
-      status: 'unbilled',
-      billed_at: null,
-      paid_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('invoice_id', input.invoiceId)
-    .eq('billable', false)
-
-  if (detachNonBillableEntriesError) return { error: detachNonBillableEntriesError.message }
+  let updatedInvoice: { invoice_number?: unknown; total_amount?: unknown } | null = null
+  if (reviseError?.code === 'PGRST202') {
+    const legacy = await reviseDraftInvoiceStepByStep(admin, input.invoiceId, revision)
+    if ('error' in legacy) return { error: legacy.error }
+    updatedInvoice = legacy.invoice
+  } else if (reviseError) {
+    return { error: reviseError.message || 'Failed to revise the draft invoice' }
+  } else {
+    updatedInvoice = (revisedDraft as { invoice_number?: unknown; total_amount?: unknown } | null) ?? null
+    if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
+  }
 
   await logAuditEvent({
     user_id: input.user?.id || undefined,
@@ -684,6 +665,67 @@ async function recalculateLinkedOjInvoice(input: {
       mode: 'updated',
     },
   }
+}
+
+/**
+ * The draft revision as it ran before revise_oj_draft_invoice_transaction:
+ * four separate writes. Kept only for the window between this code shipping
+ * and the migration being applied; delete it once the function is live.
+ */
+async function reviseDraftInvoiceStepByStep(
+  admin: ReturnType<typeof createAdminClient>,
+  invoiceId: string,
+  revision: ReturnType<typeof buildOjInvoiceRevision>
+): Promise<{ invoice: { invoice_number: unknown; total_amount: unknown } } | { error: string }> {
+  const { data: updatedInvoice, error: updateError } = await admin
+    .from('invoices')
+    .update({
+      subtotal_amount: revision.totals.subtotalBeforeInvoiceDiscount,
+      discount_amount: revision.totals.invoiceDiscountAmount,
+      vat_amount: revision.totals.vatAmount,
+      total_amount: revision.totals.totalAmount,
+      notes: revision.notes,
+      internal_notes: revision.internalNotes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', invoiceId)
+    .not('status', 'in', '(paid,partially_paid,void,written_off)')
+    .is('deleted_at', null)
+    .select('id, invoice_number, total_amount')
+    .maybeSingle()
+
+  if (updateError) return { error: updateError.message }
+  if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
+
+  const { error: deleteLineItemsError } = await admin
+    .from('invoice_line_items')
+    .delete()
+    .eq('invoice_id', invoiceId)
+
+  if (deleteLineItemsError) return { error: deleteLineItemsError.message }
+
+  const { error: insertLineItemsError } = await admin
+    .from('invoice_line_items')
+    .insert(serializeInvoiceLineItems(invoiceId, revision.lineItems))
+
+  if (insertLineItemsError) return { error: insertLineItemsError.message }
+
+  const { error: detachNonBillableEntriesError } = await admin
+    .from('oj_entries')
+    .update({
+      invoice_id: null,
+      billing_run_id: null,
+      status: 'unbilled',
+      billed_at: null,
+      paid_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('invoice_id', invoiceId)
+    .eq('billable', false)
+
+  if (detachNonBillableEntriesError) return { error: detachNonBillableEntriesError.message }
+
+  return { invoice: updatedInvoice }
 }
 
 async function buildUpdateEntryResult(input: {

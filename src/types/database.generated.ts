@@ -26311,6 +26311,10 @@ export type Database = {
         }
         Returns: Json
       }
+      revise_oj_draft_invoice_transaction: {
+        Args: { p_invoice_data: Json; p_invoice_id: string; p_line_items: Json }
+        Returns: Json
+      }
       rota_shift_leave_dates: {
         Args: {
           p_end_time: string
