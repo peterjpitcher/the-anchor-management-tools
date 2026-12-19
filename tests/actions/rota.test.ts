@@ -980,6 +980,7 @@ describe('Rota actions', () => {
         status: 'scheduled',
         shift_date: '2026-04-06',
         start_time: '09:00',
+        end_time: '17:00',
       }
 
       const client = mockSupabaseClient()
@@ -1011,7 +1012,8 @@ describe('Rota actions', () => {
         expect.objectContaining({
           p_shifts: [expect.objectContaining({
             shift_id: 'shift-1',
-            values: expect.objectContaining({ start_time: '10:00' }),
+            // is_overnight is always set from the times on the server.
+            values: expect.objectContaining({ start_time: '10:00', is_overnight: false }),
           })],
         }),
       )
