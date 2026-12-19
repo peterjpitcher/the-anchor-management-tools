@@ -2953,35 +2953,44 @@ export async function transferEventBooking(input: {
       })
     }
 
-    let smsSent = false
+    // Email first, a text only when no email goes (BK-167, owner decision D14), as cancel and
+    // mark-paid do. It used to send both every time.
     let smsMeta: SmsSafetyMeta = null
-    if (parsed.data.sendSms !== false && bookingRow.customer_id) {
-      const transferSmsMeta = await sendEventTransferSms({
-        supabase,
+    const transferCustomerId = bookingRow.customer_id
+    const transferOutcome = await sendEventMessageEmailFirst({
+      templateKey: 'event_ticket_transferred',
+      bookingId: newBookingId,
+      eventId: parsed.data.targetEventId,
+      customerId: transferCustomerId ?? null,
+      email: () => sendEventTicketTransferredEmail(supabase, {
         bookingId: newBookingId,
-        customerId: bookingRow.customer_id,
         fromEventName: fromEvent?.name || 'your original event',
         toEventName: targetEvent?.name || 'your new event',
+        // Two months of the same recurring night share a name, so the old date is what makes the
+        // email readable: without it a move between two Quiz Nights said "from Quiz Night to
+        // Quiz Night".
+        fromEventStartIso: resolveEventStartIso(fromEvent as EventWhenSource | null),
         eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
         appBaseUrl: getAppUrl(),
         overpayment
-      })
-      smsMeta = transferSmsMeta
-      smsSent = transferSmsMeta.success === true || transferSmsMeta.logFailure === true
-    }
-
-    await sendEventTicketTransferredEmail(supabase, {
-      bookingId: newBookingId,
-      fromEventName: fromEvent?.name || 'your original event',
-      toEventName: targetEvent?.name || 'your new event',
-      // Two months of the same recurring night share a name, so the old date is what makes the
-      // email readable: without it a move between two Quiz Nights said "from Quiz Night to
-      // Quiz Night".
-      fromEventStartIso: resolveEventStartIso(fromEvent as EventWhenSource | null),
-      eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
-      appBaseUrl: getAppUrl(),
-      overpayment
+      }),
+      text: parsed.data.sendSms !== false && transferCustomerId
+        ? async () => {
+            smsMeta = await sendEventTransferSms({
+              supabase,
+              bookingId: newBookingId,
+              customerId: transferCustomerId,
+              fromEventName: fromEvent?.name || 'your original event',
+              toEventName: targetEvent?.name || 'your new event',
+              eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
+              appBaseUrl: getAppUrl(),
+              overpayment
+            })
+            return smsMeta
+          }
+        : null,
     })
+    const smsSent = transferOutcome.texted
 
     await logAuditEvent({
       user_id: user.id,
