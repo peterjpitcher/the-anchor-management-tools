@@ -14090,7 +14090,7 @@
   "export": "getOpenSessions",
   "params": [],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------\nWho is clocked in now, for the signed-in front-of-house screens and checklists. Needs a signed-in\nuser: as a server action it is callable from any browser. The public kiosk page reads the same\nlist on the server through loadOpenSessions, so nothing about it crosses to a signed-out caller.",
   "readOnly": true
  },
  {
