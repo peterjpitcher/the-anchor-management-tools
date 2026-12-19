@@ -68,7 +68,7 @@ function statusLockedHint(status: Employee['status']): string {
     case 'Started Separation':
       return 'This employee is on notice. Use Cancel Separation or Mark as Former on their page to change it.';
     case 'Former':
-      return 'Former employees cannot be changed back here.';
+      return 'Former employees cannot be changed back here. Use Rehire on their page to bring them back.';
     default:
       return 'To start a separation, use Begin Separation on the employee page.';
   }

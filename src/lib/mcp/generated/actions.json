@@ -2872,6 +2872,29 @@
   "readOnly": true
  },
  {
+  "name": "employeeRehire.rehireEmployee",
+  "module": "employeeRehire",
+  "export": "rehireEmployee",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "input",
+    "type": "RehireEmployeeInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "RehireEmployeeInput": "type RehireEmployeeInput = {\n  /** Their new first day, YYYY-MM-DD. */\n  employmentStartDate: string\n  /** Onboarding sends them through the onboarding link again; Active puts them straight back on. */\n  status: RehireEmployeeStatus\n  /** A new job title, when the role has changed. Left out, the old title stays. */\n  jobTitle?: string\n}",
+   "RehireEmployeeStatus": "type RehireEmployeeStatus = 'Onboarding' | 'Active'"
+  },
+  "doc": "Bring a Former employee back. The record (and its email address, which must be unique) is\nreused, so their history stays in one place instead of a second record being needed.\n\nWhat changes: the status (Onboarding or Active), a new start date, the old last working day\ncleared and, if given, a new job title. What does not come back: their old system permissions.\nMarking them as Former deleted their roles and their login, and access is granted fresh by\nwhoever manages users, so nobody gets back more than they need by accident.",
+  "readOnly": false
+ },
+ {
   "name": "employeeSeparation.beginEmployeeSeparation",
   "module": "employeeSeparation",
   "export": "beginEmployeeSeparation",

@@ -553,7 +553,7 @@ function staffEditStatusRefusal(from: string, to: string): string | null {
     return 'Use the "Mark as Former" action to separate an employee so access is revoked correctly.';
   }
   if (from === 'Former') {
-    return 'Former employees cannot be reactivated from the edit form. Create a controlled rehire flow first.';
+    return 'Former employees cannot be reactivated from the edit form. Use Rehire on the employee page, which sets a new start date without restoring their old access.';
   }
   if (to === 'Started Separation') {
     return 'Use Begin Separation on the employee page to start a separation, so their last day and remaining shifts are settled.';

@@ -43,6 +43,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'employeeExport': () => import('@/app/actions/employeeExport'),
   'employeeInvite': () => import('@/app/actions/employeeInvite'),
   'employeeQueries': () => import('@/app/actions/employeeQueries'),
+  'employeeRehire': () => import('@/app/actions/employeeRehire'),
   'employeeSeparation': () => import('@/app/actions/employeeSeparation'),
   'event-attendees': () => import('@/app/actions/event-attendees'),
   'event-booker-texts': () => import('@/app/actions/event-booker-texts'),
