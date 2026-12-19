@@ -67,7 +67,7 @@ describe('QuoteForm totals', () => {
       />
     )
 
-    const expected = calculateInvoiceTotals(quote.line_items, quote.quote_discount_percentage)
+    const expected = calculateInvoiceTotals(quote.line_items ?? [], quote.quote_discount_percentage)
 
     expect(screen.getByTestId('quote-subtotal')).toHaveTextContent(`£${expected.subtotalBeforeInvoiceDiscount.toFixed(2)}`)
     expect(screen.getByTestId('quote-vat')).toHaveTextContent(`£${expected.vatAmount.toFixed(2)}`)
