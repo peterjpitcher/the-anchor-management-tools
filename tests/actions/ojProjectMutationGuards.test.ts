@@ -338,7 +338,7 @@ describe('OJ project action mutation row-effect guards', () => {
     expect(result).toEqual({ error: 'Project not found' })
   })
 
-  it('returns entry-not-found when deleteEntry delete affects no rows after prefetch', async () => {
+  it('deletes only while the entry is still in the status it was read in, and says so when it moved', async () => {
     const ENTRY_UUID = '550e8400-e29b-41d4-a716-446655440010'
 
     const prefetchSingle = vi.fn().mockResolvedValue({
@@ -352,7 +352,8 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const deleteMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const deleteSelect = vi.fn().mockReturnValue({ maybeSingle: deleteMaybeSingle })
-    const deleteEq = vi.fn().mockReturnValue({ select: deleteSelect })
+    const deleteStatusEq = vi.fn().mockReturnValue({ select: deleteSelect })
+    const deleteEq = vi.fn().mockReturnValue({ eq: deleteStatusEq })
 
     mockedCreateClient.mockResolvedValue({
       auth: mockAuth,
@@ -373,7 +374,9 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const result = await deleteEntry(formData)
 
-    expect(result).toEqual({ error: 'Entry not found' })
+    expect(deleteEq).toHaveBeenCalledWith('id', ENTRY_UUID)
+    expect(deleteStatusEq).toHaveBeenCalledWith('status', 'unbilled')
+    expect(result).toEqual({ error: 'This entry changed while you were working on it (it may have just been billed). Refresh the page and try again.' })
   })
 
   it('routes billed entry deletes through linked invoice validation', async () => {
@@ -413,7 +416,7 @@ describe('OJ project action mutation row-effect guards', () => {
     expect(result).toEqual({ error: 'Billed entry is not linked to an invoice' })
   })
 
-  it('returns entry-not-found when mileage entry update affects no rows', async () => {
+  it('updates a mileage entry only while it is still unbilled, and says so when it moved', async () => {
     const entryFetchSingle = vi.fn().mockResolvedValue({
       data: { id: '550e8400-e29b-41d4-a716-446655440010', status: 'unbilled' },
       error: null,
@@ -422,7 +425,8 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const updateMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const updateSelect = vi.fn().mockReturnValue({ maybeSingle: updateMaybeSingle })
-    const updateEq = vi.fn().mockReturnValue({ select: updateSelect })
+    const updateStatusEq = vi.fn().mockReturnValue({ select: updateSelect })
+    const updateEq = vi.fn().mockReturnValue({ eq: updateStatusEq })
 
     const projectSingle = vi.fn().mockResolvedValue({
       data: { id: '550e8400-e29b-41d4-a716-446655440200', vendor_id: '550e8400-e29b-41d4-a716-446655440000', status: 'active' },
@@ -473,6 +477,57 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const result = await updateEntry(formData)
 
-    expect(result).toEqual({ error: 'Entry not found' })
+    expect(updateStatusEq).toHaveBeenCalledWith('status', 'unbilled')
+    expect(result).toEqual({ error: 'This entry changed while you were working on it (it may have just been billed). Refresh the page and try again.' })
+  })
+
+  it('refuses to save an entry when the client billing rates cannot be read, instead of using the standard rates', async () => {
+    const entryFetchSingle = vi.fn().mockResolvedValue({
+      data: { id: '550e8400-e29b-41d4-a716-446655440010', status: 'unbilled' },
+      error: null,
+    })
+    const entryUpdate = vi.fn()
+    const projectSingle = vi.fn().mockResolvedValue({
+      data: { id: '550e8400-e29b-41d4-a716-446655440200', vendor_id: '550e8400-e29b-41d4-a716-446655440000', status: 'active' },
+      error: null,
+    })
+    const settingsMaybeSingle = vi.fn().mockResolvedValue({
+      data: null,
+      error: { message: 'statement timeout', code: '57014' },
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    mockedCreateClient.mockResolvedValue({
+      auth: mockAuth,
+      from: vi.fn((table: string) => {
+        if (table === 'oj_entries') {
+          return {
+            select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: entryFetchSingle }) }),
+            update: entryUpdate,
+          }
+        }
+        if (table === 'oj_projects') {
+          return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: projectSingle }) }) }
+        }
+        if (table === 'oj_vendor_billing_settings') {
+          return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: settingsMaybeSingle }) }) }
+        }
+        throw new Error(`Unexpected table: ${table}`)
+      }),
+    })
+
+    const formData = new FormData()
+    formData.set('id', '550e8400-e29b-41d4-a716-446655440010')
+    formData.set('entry_type', 'mileage')
+    formData.set('vendor_id', '550e8400-e29b-41d4-a716-446655440000')
+    formData.set('project_id', '550e8400-e29b-41d4-a716-446655440200')
+    formData.set('entry_date', '2026-02-14')
+    formData.set('miles', '12.5')
+    formData.set('billable', 'true')
+
+    const result = await updateEntry(formData)
+
+    expect(result).toEqual({ error: "Could not read this client's billing rates, so the entry was not saved. Please try again." })
+    expect(entryUpdate).not.toHaveBeenCalled()
   })
 })
