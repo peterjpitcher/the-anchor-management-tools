@@ -24,13 +24,12 @@ import {
   setTemplateActive,
 } from '@/app/actions/checklists-admin'
 import type { AdminChecklist, AdminTemplate } from '@/app/actions/checklists-admin'
-import { checklistsManageLayout } from '../../_shared/nav'
+import { useChecklistsManageLayout } from './ChecklistsManageAccess'
 import { ChecklistModal } from './ChecklistModal'
 import { TemplateModal } from './TemplateModal'
 import { departmentLabel } from './format'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
-const LAYOUT = checklistsManageLayout('setup')
 
 function anchorSummary(t: AdminTemplate): string {
   switch (t.anchor) {
@@ -68,6 +67,7 @@ interface SetupClientProps {
 }
 
 export function SetupClient({ checklists, error }: SetupClientProps) {
+  const LAYOUT = useChecklistsManageLayout('setup')
   const router = useRouter()
   const [checklistModal, setChecklistModal] = useState<{
     open: boolean

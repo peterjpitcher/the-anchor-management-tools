@@ -319,3 +319,24 @@ describe('section highlighting', () => {
     expect(isActiveNavPath('/checklists-extra', '/checklists/manage/review')).toBe(false)
   })
 })
+
+describe('the checklists nav entry', () => {
+  const allowEverything = () => true
+  const checklistsHref = (isSuperAdmin: boolean) =>
+    filterNavGroupsForPermissions(NAV_GROUPS, allowEverything, { isSuperAdmin })
+      .flatMap((group) => group.items)
+      .find((item) => item.id === 'checklists')?.href
+
+  it('lands a super-admin on Weekly Review', () => {
+    expect(checklistsHref(true)).toBe('/checklists/manage/review')
+  })
+
+  it('lands everyone else on Today, since Weekly Review is super-admin only', () => {
+    expect(checklistsHref(false)).toBe('/checklists/manage/today')
+  })
+
+  it('stays active across the whole checklists section from either landing page', () => {
+    expect(isActiveNavPath('/checklists/manage/setup', '/checklists/manage/today')).toBe(true)
+    expect(isActiveNavPath('/checklists/manage/setup', '/checklists/manage/review')).toBe(true)
+  })
+})
