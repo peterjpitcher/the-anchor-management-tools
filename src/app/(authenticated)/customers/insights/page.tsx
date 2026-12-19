@@ -53,9 +53,9 @@ type CustomerInsightsPageProps = {
 
 export default async function CustomersInsightsPage({ searchParams }: CustomerInsightsPageProps) {
   // Both checks at once: the second does not depend on the first, only the redirect does.
-  const [canViewCustomers, canManageCustomers] = await Promise.all([
+  const [canViewCustomers, canSendMarketing] = await Promise.all([
     checkUserPermission('customers', 'view'),
-    checkUserPermission('customers', 'manage'),
+    checkUserPermission('messages', 'send_marketing'),
   ])
   if (!canViewCustomers) {
     redirect('/unauthorized')
@@ -372,7 +372,7 @@ export default async function CustomersInsightsPage({ searchParams }: CustomerIn
             )}
           </Card>
 
-          {canManageCustomers && <WinBackCampaign />}
+          {canSendMarketing && <WinBackCampaign />}
         </>
       )}
     </PageLayout>

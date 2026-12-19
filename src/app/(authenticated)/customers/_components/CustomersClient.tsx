@@ -77,6 +77,8 @@ export interface CustomersClientProps {
   /** Page, size, search and SMS filter, as read from the URL. */
   listState: CustomersListState
   canManageCustomers: boolean
+  /** Delete anonymises the person, so it needs customers:delete (the server checks the same). */
+  canDeleteCustomers?: boolean
   canSendBulkMessages: boolean
 }
 
@@ -94,6 +96,7 @@ export default function CustomersClient({
   data,
   listState,
   canManageCustomers,
+  canDeleteCustomers = false,
   canSendBulkMessages,
 }: CustomersClientProps) {
   const router = useRouter()
@@ -265,13 +268,15 @@ export default function CustomersClient({
           size="sm"
           onClick={() => setEditingCustomer(customer)}
         />
-        <IconButton
-          icon={<Icon name="trash" size={14} />}
-          label={`Delete ${name}`}
-          size="sm"
-          variant="danger"
-          onClick={() => setDeleteTarget(customer)}
-        />
+        {canDeleteCustomers && (
+          <IconButton
+            icon={<Icon name="trash" size={14} />}
+            label={`Delete ${name}`}
+            size="sm"
+            variant="danger"
+            onClick={() => setDeleteTarget(customer)}
+          />
+        )}
       </div>
     )
   }

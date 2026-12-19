@@ -59,7 +59,7 @@ const BASE: CustomersListState = { page: 1, pageSize: 25, search: '', smsFilter:
 
 function element(rows = PAGE_ONE, listState: CustomersListState = BASE) {
   return (
-    <CustomersClient data={data(rows)} listState={listState} canManageCustomers canSendBulkMessages />
+    <CustomersClient data={data(rows)} listState={listState} canManageCustomers canDeleteCustomers canSendBulkMessages />
   )
 }
 
@@ -136,5 +136,15 @@ describe('customer list URL state', () => {
 
     expect(screen.getAllByRole('link', { name: 'New Customer' })[0]).toHaveAttribute('href', '/customers/new')
     expect(screen.getAllByRole('link', { name: 'Import Customers' })[0]).toHaveAttribute('href', '/customers/import')
+  })
+})
+
+describe('CustomersClient delete permission', () => {
+  it('hides Delete for staff without customers:delete', () => {
+    render(
+      <CustomersClient data={data([customer(0)])} listState={BASE} canManageCustomers canSendBulkMessages />,
+    )
+    expect(screen.queryAllByRole('button', { name: /^Delete / })).toHaveLength(0)
+    expect(screen.getAllByRole('button', { name: /^Edit / }).length).toBeGreaterThan(0)
   })
 })

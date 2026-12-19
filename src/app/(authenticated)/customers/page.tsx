@@ -16,10 +16,11 @@ interface Props {
 export default async function CustomersPage({ searchParams }: Props) {
   const resolved = await searchParams
 
-  // The three checks are independent, so they run together rather than one after another.
-  const [canView, canManage, canSendBulkMessages] = await Promise.all([
+  // The checks are independent, so they run together rather than one after another.
+  const [canView, canManage, canDelete, canSendBulkMessages] = await Promise.all([
     checkUserPermission('customers', 'view'),
     checkUserPermission('customers', 'manage'),
+    checkUserPermission('customers', 'delete'),
     checkUserPermission('messages', 'send_marketing'),
   ])
   if (!canView) {
@@ -42,6 +43,7 @@ export default async function CustomersPage({ searchParams }: Props) {
       data={data}
       listState={listState}
       canManageCustomers={canManage}
+      canDeleteCustomers={canDelete}
       canSendBulkMessages={canSendBulkMessages}
     />
   )
