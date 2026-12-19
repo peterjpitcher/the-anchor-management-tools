@@ -289,6 +289,33 @@ async function updateEventOnlineDiscountFields(
   return data
 }
 
+/**
+ * Saves the online discount and the booking cutoff after the main event write has committed.
+ * They are separate writes, so a failure here must not turn a saved event into a reported
+ * failure (and skip the audit, reschedule messages and calendar sync that follow): each failure
+ * is logged by its writer and comes back as a warning instead.
+ */
+async function applyPostSaveEventFields(
+  eventId: string,
+  pricing: Pick<UpdateEventInput, 'online_discount_type' | 'online_discount_value'>,
+  input: Pick<UpdateEventInput, 'booking_cutoff_at'>
+) {
+  const warnings: string[] = []
+  let discountEvent: Awaited<ReturnType<typeof updateEventOnlineDiscountFields>> = null
+  let cutoffEvent: Awaited<ReturnType<typeof updateEventBookingCutoff>> = null
+  try {
+    discountEvent = await updateEventOnlineDiscountFields(eventId, pricing)
+  } catch {
+    warnings.push('Event saved, but the online discount could not be saved. Check it on the event and save again.')
+  }
+  try {
+    cutoffEvent = await updateEventBookingCutoff(eventId, input)
+  } catch {
+    warnings.push('Event saved, but the booking cutoff could not be saved. Check it on the event and save again.')
+  }
+  return { savedEvent: cutoffEvent || discountEvent, warnings }
+}
+
 export function isWorldCup2026Event(input: { name?: string | null; slug?: string | null }): boolean {
   const normalizedSlug = typeof input.slug === 'string' ? normalizeSlugValue(input.slug) : ''
   return normalizedSlug.startsWith('world-cup-2026-') || isWorldCup2026EventName(input.name)
@@ -646,17 +673,15 @@ export class EventService {
       throw new Error('Failed to create event');
     }
 
-    const discountEvent = await updateEventOnlineDiscountFields(event.id, {
-      online_discount_type: pricing.online_discount_type,
-      online_discount_value: pricing.online_discount_value,
-    })
-    const cutoffEvent = await updateEventBookingCutoff(event.id, {
-      booking_cutoff_at: input.booking_cutoff_at,
-    })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const postSave = await applyPostSaveEventFields(
+      event.id,
+      { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
+      { booking_cutoff_at: input.booking_cutoff_at }
+    )
+    const savedEvent = postSave.savedEvent || event
 
     // Attempt marketing link generation — non-blocking for save, but capture failures
-    let marketingLinksWarning: string | null = null
+    const createWarnings = [...postSave.warnings]
     try {
       await generateEventMarketingLinks(savedEvent.id)
     } catch (e) {
@@ -664,8 +689,9 @@ export class EventService {
         error: e instanceof Error ? e : new Error(String(e)),
         metadata: { eventId: savedEvent.id }
       })
-      marketingLinksWarning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
+      createWarnings.push('Event saved but marketing links failed to generate. You can retry from the event detail page.')
     }
+    const marketingLinksWarning: string | null = createWarnings.length > 0 ? createWarnings.join(' ') : null
 
     return { ...savedEvent, marketingLinksWarning };
   }
@@ -963,14 +989,12 @@ export class EventService {
       event = updated as Record<string, any>
     }
 
-    const discountEvent = await updateEventOnlineDiscountFields(id, {
-      online_discount_type: pricing.online_discount_type,
-      online_discount_value: pricing.online_discount_value,
-    })
-    const cutoffEvent = await updateEventBookingCutoff(id, {
-      booking_cutoff_at: input.booking_cutoff_at,
-    })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const postSave = await applyPostSaveEventFields(
+      id,
+      { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
+      { booking_cutoff_at: input.booking_cutoff_at }
+    )
+    const savedEvent = postSave.savedEvent || event
 
     // Attempt marketing link refresh — non-blocking for save, but capture failures
     let marketingLinksWarning: string | null = null
@@ -993,7 +1017,7 @@ export class EventService {
       ...savedEvent,
       _before: before,
       _impact: impact,
-      _warnings: assessment.warnings,
+      _warnings: [...assessment.warnings, ...postSave.warnings],
       _oldDate: currentEvent.date as string | null,
       _oldTime: currentEvent.time as string | null,
       _oldName: currentEvent.name as string | null,

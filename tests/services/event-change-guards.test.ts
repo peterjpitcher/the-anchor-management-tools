@@ -215,3 +215,41 @@ describe('event change guards', () => {
     await expect(EventService.updateEvent('event', { name: 'Renamed' })).rejects.toThrow('payment method is locked')
   })
 })
+
+describe('the writes that follow the main event save', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    impact.value = null
+  })
+
+  it('returns the saved event with warnings, instead of throwing, when the discount and cutoff writes fail', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { ...current, name: 'Quiz Night Special' }, error: null })
+    let slugCheck = false
+    let writing = false
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      neq: vi.fn(() => { slugCheck = true; return chain }),
+      update: vi.fn(() => { writing = true; return chain }),
+      single: vi.fn(async () => ({ data: current, error: null })),
+      maybeSingle: vi.fn(async () => {
+        if (writing) { writing = false; return { data: null, error: { message: 'statement timeout' } } }
+        const data = slugCheck ? null : current
+        slugCheck = false
+        return { data, error: null }
+      }),
+      in: vi.fn().mockResolvedValue({ count: 0, error: null }),
+    }
+    const from = vi.fn(() => chain)
+    vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as SupabaseClient)
+    vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof createAdminClient>)
+
+    const result = await EventService.updateEvent('event', { name: 'Quiz Night Special', booking_cutoff_at: null })
+
+    expect(result).toMatchObject({ name: 'Quiz Night Special' })
+    expect(result._warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining('online discount could not be saved'),
+      expect.stringContaining('booking cutoff could not be saved'),
+    ]))
+  })
+})
