@@ -799,8 +799,8 @@ export default async function MyShiftsPage({
           {dates.map(date => (
             <Card key={date}>
               <CardHeader
-                title={`${dateLabel(date)}${isToday(date) ? '' : ` · ${formatDate(date).split(',')[0]}`}`}
-                subtitle={isToday(date) ? undefined : formatDate(date)}
+                title={isToday(date) || isTomorrow(date) ? dateLabel(date) : formatDate(date)}
+                subtitle={isToday(date) || isTomorrow(date) ? formatDate(date) : undefined}
                 className={DAY_HEADER_CLASSES[isToday(date) ? 'today' : 'other']}
               />
               <ul className="divide-y divide-border">

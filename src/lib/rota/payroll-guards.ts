@@ -58,3 +58,74 @@ export function payrollApprovalBlockers(rows: PayrollRow[]): string | null {
 
   return parts.length > 0 ? `Payroll can't be approved yet. ${parts.join('. ')}.` : null
 }
+
+type PayrollPeriodEdges = {
+  year: number
+  month: number
+  period_start: string
+  period_end: string
+}
+
+export type AdjacentPayrollPeriodPlan =
+  | {
+      ok: true
+      /** The previous month's new end date, when it has to move. */
+      previousEnd: string | null
+      /** The next month's new start date, when it has to move. */
+      nextStart: string | null
+    }
+  | { ok: false; error: string }
+
+function shiftIsoDay(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+function monthLabel(year: number, month: number): string {
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-GB', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
+/**
+ * Pay periods must join up with no gap and no overlap. The staff portal and payroll both
+ * look a date up by the period that contains it, so a day that falls between two periods
+ * vanishes from My Shifts and from both months' pay. That happened on 15 December 2026,
+ * when December's end moved to 17 December and January still started on 25 December.
+ *
+ * Given the new dates for one month, this says where its neighbours' touching edges must
+ * move so the periods still join. It refuses only when a neighbour would be left too short
+ * for the table's rule that a period ends after it starts.
+ */
+export function planAdjacentPayrollPeriodEdges(
+  periodStart: string,
+  periodEnd: string,
+  previous: PayrollPeriodEdges | null,
+  next: PayrollPeriodEdges | null,
+): AdjacentPayrollPeriodPlan {
+  const wantedPreviousEnd = shiftIsoDay(periodStart, -1)
+  const wantedNextStart = shiftIsoDay(periodEnd, 1)
+
+  const previousEnd = previous && previous.period_end !== wantedPreviousEnd ? wantedPreviousEnd : null
+  const nextStart = next && next.period_start !== wantedNextStart ? wantedNextStart : null
+
+  // payroll_periods requires period_end > period_start, so a neighbour needs at least two days.
+  if (previous && previousEnd && previousEnd <= previous.period_start) {
+    return {
+      ok: false,
+      error: `That start date would leave ${monthLabel(previous.year, previous.month)} with no days. Pick a start date after ${previous.period_start}.`,
+    }
+  }
+
+  if (next && nextStart && nextStart >= next.period_end) {
+    return {
+      ok: false,
+      error: `That end date would leave ${monthLabel(next.year, next.month)} with no days. Pick an end date before ${next.period_end}.`,
+    }
+  }
+
+  return { ok: true, previousEnd, nextStart }
+}
