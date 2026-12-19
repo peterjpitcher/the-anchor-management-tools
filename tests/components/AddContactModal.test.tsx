@@ -9,10 +9,10 @@ vi.mock('@/app/actions/marketing-contacts', () => ({
 
 import { AddContactModal } from '@/app/(authenticated)/marketing/contacts/AddContactModal'
 
-function renderModal() {
+function renderModal(knownTags: Array<{ tag: string; count: number }> = []) {
   const onClose = vi.fn()
   const onAdded = vi.fn()
-  render(<AddContactModal onClose={onClose} onAdded={onAdded} />)
+  render(<AddContactModal onClose={onClose} onAdded={onAdded} knownTags={knownTags} />)
   return { onClose, onAdded }
 }
 
@@ -21,7 +21,7 @@ function fill(label: string, value: string) {
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole('button', { name: 'Add Contact' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create Contact' }))
 }
 
 beforeEach(() => {
@@ -98,5 +98,40 @@ describe('AddContactModal', () => {
     fill('Email address', 'jo@gmail.com')
 
     expect(screen.getByText(/looks like a personal address/)).toBeInTheDocument()
+  })
+
+  it('is titled with the header button that opens it', () => {
+    renderModal()
+    expect(screen.getByRole('dialog', { name: 'New Contact' })).toBeInTheDocument()
+  })
+
+  it('offers existing tags matching the word being typed, and still takes a new one', async () => {
+    createBusinessContact.mockResolvedValue({ success: true, data: { id: 'c1', email: 'jo@acme.co.uk' } })
+    const { onAdded } = renderModal([
+      { tag: 'christmas', count: 12 },
+      { tag: 'corporate', count: 30 },
+      { tag: 'local', count: 4 },
+    ])
+
+    fill('Email address', 'jo@acme.co.uk')
+    fill('Tags', 'brand-new, chr')
+    expect(screen.queryByRole('button', { name: 'Add tag corporate' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag christmas' }))
+    expect(screen.getByLabelText(/^Tags/)).toHaveValue('brand-new, christmas, ')
+    // A tag already chosen is not offered again.
+    expect(screen.queryByRole('button', { name: 'Add tag christmas' })).not.toBeInTheDocument()
+
+    submit()
+    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1))
+    expect(createBusinessContact).toHaveBeenCalledWith(expect.objectContaining({ tags: ['brand-new', 'christmas'] }))
+  })
+
+  it('says inline which tag is too long rather than sending it', () => {
+    renderModal()
+    fill('Email address', 'jo@acme.co.uk')
+    fill('Tags', 'x'.repeat(81))
+    submit()
+    expect(screen.getByText(/is too long/)).toBeInTheDocument()
+    expect(createBusinessContact).not.toHaveBeenCalled()
   })
 })
