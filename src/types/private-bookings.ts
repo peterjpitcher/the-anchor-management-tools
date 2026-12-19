@@ -382,6 +382,8 @@ export interface PrivateBookingWithDetails extends PrivateBooking {
   sms_queue?: PrivateBookingSmsQueue[]
   documents?: PrivateBookingDocument[]
   audit_trail?: PrivateBookingAuditWithUser[]
+  /** Set by getBookingById: older history was left out of audit_trail. */
+  audit_trail_has_more?: boolean
   payments?: PrivateBookingPayment[]
 }
 

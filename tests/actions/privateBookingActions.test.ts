@@ -100,7 +100,6 @@ vi.mock('@/services/private-bookings', async () => {
       getBookings: vi.fn(),
       getBookingById: vi.fn(),
       getBookingByIdForEdit: vi.fn(),
-      getBookingByIdForItems: vi.fn(),
       getBookingByIdForMessages: vi.fn(),
       createBooking: vi.fn(),
       updateBooking: vi.fn(),

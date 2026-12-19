@@ -217,7 +217,7 @@ export async function getPrivateBookings(filters?: {
 // Get single private booking by ID
 export async function getPrivateBooking(
   id: string,
-  variant: 'detail' | 'edit' | 'items' | 'messages' = 'detail'
+  variant: 'detail' | 'edit' | 'messages' = 'detail'
 ) {
   const canView = await checkUserPermission('private_bookings', 'view')
     || await checkUserPermission('private_bookings', 'manage')
@@ -229,11 +229,9 @@ export async function getPrivateBooking(
     const data =
       variant === 'edit'
         ? await PrivateBookingService.getBookingByIdForEdit(id)
-        : variant === 'items'
-          ? await PrivateBookingService.getBookingByIdForItems(id)
-          : variant === 'messages'
-            ? await PrivateBookingService.getBookingByIdForMessages(id)
-            : await PrivateBookingService.getBookingById(id)
+        : variant === 'messages'
+          ? await PrivateBookingService.getBookingByIdForMessages(id)
+          : await PrivateBookingService.getBookingById(id)
     return { data };
   } catch (error: unknown) {
     logPrivateBookingActionError('Error fetching private booking:', error);

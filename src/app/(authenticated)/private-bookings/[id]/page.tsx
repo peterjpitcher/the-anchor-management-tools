@@ -1,11 +1,13 @@
 import { notFound, redirect } from 'next/navigation'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
 import { getPrivateBooking } from '@/app/actions/privateBookingActions'
+import { PrivateBookingService } from '@/services/private-bookings'
+import { getErrorMessage } from '@/lib/errors'
 import { getBookingDepositRefunds, getBookingPaymentHistory } from '@/services/private-bookings'
 import { currentUserCanInvoicePrivateBookings } from '@/app/actions/privateBookingInvoice'
 import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
 import { isDepositAwaitingConfirmation, resolveConfirmationHoldExpiry } from '@/lib/private-bookings/deposit-confirmation'
-import type { DepositRefundEntry, PaymentHistoryEntry } from '@/types/private-bookings'
+import type { DepositRefundEntry, PaymentHistoryEntry, PrivateBookingWithDetails } from '@/types/private-bookings'
 import {
   buildHireReadinessView,
   loadOneHireReadiness,
@@ -29,10 +31,21 @@ interface PageProps {
   params: Promise<{
     id: string
   }>
+  searchParams?: Promise<{ history?: string }>
 }
 
-export default async function PrivateBookingDetailPage({ params }: PageProps) {
-  const resolvedParams = await Promise.resolve(params)
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown }
+
+/** A read's result or its error, so reads can run together and each fail on its own. */
+function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
+}
+
+export default async function PrivateBookingDetailPage({ params, searchParams }: PageProps) {
+  const [resolvedParams, resolvedSearchParams] = await Promise.all([params, searchParams])
   const bookingId = resolvedParams?.id
 
   if (!bookingId) {
@@ -85,9 +98,34 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
     redirect('/unauthorized')
   }
 
-  let bookingData = null
+  // Everything the page reads that needs only the booking id starts at once. The booking itself
+  // is read straight from the service: the permissions above already allow viewing, so the
+  // action's own permission check would only repeat them. If those permissions could not be read,
+  // the action is used, so its check still stands.
+  const fullHistory = resolvedSearchParams?.history === 'all'
+  const bookingPromise: Promise<{ data?: PrivateBookingWithDetails | null; error?: string }> = canView
+    ? PrivateBookingService.getBookingById(bookingId, { fullHistory }).then(
+        (data) => ({ data }),
+        (error: unknown) => {
+          console.error('Error fetching private booking:', error)
+          return { error: getErrorMessage(error) }
+        },
+      )
+    : getPrivateBooking(bookingId)
+  // Refunds load with the payments: a list missing a refund would show the deposit as still held.
+  const moneyPromise = settle(
+    Promise.all([getBookingPaymentHistory(bookingId), getBookingDepositRefunds(bookingId)]),
+  )
+  const readinessPromise = settle(loadOneHireReadiness(bookingId))
+  const hireNightPromise = settle(loadHireNightView(bookingId))
+  // Invoicing is super_admin only. The server action re-checks this on every
+  // call; asking here just avoids showing a manager a button that will refuse.
+  // Non-fatal: the button simply stays hidden.
+  const canInvoicePromise = currentUserCanInvoicePrivateBookings().catch(() => false)
 
-  const result = await getPrivateBooking(bookingId)
+  let bookingData: PrivateBookingWithDetails | null = null
+
+  const result = await bookingPromise
 
   if (!result || result.error) {
     const message = result?.error ?? 'Failed to load booking details.'
@@ -108,14 +146,11 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
   let paymentHistory: PaymentHistoryEntry[] = []
   let depositRefunds: DepositRefundEntry[] = []
   if (bookingData) {
-    try {
-      // Refunds load with the payments: a list missing a refund would show the deposit as still held.
-      ;[paymentHistory, depositRefunds] = await Promise.all([
-        getBookingPaymentHistory(bookingData.id),
-        getBookingDepositRefunds(bookingData.id),
-      ])
-    } catch (error) {
-      console.error('Failed to load booking payment history', error)
+    const money = await moneyPromise
+    if (money.ok) {
+      ;[paymentHistory, depositRefunds] = money.value
+    } else {
+      console.error('Failed to load booking payment history', money.error)
       errors.push('Payment history could not be loaded. Refresh before recording a payment.')
       bookingData = null
     }
@@ -150,48 +185,75 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
   let readinessFacts: HireReadinessFacts | null = null
   let readinessRooms: HireRoom[] = []
   if (bookingData) {
-    try {
-      const { facts, rooms } = await loadOneHireReadiness(bookingData.id)
-      readinessFacts = facts
-      readinessRooms = rooms
-      hireReadiness = buildHireReadinessView(facts, rooms)
-      // A paid draft shows what blocks it now, not what blocked it when the deposit landed: the
-      // contract may have been signed or the risk approved since. The reasons stored at payment
-      // time stay as the fallback when the live check cannot run.
-      if (hireReadiness.paidNotConfirmed) {
-        const live = await evaluateConfirmation(bookingData.id, undefined, { mode: 'recheck' })
-        if (!live.blockers.some((blocker) => blocker.code === 'check_failed')) {
-          hireReadiness = {
-            ...hireReadiness,
-            paidNotConfirmed: {
-              ...hireReadiness.paidNotConfirmed,
-              reasons: live.blockers.map((blocker) => blocker.message),
-              live: true,
-            },
-          }
-        }
+    const readiness = await readinessPromise
+    if (readiness.ok) {
+      readinessFacts = readiness.value.facts
+      readinessRooms = readiness.value.rooms
+      try {
+        hireReadiness = buildHireReadinessView(readinessFacts, readinessRooms)
+      } catch (error) {
+        console.error('Failed to load private hire readiness', error)
+        hireReadinessError = true
       }
-    } catch (error) {
-      console.error('Failed to load private hire readiness', error)
+    } else {
+      console.error('Failed to load private hire readiness', readiness.error)
       hireReadinessError = true
     }
   }
 
-  // What the booking needs next, for the bar at the top of the page. Without the readiness facts
-  // there is no honest answer, and the page already says the rooms could not be checked.
+  const booking = bookingData
+  // The second round: reads that need the booking or the readiness facts, together.
+  const [liveConfirmation, nextStepResult, kitchenResult, hireNightResult, canInvoice] = await Promise.all([
+    // A paid draft shows what blocks it now, not what blocked it when the deposit landed: the
+    // contract may have been signed or the risk approved since. The reasons stored at payment
+    // time stay as the fallback when the live check cannot run.
+    booking && hireReadiness?.paidNotConfirmed
+      ? settle(evaluateConfirmation(booking.id, undefined, { mode: 'recheck' }))
+      : null,
+    // What the booking needs next, for the bar at the top of the page. Without the readiness facts
+    // there is no honest answer, and the page already says the rooms could not be checked.
+    booking && readinessFacts
+      ? settle(
+          loadNextStepForBooking({
+            booking,
+            facts: readinessFacts,
+            rooms: readinessRooms,
+            refundedTotal: depositRefunds
+              .filter((refund) => refund.status === 'completed')
+              .reduce((sum, refund) => sum + refund.amount, 0),
+          }),
+        )
+      : null,
+    // The covers the kitchen counts for this hire against online food bookings (D29, BK-072).
+    booking && (booking.status === 'draft' || booking.status === 'confirmed') && booking.event_date && !booking.date_tbd
+      ? settle(loadKitchenLoadFor('private_booking', booking.id, booking.event_date))
+      : null,
+    booking ? hireNightPromise : null,
+    canInvoicePromise,
+  ])
+
+  if (liveConfirmation) {
+    if (!liveConfirmation.ok) {
+      console.error('Failed to load private hire readiness', liveConfirmation.error)
+      hireReadinessError = true
+    } else if (hireReadiness?.paidNotConfirmed && !liveConfirmation.value.blockers.some((blocker) => blocker.code === 'check_failed')) {
+      hireReadiness = {
+        ...hireReadiness,
+        paidNotConfirmed: {
+          ...hireReadiness.paidNotConfirmed,
+          reasons: liveConfirmation.value.blockers.map((blocker) => blocker.message),
+          live: true,
+        },
+      }
+    }
+  }
+
   let nextStep: NextStep | null = null
-  if (bookingData && readinessFacts) {
-    try {
-      nextStep = await loadNextStepForBooking({
-        booking: bookingData,
-        facts: readinessFacts,
-        rooms: readinessRooms,
-        refundedTotal: depositRefunds
-          .filter((refund) => refund.status === 'completed')
-          .reduce((sum, refund) => sum + refund.amount, 0),
-      })
-    } catch (error) {
-      console.error('Failed to work out the next step of a private booking', error)
+  if (nextStepResult) {
+    if (nextStepResult.ok) {
+      nextStep = nextStepResult.value
+    } else {
+      console.error('Failed to work out the next step of a private booking', nextStepResult.error)
     }
   }
 
@@ -199,39 +261,29 @@ export default async function PrivateBookingDetailPage({ params }: PageProps) {
   // cannot be read the page says so, rather than looking as if the night is clear.
   let hireNight: HireNightView | null = null
   let hireNightError = false
-  if (bookingData) {
-    try {
-      hireNight = await loadHireNightView(bookingData.id)
-    } catch (error) {
-      console.error('Failed to load the private hire night', error)
+  if (hireNightResult) {
+    if (hireNightResult.ok) {
+      hireNight = hireNightResult.value
+    } else {
+      console.error('Failed to load the private hire night', hireNightResult.error)
       hireNightError = true
     }
   }
 
-  // The covers the kitchen counts for this hire against online food bookings (D29, BK-072).
   let kitchen: KitchenLoadSummary | null = null
   let kitchenError = false
-  if (bookingData && (bookingData.status === 'draft' || bookingData.status === 'confirmed') && bookingData.event_date && !bookingData.date_tbd) {
-    try {
-      const load = await loadKitchenLoadFor('private_booking', bookingData.id, bookingData.event_date)
+  if (booking && kitchenResult) {
+    if (kitchenResult.ok) {
+      const load = kitchenResult.value
       kitchen = {
         load: load ? { covers: load.covers, foodTime: load.foodTime } : null,
-        covers: bookingData.kitchen_covers ?? null,
-        foodTime: bookingData.kitchen_food_time ? String(bookingData.kitchen_food_time).slice(0, 5) : null,
+        covers: booking.kitchen_covers ?? null,
+        foodTime: booking.kitchen_food_time ? String(booking.kitchen_food_time).slice(0, 5) : null,
       }
-    } catch (error) {
-      console.error('Failed to load the kitchen covers for a private hire', error)
+    } else {
+      console.error('Failed to load the kitchen covers for a private hire', kitchenResult.error)
       kitchenError = true
     }
-  }
-
-  // Invoicing is super_admin only. The server action re-checks this on every
-  // call; asking here just avoids showing a manager a button that will refuse.
-  let canInvoice = false
-  try {
-    canInvoice = await currentUserCanInvoicePrivateBookings()
-  } catch (_err) {
-    // Non-fatal: the button simply stays hidden.
   }
 
   const initialError = errors.length > 0 ? errors.join(' ') : null
