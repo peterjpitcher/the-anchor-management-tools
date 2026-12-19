@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MessagesClient } from '@/app/(authenticated)/messages/_components/MessagesClient'
+import type { InboxResponse } from '@/app/actions/messagesActions'
 
 const push = vi.fn()
 const replace = vi.fn()
@@ -192,7 +193,8 @@ describe('MessagesClient, selection and layout', () => {
 describe('MessagesClient, first page from the server', () => {
   it('shows the inbox the page read without asking the server again on mount', async () => {
     setViewport(false)
-    render(<MessagesClient initialData={inbox()} />)
+    // The fixture's loose literal types stand in for the action's response.
+    render(<MessagesClient initialData={inbox() as unknown as InboxResponse} />)
 
     expect(screen.getByRole('option', { name: /Jane Smith/i })).toBeInTheDocument()
     // Give any mount effect a chance to run before checking it did not fetch.
