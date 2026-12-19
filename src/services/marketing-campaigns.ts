@@ -195,13 +195,42 @@ const EMPTY_SUMMARY: MarketingCampaignSummary = {
   needsReview: 0,
 }
 
+/** One row of `marketing_campaign_delivery_counts`: a campaign's recipient and message counts. */
+interface DeliveryCountsRow {
+  campaign_id: string
+  recipients: number
+  pending: number
+  sending: number
+  sent: number
+  failed: number
+  skipped: number
+  needs_review: number
+  skipped_by_reason: Record<string, number> | null
+  delivered: number
+  opened: number
+  bounced: number
+  complained: number
+}
+
 /**
- * Per-campaign recipient counts for a page of campaigns.
- *
- * PostgREST has no group-by, and adding an aggregate RPC is outside this changeset, so the
- * status column is read and counted here. It is bounded by the page of campaigns on screen
- * rather than the whole table, which keeps it proportionate to a venue-sized list.
+ * Recipient status counts, skip reasons and message engagement per campaign, counted in the
+ * database by `marketing_campaign_delivery_counts` (migration 20261219180001) rather than by
+ * paging every recipient row into memory. A campaign with no recipients has no entry.
  */
+async function fetchDeliveryCounts(
+  supabase: AdminClient,
+  campaignIds: string[],
+): Promise<Map<string, DeliveryCountsRow>> {
+  const counts = new Map<string, DeliveryCountsRow>()
+  for (const part of chunk([...new Set(campaignIds)], IN_CHUNK_SIZE)) {
+    const { data, error } = await supabase.rpc('marketing_campaign_delivery_counts', { p_campaign_ids: part })
+    if (error) throw new Error(error.message)
+    for (const row of (data ?? []) as DeliveryCountsRow[]) counts.set(row.campaign_id, row)
+  }
+  return counts
+}
+
+/** Per-campaign recipient counts for a page of campaigns. */
 async function fetchSummaries(
   supabase: AdminClient,
   campaignIds: string[],
@@ -209,32 +238,16 @@ async function fetchSummaries(
   const summaries = new Map<string, MarketingCampaignSummary>()
   if (campaignIds.length === 0) return summaries
 
-  for (const part of chunk(campaignIds, IN_CHUNK_SIZE)) {
-    const rows = await fetchAllPages<{ campaign_id: string; status: MarketingRecipientStatus }>(
-      (from, to) =>
-        supabase
-          .from('marketing_campaign_recipients')
-          .select('campaign_id, status')
-          .in('campaign_id', part)
-          // Offset paging with no order lets consecutive pages overlap or skip rows, so the
-          // counts wobbled while the five-minute send cron moved statuses underneath the read.
-          .order('id')
-          .range(from, to),
-    )
-
-    for (const row of rows) {
-      const current = summaries.get(row.campaign_id) ?? { ...EMPTY_SUMMARY }
-      current.recipients += 1
-
-      if (row.status === 'pending') current.pending += 1
-      else if (row.status === 'sending') current.sending += 1
-      else if (row.status === 'sent') current.sent += 1
-      else if (row.status === 'failed') current.failed += 1
-      else if (row.status === 'skipped') current.skipped += 1
-      else if (row.status === 'needs_review') current.needsReview += 1
-
-      summaries.set(row.campaign_id, current)
-    }
+  for (const [campaignId, row] of await fetchDeliveryCounts(supabase, campaignIds)) {
+    summaries.set(campaignId, {
+      recipients: row.recipients,
+      pending: row.pending,
+      sending: row.sending,
+      sent: row.sent,
+      failed: row.failed,
+      skipped: row.skipped,
+      needsReview: row.needs_review,
+    })
   }
 
   return summaries
@@ -854,11 +867,12 @@ export async function getCampaignAudienceDrift(id: string): Promise<CampaignAudi
 /** How many guests a return-visit rule selects today. Throws when the rule cannot run. */
 export async function countLifecycleAudience(filter: MarketingAudience['customerFilter']): Promise<number> {
   if (!filter) throw new Error('This return-visit campaign has no rule to select guests by')
-  const { data, error } = await createAdminClient().rpc('get_table_return_visit_audience', {
+  // Counted in the database: fetching the rows to count them stopped at PostgREST's row cap.
+  const { data, error } = await createAdminClient().rpc('count_table_return_visit_audience', {
     p_filter: filter as unknown as Json,
   })
   if (error) throw new Error(`Could not count the return-visit audience: ${error.message}`)
-  return (data ?? []).length
+  return typeof data === 'number' ? data : Number(data ?? 0)
 }
 
 export async function pauseCampaign(id: string, userId: string): Promise<MarketingCampaign> {
@@ -989,44 +1003,6 @@ export function campaignUtmValue(campaign: Pick<MarketingCampaign, 'id' | 'utmCa
 }
 
 /**
- * Engagement rows for every message the given recipients point at, read per campaign.
- *
- * One indexed read by `marketing_campaign_id` rather than one request per 200 message ids. It
- * also returns failed send attempts that no recipient points at; those are dropped, because
- * counting goes through `marketing_campaign_recipients.email_message_id` only. A message a
- * recipient points at that does not carry the campaign id is still read, by id, so the counted
- * set is exactly the one `fetchEngagement` would return.
- */
-async function fetchEngagementForCampaigns(
-  supabase: AdminClient,
-  campaignIds: string[],
-  messageIds: string[],
-): Promise<Map<string, EngagementRow>> {
-  const wanted = new Set(messageIds)
-  const byId = new Map<string, EngagementRow>()
-  if (wanted.size === 0) return byId
-
-  for (const part of chunk(campaignIds, IN_CHUNK_SIZE)) {
-    const rows = await fetchAllPages<EngagementRow>((from, to) =>
-      supabase
-        .from('email_messages')
-        .select('id, delivered_at, opened_at, clicked_at, bounced_at, complained_at, failed_at')
-        .in('marketing_campaign_id', part)
-        .order('id', { ascending: true })
-        .range(from, to),
-    )
-    for (const row of rows) if (wanted.has(row.id)) byId.set(row.id, row)
-  }
-
-  const missing = [...wanted].filter((id) => !byId.has(id))
-  if (missing.length > 0) {
-    for (const [id, row] of await fetchEngagement(supabase, missing)) byId.set(id, row)
-  }
-
-  return byId
-}
-
-/**
  * Opt-outs per campaign, counted from whichever list each campaign went to. Reading only
  * business_contacts, as this once did, pinned every guest campaign's unsubscribe rate to 0.0%
  * however many people actually opted out, which reads as evidence that nobody minded.
@@ -1119,7 +1095,6 @@ type ClickEngagement = Pick<MarketingCampaignEngagement, 'clicks' | 'uniqueClick
 async function fetchClickEngagement(
   supabase: AdminClient,
   campaigns: CampaignStatsSubject[],
-  recipientIdsByCampaign: Map<string, Set<string>>,
 ): Promise<Map<string, ClickEngagement>> {
   const linksByCampaign = await fetchLinksForCampaigns(
     supabase,
@@ -1140,14 +1115,29 @@ async function fetchClickEngagement(
     rowsByCampaign.set(campaignId, current)
   }
 
-  const out = new Map<string, ClickEngagement>()
+  const classifiedByCampaign = new Map<string, ReturnType<typeof classifyMarketingClicks>>()
+  const candidates = new Set<string>()
   for (const campaign of campaigns) {
-    const recipientIds = recipientIdsByCampaign.get(campaign.id) ?? new Set<string>()
     const classified = classifyMarketingClicks(
       rowsByCampaign.get(campaign.id) ?? [],
       (linksByCampaign.get(campaign.id) ?? []).map((link) => link.id),
       { notBefore: campaign.scheduledFor },
     )
+    classifiedByCampaign.set(campaign.id, classified)
+    for (const row of classified.humanRows) if (row.utm_content) candidates.add(row.utm_content)
+  }
+
+  const recipientIdsByCampaign = await fetchClickedRecipientIds(
+    supabase,
+    campaigns.map((campaign) => campaign.id),
+    [...candidates],
+  )
+
+  const out = new Map<string, ClickEngagement>()
+  for (const campaign of campaigns) {
+    const recipientIds = recipientIdsByCampaign.get(campaign.id) ?? new Set<string>()
+    const classified = classifiedByCampaign.get(campaign.id)
+    if (!classified) continue
 
     let clicks = 0
     const clickers = new Set<string>()
@@ -1160,6 +1150,39 @@ async function fetchClickEngagement(
   }
 
   return out
+}
+
+/** utm_content values per request: each matches at most one recipient, so rows stay under the cap. */
+const CLICKED_RECIPIENT_CHUNK = 500
+
+/**
+ * Which click `utm_content` values are recipient ids of each campaign. Only these count as
+ * unique clickers, so a stray click on a shared link cannot inflate the figure. Asked of the
+ * database (`marketing_campaign_clicked_recipients`) for the click values only, instead of
+ * reading every recipient id of every campaign.
+ */
+async function fetchClickedRecipientIds(
+  supabase: AdminClient,
+  campaignIds: string[],
+  utmContents: string[],
+): Promise<Map<string, Set<string>>> {
+  const byCampaign = new Map<string, Set<string>>()
+  if (campaignIds.length === 0 || utmContents.length === 0) return byCampaign
+
+  for (const part of chunk(utmContents, CLICKED_RECIPIENT_CHUNK)) {
+    const { data, error } = await supabase.rpc('marketing_campaign_clicked_recipients', {
+      p_campaign_ids: campaignIds,
+      p_recipient_ids: part,
+    })
+    if (error) throw new Error(error.message)
+    for (const row of (data ?? []) as Array<{ campaign_id: string; recipient_id: string }>) {
+      const current = byCampaign.get(row.campaign_id) ?? new Set<string>()
+      current.add(row.recipient_id)
+      byCampaign.set(row.campaign_id, current)
+    }
+  }
+
+  return byCampaign
 }
 
 /**
@@ -1205,14 +1228,6 @@ export type CampaignDeliveryStats = Omit<MarketingCampaignStats, 'engagement'> &
   engagement: ClickEngagement
 }
 
-interface RecipientStatsRow {
-  id: string
-  campaign_id: string
-  status: MarketingRecipientStatus
-  skip_reason: string | null
-  email_message_id: string | null
-}
-
 /**
  * Campaign results for one or more campaigns, read through the caller's client.
  *
@@ -1220,7 +1235,9 @@ interface RecipientStatsRow {
  * report count the same way. The report passes its own per-section client, whose requests carry
  * the report's deadline; this function never creates a client and never writes.
  *
- * Delivery and open metrics are counted from TIMESTAMP columns, never from `email_messages
+ * Status, skip-reason and message counts come from one aggregate read
+ * (`marketing_campaign_delivery_counts`), not from paging every recipient row. Delivery and open
+ * metrics are counted from TIMESTAMP columns, never from `email_messages
  * .status`. The webhook promotes that status forwards, so counting statuses would report a
  * campaign where everyone opened as having zero deliveries. Messages are counted through
  * `marketing_campaign_recipients.email_message_id`, so test sends and failed attempts that no
@@ -1239,77 +1256,17 @@ export async function readCampaignDeliveryStats(
   if (unique.length === 0) return out
   const campaignIds = unique.map((campaign) => campaign.id)
 
-  const recipients: RecipientStatsRow[] = []
-  for (const part of chunk(campaignIds, IN_CHUNK_SIZE)) {
-    const rows = await fetchAllPages<RecipientStatsRow>((from, to) =>
-      supabase
-        .from('marketing_campaign_recipients')
-        .select('id, campaign_id, status, skip_reason, email_message_id')
-        .in('campaign_id', part)
-        .order('id', { ascending: true })
-        .range(from, to),
-    )
-    recipients.push(...rows)
-  }
-
-  const recipientsByCampaign = new Map<string, RecipientStatsRow[]>()
-  for (const row of recipients) {
-    const current = recipientsByCampaign.get(row.campaign_id) ?? []
-    current.push(row)
-    recipientsByCampaign.set(row.campaign_id, current)
-  }
-
-  const messageEngagement = await fetchEngagementForCampaigns(
-    supabase,
-    campaignIds,
-    recipients.map((row) => row.email_message_id).filter((id): id is string => Boolean(id)),
-  )
+  const counts = await fetchDeliveryCounts(supabase, campaignIds)
   const unsubscribes = await fetchUnsubscribeCounts(supabase, unique)
-  const clickEngagement = await fetchClickEngagement(
-    supabase,
-    unique,
-    new Map(campaignIds.map((id) => [id, new Set((recipientsByCampaign.get(id) ?? []).map((row) => row.id))])),
-  )
+  const clickEngagement = await fetchClickEngagement(supabase, unique)
 
   for (const campaign of unique) {
-    const rows = recipientsByCampaign.get(campaign.id) ?? []
-    let sent = 0
-    let failed = 0
-    let needsReview = 0
-    let pending = 0
-    let sendingNow = 0
-    let skipped = 0
-    const skippedByReason: Record<string, number> = {}
-    const messageIds = new Set<string>()
-
-    for (const row of rows) {
-      if (row.status === 'sent') sent += 1
-      else if (row.status === 'failed') failed += 1
-      else if (row.status === 'needs_review') needsReview += 1
-      else if (row.status === 'pending') pending += 1
-      else if (row.status === 'sending') sendingNow += 1
-      else if (row.status === 'skipped') {
-        skipped += 1
-        const reason = row.skip_reason ?? 'unknown'
-        skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1
-      }
-
-      if (row.email_message_id) messageIds.add(row.email_message_id)
-    }
-
-    let delivered = 0
-    let opened = 0
-    let bounced = 0
-    let complained = 0
-
-    for (const messageId of messageIds) {
-      const message = messageEngagement.get(messageId)
-      if (!message) continue
-      if (message.delivered_at) delivered += 1
-      if (message.opened_at) opened += 1
-      if (message.bounced_at) bounced += 1
-      if (message.complained_at) complained += 1
-    }
+    const row = counts.get(campaign.id)
+    const sent = row?.sent ?? 0
+    const delivered = row?.delivered ?? 0
+    const opened = row?.opened ?? 0
+    const bounced = row?.bounced ?? 0
+    const complained = row?.complained ?? 0
 
     const unsubscribed = unsubscribes.get(campaign.id) ?? 0
     const engagement = clickEngagement.get(campaign.id) ?? { clicks: 0, uniqueClickers: 0, filteredClicks: 0 }
@@ -1319,14 +1276,14 @@ export async function readCampaignDeliveryStats(
 
     out.set(campaign.id, {
       campaignId: campaign.id,
-      recipients: rows.length,
+      recipients: row?.recipients ?? 0,
       sent,
-      failed,
-      needsReview,
-      pending,
-      sendingNow,
-      skipped,
-      skippedByReason,
+      failed: row?.failed ?? 0,
+      needsReview: row?.needs_review ?? 0,
+      pending: row?.pending ?? 0,
+      sendingNow: row?.sending ?? 0,
+      skipped: row?.skipped ?? 0,
+      skippedByReason: { ...(row?.skipped_by_reason ?? {}) },
 
       delivered,
       opened,

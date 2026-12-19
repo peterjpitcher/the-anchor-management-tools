@@ -23540,6 +23540,20 @@ export type Database = {
         Args: { p_period_id: string }
         Returns: boolean
       }
+      business_contact_cluster_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          cluster: string
+          contact_count: number
+        }[]
+      }
+      business_contact_tag_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          contact_count: number
+          tag: string
+        }[]
+      }
       business_hours_for_date: {
         Args: { p_date: string }
         Returns: {
@@ -23973,6 +23987,10 @@ export type Database = {
       }
       count_receipts_completed_without_receipt: {
         Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      count_table_return_visit_audience: {
+        Args: { p_filter: Json }
         Returns: number
       }
       create_credit_note_atomic: {
@@ -25402,6 +25420,31 @@ export type Database = {
       marketing_send_window_open:
         | { Args: Record<PropertyKey, never>; Returns: boolean }
         | { Args: { p_audience_type?: string }; Returns: boolean }
+      marketing_campaign_clicked_recipients: {
+        Args: { p_campaign_ids: string[]; p_recipient_ids: string[] }
+        Returns: {
+          campaign_id: string
+          recipient_id: string
+        }[]
+      }
+      marketing_campaign_delivery_counts: {
+        Args: { p_campaign_ids: string[] }
+        Returns: {
+          bounced: number
+          campaign_id: string
+          complained: number
+          delivered: number
+          failed: number
+          needs_review: number
+          opened: number
+          pending: number
+          recipients: number
+          sending: number
+          sent: number
+          skipped: number
+          skipped_by_reason: Json
+        }[]
+      }
       menu_create_ingredient_with_price: {
         Args: {
           p_abv: number
@@ -25688,6 +25731,16 @@ export type Database = {
         Returns: Json
       }
       preorder_sync_covers: { Args: { p_booking_id: string }; Returns: Json }
+      preview_business_marketing_audience: {
+        Args: { p_exclude_tags?: string[]; p_include_tags?: string[] }
+        Returns: {
+          do_not_contact_count: number
+          eligible_count: number
+          not_eligible_count: number
+          suppressed_count: number
+          unsubscribed_count: number
+        }[]
+      }
       preview_customer_marketing_audience: {
         Args: Record<PropertyKey, never>
         Returns: {
