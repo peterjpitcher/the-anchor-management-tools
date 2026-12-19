@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { getTodayIsoDate, getLocalIsoDateDaysAhead } from '@/lib/dateUtils'
 import { calculateInvoiceTotals } from '@/lib/invoiceCalculations'
+import { parseQuoteLineItems } from '@/lib/quotes/line-items'
 import { QuoteService, isQuoteStatusTransitionAllowed } from '@/services/quotes'
 import { displayQuoteStatus, moneyOrZero, summariseQuotes, type QuoteSummary } from '@/lib/quotes/summary'
 import type { 
@@ -53,17 +54,6 @@ const CreateQuoteSchema = z.object({
   internal_notes: z.string().optional()
 })
 
-function normalizeQuoteLineItems(lineItems: InvoiceLineItemInput[]): InvoiceLineItemInput[] {
-  return lineItems.map((item) => ({
-    catalog_item_id: item.catalog_item_id || undefined,
-    description: String(item.description || ''),
-    quantity: Number(item.quantity) || 0,
-    unit_price: Number(item.unit_price) || 0,
-    discount_percentage: Number(item.discount_percentage) || 0,
-    vat_rate: Number(item.vat_rate) || 0,
-  }))
-}
-
 // Quotes are hard deleted. The quotes table has no deleted_at or deleted_by column,
 // so no read here filters on one: PostgREST answers a filter on a missing column
 // with a 400, which took the whole Quotes list down (found 13 October 2026).
@@ -79,17 +69,38 @@ export async function getQuoteSummary() {
       return { error: 'You do not have permission to view quotes' }
     }
 
-    // Get all quotes for summary
-    const { data: quotes, error } = await supabase
-      .from('quotes')
-      .select('status, total_amount, valid_until')
+    // Drafts are only counted, so ask for the count alone; the money figures need just the sent
+    // and accepted quotes, and only the three columns the summary reads. Paged so a summary over
+    // more than 1,000 quotes is not quietly cut short.
+    const [draftCount, totalRows] = await Promise.all([
+      supabase
+        .from('quotes')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'draft'),
+      fetchAllRows(
+        (from, to) =>
+          supabase
+            .from('quotes')
+            .select('status, total_amount, valid_until')
+            .in('status', ['sent', 'accepted'])
+            .order('id', { ascending: true })
+            .range(from, to),
+        { label: 'quote summary' }
+      ).then(
+        (rows) => ({ rows, error: null as unknown }),
+        (error: unknown) => ({ rows: null, error })
+      ),
+    ])
 
-    if (error) {
-      console.error('Error fetching quote summary:', error)
+    if (draftCount.error || totalRows.error || !totalRows.rows) {
+      console.error('Error fetching quote summary:', draftCount.error ?? totalRows.error)
       return { error: 'Failed to fetch quote summary' }
     }
 
-    const summary = summariseQuotes(quotes || [], getTodayIsoDate())
+    const summary = {
+      ...summariseQuotes(totalRows.rows, getTodayIsoDate()),
+      draft_badge: draftCount.count ?? 0,
+    }
 
     return { summary }
   } catch (error) {
@@ -279,21 +290,11 @@ export async function createQuote(formData: FormData) {
     })
 
     // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    if (!lineItemsJson) {
-      return { error: 'Line items are required' }
+    const parsedLineItems = parseQuoteLineItems(formData.get('line_items') as string | null)
+    if (parsedLineItems.error !== undefined) {
+      return { error: parsedLineItems.error }
     }
-
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      lineItems = normalizeQuoteLineItems(JSON.parse(lineItemsJson))
-    } catch {
-      return { error: 'Invalid line items data' }
-    }
-
-    if (!Array.isArray(lineItems) || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
-    }
+    const lineItems: InvoiceLineItemInput[] = parsedLineItems.lineItems
 
     const quote = await QuoteService.createQuote({
         vendor_id: validatedData.vendor_id,
@@ -479,21 +480,11 @@ export async function updateQuote(formData: FormData) {
     })
 
     // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    if (!lineItemsJson) {
-      return { error: 'Line items are required' }
+    const parsedLineItems = parseQuoteLineItems(formData.get('line_items') as string | null)
+    if (parsedLineItems.error !== undefined) {
+      return { error: parsedLineItems.error }
     }
-
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      lineItems = normalizeQuoteLineItems(JSON.parse(lineItemsJson))
-    } catch {
-      return { error: 'Invalid line items data' }
-    }
-
-    if (!Array.isArray(lineItems) || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
-    }
+    const lineItems: InvoiceLineItemInput[] = parsedLineItems.lineItems
 
     const totals = calculateInvoiceTotals(lineItems, validatedData.quote_discount_percentage)
 
