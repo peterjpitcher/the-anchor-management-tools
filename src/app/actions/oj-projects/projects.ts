@@ -64,7 +64,27 @@ function calculateEntryAmountExVat(entry: {
   return 0
 }
 
-export async function getProjects(options?: { vendorId?: string; status?: string }) {
+/** The project columns every list needs. Brief and notes are long and only the edit form reads them. */
+const PROJECT_LIST_COLUMNS =
+  'id, vendor_id, project_code, project_name, deadline, budget_ex_vat, budget_hours, status, is_retainer, retainer_period_yyyymm, created_at, updated_at'
+const PROJECT_DETAIL_COLUMNS = `${PROJECT_LIST_COLUMNS}, brief, internal_notes`
+
+/**
+ * Projects with their usage figures.
+ *
+ * - `status`: one status, or 'all'. With no status, only active and paused
+ *   projects are returned.
+ * - 'all' leaves out archived projects unless `includeArchived` is set: they
+ *   are the bulk of a long-running client's history and no list needs them by
+ *   default.
+ * - `withDetails` adds the brief and internal notes, for the project edit form.
+ */
+export async function getProjects(options?: {
+  vendorId?: string
+  status?: string
+  includeArchived?: boolean
+  withDetails?: boolean
+}) {
   const hasPermission = await checkUserPermission('oj_projects', 'view')
   if (!hasPermission) return { error: 'You do not have permission to view projects' }
 
@@ -72,33 +92,39 @@ export async function getProjects(options?: { vendorId?: string; status?: string
   let query = supabase
     .from('oj_projects')
     .select(`
-      *,
+      ${options?.withDetails ? PROJECT_DETAIL_COLUMNS : PROJECT_LIST_COLUMNS},
       vendor:invoice_vendors(
         id,
         name
       )
     `)
     .order('created_at', { ascending: false })
+    .limit(5000)
 
   if (options?.vendorId) {
     query = query.eq('vendor_id', options.vendorId)
   }
-  if (options?.status && options.status !== 'all') {
+  if (!options?.status) {
+    query = query.in('status', ['active', 'paused'])
+  } else if (options.status !== 'all') {
     query = query.eq('status', options.status)
+  } else if (!options.includeArchived) {
+    query = query.neq('status', 'archived')
   }
 
   const { data, error } = await query
   if (error) return { error: error.message }
 
   // Fetch stats for these projects
-  const projectIds = data?.map(p => p.id) || []
+  const projectRows = (data || []) as unknown as Array<{ id: string } & Record<string, unknown>>
+  const projectIds = projectRows.map(p => p.id)
   const statsMap = new Map<string, any>()
   const currentMonthBilledMap = new Map<string, number>()
 
   if (projectIds.length > 0) {
     // The two reads are independent, so run them together.
     const { start, nextStart } = getCurrentMonthBounds()
-    const [{ data: stats }, { data: currentMonthEntries }] = await Promise.all([
+    const [statsResult, currentMonthResult] = await Promise.all([
       supabase
         .from('oj_project_stats')
         .select('project_id, total_hours_used, total_spend_ex_vat')
@@ -117,31 +143,33 @@ export async function getProjects(options?: { vendorId?: string; status?: string
         .in('project_id', projectIds)
         .eq('billable', true)
         .gte('entry_date', start)
-        .lt('entry_date', nextStart),
+        .lt('entry_date', nextStart)
+        .limit(10000),
     ])
 
-    if (stats) {
-      stats.forEach(s => statsMap.set(s.project_id, s))
-    }
+    // A failed stats read used to be swallowed, and every project then showed
+    // no hours used and no spend, which reads as fact rather than as a fault.
+    if (statsResult.error) return { error: `Could not load project usage: ${statsResult.error.message}` }
+    if (currentMonthResult.error) return { error: `Could not load this month's entries: ${currentMonthResult.error.message}` }
 
-    if (currentMonthEntries) {
-      currentMonthEntries.forEach((entry) => {
-        const projectId = entry.project_id
-        if (!projectId) return
-        const current = currentMonthBilledMap.get(projectId) || 0
-        currentMonthBilledMap.set(projectId, current + calculateEntryAmountExVat(entry))
-      })
+    for (const stat of statsResult.data || []) statsMap.set(stat.project_id, stat)
+
+    for (const entry of currentMonthResult.data || []) {
+      const projectId = entry.project_id
+      if (!projectId) continue
+      const current = currentMonthBilledMap.get(projectId) || 0
+      currentMonthBilledMap.set(projectId, current + calculateEntryAmountExVat(entry))
     }
   }
 
-  const projectsWithStats = data?.map(p => ({
+  const projectsWithStats = projectRows.map(p => ({
     ...p,
     total_hours_used: statsMap.get(p.id)?.total_hours_used || 0,
     total_spend_ex_vat: statsMap.get(p.id)?.total_spend_ex_vat || 0,
     billed_this_month_ex_vat: roundMoney(currentMonthBilledMap.get(p.id) || 0),
   }))
 
-  return { projects: projectsWithStats || [] }
+  return { projects: projectsWithStats as any[] }
 }
 
 export async function getProject(projectId: string) {

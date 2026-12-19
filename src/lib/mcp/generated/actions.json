@@ -7146,6 +7146,21 @@
   "readOnly": true
  },
  {
+  "name": "oj-projects/client-statement.getStatementRecipients",
+  "module": "oj-projects/client-statement",
+  "export": "getStatementRecipients",
+  "params": [
+   {
+    "name": "vendorId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Who an emailed statement would go to (To and copies), read-only. The Email\nStatement button shows this in its confirmation before anything is sent.",
+  "readOnly": true
+ },
+ {
   "name": "oj-projects/client-statement.sendStatementEmail",
   "module": "oj-projects/client-statement",
   "export": "sendStatementEmail",
@@ -7290,7 +7305,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Deletes an entry. Deleting an entry on a sent invoice voids and replaces that\ninvoice, so it needs `confirm_invoice_replacement=true` (otherwise code\nINVOICE_REPLACEMENT_CONFIRMATION_REQUIRED is returned).",
   "readOnly": false
  },
  {
@@ -7350,7 +7365,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Edits an entry. Rates and VAT stay as logged unless `reprice=true` (or the\nclient or type changes, allowed only while unbilled). An invoiced entry\nrevises its invoice; if that invoice was sent, the call returns\ncode INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED until resent with\n`confirm_invoice_replacement=true`, because the sent invoice is voided and\nreplaced by a draft.",
   "readOnly": false
  },
  {
@@ -7382,6 +7397,36 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.addProjectContact",
+  "module": "oj-projects/project-contacts",
+  "export": "addProjectContact",
+  "params": [
+   {
+    "name": "formData",
+    "type": "FormData",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Tags one of the client's contacts on a project. The contact must belong to the project's client.",
+  "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.getAvailableProjectContacts",
+  "module": "oj-projects/project-contacts",
+  "export": "getAvailableProjectContacts",
+  "params": [
+   {
+    "name": "projectId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The client's contacts that are not yet tagged on this project, for the Add\ncontact picker on the project page.",
+  "readOnly": true
  },
  {
   "name": "oj-projects/project-contacts.getProjectContacts",
@@ -7480,12 +7525,12 @@
   "params": [
    {
     "name": "options",
-    "type": "{ vendorId?: string; status?: string }",
+    "type": "{\n  vendorId?: string\n  status?: string\n  includeArchived?: boolean\n  withDetails?: boolean\n}",
     "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Projects with their usage figures.\n\n- `status`: one status, or 'all'. With no status, only active and paused\n  projects are returned.\n- 'all' leaves out archived projects unless `includeArchived` is set: they\n  are the bulk of a long-running client's history and no list needs them by\n  default.\n- `withDetails` adds the brief and internal notes, for the project edit form.",
   "readOnly": true
  },
  {

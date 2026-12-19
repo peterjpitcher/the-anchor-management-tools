@@ -417,10 +417,18 @@ describe('getEntries pagination', () => {
     expect(result).toMatchObject({ total: 4, page: 2, pageSize: 10 })
   })
 
+  /** A lookup read: every filter returns the query, and `limit` answers. */
+  function lookupQuery(limit: ReturnType<typeof vi.fn>) {
+    const q: Record<string, ReturnType<typeof vi.fn>> = { limit }
+    for (const method of ['select', 'or', 'ilike', 'order']) q[method] = vi.fn(() => q)
+    return q
+  }
+
   it('searches related records and filters the counted entry query before pagination', async () => {
     const projectLimit = vi.fn().mockResolvedValue({ data: [{ id: 'project-1' }], error: null })
     const vendorLimit = vi.fn().mockResolvedValue({ data: [{ id: 'vendor-1' }], error: null })
     const invoiceLimit = vi.fn().mockResolvedValue({ data: [{ id: 'invoice-1' }], error: null })
+    const invoiceLookup = lookupQuery(invoiceLimit)
     const mainRange = vi.fn().mockResolvedValue({ data: [{ id: 'entry-1' }], error: null, count: 1 })
     const mainQuery = {
       order: vi.fn(),
@@ -432,27 +440,9 @@ describe('getEntries pagination', () => {
 
     mockCreateClient.mockResolvedValue({
       from: vi.fn((table: string) => {
-        if (table === 'oj_projects') {
-          return {
-            select: vi.fn().mockReturnValue({
-              or: vi.fn().mockReturnValue({ limit: projectLimit }),
-            }),
-          }
-        }
-        if (table === 'invoice_vendors') {
-          return {
-            select: vi.fn().mockReturnValue({
-              ilike: vi.fn().mockReturnValue({ limit: vendorLimit }),
-            }),
-          }
-        }
-        if (table === 'invoices') {
-          return {
-            select: vi.fn().mockReturnValue({
-              ilike: vi.fn().mockReturnValue({ limit: invoiceLimit }),
-            }),
-          }
-        }
+        if (table === 'oj_projects') return lookupQuery(projectLimit)
+        if (table === 'invoice_vendors') return lookupQuery(vendorLimit)
+        if (table === 'invoices') return invoiceLookup
         if (table === 'oj_entries') return { select: vi.fn().mockReturnValue(mainQuery) }
         throw new Error(`Unexpected table: ${table}`)
       }),
@@ -466,6 +456,10 @@ describe('getEntries pagination', () => {
     expect(mainQuery.or).toHaveBeenCalledWith(expect.stringContaining('invoice_id.in.(invoice-1)'))
     expect(mainRange).toHaveBeenCalledWith(0, 49)
     expect(result).toMatchObject({ entries: [{ id: 'entry-1' }], total: 1 })
+    // Bounded, and only OJ Projects invoices, so the id lists stay short.
+    expect(invoiceLookup.ilike).toHaveBeenCalledWith('reference', 'OJ Projects %')
+    expect(invoiceLimit).toHaveBeenCalledWith(50)
+    expect(projectLimit).toHaveBeenCalledWith(50)
   })
 
   it('filters by invoice number before pagination', async () => {
@@ -481,13 +475,7 @@ describe('getEntries pagination', () => {
 
     mockCreateClient.mockResolvedValue({
       from: vi.fn((table: string) => {
-        if (table === 'invoices') {
-          return {
-            select: vi.fn().mockReturnValue({
-              ilike: vi.fn().mockReturnValue({ limit: invoiceLimit }),
-            }),
-          }
-        }
+        if (table === 'invoices') return lookupQuery(invoiceLimit)
         if (table === 'oj_entries') return { select: vi.fn().mockReturnValue(query) }
         throw new Error(`Unexpected table: ${table}`)
       }),

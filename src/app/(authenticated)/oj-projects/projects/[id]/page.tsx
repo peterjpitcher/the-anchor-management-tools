@@ -5,6 +5,8 @@ import { Alert, PageLayout } from '@/ds'
 import { ojProjectDetailLayout } from '../../_shared/nav'
 import { ProjectDetailClient } from './_components/ProjectDetailClient'
 
+const PROJECT_ENTRY_LIMIT = 5000
+
 interface PageProps {
   params: Promise<{ id: string }>
 }
@@ -14,7 +16,9 @@ export default async function OJProjectDetailPage({ params }: PageProps): Promis
 
   const [projectRes, entriesRes, contactsRes, paymentsRes] = await Promise.all([
     getProject(id),
-    getEntries({ projectId: id, limit: 1000 }),
+    // The page totals are added up from these rows, so ask for far more than
+    // any project holds and say so on screen if even that is not all of them.
+    getEntries({ projectId: id, limit: PROJECT_ENTRY_LIMIT }),
     getProjectContacts(id),
     getProjectPaymentHistory(id),
   ])
@@ -35,6 +39,7 @@ export default async function OJProjectDetailPage({ params }: PageProps): Promis
     <ProjectDetailClient
       project={projectRes.project}
       entries={entriesRes.entries ?? []}
+      entriesTotal={'total' in entriesRes ? entriesRes.total : undefined}
       contacts={contactsRes.contacts ?? []}
       payments={paymentsRes.error ? null : paymentsRes}
       entriesError={entriesRes.error}

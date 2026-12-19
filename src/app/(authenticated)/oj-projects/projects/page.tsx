@@ -4,7 +4,7 @@ import { ProjectsClient } from './_components/ProjectsClient'
 
 export default async function OJProjectsListPage(): Promise<React.ReactElement> {
   const [projectsRes, clientsRes] = await Promise.all([
-    getProjects({ status: 'all' }),
+    getProjects({ status: 'all', withDetails: true }),
     getOJClients(),
   ])
 

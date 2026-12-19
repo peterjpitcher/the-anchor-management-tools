@@ -4,7 +4,7 @@ import { authorizeCronRequest } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { calculateInvoiceTotals } from '@/lib/invoiceCalculations'
 import { applyStatementCapTopUp } from '@/lib/oj-projects/statement-cap'
-import { getEntryCharge, getRecurringCharge, mileageVatRate } from '@/lib/oj-projects/charges'
+import { getEntryCharge, getRecurringCharge, mileageLineAmounts, mileageVatRate } from '@/lib/oj-projects/charges'
 import { isGraphConfigured, sendInvoiceEmail } from '@/lib/microsoft-graph'
 import { resolveVendorInvoiceRecipients } from '@/lib/invoice-recipients'
 import { generateOjTimesheetPDF } from '@/lib/oj-timesheet'
@@ -23,7 +23,8 @@ import {
   buildRecurringChargeDescription,
   getRecurringChargePeriod,
 } from '@/lib/oj-projects/recurring-periods'
-import { shouldSkipConcurrentBillingRun } from '@/lib/oj-projects/billing-run-guard'
+import { isInvoiceGoneForBilling, shouldSkipConcurrentBillingRun } from '@/lib/oj-projects/billing-run-guard'
+import { OJ_NOT_OWED_INVOICE_STATUS_FILTER, sumOwedInvoiceBalance } from '@/lib/oj-projects/outstanding-balance'
 import { decideBillingPass } from '@/lib/oj-projects/billing-pass'
 import {
   finishBillingPass,
@@ -1298,6 +1299,76 @@ async function splitTimeEntryForCap(input: {
   return { addedIncVat: partial.incVat }
 }
 
+/**
+ * Chooses what fits under a monthly cap by the invoice's own arithmetic.
+ *
+ * The cap used to be checked against a running sum of each item's inc-VAT
+ * value, with VAT rounded per item. The invoice rounds VAT per LINE, and lines
+ * group many entries, so the invoice total could land a few pence away from the
+ * figure the cap check approved (over the cap, or under it with room left).
+ * This builds the invoice lines for the selection so far and asks
+ * calculateInvoiceTotals, the function that sets the invoice total, whether the
+ * candidate still fits.
+ */
+function createCapSelector(input: {
+  billingMode: 'full' | 'cap'
+  capIncVat: number | null
+  statementMode: boolean
+  settings: any
+  periodYyyymm: string
+  selected: { recurring: any[]; oneOff: any[]; mileage: any[]; time: any[] }
+}) {
+  const capPounds = input.capIncVat != null ? roundMoney(Number(input.capIncVat) || 0) : null
+  let runningIncVat = 0
+
+  const selectionTotalIncVat = () => {
+    const lines = input.statementMode
+      ? buildStatementLineItems({
+        selectedRecurringInstances: input.selected.recurring,
+        selectedOneOffEntries: input.selected.oneOff,
+        selectedMileageEntries: input.selected.mileage,
+        selectedTimeEntries: input.selected.time,
+        settings: input.settings,
+      })
+      : buildDetailedLineItems({
+        selectedRecurringInstances: input.selected.recurring,
+        selectedOneOffEntries: input.selected.oneOff,
+        selectedMileageEntries: input.selected.mileage,
+        selectedTimeEntries: input.selected.time,
+        settings: input.settings,
+        periodYyyymm: input.periodYyyymm,
+      })
+    return lines.length === 0 ? 0 : roundMoney(calculateInvoiceTotals(lines, 0).totalAmount)
+  }
+
+  return {
+    /** Adds the item to `list` if the invoice would still be within the cap. */
+    include(list: any[], item: any): boolean {
+      if (input.billingMode !== 'cap') {
+        list.push(item)
+        return true
+      }
+      if (!capPounds || capPounds <= 0) return false
+      list.push(item)
+      const next = selectionTotalIncVat()
+      if (next <= capPounds) {
+        runningIncVat = next
+        return true
+      }
+      list.pop()
+      return false
+    },
+    /**
+     * The figure a partial split sizes its headroom from. A split part merged
+     * into an existing line can move that line's rounded VAT by a penny, so a
+     * penny is held back to keep the invoice within the cap.
+     */
+    runningIncVatForSplit(): number {
+      return input.billingMode === 'cap' ? roundMoney(runningIncVat + 0.01) : runningIncVat
+    },
+  }
+}
+
 async function applyPartialSplit(input: {
   supabase: ReturnType<typeof createAdminClient> | null
   persist: boolean
@@ -1398,18 +1469,13 @@ async function computeStatementBalanceBefore(input: {
     .eq('vendor_id', input.vendorId)
     .is('deleted_at', null)
     .ilike('reference', 'OJ Projects %')
-    .not('status', 'in', '(paid,void,written_off)')
+    .not('status', 'in', OJ_NOT_OWED_INVOICE_STATUS_FILTER)
     .limit(10000)
 
   if (unpaidInvoiceError) throw new Error(unpaidInvoiceError.message)
 
-  const unpaidInvoiceBalance = roundMoney(
-    (unpaidInvoices || []).reduce((acc: number, inv: any) => {
-      const total = Number(inv.total_amount || 0)
-      const paid = Number(inv.paid_amount || 0)
-      return acc + Math.max(total - paid, 0)
-    }, 0)
-  )
+  // Drafts are not owed: see @/lib/oj-projects/outstanding-balance.
+  const unpaidInvoiceBalance = sumOwedInvoiceBalance(unpaidInvoices)
 
   const unbilledTotal = roundMoney(unbilledProjectsTotal + unbilledRecurringTotal)
   const balanceBefore = roundMoney(unpaidInvoiceBalance + unbilledTotal)
@@ -1548,11 +1614,11 @@ function buildDetailedLineItems(input: {
     const rateSet = new Set(selectedMileage.map((e: any) => resolveRate(e.mileage_rate_snapshot, input.settings?.mileage_rate, DEFAULT_MILEAGE_RATE)))
     if (rateSet.size === 1) {
       const rate = [...rateSet][0]
+      const totalExVat = selectedMileage.reduce((acc: number, e: any) => acc + getEntryCharge(e, input.settings).exVat, 0)
       lineItems.push({
         catalog_item_id: null,
         description: `Mileage (${totalMiles.toFixed(2)} miles @ £${rate.toFixed(3)}/mile)`,
-        quantity: roundMoney(totalMiles),
-        unit_price: roundMoney(rate),
+        ...mileageLineAmounts(totalMiles, rate, totalExVat),
         discount_percentage: 0,
         vat_rate: mileageVat,
       })
@@ -1745,50 +1811,37 @@ async function buildDryRunPreview(input: {
   const skippedMileage: any[] = []
   const skippedTime: any[] = []
 
-  let runningIncVat = 0
-  const capPounds = capIncVat != null ? roundMoney(Number(capIncVat) || 0) : null
-
-  const includeItem = (incVat: number) => {
-    if (billingMode !== 'cap') return true
-    if (!capPounds || capPounds <= 0) return false
-    const next = roundMoney(runningIncVat + incVat)
-    if (next <= capPounds) {
-      runningIncVat = next
-      return true
-    }
-    return false
-  }
+  const capSelector = createCapSelector({
+    billingMode,
+    capIncVat,
+    statementMode,
+    settings,
+    periodYyyymm: period.period_yyyymm,
+    selected: { recurring: selectedRecurringInstances, oneOff: selectedOneOff, mileage: selectedMileage, time: selectedTime },
+  })
 
   for (const c of eligibleRecurringInstances || []) {
-    const charge = getRecurringCharge(c)
-    if (includeItem(charge.incVat)) selectedRecurringInstances.push(c)
-    else skippedRecurringInstances.push(c)
+    if (!capSelector.include(selectedRecurringInstances, c)) skippedRecurringInstances.push(c)
   }
 
   for (const e of oneOffEntries) {
-    const charge = getEntryCharge(e, settings)
-    if (includeItem(charge.incVat)) selectedOneOff.push(e)
-    else skippedOneOff.push(e)
+    if (!capSelector.include(selectedOneOff, e)) skippedOneOff.push(e)
   }
 
   for (const e of mileageEntries) {
-    const charge = getEntryCharge(e, settings)
-    if (includeItem(charge.incVat)) selectedMileage.push(e)
-    else skippedMileage.push(e)
+    if (!capSelector.include(selectedMileage, e)) skippedMileage.push(e)
   }
 
   for (const e of timeEntries) {
-    const charge = getEntryCharge(e, settings)
-    if (includeItem(charge.incVat)) selectedTime.push(e)
-    else skippedTime.push(e)
+    if (!capSelector.include(selectedTime, e)) skippedTime.push(e)
   }
 
-  const splitResult = await applyPartialSplit({
+  await applyPartialSplit({
     supabase,
     persist: false,
     billingMode,
     capIncVat,
-    runningIncVat,
+    runningIncVat: capSelector.runningIncVatForSplit(),
     settings,
     selectedRecurringInstances,
     skippedRecurringInstances,
@@ -1797,10 +1850,6 @@ async function buildDryRunPreview(input: {
     selectedTimeEntries: selectedTime,
     skippedTimeEntries: skippedTime,
   })
-
-  if (splitResult.addedIncVat > 0) {
-    runningIncVat = roundMoney(runningIncVat + splitResult.addedIncVat)
-  }
 
   let statementBalanceBefore: number | null = null
   if (statementMode && billingMode === 'cap' && capIncVat != null && capIncVat > 0) {
@@ -2046,19 +2095,14 @@ async function buildStatementNotes(input: {
     .eq('vendor_id', input.vendorId)
     .is('deleted_at', null)
     .ilike('reference', 'OJ Projects %')
-    .not('status', 'in', '(paid,void,written_off)')
+    .not('status', 'in', OJ_NOT_OWED_INVOICE_STATUS_FILTER)
     .limit(10000)
 
   if (unpaidInvoiceError) throw new Error(unpaidInvoiceError.message)
 
+  // Drafts are not owed: see @/lib/oj-projects/outstanding-balance.
   const unpaidInvoiceIds = (unpaidInvoices || []).map((i: any) => String(i.id))
-  const unpaidInvoiceBalance = roundMoney(
-    (unpaidInvoices || []).reduce((acc: number, inv: any) => {
-      const total = Number(inv.total_amount || 0)
-      const paid = Number(inv.paid_amount || 0)
-      return acc + Math.max(total - paid, 0)
-    }, 0)
-  )
+  const unpaidInvoiceBalance = sumOwedInvoiceBalance(unpaidInvoices)
 
   const billedProjectBalances = new Map<string, { label: string; amount: number }>()
   let billedRecurringTotal = 0
@@ -2220,6 +2264,18 @@ async function buildStatementNotes(input: {
   return lines.join('\n')
 }
 
+/** Puts every row a run still holds at billing_pending back in the unbilled queue. */
+async function releaseRowsHeldByRun(supabase: ReturnType<typeof createAdminClient>, billingRunId: string) {
+  const nowIso = new Date().toISOString()
+  const patch = { status: 'unbilled', billing_run_id: null, invoice_id: null, billed_at: null, paid_at: null, updated_at: nowIso }
+  for (const table of ['oj_entries', 'oj_recurring_charge_instances'] as const) {
+    await throwOnMutationError(
+      supabase.from(table).update(patch).eq('billing_run_id', billingRunId).eq('status', 'billing_pending'),
+      `Failed to release ${table} rows held by billing run ${billingRunId} after its invoice was voided`
+    )
+  }
+}
+
 async function loadInvoiceWithDetails(supabase: ReturnType<typeof createAdminClient>, invoiceId: string) {
   const { data, error } = await supabase
     .from('invoices')
@@ -2244,6 +2300,8 @@ async function loadInvoiceWithDetails(supabase: ReturnType<typeof createAdminCli
  * and a person checks Sent Items. A definite refusal still releases the claim, as before, so
  * the next weekday's run can retry it.
  */
+const INACTIVE_CLIENT_SKIP_REASON = 'Client is deactivated, so it is not billed'
+
 const OJ_SEND_OUTCOME_UNKNOWN = 'outcome_unknown'
 const OJ_UNKNOWN_SEND_MESSAGE =
   'The invoice email may or may not have been sent: the connection dropped before an answer came back. Check Sent Items. If it is there, the client has it: do not send it again. If it is not, send it from the invoice page. It will not be sent automatically.'
@@ -2281,8 +2339,11 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url)
   const force = url.searchParams.get('force') === 'true'
+  // `preview=true` used to lock rows and create a real draft invoice (it only
+  // skipped the email). It now means exactly the same as `dry_run=true`: read
+  // only, nothing created, nothing locked, nothing sent.
   const preview = url.searchParams.get('preview') === 'true'
-  const dryRun = url.searchParams.get('dry_run') === 'true'
+  const dryRun = url.searchParams.get('dry_run') === 'true' || preview
   const vendorFilter = url.searchParams.get('vendor_id')
 
   const now = new Date()
@@ -2448,7 +2509,7 @@ export async function GET(request: Request) {
     for (const vendorId of vendorIds) {
       const { data: vendor, error: vendorError } = await supabase
         .from('invoice_vendors')
-        .select('id, name, email, contact_name, payment_terms')
+        .select('id, name, email, contact_name, payment_terms, is_active')
         .eq('id', vendorId)
         .maybeSingle()
 
@@ -2457,6 +2518,16 @@ export async function GET(request: Request) {
           vendor_id: vendorId,
           would_invoice: false,
           reason: vendorError?.message || 'Vendor not found',
+        })
+        continue
+      }
+
+      if (vendor.is_active === false) {
+        previews.push({
+          vendor_id: vendorId,
+          vendor_name: vendor.name || '',
+          would_invoice: false,
+          reason: INACTIVE_CLIENT_SKIP_REASON,
         })
         continue
       }
@@ -2512,11 +2583,25 @@ export async function GET(request: Request) {
       // Load vendor
       const { data: vendor, error: vendorError } = await supabase
         .from('invoice_vendors')
-        .select('id, name, email, contact_name, payment_terms')
+        .select('id, name, email, contact_name, payment_terms, is_active')
         .eq('id', vendorId)
         .single()
       if (vendorError || !vendor) throw new Error(vendorError?.message || 'Vendor not found')
       vendorNameForAlert = vendor.name || undefined
+
+      // A deactivated client is never billed, by schedule or by force. Its
+      // recurring charges are ended when it is deactivated, but anything left
+      // queued must not turn into an invoice for a client we no longer work for.
+      if (vendor.is_active === false) {
+        results.skipped++
+        results.vendors.push({
+          vendor_id: vendorId,
+          vendor_name: vendor.name || undefined,
+          status: 'skipped',
+          error: INACTIVE_CLIENT_SKIP_REASON,
+        })
+        continue
+      }
 
       // Create or load billing run (idempotency)
       let billingRun: any | null = null
@@ -2594,6 +2679,8 @@ export async function GET(request: Request) {
           .eq('reference', `OJ Projects ${period.period_yyyymm}`)
           .order('display_order', { ascending: true, foreignTable: 'invoice_line_items' })
           .ilike('internal_notes', `%${billingRun.id}%`)
+          .is('deleted_at', null)
+          .neq('status', 'void')
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
@@ -2617,23 +2704,38 @@ export async function GET(request: Request) {
         }
       }
 
+      // A run whose invoice has since been voided or deleted holds nothing: the
+      // client was never charged for that work. Put its rows back in the queue,
+      // cut the link, and carry on as a run with no invoice, so this pass bills
+      // the work afresh. Without this the next weekday's retry would email the
+      // void invoice to the client.
+      if (billingRun.invoice_id) {
+        const { data: heldInvoice, error: heldInvoiceError } = await supabase
+          .from('invoices')
+          .select('id, status, deleted_at')
+          .eq('id', billingRun.invoice_id)
+          .maybeSingle()
+        if (heldInvoiceError) throw new Error(heldInvoiceError.message)
+
+        if (isInvoiceGoneForBilling(heldInvoice)) {
+          await releaseRowsHeldByRun(supabase, billingRun.id)
+          await updateBillingRunById(supabase, billingRun.id, {
+            invoice_id: null,
+            status: 'processing',
+            selected_entry_ids: null,
+            carried_forward_inc_vat: null,
+            error_message: null,
+            updated_at: new Date().toISOString(),
+          })
+          billingRun.invoice_id = null
+        }
+      }
+
       // If an invoice exists for this run, attempt to send/reconcile it and avoid duplicates.
       if (billingRun.invoice_id) {
         const loaded = await loadInvoiceWithDetails(supabase, billingRun.invoice_id)
         if ('error' in loaded) throw new Error(loaded.error)
         const invoice = loaded.invoice
-
-        if (preview) {
-          results.skipped++
-          results.vendors.push({
-            vendor_id: vendorId,
-            status: 'skipped',
-            invoice_id: invoice.id,
-            invoice_number: invoice.invoice_number,
-            error: 'Preview only',
-          })
-          continue
-        }
 
         if (!isGraphConfigured()) {
           await updateBillingRunById(supabase, billingRun.id, {
@@ -2657,8 +2759,8 @@ export async function GET(request: Request) {
         if ('error' in recipients) throw new Error(recipients.error)
         if (!recipients.to) throw new Error('No invoice recipient email configured (primary contact or vendor email)')
 
-        // If already sent/paid, just reconcile entries + run status
-        if (['sent', 'paid', 'overdue', 'partially_paid'].includes(String(invoice.status))) {
+        // If already sent/paid (or sent and then written off), just reconcile entries + run status
+        if (['sent', 'paid', 'overdue', 'partially_paid', 'written_off'].includes(String(invoice.status))) {
           const nextStatus = invoice.status === 'paid' ? 'paid' : 'billed'
           const updatePayload: any =
             nextStatus === 'paid'
@@ -2693,6 +2795,27 @@ export async function GET(request: Request) {
 
           results.sent++
           results.vendors.push({ vendor_id: vendorId, status: 'sent', invoice_id: invoice.id, invoice_number: invoice.invoice_number })
+          continue
+        }
+
+        // Only a draft is ever emailed from here. Anything else (a status this
+        // run does not recognise) is left for a person rather than sent.
+        if (String(invoice.status) !== 'draft') {
+          const message = `Invoice ${invoice.invoice_number} is ${invoice.status}, so it was not emailed. Check it by hand.`
+          await updateBillingRunById(supabase, billingRun.id, {
+            status: 'failed',
+            error_message: message,
+            run_finished_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          results.failed++
+          results.vendors.push({
+            vendor_id: vendorId,
+            status: 'failed',
+            invoice_id: invoice.id,
+            invoice_number: invoice.invoice_number,
+            error: message,
+          })
           continue
         }
 
@@ -3257,58 +3380,37 @@ export async function GET(request: Request) {
       const skippedMileage: any[] = []
       const skippedTime: any[] = []
 
-      let runningIncVat = 0
-
-      const capPounds = capIncVat != null ? roundMoney(Number(capIncVat) || 0) : null
-
-      const includeItem = (incVat: number) => {
-        if (billingMode !== 'cap') return true
-        if (!capPounds || capPounds <= 0) return false
-        const next = roundMoney(runningIncVat + incVat)
-        if (next <= capPounds) {
-          runningIncVat = next
-          return true
-        }
-        return false
-      }
+      const capSelector = createCapSelector({
+        billingMode,
+        capIncVat,
+        statementMode,
+        settings,
+        periodYyyymm: period.period_yyyymm,
+        selected: { recurring: selectedRecurringInstances, oneOff: selectedOneOff, mileage: selectedMileage, time: selectedTime },
+      })
 
       for (const c of activeEligibleRecurringInstances || []) {
-        const exVat = roundMoney(Number(c.amount_ex_vat_snapshot || 0))
-        const vatRate = Number(c.vat_rate_snapshot || 0)
-        const incVat = moneyIncVat(exVat, vatRate)
-        if (includeItem(incVat)) selectedRecurringInstances.push(c)
-        else skippedRecurringInstances.push(c)
+        if (!capSelector.include(selectedRecurringInstances, c)) skippedRecurringInstances.push(c)
       }
 
       for (const e of oneOffEntries) {
-        const charge = getEntryCharge(e, settings)
-        if (includeItem(charge.incVat)) selectedOneOff.push(e)
-        else skippedOneOff.push(e)
+        if (!capSelector.include(selectedOneOff, e)) skippedOneOff.push(e)
       }
 
       for (const e of mileageEntries) {
-        const charge = getEntryCharge(e, settings)
-        if (includeItem(charge.incVat)) selectedMileage.push(e)
-        else skippedMileage.push(e)
+        if (!capSelector.include(selectedMileage, e)) skippedMileage.push(e)
       }
 
       for (const e of timeEntries) {
-        const minutes = Number(e.duration_minutes_rounded || 0)
-        const hours = minutes / 60
-        const rate = resolveRate(e.hourly_rate_ex_vat_snapshot, settings?.hourly_rate_ex_vat, DEFAULT_HOURLY_RATE_EX_VAT)
-        const vatRate = Number(e.vat_rate_snapshot ?? settings?.vat_rate ?? 20)
-        const exVat = roundMoney(hours * rate)
-        const incVat = moneyIncVat(exVat, vatRate)
-        if (includeItem(incVat)) selectedTime.push(e)
-        else skippedTime.push(e)
+        if (!capSelector.include(selectedTime, e)) skippedTime.push(e)
       }
 
-      const splitResult = await applyPartialSplit({
+      await applyPartialSplit({
         supabase,
         persist: true,
         billingMode,
         capIncVat,
-        runningIncVat,
+        runningIncVat: capSelector.runningIncVatForSplit(),
         settings,
         selectedRecurringInstances,
         skippedRecurringInstances,
@@ -3317,10 +3419,6 @@ export async function GET(request: Request) {
         selectedTimeEntries: selectedTime,
         skippedTimeEntries: skippedTime,
       })
-
-      if (splitResult.addedIncVat > 0) {
-        runningIncVat = roundMoney(runningIncVat + splitResult.addedIncVat)
-      }
 
       let statementBalanceBefore: number | null = null
       if (statementMode && billingMode === 'cap' && capIncVat != null && capIncVat > 0) {
@@ -3608,12 +3706,6 @@ export async function GET(request: Request) {
         invoice_id: invoiceId,
         updated_at: new Date().toISOString(),
       })
-
-      if (preview) {
-        results.skipped++
-        results.vendors.push({ vendor_id: vendorId, status: 'skipped', invoice_id: invoiceId, invoice_number: invoiceNumber, error: 'Preview only' })
-        continue
-      }
 
       // If email not configured, leave invoice as draft + entries as billing_pending (retry later)
       if (!isGraphConfigured()) {
