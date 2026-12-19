@@ -56,7 +56,10 @@ import { marketingLayout } from '../_shared/nav'
 import { suggestSubscriberType } from '@/lib/email/marketing/subscriber-type'
 import { AddContactModal } from './AddContactModal'
 import { EligibilityModal } from './EligibilityModal'
-import { ImportModal } from './ImportModal'
+import dynamic from 'next/dynamic'
+
+// The CSV import pulls in papaparse; load it only when someone opens it.
+const ImportModal = dynamic(() => import('./ImportModal').then((mod) => mod.ImportModal), { ssr: false })
 
 export interface ContactFilters {
   search: string

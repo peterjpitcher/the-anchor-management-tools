@@ -6,8 +6,15 @@ import { getBookingSigningState, sendBookingWaiver, type BookingSigningState } f
 import { describeContractAcceptance } from '@/lib/signing/contract-acceptance'
 import { describeContractTermsChanges, type ContractOutOfDate } from '@/lib/private-bookings/contract-terms'
 import { failedDeliveryToast } from './delivery-outcome'
-import { RecordContractAcceptanceModal } from './RecordContractAcceptanceModal'
 import { SignaturePanel } from './SignaturePanel'
+import dynamic from 'next/dynamic'
+import { useOpenedOnce } from '@/hooks/use-opened-once'
+
+// Recording a paper acceptance is rare; its dialog's code loads on first open.
+const RecordContractAcceptanceModal = dynamic(
+  () => import('./RecordContractAcceptanceModal').then((mod) => mod.RecordContractAcceptanceModal),
+  { ssr: false },
+)
 
 /** What changed, and what the customer holds, in one or two plain sentences (BK-154). */
 export function outOfDateText(outOfDate: ContractOutOfDate): string {
@@ -35,6 +42,7 @@ export function BookingSigningPanel({ bookingId, refreshKey }: BookingSigningPan
   const [loadError, setLoadError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
   const [recording, setRecording] = useState(false)
+  const recordingOpenedOnce = useOpenedOnce(recording)
 
   const load = useCallback(async (): Promise<void> => {
     let result: Awaited<ReturnType<typeof getBookingSigningState>>
@@ -137,12 +145,14 @@ export function BookingSigningPanel({ bookingId, refreshKey }: BookingSigningPan
           ) : undefined
         }
       />
-      <RecordContractAcceptanceModal
-        bookingId={bookingId}
-        open={recording}
-        onClose={() => setRecording(false)}
-        onRecorded={load}
-      />
+      {recordingOpenedOnce && (
+        <RecordContractAcceptanceModal
+          bookingId={bookingId}
+          open={recording}
+          onClose={() => setRecording(false)}
+          onRecorded={load}
+        />
+      )}
     </div>
   )
 }

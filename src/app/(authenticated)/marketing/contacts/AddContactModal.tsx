@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Alert, Button, Input, Modal, Textarea, toast } from '@/ds'
 import { createBusinessContact } from '@/app/actions/marketing-contacts'
 
-import { EMAIL_PATTERN, isFreemail } from './ImportModal'
+import { EMAIL_PATTERN, isFreemail } from './email-hints'
 
 interface AddContactModalProps {
   onClose: () => void
