@@ -1752,7 +1752,7 @@ export class EmployeeService {
       .single();
       
     if (fetchError || !rightToWork?.photo_storage_path) {
-      throw new Error('No photo found to delete.');
+      throw new EmployeeServiceError('No photo found to delete.');
     }
 
     const previousPhotoPath = rightToWork.photo_storage_path;
@@ -1771,7 +1771,7 @@ export class EmployeeService {
     }
 
     if (!clearedRows || clearedRows.length === 0) {
-      throw new Error('Right to work photo changed before deletion. Please refresh and try again.');
+      throw new EmployeeServiceError('Right to work photo changed before deletion. Please refresh and try again.');
     }
 
     const { error: storageError } = await adminClient.storage

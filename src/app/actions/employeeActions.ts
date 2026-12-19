@@ -1614,8 +1614,8 @@ export async function deleteRightToWorkPhoto(employeeId: string): Promise<{ erro
     revalidatePath(`/employees/${employeeId}`);
     return { success: true };
   } catch (error: unknown) {
-    console.error('Error deleting right to work photo:', error);
-    return { error: getErrorMessage(error) };
+    console.error('Error deleting right to work photo:', errorFields(error));
+    return { error: employeeActionErrorMessage(error, 'The photo could not be deleted. Please try again.') };
   }
 }
 
@@ -1672,7 +1672,7 @@ export async function getOnboardingProgress(
     const result = await EmployeeService.getOnboardingProgress(employeeId);
     return { data: result };
   } catch (error: unknown) {
-    console.error('Error fetching onboarding progress:', error);
-    return { data: null, error: getErrorMessage(error) };
+    console.error('Error fetching onboarding progress:', errorFields(error));
+    return { data: null, error: employeeActionErrorMessage(error, 'The onboarding progress could not be loaded. Please try again.') };
   }
 }
