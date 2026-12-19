@@ -110,12 +110,20 @@ export function MessageGuestsModal({ open, onClose, bookingDate }: MessageGuests
 
   function handleSend() {
     startSending(async () => {
-      const res = await messageTableBookingGuests({
-        date: bookingDate,
-        time: time === 'all' ? undefined : time,
-        message,
-        ...(emailOption ? { channel, subject: subject.trim() } : {}),
-      })
+      let res: Awaited<ReturnType<typeof messageTableBookingGuests>>
+      try {
+        res = await messageTableBookingGuests({
+          date: bookingDate,
+          time: time === 'all' ? undefined : time,
+          message,
+          ...(emailOption ? { channel, subject: subject.trim() } : {}),
+        })
+      } catch {
+        // The request may have reached the server and sent some messages before the
+        // connection dropped, so never invite a blind resend.
+        toast.error('Could not confirm whether the messages were sent. Check the guests’ message history before resending.')
+        return
+      }
       if (res.error) {
         toast.error(res.error)
         return

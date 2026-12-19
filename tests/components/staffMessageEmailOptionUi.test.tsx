@@ -202,6 +202,21 @@ describe('BOH "Message guests" modal (P7)', () => {
     expect(dsToast.success).toHaveBeenCalledWith('Sent to 3 guests')
   })
 
+  it('a send that throws says it could not confirm, and does not close as if it failed cleanly', async () => {
+    sendMock.mockRejectedValue(new Error('network dropped'))
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<MessageGuestsModal open onClose={onClose} bookingDate="2026-10-03" />)
+
+    await screen.findByText(/will be emailed and/)
+    await user.click(screen.getByRole('button', { name: 'Send to 4 Guests' }))
+
+    await waitFor(() => {
+      expect(dsToast.error).toHaveBeenCalledWith(expect.stringMatching(/Could not confirm.*before resending/))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('without the option the modal is exactly today', async () => {
     previewMock.mockResolvedValue({ data: { availableTimes: [], total: 5, eligible: 3, unreachable: 2, noName: 0 } })
     render(<MessageGuestsModal open onClose={vi.fn()} bookingDate="2026-10-03" />)
