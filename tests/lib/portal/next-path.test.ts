@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safePortalNextPath, safeRelativePath } from '@/lib/portal/next-path'
+import { safePortalNextPath, safeRedirectPath, safeRelativePath } from '@/lib/portal/next-path'
 
 // A backslash, built at run time so nothing here depends on how the file is escaped.
 const BS = String.fromCharCode(92)
@@ -82,5 +82,35 @@ describe('safePortalNextPath', () => {
 
   it('only allows the portal prefix in the path, not in the query', () => {
     expect(safePortalNextPath('/dashboard?next=/portal/training')).toBeNull()
+  })
+})
+
+describe('safeRedirectPath', () => {
+  const BACKSLASH = String.fromCharCode(92)
+
+  it.each([
+    ['a protocol-relative link', '//evil.example'],
+    ['encoded slashes', '/%2F%2Fevil.example'],
+    ['lower-case encoded slashes', '/%2f%2fevil.example'],
+    ['an encoded backslash', '/%5Cevil.example'],
+    ['a backslash', `/${BACKSLASH}evil.example`],
+    ['dot segments that collapse to a protocol-relative link', '/.//evil.example'],
+    ['an absolute link', 'https://evil.example'],
+    ['a javascript link', 'javascript:alert(1)'],
+    ['an encoded control character', '/%0A/evil.example'],
+    ['bad percent-encoding', '/%E0%A4%A'],
+    ['nothing', ''],
+    ['null', null],
+  ])('falls back for %s', (_label, value) => {
+    expect(safeRedirectPath(value, '/fallback')).toBe('/fallback')
+  })
+
+  it.each([
+    ['/auth/reset', '/auth/reset'],
+    ['/events?tab=today', '/events?tab=today'],
+    ['/search?q=a%20b', '/search?q=a%20b'],
+    ['/employees/123#notes', '/employees/123#notes'],
+  ])('keeps the same-site path %s', (value, expected) => {
+    expect(safeRedirectPath(value, '/fallback')).toBe(expected)
   })
 })

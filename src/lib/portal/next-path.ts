@@ -95,3 +95,41 @@ export function safePortalNextPath(raw: unknown): string | null {
   if (!pathname.startsWith(PORTAL_PATH_PREFIX)) return null
   return path
 }
+
+/**
+ * The decoded form of an already-safe path: refused if a browser would read it as another site.
+ * Whitespace is allowed here (`/search?q=a%20b` decodes to a space); control characters, any
+ * backslash and anything that normalises to `//host` are not.
+ */
+function decodedStaysOnThisSite(decoded: string): boolean {
+  if (!staysOnThisSite(decoded) || decoded.includes(BACKSLASH)) return false
+  for (let index = 0; index < decoded.length; index++) {
+    const code = decoded.charCodeAt(index)
+    if (code < 32 || code === 127) return false
+  }
+  try {
+    const url = new URL(decoded, RESOLVE_ORIGIN)
+    return url.origin === RESOLVE_ORIGIN && !url.pathname.startsWith('//')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A same-site path to redirect to, or `fallback`. The one check for every redirect target that
+ * comes from the browser (the proxy's post-login cookie, `/auth/callback?next=`,
+ * `/auth/confirm?next=`). On top of `safeRelativePath`, the value is checked again once
+ * percent-decoded, so an encoded slash or backslash (`/%2F%2Fevil.example`,
+ * `/%5Cevil.example`) cannot become a link to another site if something decodes it later.
+ */
+export function safeRedirectPath(raw: unknown, fallback: string): string {
+  const path = safeRelativePath(raw)
+  if (!path) return fallback
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return fallback
+  }
+  return decodedStaysOnThisSite(decoded) ? path : fallback
+}
