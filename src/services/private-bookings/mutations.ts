@@ -278,6 +278,9 @@ function isMissingDateTbdColumnError(error: unknown): boolean {
 
 const ELECTRICITY_CHARGE_DESCRIPTION = 'Electricity charge — high-power equipment'
 
+const CAPACITY_CHECK_FAILED_MESSAGE =
+  'Could not check how many guests these rooms hold, so nothing was saved. Please try again.'
+
 // Waiver-package name fallback — used ONLY when catering_packages.requires_waiver
 // is unavailable (pre-migration schema). Flag-first everywhere else (SOP §21).
 const WAIVER_PACKAGE_NAME_PATTERN = /bring your own|self[\s-]?cater|\bbyo\b/i
@@ -289,6 +292,17 @@ function formatConflictMoment(value: string): string {
   return `${formatDateInLondon(moment, { weekday: 'short', day: 'numeric', month: 'short' })} ${formatTimeInLondon(moment)}`
 }
 
+/**
+ * The database refuses a room clash itself (migration 20261219190100, room clash guard) with
+ * SQLSTATE 23P01 and a message written for staff. That backs up the app's own check when two saves
+ * race; this passes the message through so staff see the same kind of explanation either way.
+ */
+export function roomClashMessage(error: { code?: string | null; message?: string | null } | null | undefined): string | null {
+  if (!error || error.code !== '23P01') return null
+  const message = typeof error.message === 'string' ? error.message : ''
+  return message.startsWith('Space conflict:') ? message : null
+}
+
 function formatConflictError(conflict: BookingConflict): string {
   return `Space conflict: ${conflict.space_name} is held by ${conflict.customer_name || 'another booking'} (${conflict.booking_status}) from ${formatConflictMoment(conflict.occupies_from)} to ${formatConflictMoment(conflict.occupies_until)}, including time to set up and clear down`
 }
@@ -298,8 +312,8 @@ function formatConflictError(conflict: BookingConflict): string {
  * bookings, or whose guest count exceeds the safe capacity for the layout.
  * Genuine conflicts and capacity breaches throw. A clash check that cannot run
  * throws too (BK-070: it used to let the save through as if the diary were
- * clear); only the capacity lookup still fails open, as the confirm gate checks
- * capacity again and fails closed.
+ * clear), and since 19 December 2026 so does a capacity check that cannot run:
+ * it used to let the save through unchecked, the same fault the clash check had.
  */
 async function assertSpaceAvailabilityAndCapacity(input: {
   spaceIds: string[]
@@ -343,11 +357,12 @@ async function assertSpaceAvailabilityAndCapacity(input: {
     if (error) throw new Error(error.message)
     spacesForCapacity = spaces || []
   } catch (spacesError) {
-    // Fail open: a broken lookup must never block the booking flow.
-    logger.error('Capacity check skipped: failed to load venue spaces', {
+    // Fails closed, like the clash check above: nothing is saved on a blind check.
+    logger.error('Capacity check failed: could not load venue spaces', {
       error: spacesError instanceof Error ? spacesError : new Error(String(spacesError)),
       metadata: { spaceIds: input.spaceIds },
     })
+    throw new Error(CAPACITY_CHECK_FAILED_MESSAGE)
   }
 
   if (spacesForCapacity) {
@@ -886,6 +901,12 @@ export async function createBooking(
   });
 
   if (error) {
+    // A room taken by another save in the same moment (the database guard): say so plainly.
+    const clash = roomClashMessage(error);
+    if (clash) {
+      logger.warn('Private booking create refused by the room clash guard', { metadata: { code: error.code } });
+      throw new Error(clash);
+    }
     const code = typeof error.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(error.code)
       ? error.code
       : 'unknown';
@@ -1411,6 +1432,8 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     .maybeSingle();
 
   if (error) {
+    const clash = roomClashMessage(error);
+    if (clash) throw new Error(clash);
     logger.error('Error updating private booking:', { error: error instanceof Error ? error : new Error(String(error)) });
     throw new Error('Failed to update private booking');
   }

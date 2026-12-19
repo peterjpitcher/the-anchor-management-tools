@@ -47,7 +47,7 @@ vi.mock('@/services/sms-queue', () => ({ SmsQueueService: { queueAndSend: vi.fn(
 import { sendEmail } from '@/lib/email/emailService'
 import { logger } from '@/lib/logger'
 import { effectiveWaiverStatus, waiverIsOutstanding } from '@/lib/private-bookings/waiver-status'
-import { createBooking, reconcileWaiverForPackage, reconcileWaiverStatus, updateBooking } from '@/services/private-bookings/mutations'
+import { createBooking, reconcileWaiverForPackage, reconcileWaiverStatus, roomClashMessage, updateBooking } from '@/services/private-bookings/mutations'
 import { SmsQueueService } from '@/services/sms-queue'
 
 const BOOKING = '33333333-3333-4333-8333-333333333333'
@@ -714,5 +714,57 @@ describe('the one food agreement rule reads the package flag as well as the tick
 
   it('ordinary catering does not need it', () => {
     expect(effectiveWaiverStatus({ outside_food: false, items: [{ item_type: 'catering', package: { requires_waiver: false } }] })).toBe('not_required')
+  })
+})
+
+describe('the database room clash guard on create', () => {
+  const CLASH = 'Space conflict: The Dining Room is held by Guest 1 (confirmed) at the same time, including time to set up and clear down. Refresh the booking and choose another room or time.'
+
+  it('passes the guard message through to staff instead of a generic failure', async () => {
+    db = createFakeDb({ private_bookings: [], private_booking_items: [] })
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+    db.onRpc(() => ({ data: null, error: { code: '23P01', message: CLASH } }))
+
+    await expect(createBooking({
+      customer_first_name: 'Sam',
+      customer_id: 'cust-1',
+      event_date: '2027-03-20',
+      start_time: '18:00',
+      end_time: '23:00',
+      created_by: USER,
+    })).rejects.toThrow(CLASH)
+  })
+
+  it('reads only a 23P01 space conflict as a clash', () => {
+    expect(roomClashMessage({ code: '23P01', message: CLASH })).toBe(CLASH)
+    expect(roomClashMessage({ code: '23505', message: CLASH })).toBeNull()
+    expect(roomClashMessage({ code: '23P01', message: 'something else' })).toBeNull()
+    expect(roomClashMessage(null)).toBeNull()
+  })
+})
+
+describe('the room capacity check on create', () => {
+  it('refuses to save when the rooms cannot be read, as the clash check does', async () => {
+    db = createFakeDb({ private_bookings: [], private_booking_items: [], venue_spaces: [] })
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+    const rpcs: string[] = []
+    db.onRpc((name) => {
+      rpcs.push(name)
+      if (name === 'get_private_booking_conflicts') return { data: [], error: null }
+      throw new Error(`Unexpected rpc ${name}`)
+    })
+    db.failNext({ table: 'venue_spaces', operation: 'select', message: 'venue_spaces unavailable' })
+
+    await expect(createBooking({
+      customer_first_name: 'Sam',
+      customer_id: 'cust-1',
+      event_date: '2027-03-20',
+      start_time: '18:00',
+      end_time: '23:00',
+      guest_count: 40,
+      created_by: USER,
+      items: [{ item_type: 'space', space_id: 'space-1', description: 'Dining Room', quantity: 1, unit_price: 100 }],
+    } as Parameters<typeof createBooking>[0])).rejects.toThrow('Could not check how many guests these rooms hold')
+    expect(rpcs).not.toContain('create_private_booking_transaction')
   })
 })
