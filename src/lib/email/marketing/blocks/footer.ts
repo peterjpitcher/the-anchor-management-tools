@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, VENUE, venueContactRows } from './shared'
 
 /**
  * Cream footer: address, phone, socials, why this email arrived, and the unsubscribe link.
@@ -62,18 +63,17 @@ export const footer = defineBlock<FooterData>({
       : ''
 
     return `<tr><td bgcolor="${GUEST.sunk}" align="center" style="background-color:${GUEST.sunk};padding:30px 32px 34px">
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.accentText};padding-bottom:10px">Where everyone&rsquo;s welcome</div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:21px;color:${GUEST.textMuted}">The Anchor, Horton Road, Stanwell Moor, Surrey TW19 6AQ<br>01753 682707 &middot; <a href="https://www.the-anchor.pub" style="color:${GUEST.textMuted};text-decoration:underline">the-anchor.pub</a></div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:21px;color:${GUEST.textMuted};padding-top:12px"><a href="https://www.facebook.com/theanchorpubsm/" style="color:${GUEST.textMuted};text-decoration:underline">Facebook</a> &nbsp;&middot;&nbsp; <a href="https://www.instagram.com/theanchor.pub/" style="color:${GUEST.textMuted};text-decoration:underline">Instagram</a></div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:12px;line-height:19px;color:#8f897e;padding-top:16px">${escapeEmailText(data.reason_for_contact)}<br><a href="${escapeEmailText(data.unsubscribe_url)}" style="color:#8f897e;text-decoration:underline">Unsubscribe</a>${privacyLink} &nbsp;&middot;&nbsp; &copy; ${escapeEmailText(data.year)} The Anchor, Stanwell Moor Village</div>
+<div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.accentText};padding-bottom:10px">Where everyone&rsquo;s welcome</div>
+${venueContactRows({ contact: GUEST.textMuted, social: GUEST.textMuted })}
+<div style="font-family:${FONT_SANS};font-size:12px;line-height:19px;color:#8f897e;padding-top:16px">${escapeEmailText(data.reason_for_contact)}<br><a href="${escapeEmailText(data.unsubscribe_url)}" style="color:#8f897e;text-decoration:underline">Unsubscribe</a>${privacyLink} &nbsp;&middot;&nbsp; &copy; ${escapeEmailText(data.year)} The Anchor, Stanwell Moor Village</div>
 </td></tr>
 `
   },
   text: (data) =>
     [
       '',
-      'The Anchor, Horton Road, Stanwell Moor, Surrey TW19 6AQ',
-      '01753 682707 . https://www.the-anchor.pub',
+      VENUE.address,
+      `${VENUE.phone} . ${VENUE.siteUrl}`,
       '',
       data.reason_for_contact,
       `Unsubscribe: ${data.unsubscribe_url}`,

@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * Solid gold strip for a real constraint: a genuine date or a genuine capacity limit.
@@ -36,7 +37,7 @@ export const deadlineBar = defineBlock<DeadlineBarData>({
     link_url: 'https://www.the-anchor.pub/christmas-parties',
   },
   render: (data) =>
-    `<tr><td bgcolor="${GUEST.goldDark}" align="center" style="background-color:${GUEST.goldDark};padding:15px 32px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;line-height:22px;color:${GUEST.buttonText}">${escapeEmailText(data.text)} <a href="${escapeEmailUrl(data.link_url)}" style="color:${GUEST.buttonText};text-decoration:underline">${escapeEmailText(data.link_label)}</a></td></tr>
+    `<tr><td bgcolor="${GUEST.goldDark}" align="center" style="background-color:${GUEST.goldDark};padding:15px 32px;font-family:${FONT_SANS};font-size:14px;font-weight:600;line-height:22px;color:${GUEST.buttonText}">${escapeEmailText(data.text)} <a href="${escapeEmailUrl(data.link_url)}" style="color:${GUEST.buttonText};text-decoration:underline">${escapeEmailText(data.link_label)}</a></td></tr>
 `,
   text: (data) => `${data.text} ${data.link_label}: ${data.link_url}\n`,
 })

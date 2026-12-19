@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * A single event, with the green date badge on the left and a link out on the right.
@@ -45,9 +46,9 @@ export const eventRow = defineBlock<EventRowData>({
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>
 <tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:32px"><table role="presentation" width="536" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:536px;border-collapse:collapse;background-color:${GUEST.surface};border:1px solid ${GUEST.border}"><tbody>
 <tr>
-<td width="86" align="center" valign="middle" bgcolor="${GUEST.green}" style="width:86px;background-color:${GUEST.green};padding:16px 0"><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.16em;text-transform:uppercase;color:${GUEST.goldBright}">${escapeEmailText(data.day)}</div><div style="font-family:'DM Serif Display',Georgia,'Times New Roman',serif;font-size:30px;line-height:34px;color:${GUEST.surface}">${escapeEmailText(data.date)}</div><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.16em;text-transform:uppercase;color:${GUEST.goldBright}">${escapeEmailText(data.month)}</div></td>
-<td valign="middle" style="padding:16px 20px"><div style="font-family:'DM Serif Display',Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:${GUEST.green}">${escapeEmailText(data.title)}</div><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:${GUEST.textMuted};padding-top:2px">${escapeEmailText(data.detail)}</div></td>
-<td width="112" valign="middle" align="right" style="width:112px;padding:16px 20px 16px 0;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;line-height:22px"><a href="${escapeEmailUrl(data.url)}" style="color:${GUEST.accentText};text-decoration:none">Book now &rarr;</a></td>
+<td width="86" align="center" valign="middle" bgcolor="${GUEST.green}" style="width:86px;background-color:${GUEST.green};padding:16px 0"><div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.16em;text-transform:uppercase;color:${GUEST.goldBright}">${escapeEmailText(data.day)}</div><div style="font-family:${FONT_SERIF};font-size:30px;line-height:34px;color:${GUEST.surface}">${escapeEmailText(data.date)}</div><div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.16em;text-transform:uppercase;color:${GUEST.goldBright}">${escapeEmailText(data.month)}</div></td>
+<td valign="middle" style="padding:16px 20px"><div style="font-family:${FONT_SERIF};font-size:22px;line-height:28px;color:${GUEST.green}">${escapeEmailText(data.title)}</div><div style="font-family:${FONT_SANS};font-size:14px;line-height:22px;color:${GUEST.textMuted};padding-top:2px">${escapeEmailText(data.detail)}</div></td>
+<td width="112" valign="middle" align="right" style="width:112px;padding:16px 20px 16px 0;font-family:${FONT_SANS};font-size:14px;font-weight:600;line-height:22px"><a href="${escapeEmailUrl(data.url)}" style="color:${GUEST.accentText};text-decoration:none">Book now &rarr;</a></td>
 </tr>
 </tbody></table></td></tr>
 </tbody></table>`,

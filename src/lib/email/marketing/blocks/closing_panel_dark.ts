@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SCRIPT, pillButtonCell } from './shared'
 
 /**
  * The dark closing panel: script line, short ask, gold button, ticks, phone and WhatsApp.
@@ -62,11 +63,11 @@ export const closingPanelDark = defineBlock<ClosingPanelDarkData>({
 
     return `
 <tr><td bgcolor="${GUEST.greenDeep}" style="background-color:${GUEST.greenDeep};padding:38px 32px 34px" align="center">
-<div style="font-family:'Clicker Script','Segoe Script','Brush Script MT',cursive;font-size:32px;line-height:38px;color:${GUEST.goldBright};padding-bottom:6px">${escapeEmailText(data.script_line)}</div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:26px;color:${GUEST.creamText};padding-bottom:22px">${escapeEmailText(data.body)}</div>
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 auto"><tbody><tr><td align="center" bgcolor="${GUEST.buttonBg}" style="background-color:${GUEST.buttonBg};border-radius:999px"><a href="${escapeEmailUrl(data.cta_url)}" style="display:block;padding:15px 34px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:20px;color:${GUEST.buttonText};text-decoration:none">${escapeEmailText(data.cta_label)}</a></td></tr></tbody></table>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:21px;color:#7a8b7f;padding-top:14px">${reassurance}</div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:24px;color:${GUEST.creamText};padding-top:22px">Or call <a href="${escapeEmailUrl(data.phone_url)}" style="${LINK_STYLE}">${escapeEmailText(data.phone_label)}</a>, or send us a <a href="${escapeEmailUrl(data.whatsapp_url)}" style="${LINK_STYLE}">${escapeEmailText(data.whatsapp_label)}</a> on the same number</div>
+<div style="font-family:${FONT_SCRIPT};font-size:32px;line-height:38px;color:${GUEST.goldBright};padding-bottom:6px">${escapeEmailText(data.script_line)}</div>
+<div style="font-family:${FONT_SANS};font-size:16px;line-height:26px;color:${GUEST.creamText};padding-bottom:22px">${escapeEmailText(data.body)}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 auto"><tbody><tr>${pillButtonCell({ href: escapeEmailUrl(data.cta_url), label: escapeEmailText(data.cta_label), padding: '15px 34px', fontSize: '16px', textColour: GUEST.buttonText, fill: GUEST.buttonBg })}</tr></tbody></table>
+<div style="font-family:${FONT_SANS};font-size:13px;line-height:21px;color:#7a8b7f;padding-top:14px">${reassurance}</div>
+<div style="font-family:${FONT_SANS};font-size:15px;line-height:24px;color:${GUEST.creamText};padding-top:22px">Or call <a href="${escapeEmailUrl(data.phone_url)}" style="${LINK_STYLE}">${escapeEmailText(data.phone_label)}</a>, or send us a <a href="${escapeEmailUrl(data.whatsapp_url)}" style="${LINK_STYLE}">${escapeEmailText(data.whatsapp_label)}</a> on the same number</div>
 </td></tr>
 `
   },

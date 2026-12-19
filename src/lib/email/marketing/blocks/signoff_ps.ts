@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SCRIPT } from './shared'
 
 /**
  * Sign-off with a script signature, then a P.S.
@@ -36,9 +37,9 @@ export const signoffPs = defineBlock<SignoffPsData>({
   },
   render: (data) =>
     `
-<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:30px 32px 0;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:27px;color:${GUEST.text}">${escapeEmailText(data.signoff)}</td></tr>
-<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:2px 32px 0;font-family:'Clicker Script','Segoe Script','Brush Script MT',cursive;font-size:34px;line-height:42px;color:${GUEST.green}">${escapeEmailText(data.signature)}</td></tr>
-<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:18px 32px 32px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:25px;color:${GUEST.text}"><strong style="color:${GUEST.green}">P.S.</strong> ${escapeEmailText(data.ps_body)} <a href="${escapeEmailUrl(data.ps_link_url)}" style="color:${GUEST.accentText};font-weight:600;text-decoration:none">${escapeEmailText(data.ps_link_label)}</a></td></tr>
+<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:30px 32px 0;font-family:${FONT_SANS};font-size:16px;line-height:27px;color:${GUEST.text}">${escapeEmailText(data.signoff)}</td></tr>
+<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:2px 32px 0;font-family:${FONT_SCRIPT};font-size:34px;line-height:42px;color:${GUEST.green}">${escapeEmailText(data.signature)}</td></tr>
+<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:18px 32px 32px;font-family:${FONT_SANS};font-size:15px;line-height:25px;color:${GUEST.text}"><strong style="color:${GUEST.green}">P.S.</strong> ${escapeEmailText(data.ps_body)} <a href="${escapeEmailUrl(data.ps_link_url)}" style="color:${GUEST.accentText};font-weight:600;text-decoration:none">${escapeEmailText(data.ps_link_label)}</a></td></tr>
 `,
   text: (data) =>
     `\n${data.signoff}\n${data.signature}\n\nP.S. ${data.ps_body} ${data.ps_link_label}: ${data.ps_link_url}\n`,

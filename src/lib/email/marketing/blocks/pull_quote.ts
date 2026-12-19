@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SCRIPT } from './shared'
 
 /**
  * Clicker Script line on sand, for a moment of brand warmth.
@@ -34,7 +35,7 @@ export const pullQuote = defineBlock<PullQuoteData>({
   },
   render: (data) =>
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>
-<tr><td bgcolor="${GUEST.sand}" align="center" style="background-color:${GUEST.sand};padding:34px 44px"><div style="font-family:'Clicker Script','Segoe Script','Brush Script MT',cursive;font-size:34px;line-height:42px;color:${GUEST.accentText};padding-bottom:8px">${escapeEmailText(data.script_line)}</div><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:26px;color:${GUEST.text}">${escapeEmailText(data.body)}</div></td></tr>
+<tr><td bgcolor="${GUEST.sand}" align="center" style="background-color:${GUEST.sand};padding:34px 44px"><div style="font-family:${FONT_SCRIPT};font-size:34px;line-height:42px;color:${GUEST.accentText};padding-bottom:8px">${escapeEmailText(data.script_line)}</div><div style="font-family:${FONT_SANS};font-size:16px;line-height:26px;color:${GUEST.text}">${escapeEmailText(data.body)}</div></td></tr>
 </tbody></table>`,
   text: (data) =>
     `${data.script_line}\n${data.body}\n`,

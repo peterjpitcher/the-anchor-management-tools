@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Numbered steps in green circles, mirroring the booking explainer on the website.
@@ -52,13 +53,13 @@ export const steps = defineBlock<StepsData>({
   render: (data) => {
     const rows: string[] = [
       `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>`,
-      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:32px 32px 8px;font-family:'DM Serif Display',Georgia,'Times New Roman',serif;font-size:26px;line-height:32px;letter-spacing:-0.02em;color:${GUEST.green}">${escapeEmailText(data.heading)}</td></tr>`,
+      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:32px 32px 8px;font-family:${FONT_SERIF};font-size:26px;line-height:32px;letter-spacing:-0.02em;color:${GUEST.green}">${escapeEmailText(data.heading)}</td></tr>`,
       `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:0 32px 30px"><table role="presentation" width="536" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:536px;border-collapse:collapse"><tbody>`,
     ]
 
     data.steps.forEach((step, index) => {
       rows.push(
-        `<tr><td width="44" valign="top" style="width:44px;padding:18px 0 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tbody><tr><td align="center" bgcolor="${GUEST.green}" width="32" height="32" style="width:32px;height:32px;background-color:${GUEST.green};border-radius:999px;font-family:'Outfit',Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;color:${GUEST.surface}">${index + 1}</td></tr></tbody></table></td><td valign="top" style="padding:18px 0 0"><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:24px;color:${GUEST.text}">${escapeEmailText(step.title)}</div><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:${GUEST.textMuted}">${escapeEmailText(step.body)}</div></td></tr>`,
+        `<tr><td width="44" valign="top" style="width:44px;padding:18px 0 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tbody><tr><td align="center" bgcolor="${GUEST.green}" width="32" height="32" style="width:32px;height:32px;background-color:${GUEST.green};border-radius:999px;font-family:'Outfit',Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;color:${GUEST.surface}">${index + 1}</td></tr></tbody></table></td><td valign="top" style="padding:18px 0 0"><div style="font-family:${FONT_SANS};font-size:16px;font-weight:600;line-height:24px;color:${GUEST.text}">${escapeEmailText(step.title)}</div><div style="font-family:${FONT_SANS};font-size:14px;line-height:22px;color:${GUEST.textMuted}">${escapeEmailText(step.body)}</div></td></tr>`,
       )
     })
 

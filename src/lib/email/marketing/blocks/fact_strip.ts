@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * White strip of label and value rows, ruled off top and bottom.
@@ -44,7 +45,7 @@ export const factStrip = defineBlock<FactStripData>({
 ${data.rows
   .map((row, index) => {
     const rule = index === data.rows.length - 1 ? '' : 'border-bottom:1px solid #efe9dd;'
-    return `<tr><td width="150" style="width:150px;padding:14px 0;${rule}font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}" valign="top">${escapeEmailText(row.label)}</td><td style="padding:14px 0;${rule}font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:${GUEST.text}" valign="top">${escapeEmailText(row.value)}</td></tr>`
+    return `<tr><td width="150" style="width:150px;padding:14px 0;${rule}font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}" valign="top">${escapeEmailText(row.label)}</td><td style="padding:14px 0;${rule}font-family:${FONT_SANS};font-size:15px;line-height:22px;color:${GUEST.text}" valign="top">${escapeEmailText(row.value)}</td></tr>`
   })
   .join('\n')}
 </tbody></table>

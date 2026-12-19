@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock, type EmailImage } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Two 260px cards side by side, for a pair of things of equal weight.
@@ -32,8 +33,6 @@ const IMAGE_WIDTH = 258
  */
 const PLACEHOLDER_SRC = 'img/slot-1x1.png'
 
-const SANS = "'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif"
-const SERIF = "'DM Serif Display',Georgia,'Times New Roman',serif"
 
 const cardImageSchema: z.ZodType<EmailImage> = z.object({
   /** Empty keeps the designer's placeholder. Otherwise an absolute https URL. */
@@ -63,8 +62,8 @@ function cardCell(card: TwoUpCard): string[] {
   return [
     `<td width="260" valign="top" class="stack" style="width:260px"><table role="presentation" width="260" cellpadding="0" cellspacing="0" border="0" class="stack" style="width:100%;max-width:260px;border-collapse:collapse;background-color:${GUEST.surface};border:1px solid ${GUEST.border}"><tbody>`,
     `<tr><td style="padding:0;font-size:0;line-height:0"><img src="${src}" width="${card.image.width}" height="${card.image.height}" alt="${escapeEmailText(card.image.alt)}" style="display:block;width:100%;max-width:100%;height:auto;border:0"></td></tr>`,
-    `<tr><td style="padding:18px 18px 0;font-family:${SERIF};font-size:21px;line-height:27px;color:${GUEST.green}">${escapeEmailText(card.heading)}</td></tr>`,
-    `<tr><td style="padding:8px 18px 20px;font-family:${SANS};font-size:14px;line-height:22px;color:${GUEST.textMuted}">${escapeEmailText(card.body)}</td></tr>`,
+    `<tr><td style="padding:18px 18px 0;font-family:${FONT_SERIF};font-size:21px;line-height:27px;color:${GUEST.green}">${escapeEmailText(card.heading)}</td></tr>`,
+    `<tr><td style="padding:8px 18px 20px;font-family:${FONT_SANS};font-size:14px;line-height:22px;color:${GUEST.textMuted}">${escapeEmailText(card.body)}</td></tr>`,
     `</tbody></table></td>`,
   ]
 }
