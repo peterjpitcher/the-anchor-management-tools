@@ -1,5 +1,6 @@
 import { differenceInYears, parseISO } from 'date-fns';
 import { calculatePaidHours, computePlannedShiftPremiumPay } from '@/lib/rota/pay-calculator';
+import { HOLIDAY_PAY_PERCENTAGE } from '@/lib/rota/constants';
 
 export type RotaSummaryPayrollPeriod = {
   year: number;
@@ -322,7 +323,9 @@ export function buildRotaSummary(input: {
 
     // Fold any premium (whole-shift or windowed) into the estimated cost via
     // the shared window-aware pay calculator, so the estimate matches payroll.
-    const cost = computePlannedShiftPremiumPay(
+    // Staff are on rolled-up holiday pay (12.07% on every hour), so the wage cost the
+    // managers see includes it: a total without it understates what the week costs.
+    const basicPay = computePlannedShiftPremiumPay(
       shift.shift_date,
       shift.start_time,
       shift.end_time,
@@ -337,6 +340,7 @@ export function buildRotaSummary(input: {
       },
       shift.is_overnight,
     ).pay;
+    const cost = round2(basicPay * (1 + HOLIDAY_PAY_PERCENTAGE));
     if (isInPayrollPeriod) {
       employeeTotal.estimatedCost = round2((employeeTotal.estimatedCost ?? 0) + cost);
       employeeTotal.costedShiftCount += 1;

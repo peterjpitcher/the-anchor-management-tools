@@ -1591,7 +1591,7 @@ export default function RotaGrid({
           <Stat
             label="Wages"
             value={canViewSpend ? formatMoney(periodSummary.weekTotals.estimatedCost) : 'Hidden'}
-            hint={canViewSpend ? `${uncostedShiftCount} uncosted` : undefined}
+            hint={canViewSpend ? `Incl. holiday pay · ${uncostedShiftCount} uncosted` : undefined}
             tone={ROTA_STAT_TONE[wagesTone]}
           />
         )}

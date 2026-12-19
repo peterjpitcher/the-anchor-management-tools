@@ -55,8 +55,13 @@ export function PayrollSummaryBar({ rows }: PayrollSummaryBarProps) {
         tone={stats.hasCutoffRows ? ROTA_STAT_TONE[PAYROLL_VARIANCE_TONE[varianceState]] : 'default'}
       />
       <Stat
-        label="Earned to date"
-        value={stats.hasCutoffRows ? `£${stats.earnedToDate.toFixed(2)}` : NO_VALUE}
+        label="Earned to date, incl. holiday pay"
+        value={stats.hasCutoffRows ? `£${stats.totalCostToDate.toFixed(2)}` : NO_VALUE}
+        hint={
+          stats.hasCutoffRows
+            ? `£${stats.earnedToDate.toFixed(2)} basic + £${stats.holidayPayToDate.toFixed(2)} holiday pay`
+            : undefined
+        }
         tone={stats.hasCutoffRows ? ROTA_STAT_TONE[PAYROLL_EARNED_TONE] : 'default'}
       />
     </StatGrid>
