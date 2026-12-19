@@ -2156,10 +2156,100 @@
     "name": "endDate",
     "type": "string",
     "optional": true
+   },
+   {
+    "name": "limit",
+    "type": "number",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Recent changes to one employee record, newest first: by default the last 30 days. `limit`\ncaps the rows read (the profile's Recent Changes panel asks for five).",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeAttachmentsPage",
+  "module": "employee-profile",
+  "export": "getEmployeeAttachmentsPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older documents on an employee record, for \"Show older documents\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeHolidaysTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeHolidaysTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Holidays tab: the dated leave rows (for the totals and the year list), the allowance, and\nthe requests for the current holiday year. The requests for another year come from\ngetLeaveRequests when that year is chosen.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeNotesPage",
+  "module": "employee-profile",
+  "export": "getEmployeeNotesPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older notes on an employee record, for \"Show older notes\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeePayTabData",
+  "module": "employee-profile",
+  "export": "getEmployeePayTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Pay tab: the pay settings, the rate overrides and today's rate. The rate is worked out from\nthe settings and overrides just read, with the age-band rate read alongside them, so nothing is\nread twice and nothing waits on anything else.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeReliabilityTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeReliabilityTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Reliability tab: the employee's reliability scores and recent events.",
   "readOnly": true
  },
  {

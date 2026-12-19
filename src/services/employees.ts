@@ -114,12 +114,20 @@ function escapeCsvCell(rawValue: string): string {
   return safeValue;
 }
 
+/** How many notes and documents the employee page shows before "Show older". */
+export const EMPLOYEE_PROFILE_NOTES_LIMIT = 50;
+export const EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT = 50;
+
 export interface EmployeeDetailData {
   employee: Employee;
   financialDetails: EmployeeFinancialDetails | null;
   healthRecord: EmployeeHealthRecord | null;
+  /** The newest notes, EMPLOYEE_PROFILE_NOTES_LIMIT at most. `notesHasMore` says older ones exist. */
   notes: EmployeeNoteWithAuthor[];
+  notesHasMore: boolean;
+  /** The newest documents, EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT at most. */
   attachments: EmployeeAttachment[];
+  attachmentsHasMore: boolean;
   attachmentCategories: AttachmentCategory[];
   emergencyContacts: EmployeeEmergencyContact[];
   rightToWork: (EmployeeRightToWork & { photo_storage_path?: string | null }) | null;
@@ -1859,8 +1867,9 @@ export class EmployeeService {
     ] = await Promise.all([
       supabase.from('employee_financial_details').select('*').eq('employee_id', employeeId).maybeSingle(),
       supabase.from('employee_health_records').select('*').eq('employee_id', employeeId).maybeSingle(),
-      supabase.from('employee_notes').select('*').eq('employee_id', employeeId).order('created_at', { ascending: false }),
-      supabase.from('employee_attachments').select('*').eq('employee_id', employeeId).order('uploaded_at', { ascending: false }),
+      // One row past the limit, to tell whether there are older ones to offer.
+      supabase.from('employee_notes').select('*').eq('employee_id', employeeId).order('created_at', { ascending: false }).limit(EMPLOYEE_PROFILE_NOTES_LIMIT + 1),
+      supabase.from('employee_attachments').select('*').eq('employee_id', employeeId).order('uploaded_at', { ascending: false }).limit(EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT + 1),
       supabase.from('attachment_categories').select('*').order('category_name', { ascending: true }),
       supabase.from('employee_emergency_contacts').select('*').eq('employee_id', employeeId).order('created_at', { ascending: false }),
       supabase.from('employee_right_to_work').select('*').eq('employee_id', employeeId).maybeSingle(),
@@ -1897,14 +1906,18 @@ export class EmployeeService {
     const bookedTimeOff = answers.find((row) => row.question === 'booked_time_off') ?? null;
     const rightToWorkNotice = answers.find((row) => row.question === 'right_to_work_notice') ?? null;
 
-    const notes = await enrichNotesWithAuthors(notesResult.data ?? [], supabase);
+    const noteRows = notesResult.data ?? [];
+    const attachmentRows = attachmentsResult.data ?? [];
+    const notes = await enrichNotesWithAuthors(noteRows.slice(0, EMPLOYEE_PROFILE_NOTES_LIMIT), supabase);
 
     return {
       employee: stripServerOnlyEmployeeFields(employee),
       financialDetails: financialResult.data ?? null,
       healthRecord: healthResult.data ?? null,
       notes,
-      attachments: attachmentsResult.data ?? [],
+      notesHasMore: noteRows.length > EMPLOYEE_PROFILE_NOTES_LIMIT,
+      attachments: attachmentRows.slice(0, EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT),
+      attachmentsHasMore: attachmentRows.length > EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT,
       attachmentCategories: attachmentCategoriesResult.data ?? [],
       emergencyContacts: emergencyContactsResult.data ?? [],
       rightToWork: rightToWorkResult.data ?? null,
@@ -1915,6 +1928,48 @@ export class EmployeeService {
       },
       loadErrors,
     };
+  }
+
+  /** A page of an employee's notes, newest first, from `offset`, with whether more follow. */
+  static async getEmployeeNotesPage(
+    employeeId: string,
+    offset: number,
+    limit: number = EMPLOYEE_PROFILE_NOTES_LIMIT,
+  ): Promise<{ notes: EmployeeNoteWithAuthor[]; hasMore: boolean }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('employee_notes')
+      .select('*')
+      .eq('employee_id', employeeId)
+      .order('created_at', { ascending: false })
+      .range(offset, offset + limit);
+    if (error) {
+      console.error('[EmployeeService] notes page fetch failed', error);
+      throw new Error('The older notes could not be loaded. Please try again.');
+    }
+    const rows = data ?? [];
+    return { notes: await enrichNotesWithAuthors(rows.slice(0, limit), supabase), hasMore: rows.length > limit };
+  }
+
+  /** A page of an employee's documents, newest first, from `offset`, with whether more follow. */
+  static async getEmployeeAttachmentsPage(
+    employeeId: string,
+    offset: number,
+    limit: number = EMPLOYEE_PROFILE_ATTACHMENTS_LIMIT,
+  ): Promise<{ attachments: EmployeeAttachment[]; hasMore: boolean }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('employee_attachments')
+      .select('*')
+      .eq('employee_id', employeeId)
+      .order('uploaded_at', { ascending: false })
+      .range(offset, offset + limit);
+    if (error) {
+      console.error('[EmployeeService] attachments page fetch failed', error);
+      throw new Error('The older documents could not be loaded. Please try again.');
+    }
+    const rows = data ?? [];
+    return { attachments: rows.slice(0, limit), hasMore: rows.length > limit };
   }
 
   static async getEmployeeByIdForEdit(employeeId: string): Promise<EmployeeEditData> {

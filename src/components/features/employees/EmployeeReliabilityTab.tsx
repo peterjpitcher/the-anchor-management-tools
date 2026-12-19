@@ -1,5 +1,3 @@
-'use client';
-
 import { Alert, Badge, Card, CardBody, CardHeader, DescriptionList, Empty, Stat } from '@/ds';
 import { RELIABILITY_LOW_SAMPLE_TONE, RELIABILITY_NO_SHIFTS_LABEL, reliabilityEventTone } from '@/app/(authenticated)/employees/_shared/status-ui';
 import {

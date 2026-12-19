@@ -1,7 +1,6 @@
 'use client'
 
 import { useRef, useState, useTransition, type FormEvent } from 'react'
-import { useRouter } from 'next/navigation'
 import { addEmployeeAttachment } from '@/app/actions/employeeActions'
 import type { AttachmentFormState } from '@/types/actions'
 import type { AttachmentCategory } from '@/types/database'
@@ -31,7 +30,6 @@ export default function AddEmployeeAttachmentForm({
   categories
 }: AddEmployeeAttachmentFormProps) {
   const hasCategories = categories.length > 0
-  const router = useRouter()
   const [state, setState] = useState<AttachmentFormState>(null)
   const [isUploading, startTransition] = useTransition()
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -76,7 +74,7 @@ export default function AddEmployeeAttachmentForm({
           formRef.current?.reset()
           setSelectedFile(null)
           setSelectedCategoryId('')
-          router.refresh()
+          // The action revalidates the employee page, which brings the new document into the list.
         }
       } catch (error) {
         console.error('Attachment save failed:', error)

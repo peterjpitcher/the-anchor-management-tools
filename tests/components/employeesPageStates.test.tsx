@@ -108,7 +108,8 @@ describe('employees pages on the page contract', () => {
     render(<FinancialDetailsTab employeeId="e1" financialDetails={null} canEdit />)
     render(<HealthRecordsTab employeeId="e1" healthRecord={null} canEdit />)
     render(<EmergencyContactsTab employeeId="e1" contacts={[]} canEdit />)
-    render(<EmployeeRecentChanges employeeId="e1" />)
+    // A server component: it loads on the server, so the test awaits it.
+    render(await EmployeeRecentChanges({ employeeId: 'e1' }))
     expect(await screen.findByText('No changes in the last 30 days')).toBeInTheDocument()
     expect(screen.getByText('No emergency contacts yet')).toBeInTheDocument()
   })

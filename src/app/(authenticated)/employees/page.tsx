@@ -37,15 +37,17 @@ export default async function EmployeesPage({ searchParams }: PageProps) {
     statusFilter = statusParam as EmployeeStatus
   }
 
-  const initialData = await getEmployeesRoster({
-    statusFilter,
-    searchTerm,
-    page,
-    pageSize: 50
-  })
-
-  // The right to work switch is for people who can manage employees only.
-  const enforceSwitch = canManage ? await getRightToWorkEnforceSwitch() : null
+  // The roster and the right to work switch are independent, so they load side by side.
+  // The switch is for people who can manage employees only.
+  const [initialData, enforceSwitch] = await Promise.all([
+    getEmployeesRoster({
+      statusFilter,
+      searchTerm,
+      page,
+      pageSize: 50
+    }),
+    canManage ? getRightToWorkEnforceSwitch() : Promise.resolve(null),
+  ])
 
   return (
     <EmployeesClient

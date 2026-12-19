@@ -1651,14 +1651,14 @@ export async function updateOnboardingChecklist(
   employeeId: string,
   field: string,
   checked: boolean
-): Promise<{ error?: string; success?: boolean }> {
+): Promise<{ error?: string; success?: boolean; data?: { completed: boolean; date: string | null } }> {
   const hasPermission = await checkUserPermission('employees', 'edit');
   if (!hasPermission) {
     return { error: 'Insufficient permissions to update onboarding checklist.' };
   }
 
   try {
-    await EmployeeService.updateOnboardingChecklist(employeeId, field, checked);
+    const saved = await EmployeeService.updateOnboardingChecklist(employeeId, field, checked);
 
     const userInfo = await getCurrentUser();
     await logAuditEvent({
@@ -1675,8 +1675,13 @@ export async function updateOnboardingChecklist(
       }
     });
 
-    revalidatePath(`/employees/${employeeId}`);
-    return { success: true };
+    // No page revalidation: the checklist tab updates its own row from this result, so a tick
+    // does not re-render (and re-load) the whole employee record.
+    const dateField = ONBOARDING_FIELD_CONFIG[field as OnboardingChecklistField]?.dateField;
+    return {
+      success: true,
+      data: { completed: Boolean(checked), date: dateField ? (saved[dateField] ?? null) : null },
+    };
   } catch (error: unknown) {
     console.error('Error updating onboarding checklist:', errorFields(error));
     // A service refusal (the signed agreement) is shown as written; database text never is.

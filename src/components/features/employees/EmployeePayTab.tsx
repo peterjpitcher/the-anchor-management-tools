@@ -48,6 +48,8 @@ interface EmployeePayTabProps {
   readOnlyReason?: string | null;
   /** Why the pay settings or rate overrides could not be loaded. The tab then says so. */
   loadError?: string | null;
+  /** Called after a save, so the loader can work out the current rate again. */
+  onChanged?: () => void;
 }
 
 function formatRate(rate: number) {
@@ -73,6 +75,7 @@ export default function EmployeePayTab({
   currentRateError,
   readOnlyReason,
   loadError,
+  onChanged,
 }: EmployeePayTabProps) {
   // Pay settings state
   const [payType, setPayType] = useState<'hourly' | 'salaried'>(
@@ -118,6 +121,7 @@ export default function EmployeePayTab({
       }
       toast.success('Pay settings saved');
       setSettingsEditing(false);
+      onChanged?.();
     });
   };
 
@@ -143,6 +147,7 @@ export default function EmployeePayTab({
       setOverrideRate('');
       setOverrideEffectiveFrom('');
       setShowOverrideForm(false);
+      onChanged?.();
     });
   };
 
@@ -178,6 +183,7 @@ export default function EmployeePayTab({
           .sort((a, b) => b.effective_from.localeCompare(a.effective_from))
       );
       setEditingOverrideId(null);
+      onChanged?.();
     });
   };
 
