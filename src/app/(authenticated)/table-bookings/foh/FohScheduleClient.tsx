@@ -44,7 +44,7 @@ import { FohTimeline } from './components/FohTimeline'
 import { FohUnassignedBookings } from './components/FohUnassignedBookings'
 import { FohOutsideBookings } from './components/FohOutsideBookings'
 import { FohBookingDetailModal } from './components/FohBookingDetailModal'
-import { FohCreateBookingModal } from './components/FohCreateBookingModal'
+import { FohCreateBookingDialog } from './components/FohCreateBookingDialog'
 import { FohPartySizeModal, FohWalkoutModal } from './components/FohMiniModals'
 import type { ChristmasPartyChange } from '@/components/features/table-bookings/ChristmasCourseFields'
 import { FohChangeTimeModal } from './components/FohChangeTimeModal'
@@ -661,44 +661,12 @@ export function FohScheduleClient({
         canManageDeposit={canWaiveDeposit}
       />
 
-      <FohCreateBookingModal
-        open={createBooking.isCreateModalOpen}
-        serviceDateNow={serviceDateNow}
-        createMode={createBooking.createMode}
-        createForm={createBooking.createForm}
-        canWaiveDeposit={canWaiveDeposit}
+      <FohCreateBookingDialog
+        createBooking={createBooking}
         canEdit={canEdit}
-        walkInTargetTable={createBooking.walkInTargetTable}
-        submittingBooking={createBooking.submittingBooking}
-        customerQuery={createBooking.customerQuery}
-        completedCustomerSearchQuery={createBooking.completedCustomerSearchQuery}
-        customerResults={createBooking.customerResults}
-        selectedCustomer={createBooking.selectedCustomer}
-        searchingCustomers={createBooking.searchingCustomers}
-        eventOptions={createBooking.eventOptions}
-        loadingEventOptions={createBooking.loadingEventOptions}
-        eventOptionsError={createBooking.eventOptionsError}
-        selectedEventOption={createBooking.selectedEventOption}
-        overlappingEventForTable={createBooking.overlappingEventForTable}
-        tableEventPromptAcknowledgedEventId={createBooking.tableEventPromptAcknowledgedEventId}
-        walkInPurposeAutoSelectionEnabled={createBooking.walkInPurposeAutoSelectionEnabled}
-        formRequiresDeposit={createBooking.formRequiresDeposit}
-        seasonalPeriod={createBooking.seasonalPeriod}
-        christmasPreorderCutoffDays={createBooking.christmasPreorderCutoffDays}
-        seasonalAnswer={createBooking.seasonalAnswer}
-        onSetSeasonalAnswer={createBooking.setSeasonalAnswer}
+        canWaiveDeposit={canWaiveDeposit}
+        serviceDateNow={serviceDateNow}
         errorMessage={errorMessage}
-        onClose={createBooking.closeCreateModal}
-        onSubmit={createBooking.handleCreateBooking}
-        onSetCreateForm={createBooking.setCreateForm}
-        onSetCustomerQuery={createBooking.setCustomerQuery}
-        onSelectCustomer={(customer) => {
-          createBooking.setSelectedCustomer(customer)
-          createBooking.setCreateForm((c) => ({ ...c, phone: customer.mobile_e164 || customer.mobile_number || '' }))
-        }}
-        onClearCustomer={() => { createBooking.setSelectedCustomer(null); createBooking.setCustomerQuery(''); createBooking.setCustomerResults([]) }}
-        onSetTableEventPromptAcknowledgedEventId={createBooking.setTableEventPromptAcknowledgedEventId}
-        onSetWalkInPurposeAutoSelectionEnabled={createBooking.setWalkInPurposeAutoSelectionEnabled}
         onSetErrorMessage={setErrorMessage}
       />
 
