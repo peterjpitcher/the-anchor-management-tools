@@ -8368,6 +8368,11 @@
     "name": "month",
     "type": "number",
     "optional": false
+   },
+   {
+    "name": "payOutsideRota",
+    "type": "boolean",
+    "optional": true
    }
   ],
   "typeRefs": {},
