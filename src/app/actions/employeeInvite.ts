@@ -29,6 +29,7 @@ import {
   type InviteEmailFailure,
 } from '@/lib/employees/invite-email-failure';
 import { normalisePreferredName } from '@/lib/employees/display-name';
+import { findPreferredNameHolder } from '@/lib/employees/preferred-name-holder';
 import { normalizePersonName } from '@/lib/names';
 import {
   resolveOnboardingSessionError,
@@ -1231,15 +1232,15 @@ export async function saveOnboardingSection(
       // Check it here instead, on the step where the name was actually typed.
       const preferredName = normalisePreferredName(parsed.preferred_name);
       if (preferredName) {
-        const { data: clash } = await adminClient
-          .from('employees')
-          .select('employee_id, first_name, last_name')
-          .in('status', ['Active', 'Started Separation'])
-          .ilike('preferred_name', preferredName)
-          .neq('employee_id', employeeId)
-          .maybeSingle();
+        const clash = await findPreferredNameHolder(adminClient, preferredName, employeeId);
+        if (!clash.ok) {
+          // Without the check a clash would only surface at completion as a constraint error,
+          // on a screen with no field to correct, so ask them to try again now.
+          const message = 'We could not check that preferred name just now. Please try again.';
+          return { success: false, error: message, fieldErrors: { preferred_name: message } };
+        }
 
-        if (clash) {
+        if (clash.holder) {
           const message = `Someone here already goes by "${preferredName}". Please pick something else, for example add your first initial.`;
           return { success: false, error: message, fieldErrors: { preferred_name: message } };
         }
@@ -1575,15 +1576,9 @@ export async function checkPreferredNameAvailability(
   if (boundError) return { available: true };
 
   const adminClient = createAdminClient();
-  const { data: clash } = await adminClient
-    .from('employees')
-    .select('employee_id')
-    .in('status', ['Active', 'Started Separation'])
-    .ilike('preferred_name', trimmed)
-    .neq('employee_id', validation.employee_id)
-    .maybeSingle();
-
-  if (clash) {
+  const clash = await findPreferredNameHolder(adminClient, trimmed, validation.employee_id);
+  // A failed look-up is not a clash; saving the step checks again and says so if it still fails.
+  if (clash.ok && clash.holder) {
     return {
       available: false,
       message: `Someone here already goes by "${trimmed}". Please pick something else, for example add your first initial.`,

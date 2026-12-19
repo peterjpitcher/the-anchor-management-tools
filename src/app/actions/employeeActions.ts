@@ -13,7 +13,8 @@ import { checkUserPermission } from './rbac';
 import { sendEmail } from '@/lib/email/emailService';
 import { formatDateInLondon } from '@/lib/dateUtils';
 import { hashTimeclockPin, isValidTimeclockPin } from '@/lib/timeclock/pin';
-import { displayName, legalName, normalisePreferredName, preferredNameKey, SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name';
+import { displayName, normalisePreferredName } from '@/lib/employees/display-name';
+import { findPreferredNameHolder } from '@/lib/employees/preferred-name-holder';
 import {
   RIGHT_TO_WORK_TYPE_MESSAGE,
   isAllowedRightToWorkType,
@@ -377,49 +378,19 @@ function cleanFormDataForEmployee(formData: FormData, includeFiles = false) {
 // style as the timeclock PIN below.
 
 /**
- * Who, if anyone, already answers to this preferred name.
+ * Who, if anyone, already answers to this preferred name (findPreferredNameHolder).
  *
- * The real guard is the partial unique index employees_preferred_name_active_unique.
- * This look-up exists only so a manager gets told who has the name rather than a raw
- * Postgres error. Matching happens in JS on the normalised key so it lines up exactly
- * with the index (lower(btrim(...))) and so a name containing % or _ is not treated as
- * an ilike wildcard.
+ * The real guard is the partial unique index employees_preferred_name_active_unique. This look-up
+ * exists only so a manager gets told who has the name rather than a raw Postgres error, so a
+ * failed look-up never blocks a save: the index still catches a genuine clash, and
+ * isPreferredNameClash() turns that into a message.
  */
 async function findActivePreferredNameHolder(
   preferredName: string,
   excludeEmployeeId?: string
 ): Promise<string | null> {
-  const key = preferredNameKey(preferredName);
-  if (!key) return null;
-
-  const adminClient = createAdminClient();
-  const { data, error } = await adminClient
-    .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name')
-    // Same scope as the unique index: anyone still on a picker must be tellable
-    // apart, and staff working their notice are still on every one of them.
-    .in('status', [...SELECTABLE_EMPLOYEE_STATUSES])
-    .not('preferred_name', 'is', null);
-
-  if (error) {
-    // Never block a save because the friendly check failed. The unique index still
-    // catches a genuine clash, and isPreferredNameClash() turns that into a message.
-    console.error('Preferred name clash check failed:', error);
-    return null;
-  }
-
-  type PreferredNameRow = {
-    employee_id: string;
-    first_name: string | null;
-    last_name: string | null;
-    preferred_name: string | null;
-  };
-
-  const clash = ((data ?? []) as PreferredNameRow[]).find((row) =>
-    row.employee_id !== excludeEmployeeId && preferredNameKey(row.preferred_name) === key
-  );
-
-  return clash ? legalName(clash) : null;
+  const result = await findPreferredNameHolder(createAdminClient(), preferredName, excludeEmployeeId);
+  return result.ok && result.holder ? result.holder.legalName : null;
 }
 
 function preferredNameClashMessage(preferredName: string, holderLegalName: string | null): string {

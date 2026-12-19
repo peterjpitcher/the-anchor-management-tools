@@ -105,6 +105,7 @@ function matches(row: Row, filters: Array<[string, string, any]>): boolean {
     if (op === 'in') return (value as any[]).includes(actual)
     if (op === 'ilike') return String(actual ?? '').toLowerCase() === String(value).toLowerCase()
     if (op === 'is') return actual === value
+    if (op === 'not.is') return (actual ?? null) !== value
     if (op === 'gt') return actual > value
     return true
   })
@@ -145,6 +146,7 @@ function builder(table: string) {
     in: (c: string, v: any[]) => { filters.push(['in', c, v]); return api },
     ilike: (c: string, v: any) => { filters.push(['ilike', c, v]); return api },
     is: (c: string, v: any) => { filters.push(['is', c, v]); return api },
+    not: (c: string, op: string, v: any) => { filters.push([`not.${op}`, c, v]); return api },
     gt: (c: string, v: any) => { filters.push(['gt', c, v]); return api },
     gte: () => api,
     lte: () => api,
