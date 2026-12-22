@@ -5,7 +5,7 @@ import { Alert, Badge, Card, CardBody, CardHeader, Empty, PageLayout, ProgressBa
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getDepartmentBudgets } from '@/app/actions/budgets';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import { deriveBudgetTargets } from '@/lib/rota/budget-utils';
 import { countsTowardHours } from '@/lib/rota/shift-counting';
 import {
@@ -298,7 +298,7 @@ export default async function RotaDashboardPage() {
     getDepartmentBudgets(month.year),
     // The wage target threshold is configuration, not pay data, but it is only
     // ever displayed alongside cost, so it is only fetched alongside cost.
-    canViewSpend ? getRotaSettings() : Promise.resolve(null),
+    canViewSpend ? loadRotaSettings() : Promise.resolve(null),
     getRotaNavItems(),
   ]);
 
@@ -321,10 +321,11 @@ export default async function RotaDashboardPage() {
   const shifts = (shiftsResult.data ?? []) as DashboardShift[];
   const targetPercent = settings?.wageTargetPercent ?? 0;
 
-  // --- Pay rates, only with payroll:view ------------------------------------
-  let rateContext: RotaRateContext | null = null;
-
-  if (canViewSpend) {
+  // --- Pay rates (payroll:view) and the week's takings (cashing_up:view) ------
+  // The two lookups are independent, so they run side by side rather than one
+  // after the other.
+  const loadRateContext = async (): Promise<RotaRateContext | null> => {
+    if (!canViewSpend) return null;
     const admin = createAdminClient();
     const employeeIds = [
       ...new Set(
@@ -365,19 +366,18 @@ export default async function RotaDashboardPage() {
       if (row.date_of_birth) dobMap.set(row.employee_id, row.date_of_birth);
     }
 
-    rateContext = {
+    return {
       salaryEmployeeIds: new Set(paySettings.filter(row => row.pay_type === 'salaried').map(row => row.employee_id)),
       dobMap,
       rateOverrides: (rateOverridesResult.data ?? []) as RotaRateContext['rateOverrides'],
       ageBands: (ageBandsResult.data ?? []) as RotaRateContext['ageBands'],
       bandRates: (bandRatesResult.data ?? []) as RotaRateContext['bandRates'],
     };
-  }
+  };
 
-  // --- Takings for the week, only with cashing_up:view -----------------------
-  let weekSalesTargets: SalesTargetMap = hiddenSalesTargets(weekDays);
-
-  if (canViewTakings && weekDays.length > 0) {
+  const loadWeekSalesTargets = async (): Promise<SalesTargetMap> => {
+    const hidden = hiddenSalesTargets(weekDays);
+    if (!canViewTakings || weekDays.length === 0) return hidden;
     const { data: siteRow } = await supabase.from('sites').select('id').limit(1).maybeSingle();
 
     if (siteRow?.id) {
@@ -409,7 +409,7 @@ export default async function RotaDashboardPage() {
       const overridesUsable = !overrideResult.error || isMissingOptionalTargetOverridesRelation(overrideResult.error);
 
       if (!defaultTargetResult.error && !actualResult.error && overridesUsable) {
-        weekSalesTargets = resolveSalesTargets(
+        return resolveSalesTargets(
           weekDays,
           (defaultTargetResult.data ?? []).map(row => ({
             day_of_week: row.day_of_week,
@@ -425,7 +425,13 @@ export default async function RotaDashboardPage() {
         );
       }
     }
-  }
+    return hidden;
+  };
+
+  const [rateContext, weekSalesTargets] = await Promise.all([
+    loadRateContext(),
+    loadWeekSalesTargets(),
+  ]);
 
   // --- Summaries -------------------------------------------------------------
   const weekPeriod: RotaSummaryPayrollPeriod = {

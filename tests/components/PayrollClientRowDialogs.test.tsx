@@ -16,6 +16,7 @@ vi.mock('@/app/actions/payroll', () => ({
   upsertShiftNote: vi.fn(),
   updatePayrollRowTimes: vi.fn(),
   deletePayrollRow: vi.fn(),
+  reopenPayrollMonth: vi.fn(),
 }))
 
 const row: PayrollRow = {

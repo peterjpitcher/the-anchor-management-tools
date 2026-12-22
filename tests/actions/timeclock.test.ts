@@ -57,6 +57,9 @@ import {
   deleteTimeclockSession,
   approveTimeclockSession,
 } from '@/app/actions/timeclock'
+import { hashTimeclockPin } from '@/lib/timeclock/pin'
+
+const PIN_1234_HASH = hashTimeclockPin('1234')
 
 const mockedPermission = checkUserPermission as unknown as Mock
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
@@ -105,6 +108,16 @@ function mockAdminClient(overrides: Record<string, unknown> = {}) {
   }
   mockedCreateAdminClient.mockReturnValue(client)
   return client
+}
+
+/** A query chain where every builder method returns the chain and awaiting it gives `result`. */
+function chainResolving(result: { data: unknown; error: unknown }) {
+  const chain: Record<string, unknown> = {}
+  for (const method of ['select', 'eq', 'neq', 'is', 'or', 'lt', 'gte', 'lte', 'order', 'limit']) {
+    chain[method] = vi.fn(() => chain)
+  }
+  chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve)
+  return chain
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +188,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_1234_HASH },
                   error: null,
                 }),
               }),
@@ -224,7 +237,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status, mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status, timeclock_pin_hash: PIN_1234_HASH },
                   error: null,
                 }),
               }),
@@ -257,8 +270,10 @@ describe('Timeclock actions', () => {
           return {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                eq: vi.fn().mockReturnValue({
-                  eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+                gte: vi.fn().mockReturnValue({
+                  lte: vi.fn().mockReturnValue({
+                    eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+                  }),
                 }),
               }),
             }),
@@ -314,7 +329,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_1234_HASH },
                   error: null,
                 }),
               }),
@@ -347,8 +362,10 @@ describe('Timeclock actions', () => {
           return {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                eq: vi.fn().mockReturnValue({
-                  eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+                gte: vi.fn().mockReturnValue({
+                  lte: vi.fn().mockReturnValue({
+                    eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+                  }),
                 }),
               }),
             }),
@@ -386,7 +403,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_1234_HASH },
                   error: null,
                 }),
               }),
@@ -428,7 +445,7 @@ describe('Timeclock actions', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({
-                  data: { employee_id: 'emp-1', status: 'Active', mobile_number: '07700901234', timeclock_pin_hash: null },
+                  data: { employee_id: 'emp-1', status: 'Active', timeclock_pin_hash: PIN_1234_HASH },
                   error: null,
                 }),
               }),
@@ -525,12 +542,17 @@ describe('Timeclock actions', () => {
       client.from = vi.fn().mockImplementation((table: string) => {
         if (table === 'timeclock_sessions') {
           return {
+            // The overlap check finds no other session.
+            select: vi.fn(() => chainResolving({ data: [], error: null })),
             insert: vi.fn().mockReturnValue({
               select: vi.fn().mockReturnValue({
                 single: vi.fn().mockResolvedValue({ data: sessionData, error: null }),
               }),
             }),
           }
+        }
+        if (table === 'rota_shifts') {
+          return { select: vi.fn(() => chainResolving({ data: [], error: null })) }
         }
         if (table === 'payroll_periods') {
           return {
@@ -575,7 +597,7 @@ describe('Timeclock actions', () => {
 
       expect(result).toEqual({ success: true })
       // Approval is the manager agreeing the times, so time outside the rota is paid too.
-      expect(update).toHaveBeenCalledWith({ is_reviewed: true, pay_outside_rota: true })
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ is_reviewed: true, pay_outside_rota: true }))
       expect(eq).toHaveBeenCalledWith('id', 'session-1')
       expect(not).toHaveBeenCalledWith('clock_out_at', 'is', null)
     })

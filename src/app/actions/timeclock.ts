@@ -25,7 +25,14 @@ import {
 // Timeclock names are shown on the kiosk and the manager review screen, never on
 // payroll or contract paperwork, so they use the preferred (display) name.
 import { displayName } from '@/lib/employees/display-name';
-import { performClockIn, performClockOut, type ClockIdentity, type ClockOutcome } from '@/lib/timeclock/clock-core';
+import {
+  findShiftForClockIn,
+  performClockIn,
+  performClockOut,
+  type ClockIdentity,
+  type ClockOutcome,
+  type LinkableShift,
+} from '@/lib/timeclock/clock-core';
 
 // Timeclock uses the service-role (admin) client so that clock in/out works
 // on the public kiosk without Supabase auth session.
@@ -370,6 +377,73 @@ export async function getTimeclockSessionsForWeek(
 }
 
 // ---------------------------------------------------------------------------
+// Manual entry helpers
+// ---------------------------------------------------------------------------
+
+/** The signed-in manager, for the audit trail. Never blocks the write it describes. */
+async function auditActor(): Promise<{ user_id?: string; user_email?: string }> {
+  try {
+    const { user } = await getCurrentUser();
+    if (!user?.id) return {};
+    return { user_id: user.id, ...(user.email ? { user_email: user.email } : {}) };
+  } catch {
+    return {};
+  }
+}
+
+const OVERLAP_COLUMNS = 'id, clock_in_at, clock_out_at';
+
+/**
+ * Another session for the same person whose worked time overlaps [start, end). An open session
+ * (no clock-out) runs on to now and beyond, so it overlaps anything that ends after it began; a
+ * new entry with no clock-out overlaps anything still open or ending after its start.
+ */
+async function findOverlappingSession(
+  supabase: ReturnType<typeof createAdminClient>,
+  employeeId: string,
+  start: Date,
+  end: Date | null,
+  excludeSessionId?: string,
+): Promise<
+  | { ok: true; overlap: { id: string; clock_in_at: string; clock_out_at: string | null } | null }
+  | { ok: false }
+> {
+  let query = supabase
+    .from('timeclock_sessions')
+    .select(OVERLAP_COLUMNS)
+    .eq('employee_id', employeeId)
+    .or(`clock_out_at.is.null,clock_out_at.gt.${start.toISOString()}`);
+  if (end) query = query.lt('clock_in_at', end.toISOString());
+  if (excludeSessionId) query = query.neq('id', excludeSessionId);
+
+  const { data, error } = await query.order('clock_in_at').limit(1);
+  if (error) {
+    console.error('[timeclock] Overlap check failed:', error.code, error.message);
+    return { ok: false };
+  }
+  const rows = (data ?? []) as unknown as { id: string; clock_in_at: string; clock_out_at: string | null }[];
+  return { ok: true, overlap: rows[0] ?? null };
+}
+
+function overlapMessage(overlap: { clock_in_at: string; clock_out_at: string | null }): string {
+  const day = formatInTimeZone(new Date(overlap.clock_in_at), TIMEZONE, 'EEE d MMM');
+  const from = formatInTimeZone(new Date(overlap.clock_in_at), TIMEZONE, 'HH:mm');
+  const span = overlap.clock_out_at
+    ? `${from} to ${formatInTimeZone(new Date(overlap.clock_out_at), TIMEZONE, 'HH:mm')}`
+    : `${from}, still clocked in`;
+  return `These times overlap another session for this person (${day}, ${span}). Change the times or edit that session instead.`;
+}
+
+const OVERLAP_CHECK_FAILED = 'Could not check this person\'s other sessions. Nothing was saved; please try again.';
+const SECOND_OPEN_SESSION = 'This person already has a session with no clock-out. Add a clock-out time, or close that session first.';
+
+function sameInstant(a: Date | null, storedIso: string | null | undefined): boolean {
+  if (!a) return !storedIso;
+  if (!storedIso) return false;
+  return a.getTime() === new Date(storedIso).getTime();
+}
+
+// ---------------------------------------------------------------------------
 // Create a timeclock session manually (manager adding missed clock-in)
 // ---------------------------------------------------------------------------
 
@@ -412,6 +486,20 @@ export async function createTimeclockSession(
 
   const supabase = createAdminClient();
 
+  // One person cannot be in two places: refuse an entry that overlaps one they already have.
+  const overlapCheck = await findOverlappingSession(supabase, employeeId, clockInUtc, clockOutUtc);
+  if (!overlapCheck.ok) return { success: false, error: OVERLAP_CHECK_FAILED };
+  if (overlapCheck.overlap) return { success: false, error: overlapMessage(overlapCheck.overlap) };
+
+  // Linked to its rota shift the same way a kiosk clock-in is (clock-core findShiftForClockIn),
+  // so payroll pays it against the shift. When the lookup fails the entry is saved unlinked, as
+  // before, and the failure is logged at error level.
+  const shiftLookup = await findShiftForClockIn(employeeId, workDate, clockInUtc);
+  const linkedShift: LinkableShift | null = shiftLookup.ok ? shiftLookup.shift : null;
+  const linkColumns = shiftLookup.ok
+    ? { linked_shift_id: linkedShift?.id ?? null, is_unscheduled: !linkedShift }
+    : {};
+
   const { data, error } = await supabase
     .from('timeclock_sessions')
     .insert({
@@ -421,12 +509,17 @@ export async function createTimeclockSession(
       clock_out_at: clockOutUtc?.toISOString() ?? null,
       is_reviewed: false,
       notes: notes ?? null,
+      ...linkColumns,
       ...premiumColumns,
     })
     .select(`${SESSION_COLUMNS}, employees!timeclock_sessions_employee_id_fkey(first_name, last_name, preferred_name)`)
     .single();
 
-  if (error) return { success: false, error: error.message };
+  if (error) {
+    // The unique index on open sessions: a race with the check above, or a kiosk clock-in.
+    if (error.code === '23505') return { success: false, error: SECOND_OPEN_SESSION };
+    return { success: false, error: error.message };
+  }
 
   const row = data as Record<string, unknown>;
   const emp = row.employees as {
@@ -446,8 +539,8 @@ export async function createTimeclockSession(
     employee_name: displayName(emp ?? {}, 'Unknown'),
     clock_in_local: fmt(clockInUtc),
     clock_out_local: clockOutUtc ? fmt(clockOutUtc) : null,
-    planned_start: null,
-    planned_end: null,
+    planned_start: linkedShift?.start_time?.slice(0, 5) ?? null,
+    planned_end: linkedShift?.end_time?.slice(0, 5) ?? null,
     shift_rate_multiplier: null,
     shift_rate_override: null,
     shift_premium_reason: null,
@@ -458,10 +551,18 @@ export async function createTimeclockSession(
   };
 
   void logAuditEvent({
+    ...(await auditActor()),
     operation_type: 'create',
     resource_type: 'timeclock_session',
     resource_id: data.id,
     operation_status: 'success',
+    new_values: {
+      employee_id: employeeId,
+      work_date: workDate,
+      clock_in_at: clockInUtc.toISOString(),
+      clock_out_at: clockOutUtc?.toISOString() ?? null,
+      linked_shift_id: linkedShift?.id ?? null,
+    },
     additional_info: {
       employee_id: employeeId,
       work_date: workDate,
@@ -522,11 +623,17 @@ export async function updateTimeclockSession(
   // Read the current row: its times, so a time the manager did not change keeps exactly what
   // was stored, and its premium, so we can PRESERVE it across a pure time/notes edit and
   // re-clamp its stored window to the (possibly moved) worked interval.
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('timeclock_sessions')
-    .select('clock_in_at, clock_out_at, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at')
+    .select('employee_id, clock_in_at, clock_out_at, is_reviewed, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at')
     .eq('id', sessionId)
     .single();
+  if (!existing) {
+    if (existingError && existingError.code !== 'PGRST116') {
+      return { success: false, error: 'Could not load the session. Please try again.' };
+    }
+    return { success: false, error: 'Session not found' };
+  }
 
   // The edit forms send both times back as HH:mm on every save, and HH:mm cannot say which
   // 01:30 it means on the night the clocks go back, so an unchanged time keeps its instant.
@@ -554,13 +661,43 @@ export async function updateTimeclockSession(
     ? normalizeSessionPremiumColumns(options.premium, clockInUtc, clockOutUtc)
     : reclampExistingPremiumColumns(oldPremium, clockInUtc, clockOutUtc);
 
+  const clockInChanged = !sameInstant(clockInUtc, existing.clock_in_at);
+  const clockOutChanged = !sameInstant(clockOutUtc, existing.clock_out_at);
+  const timesChanged = clockInChanged || clockOutChanged;
+
+  if (timesChanged) {
+    const overlapCheck = await findOverlappingSession(
+      supabase,
+      existing.employee_id as string,
+      clockInUtc,
+      clockOutUtc,
+      sessionId,
+    );
+    if (!overlapCheck.ok) return { success: false, error: OVERLAP_CHECK_FAILED };
+    if (overlapCheck.overlap) return { success: false, error: overlapMessage(overlapCheck.overlap) };
+  }
+
+  // A moved clock-in may now belong to a different shift (or none): link it again the way a
+  // kiosk clock-in is linked. A failed lookup keeps the link it had.
+  let linkColumns: { linked_shift_id: string | null; is_unscheduled: boolean } | Record<string, never> = {};
+  if (clockInChanged) {
+    const shiftLookup = await findShiftForClockIn(existing.employee_id as string, workDate, clockInUtc, { sessionId });
+    if (shiftLookup.ok) {
+      linkColumns = { linked_shift_id: shiftLookup.shift?.id ?? null, is_unscheduled: !shiftLookup.shift };
+    }
+  }
+
   const { data, error } = await supabase
     .from('timeclock_sessions')
     .update({
       clock_in_at: clockInUtc.toISOString(),
       clock_out_at: clockOutUtc?.toISOString() ?? null,
-      // If a manager has set a clock-out manually, clear the auto-close flag
-      ...(clockOutUtc ? { is_auto_close: false, auto_close_reason: null } : {}),
+      // A clock-out the manager actually changed is theirs, not the nightly auto-close's. A save
+      // that leaves the auto-closed time as it was keeps the flag, so payroll still shows it.
+      ...(clockOutChanged ? { is_auto_close: false, auto_close_reason: null } : {}),
+      // Times that were checked and have now changed need checking again.
+      ...(timesChanged && existing.is_reviewed ? { is_reviewed: false, reviewed_at: null, reviewed_by: null } : {}),
+      ...linkColumns,
       // Notes are only written when the caller sends them. The payroll screen edits times
       // alone and passes none, so leaving them out keeps what is stored; an explicit null
       // (the timeclock form with its notes field emptied) still clears them.
@@ -571,15 +708,29 @@ export async function updateTimeclockSession(
     .select(SESSION_COLUMNS)
     .single();
 
-  if (error) return { success: false, error: error.message };
+  if (error) {
+    if (error.code === '23505') return { success: false, error: SECOND_OPEN_SESSION };
+    return { success: false, error: error.message };
+  }
 
   void logAuditEvent({
+    ...(await auditActor()),
     operation_type: 'update',
     resource_type: 'timeclock_session',
     resource_id: sessionId,
     operation_status: 'success',
+    old_values: {
+      clock_in_at: existing.clock_in_at,
+      clock_out_at: existing.clock_out_at,
+    },
+    new_values: {
+      clock_in_at: clockInUtc.toISOString(),
+      clock_out_at: clockOutUtc?.toISOString() ?? null,
+      ...('linked_shift_id' in linkColumns ? { linked_shift_id: linkColumns.linked_shift_id } : {}),
+    },
     additional_info: {
       work_date: workDate,
+      ...(timesChanged && existing.is_reviewed ? { review_cleared: true } : {}),
       ...(options?.premium
         ? { premium_old: oldPremium, premium_new: premiumColumns }
         : {}),
@@ -730,13 +881,20 @@ export async function approveTimeclockSession(
 
   const supabase = createAdminClient();
 
+  const actor = await auditActor();
+
   // Approving is the manager agreeing these clock times, so they are what gets paid,
   // including any time before the rota start or after the rota end. A clock-in that is
   // still open has no finish time to agree, so it cannot be approved: otherwise whatever
   // clock-out came later would be paid without anyone checking it.
   const { data: approved, error } = await supabase
     .from('timeclock_sessions')
-    .update({ is_reviewed: true, pay_outside_rota: true })
+    .update({
+      is_reviewed: true,
+      pay_outside_rota: true,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: actor.user_id ?? null,
+    })
     .eq('id', sessionId)
     .not('clock_out_at', 'is', null)
     .select('id');
@@ -747,6 +905,7 @@ export async function approveTimeclockSession(
   }
 
   void logAuditEvent({
+    ...actor,
     operation_type: 'approve',
     resource_type: 'timeclock_session',
     resource_id: sessionId,
@@ -772,7 +931,7 @@ export async function deleteTimeclockSession(
 
   const { data: existing } = await supabase
     .from('timeclock_sessions')
-    .select('work_date')
+    .select('employee_id, work_date, clock_in_at, clock_out_at, linked_shift_id, is_reviewed, notes')
     .eq('id', sessionId)
     .single();
 
@@ -784,10 +943,12 @@ export async function deleteTimeclockSession(
   if (error) return { success: false, error: error.message };
 
   void logAuditEvent({
+    ...(await auditActor()),
     operation_type: 'delete',
     resource_type: 'timeclock_session',
     resource_id: sessionId,
     operation_status: 'success',
+    ...(existing ? { old_values: existing as Record<string, unknown> } : {}),
   });
 
   // Deleted either way; a manager is warned when the payroll approval could not be cleared.

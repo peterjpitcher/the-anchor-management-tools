@@ -591,6 +591,30 @@
   "readOnly": false
  },
  {
+  "name": "calendar-links.resetPortalCalendarLink",
+  "module": "calendar-links",
+  "export": "resetPortalCalendarLink",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": true
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Reset a staff portal calendar link, so the old address stops working (for example after it was\nshared by mistake). With no employeeId it resets the caller's own link; a member of staff may\nonly reset their own. Resetting someone else's link needs employees edit. The person has to\nsubscribe again with the new address shown on My Shifts.",
+  "readOnly": false
+ },
+ {
+  "name": "calendar-links.resetRotaFeedLink",
+  "module": "calendar-links",
+  "export": "resetRotaFeedLink",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Reset the caller's own rota calendar feed link (Rota, More, Subscribe to Calendar), so the old\naddress stops working. Needs rota view, the same as the feed itself.",
+  "readOnly": false
+ },
+ {
   "name": "calendar-notes.canViewCalendarNotes",
   "module": "calendar-notes",
   "export": "canViewCalendarNotes",
@@ -5126,6 +5150,21 @@
   "readOnly": true
  },
  {
+  "name": "leave.getHolidayUsageForEmployees",
+  "module": "leave",
+  "export": "getHolidayUsageForEmployees",
+  "params": [
+   {
+    "name": "pairs",
+    "type": "Array<{ employeeId: string; holidayYear: number }>",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nHoliday usage for many employees at once (the manager leave list)\n---------------------------------------------------------------------------\nApproved and pending allowance days, and the allowance, for each employee and holiday year\nasked for (keyed `${employeeId}:${holidayYear}`), plus what each request costs in its year\n(keyed `${requestId}:${holidayYear}`). One read of the settings, one of the allowances and one\npaged read of the leave days, instead of three reads per employee.",
+  "readOnly": true
+ },
+ {
   "name": "leave.getLeaveRequestById",
   "module": "leave",
   "export": "getLeaveRequestById",
@@ -5147,7 +5186,7 @@
   "params": [
    {
     "name": "filters",
-    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n}",
+    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n  /** Read every holiday year. Without this or another filter, the list is pending requests plus the current holiday year on. */\n  allHistory?: boolean;\n}",
     "optional": true
    }
   ],
@@ -5192,7 +5231,7 @@
    }
   ],
   "typeRefs": {
-   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  employeeId: z.string().uuid(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
+   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  // Required for a manager filing for someone else (leave create). Anyone else files for\n  // themselves: their employee comes from the session and this may be left out.\n  employeeId: z.string().uuid().optional(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
   },
   "doc": "",
   "readOnly": false
@@ -8273,10 +8312,37 @@
     "name": "month",
     "type": "number",
     "optional": false
+   },
+   {
+    "name": "knownPeriod",
+    "type": "PayrollPeriod",
+    "optional": true
+   }
+  ],
+  "typeRefs": {
+   "PayrollPeriod": "type PayrollPeriod = {\n  id: string;\n  year: number;\n  month: number;\n  period_start: string; // YYYY-MM-DD\n  period_end: string;   // YYYY-MM-DD\n};"
+  },
+  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "readOnly": false
+ },
+ {
+  "name": "payroll.reopenPayrollMonth",
+  "module": "payroll",
+  "export": "reopenPayrollMonth",
+  "params": [
+   {
+    "name": "year",
+    "type": "number",
+    "optional": false
+   },
+   {
+    "name": "month",
+    "type": "number",
+    "optional": false
    }
   ],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nReopen a payroll month that has been approved (and perhaps sent)\n---------------------------------------------------------------------------\nClears a month's payroll approval, including one already emailed to the accountant, so its\nfigures can be corrected, approved again and resent. Needs payroll approve permission. The\nold approval (when it was approved and sent, and whether pay had changed since) is kept in\nthe audit log.",
   "readOnly": false
  },
  {
@@ -12458,7 +12524,7 @@
   "export": "getRotaSettings",
   "params": [],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Rota settings for the settings screen (and agents). Checked: the result carries\nthe manager and accountant email addresses. Server code that only needs the\nholiday year or wage target reads `loadRotaSettings` from\n`@/lib/rota/settings-loader` instead.",
   "readOnly": true
  },
  {
@@ -12721,11 +12787,6 @@
     "name": "weekStart",
     "type": "string",
     "optional": false
-   },
-   {
-    "name": "userId",
-    "type": "string",
-    "optional": true
    }
   ],
   "typeRefs": {},
@@ -12788,6 +12849,11 @@
     "name": "newShiftDate",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{\n    /** The shift's updated_at as the grid last loaded it (see updateShift). */\n    expectedUpdatedAt?: string | null;\n  }",
+    "optional": true
    }
   ],
   "typeRefs": {},
@@ -12857,6 +12923,11 @@
     "name": "updates",
     "type": "Partial<Pick<RotaShift,\n    | 'name' | 'start_time' | 'end_time' | 'unpaid_break_minutes' | 'notes' | 'status' | 'is_overnight' | 'department'\n    | 'rate_multiplier' | 'rate_override' | 'premium_reason' | 'premium_start_time' | 'premium_end_time'\n  >>",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{\n    /**\n     * The shift's updated_at as the editor last loaded it. When given, the save is\n     * refused if somebody else has changed the shift since, instead of silently\n     * overwriting their edit.\n     */\n    expectedUpdatedAt?: string | null;\n  }",
+    "optional": true
    }
   ],
   "typeRefs": {

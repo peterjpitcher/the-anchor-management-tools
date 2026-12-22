@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Dropdown, DropdownItem, Icon, Input, Modal, toast } from '@/ds';
 import type { IconName } from '@/ds';
+import { ResetCalendarLinkButton } from '@/components/features/calendar-links/ResetCalendarLinkButton';
 
 /** A settings page reached from the rota's More menu (Pay Bands, Budgets). */
 export interface RotaMenuLink {
@@ -123,6 +124,11 @@ export default function RotaMoreMenu({ feedUrl, showCalendarSync, links = [] }: 
             >
               {copied ? 'Copied' : 'Copy'}
             </Button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-text-muted">Link shared by mistake? Reset it and the old one stops working.</p>
+            <ResetCalendarLinkButton kind="rota" />
           </div>
 
           <div className="space-y-1.5 border-t border-border pt-3">

@@ -26,7 +26,7 @@ import EmployeeReliabilityTab from '@/components/features/employees/EmployeeReli
 import { getEmployeePaySettings, getEmployeeRateOverrides } from '@/app/actions/pay-bands'
 import { getHourlyRate } from '@/lib/rota/pay-calculator'
 import { getEmployeeLeaveDays, getLeaveRequests } from '@/app/actions/leave'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeeReliabilityData } from '@/services/employee-reliability'
 import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSigningTab'
@@ -68,7 +68,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     getEmployeeRateOverrides(employeeId),
     getLeaveRequests({ employeeId }),
     getEmployeeLeaveDays(employeeId),
-    getRotaSettings(),
+    loadRotaSettings(),
     checkUserPermission('leave', 'create'),
     getEmployeeReliabilityData(employeeId),
   ])
@@ -336,7 +336,13 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
           leaveRequests={leaveRequests}
           leaveDays={leaveDays}
           paySettings={paySettings}
-          rotaSettings={rotaSettings}
+          // Only the holiday fields: the full settings carry manager and accountant
+          // email addresses that must not be serialised to the browser.
+          rotaSettings={{
+            holidayYearStartMonth: rotaSettings.holidayYearStartMonth,
+            holidayYearStartDay: rotaSettings.holidayYearStartDay,
+            defaultHolidayDays: rotaSettings.defaultHolidayDays,
+          }}
           loadError={holidaysLoadError}
           onboardingTimeOff={onboardingAnswers.bookedTimeOff}
         />
