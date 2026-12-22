@@ -32,14 +32,6 @@ export default async function MarketingContactsPage({
 }: {
   searchParams: Promise<SearchParams>
 }) {
-  const [canView, canEdit, canCreate, canManageSettings] = await Promise.all([
-    checkUserPermission('marketing', 'view'),
-    checkUserPermission('marketing', 'edit'),
-    checkUserPermission('marketing', 'create'),
-    checkUserPermission('marketing', 'manage'),
-  ])
-  if (!canView) redirect('/unauthorized')
-
   const params = await searchParams
   const search = firstValue(params.search).trim()
   const tag = firstValue(params.tag).trim()
@@ -51,7 +43,23 @@ export default async function MarketingContactsPage({
   const pageNumber = Number.parseInt(firstValue(params.page), 10)
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : 1
 
-  const [listResult, tagsResult, clustersResult, pendingResult] = await Promise.all([
+  // One wave: the permission checks and the reads do not depend on each other. Every read
+  // authorises itself (marketing view), so starting them alongside the view check exposes
+  // nothing, and nothing renders until the check below has passed.
+  const [
+    canView,
+    canEdit,
+    canCreate,
+    canManageSettings,
+    listResult,
+    tagsResult,
+    clustersResult,
+    pendingResult,
+  ] = await Promise.all([
+    checkUserPermission('marketing', 'view'),
+    checkUserPermission('marketing', 'edit'),
+    checkUserPermission('marketing', 'create'),
+    checkUserPermission('marketing', 'manage'),
     listBusinessContactsWithEngagement({
       search: search || undefined,
       tags: tag ? [tag] : undefined,
@@ -66,6 +74,7 @@ export default async function MarketingContactsPage({
     // Only the total matters here, so ask for the smallest page the action allows.
     listBusinessContacts({ eligibility: 'pending_review', page: 1, pageSize: 1 }),
   ])
+  if (!canView) redirect('/unauthorized')
 
   if (listResult.error || !listResult.data) {
     return (
