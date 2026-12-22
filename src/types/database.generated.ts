@@ -26707,8 +26707,21 @@ export type Database = {
         }
         Returns: Json
       }
+      update_quote_transaction: {
+        Args: { p_line_items: Json; p_quote_data: Json; p_quote_id: string }
+        Returns: Json
+      }
       update_recipe_transaction: {
         Args: { p_ingredients?: Json; p_recipe_data: Json; p_recipe_id: string }
+        Returns: Json
+      }
+      update_review_feedback_status: {
+        Args: {
+          p_feedback_id: string
+          p_handled_by: string
+          p_note_line?: string
+          p_status: string
+        }
         Returns: Json
       }
       upsert_booking_period_menu_item: {

@@ -194,54 +194,27 @@ export async function updateReviewFeedbackStatus(input: {
 
     const admin = createAdminClient();
 
-    const { data: existing, error: fetchError } = await admin
-      .from('review_feedback')
-      .select('status, staff_notes')
-      .eq('id', validated.id)
-      .maybeSingle();
-
-    if (fetchError) throw fetchError;
-    if (!existing) {
-      return { error: 'Feedback not found' };
-    }
-
-    const currentStatus = existing.status as ReviewFeedbackStatus;
-    const currentNotes = (existing.staff_notes as string | null) ?? null;
-
-    const updatePayload: {
-      status: ReviewFeedbackStatus;
-      handled_by?: string;
-      handled_at?: string;
-      staff_notes?: string;
-    } = {
-      status: validated.status,
-    };
-
-    // handled_by/handled_at record when the item was first actioned — only
-    // stamp them when the status transitions away from 'new', so a notes-only
-    // save on a new item does not mark it as handled.
-    if (currentStatus === 'new' && validated.status !== 'new') {
-      updatePayload.handled_by = user.id;
-      updatePayload.handled_at = new Date().toISOString();
-    }
-
-    // Notes are append-only with attribution ("DD Mon, initials: note") so
-    // concurrent edits never clobber each other.
+    // Notes are append-only with attribution ("DD Mon, initials: note"). The
+    // append happens inside the UPDATE (update_review_feedback_status), so two
+    // managers saving at once both keep their line instead of one overwriting
+    // the other. handled_by/handled_at are stamped there too, only when the
+    // item first moves away from 'new', so a notes-only save on a new item does
+    // not mark it as handled.
     const note = validated.staffNotes?.trim();
-    if (note) {
-      const stamp = formatDateInLondon(new Date(), { day: '2-digit', month: 'short' });
-      const line = `${stamp}, ${staffInitialsFromEmail(user.email)}: ${note}`;
-      updatePayload.staff_notes = currentNotes ? `${currentNotes}\n${line}` : line;
-    }
+    const noteLine = note
+      ? `${formatDateInLondon(new Date(), { day: '2-digit', month: 'short' })}, ${staffInitialsFromEmail(user.email)}: ${note}`
+      : undefined;
 
-    const { data: updatedRows, error } = await admin
-      .from('review_feedback')
-      .update(updatePayload)
-      .eq('id', validated.id)
-      .select('id');
+    const { data: updated, error } = await admin.rpc('update_review_feedback_status', {
+      p_feedback_id: validated.id,
+      p_status: validated.status,
+      p_handled_by: user.id,
+      p_note_line: noteLine,
+    });
 
     if (error) throw error;
-    if (!updatedRows || updatedRows.length === 0) {
+    const updatedRow = updated as { status: string; staff_notes: string | null } | null;
+    if (!updatedRow) {
       return { error: 'Feedback not found' };
     }
 
@@ -262,8 +235,8 @@ export async function updateReviewFeedbackStatus(input: {
     return {
       success: true,
       data: {
-        status: validated.status,
-        staffNotes: updatePayload.staff_notes ?? currentNotes,
+        status: updatedRow.status as ReviewFeedbackStatus,
+        staffNotes: updatedRow.staff_notes ?? null,
       },
     };
   } catch (error: unknown) {
