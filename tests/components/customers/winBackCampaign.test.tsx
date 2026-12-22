@@ -34,7 +34,8 @@ describe('win-back campaign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('42 customers')).toBeInTheDocument()
-    expect(send).toBeEnabled()
+    // The count and the button come from the same preview answer but can render a tick apart.
+    await waitFor(() => expect(send).toBeEnabled())
     expect(send).toHaveClass('bg-danger')
 
     fireEvent.change(screen.getByLabelText(/SMS message/), { target: { value: 'A different message' } })

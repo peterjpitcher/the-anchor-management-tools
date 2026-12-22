@@ -11,6 +11,7 @@ import {
   TransitionChild,
 } from '@headlessui/react'
 import { cn } from '@/lib/utils'
+import { Icon } from '@/ds/icons'
 
 type ModalWidth = 'sm' | 'md' | 'lg' | 'xl'
 
@@ -30,6 +31,13 @@ interface ModalProps {
   size?: ModalWidth
   /** @deprecated Accepted for backward compatibility */
   mobileFullscreen?: boolean
+  /**
+   * A visible close (X) button in the title bar. `'mobile'` (the default) shows it only below
+   * the `sm` breakpoint, where the dialog is a bottom sheet and there is no Escape key; `true`
+   * shows it everywhere, `false` never. Needs a `title` or `description` (the title bar).
+   * It comes last in the tab order, so a dialog still opens with focus on its first field.
+   */
+  closeButton?: boolean | 'mobile'
 }
 
 const widthStyles: Record<ModalWidth, string> = {
@@ -49,8 +57,11 @@ export function Modal({
   width,
   size,
   mobileFullscreen: _mfs,
+  closeButton = 'mobile',
 }: ModalProps) {
   const resolvedWidth = width ?? size ?? 'md'
+  const hasHeader = Boolean(title || description)
+  const showClose = hasHeader && closeButton !== false
   return (
     <Transition show={open} as={Fragment}>
       <Dialog onClose={onClose} className="relative z-50">
@@ -83,12 +94,18 @@ export function Modal({
               <DialogPanel
                 data-touch-targets=""
                 className={cn(
-                  'flex max-h-[92dvh] w-full flex-col overflow-hidden bg-surface rounded-t-xl shadow-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-lg',
+                  'relative flex max-h-[92dvh] w-full flex-col overflow-hidden bg-surface rounded-t-xl shadow-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-lg',
                   widthStyles[resolvedWidth]
                 )}
               >
-                {(title || description) && (
-                  <div className="px-4 py-4 border-b border-border sm:px-6">
+                {hasHeader && (
+                  <div
+                    className={cn(
+                      'px-4 py-4 border-b border-border sm:px-6',
+                      showClose && 'pr-14',
+                      closeButton === 'mobile' && 'sm:pr-6',
+                    )}
+                  >
                     {title && (
                       <DialogTitle className="text-base font-semibold text-text-strong">
                         {title}
@@ -111,6 +128,20 @@ export function Modal({
                   <div className="flex flex-col-reverse gap-2 border-t border-border px-4 py-4 sm:flex-row sm:justify-end sm:gap-3 sm:px-6">
                     {footer}
                   </div>
+                )}
+
+                {showClose && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close dialog"
+                    className={cn(
+                      'absolute right-3 top-3 inline-flex items-center justify-center rounded-md p-1 text-text-muted transition-colors hover:bg-surface-hover hover:text-text focus-visible:outline-hidden focus-visible:shadow-ring',
+                      closeButton === 'mobile' && 'sm:hidden',
+                    )}
+                  >
+                    <Icon name="x" size={18} />
+                  </button>
                 )}
               </DialogPanel>
             </TransitionChild>

@@ -25,7 +25,8 @@ import {
   getShortLinks,
 } from '@/app/actions/short-links'
 import { ShortLinkFormModal } from './ShortLinkFormModal'
-import { ShortLinkAnalyticsModal } from './ShortLinkAnalyticsModal'
+import dynamic from 'next/dynamic'
+import { useOpenedOnce } from '@/hooks/use-opened-once'
 import { ShortLinkActionsMenu } from './ShortLinkActionsMenu'
 import { SHORT_LINKS_NAV, SHORT_LINKS_TITLE } from '../_shared/nav'
 import { SHORT_LINK_KIND_TONE } from '../_shared/status-ui'
@@ -35,6 +36,12 @@ import { formatDate } from '@/lib/dateUtils'
 import { cn } from '@/lib/utils'
 import type { ShortLink } from '@/types/short-links'
 import type { ShortLinkVolumeSummary } from '@/lib/short-links/volume-summary'
+
+// The analytics dialog draws charts (recharts); load it on first open.
+const ShortLinkAnalyticsModal = dynamic(
+  () => import('./ShortLinkAnalyticsModal').then((mod) => mod.ShortLinkAnalyticsModal),
+  { ssr: false },
+)
 
 interface Props {
   initialLinks: ShortLink[]
@@ -101,6 +108,7 @@ export function ShortLinksClient({ initialLinks, initialTotal, initialLinkTotal,
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [formModalOpen, setFormModalOpen] = useState(false)
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false)
+  const analyticsOpenedOnce = useOpenedOnce(analyticsModalOpen)
   const [activeLink, setActiveLink] = useState<ShortLink | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ShortLink | null>(null)
   const [expandedParents, setExpandedParents] = useState<Set<string>>(new Set())
@@ -477,11 +485,13 @@ export function ShortLinksClient({ initialLinks, initialTotal, initialLinkTotal,
         onSave={() => refreshLinks()}
       />
 
-      <ShortLinkAnalyticsModal
-        open={analyticsModalOpen}
-        onClose={() => setAnalyticsModalOpen(false)}
-        shortCode={activeLink?.short_code || ''}
-      />
+      {analyticsOpenedOnce && (
+        <ShortLinkAnalyticsModal
+          open={analyticsModalOpen}
+          onClose={() => setAnalyticsModalOpen(false)}
+          shortCode={activeLink?.short_code || ''}
+        />
+      )}
 
       <ConfirmDialog
         open={!!deleteTarget}

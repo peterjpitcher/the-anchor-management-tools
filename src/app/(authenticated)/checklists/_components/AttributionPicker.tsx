@@ -69,7 +69,6 @@ export function AttributionPicker({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search staff by name"
-            fullWidth
           />
           <div className="mt-2 max-h-72 overflow-y-auto">
             {loading ? (

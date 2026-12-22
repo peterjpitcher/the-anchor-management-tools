@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import {
   Alert,
@@ -78,7 +78,6 @@ interface ProjectsClientProps {
 }
 
 export function ProjectsClient({ initialProjects, clients, loadError }: ProjectsClientProps): React.ReactElement {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const { hasPermission } = usePermissions()
   const canCreate = hasPermission('oj_projects', 'create')
@@ -361,8 +360,7 @@ export function ProjectsClient({ initialProjects, clients, loadError }: Projects
                 return (
                   <TableRow
                     key={project.id}
-                    className="cursor-pointer"
-                    onClick={() => router.push(`/oj-projects/projects/${project.id}`)}
+                    href={`/oj-projects/projects/${project.id}`}
                   >
                     <TableCell>
                       <div>

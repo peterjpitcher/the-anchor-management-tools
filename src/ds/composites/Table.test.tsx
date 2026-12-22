@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type React from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TablePagination, TableRow } from './Table'
@@ -120,5 +121,88 @@ describe('TablePagination', () => {
 
     rerender(<TablePagination page={2} totalPages={2} onPageChange={() => {}} />)
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  })
+})
+
+describe('TableRow href', () => {
+  function renderLinkedRow(cells: React.ReactNode) {
+    render(
+      <Table>
+        <TableBody>
+          <TableRow href="/invoices/inv-1">{cells}</TableRow>
+        </TableBody>
+      </Table>,
+    )
+    return screen.getByRole('row')
+  }
+
+  it('renders the first cell as a real link that the row marks for stretching', () => {
+    const row = renderLinkedRow(
+      <>
+        <TableCell>INV-001</TableCell>
+        <TableCell>Acme</TableCell>
+      </>,
+    )
+    const link = within(row).getByRole('link', { name: 'INV-001' })
+    expect(link).toHaveAttribute('href', '/invoices/inv-1')
+    expect(link).toHaveAttribute('data-row-link', 'true')
+    expect(row).toHaveAttribute('data-row-link-row', 'true')
+    expect(row).toHaveClass('relative')
+    // Only one link: the second cell stays plain text.
+    expect(within(row).getAllByRole('link')).toHaveLength(1)
+    // A link row is reached through its link, not as a focusable row.
+    expect(row).not.toHaveAttribute('tabindex')
+  })
+
+  it('puts the link on the cell marked rowLink, skipping a checkbox cell', () => {
+    const row = renderLinkedRow(
+      <>
+        <TableCell><input type="checkbox" aria-label="Select" /></TableCell>
+        <TableCell rowLink>Quiz Night</TableCell>
+      </>,
+    )
+    expect(within(row).getByRole('link', { name: 'Quiz Night' })).toHaveAttribute('href', '/invoices/inv-1')
+  })
+})
+
+describe('TableRow onClick', () => {
+  function renderClickRow(onClick: () => void) {
+    render(
+      <Table>
+        <TableBody>
+          <TableRow onClick={onClick}>
+            <TableCell>Dish</TableCell>
+            <TableCell>
+              <button type="button">Delete</button>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>,
+    )
+    return screen.getByRole('row')
+  }
+
+  it('ignores clicks on controls inside the row', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    renderClickRow(onClick)
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(onClick).not.toHaveBeenCalled()
+
+    await user.click(screen.getByText('Dish'))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('can be reached and pressed from the keyboard', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    const row = renderClickRow(onClick)
+
+    await user.tab()
+    expect(row).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(onClick).toHaveBeenCalledTimes(2)
   })
 })
