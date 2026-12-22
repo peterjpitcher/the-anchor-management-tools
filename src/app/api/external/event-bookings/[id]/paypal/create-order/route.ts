@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createEventPayPalOrderByBookingId } from '@/lib/events/event-payments'
 import { logAuditEvent } from '@/app/actions/audit'
 import { eventPaymentRefusal } from '@/lib/events/event-payment-reasons'
+import { isUuid } from '@/lib/api/query-params'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,11 @@ export async function POST(
 
   return withApiAuth(
     async () => {
+      // A booking id that is not a uuid can match nothing: a 400, not a database error.
+      if (!isUuid(bookingId)) {
+        return NextResponse.json({ success: false, error: 'Invalid booking id', code: 'VALIDATION_ERROR' }, { status: 400 })
+      }
+
       const supabase = createAdminClient()
       const result = await createEventPayPalOrderByBookingId(supabase, { bookingId })
 

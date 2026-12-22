@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth';
 import { getTodayIsoDate } from '@/lib/dateUtils';
 
 export async function GET(_request: NextRequest) {
@@ -18,7 +18,8 @@ export async function GET(_request: NextRequest) {
     }
 
     const today = getTodayIsoDate();
-    const activeStatuses = ['scheduled', 'draft', 'postponed', 'rescheduled'];
+    // A draft is not public yet, so it does not count towards a category's upcoming events.
+    const activeStatuses = ['scheduled', 'postponed', 'rescheduled'];
 
     const { data: eventRows, error: eventError } = await supabase
       .from('events')
@@ -91,5 +92,5 @@ export async function GET(_request: NextRequest) {
 }
 
 export async function OPTIONS(request: NextRequest) {
-  return createApiResponse({}, 200);
+  return createCorsPreflightResponse({ request, methods: 'GET, OPTIONS' });
 }
