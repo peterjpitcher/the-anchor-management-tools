@@ -8,6 +8,7 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
 import { getMgdQuarter, getCurrentMgdQuarter } from '@/lib/mgd/quarterMapping'
 import { countCollectionsInPeriod } from '@/lib/mgd/collectionCounts'
+import { mgdCollectionWriteErrorMessage } from '@/lib/mgd/returnLock'
 import { fetchAllRows, type PagedReadResult } from '@/lib/supabase/paged-read'
 import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
 import type { MgdYearlyTotals } from '@/types/cashing-up'
@@ -379,7 +380,7 @@ export async function createCollection(formData: {
     .select()
     .single()
 
-  if (error) return { error: error.message }
+  if (error) return { error: mgdCollectionWriteErrorMessage(error.message) }
 
   await logAuditEvent({
     user_id: auth.userId,
@@ -469,7 +470,7 @@ export async function updateCollection(formData: {
     .select()
     .single()
 
-  if (updateErr) return { error: updateErr.message }
+  if (updateErr) return { error: mgdCollectionWriteErrorMessage(updateErr.message) }
 
   await logAuditEvent({
     user_id: auth.userId,
@@ -531,7 +532,7 @@ export async function deleteCollection(id: string): ActionResult {
     .delete()
     .eq('id', id)
 
-  if (delErr) return { error: delErr.message }
+  if (delErr) return { error: mgdCollectionWriteErrorMessage(delErr.message) }
 
   await logAuditEvent({
     user_id: auth.userId,

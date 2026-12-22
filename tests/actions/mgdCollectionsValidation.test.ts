@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   insertPayload: null as Record<string, unknown> | null,
+  insertError: null as { message: string } | null,
   collections: [] as Array<Record<string, unknown>>,
   ranges: [] as Array<[number, number]>,
 }))
@@ -16,7 +17,11 @@ function collectionsTable() {
     state.insertPayload = payload
     return builder
   })
-  builder.single = vi.fn(async () => ({ data: { id: 'c-1', ...state.insertPayload }, error: null }))
+  builder.single = vi.fn(async () =>
+    state.insertError
+      ? { data: null, error: state.insertError }
+      : { data: { id: 'c-1', ...state.insertPayload }, error: null },
+  )
   builder.range = vi.fn(async (from: number, to: number) => {
     state.ranges.push([from, to])
     return { data: state.collections.slice(from, to + 1), error: null }
@@ -55,6 +60,7 @@ const VALID = { collection_date: '2026-12-18', net_take: 120.5, vat_on_supplier:
 beforeEach(() => {
   vi.clearAllMocks()
   state.insertPayload = null
+  state.insertError = null
   state.collections = []
   state.ranges = []
 })
@@ -64,6 +70,21 @@ describe('createCollection validation', () => {
     const result = await createCollection(VALID)
     expect('success' in result && result.success).toBe(true)
     expect(state.insertPayload).toEqual(expect.objectContaining({ created_by: 'user-1', net_take: 120.5 }))
+  })
+
+  it('shows plain wording when the database refuses a write to a submitted or paid return', async () => {
+    state.insertError = {
+      message: 'MGD_RETURN_LOCKED: the MGD return for 2026-11-01 to 2027-01-31 is submitted; reopen it before changing its collections.',
+    }
+    const result = await createCollection(VALID)
+    expect(result).toEqual({
+      error: 'That MGD return has been submitted or paid, so its collections cannot be changed. Reopen the return first.',
+    })
+  })
+
+  it('passes any other database error through unchanged', async () => {
+    state.insertError = { message: 'connection reset' }
+    expect(await createCollection(VALID)).toEqual({ error: 'connection reset' })
   })
 
   it('refuses a collection dated in the future', async () => {
