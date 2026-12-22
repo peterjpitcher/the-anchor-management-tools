@@ -5573,7 +5573,7 @@
   ],
   "typeRefs": {},
   "doc": "Clicks per destination, so it is visible which call to action carried the campaign.\n\nReturns an empty list rather than an error when a campaign has no short links: a draft has\nnone yet, and that is a normal state rather than a failure.\nThe gap between the approved audience and the live one.\n\nOnly meaningful while a campaign is scheduled: a draft has nothing approved yet, and once\nsending has begun the recipient rows are fixed and the stats tell the real story.",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-campaigns.getMarketingCampaignLinkPerformance",
@@ -5603,7 +5603,7 @@
   ],
   "typeRefs": {},
   "doc": "Delivery results for a page of campaigns, keyed by campaign id: sent, delivered, opened,\nclicked, unsubscribed and their rates, counted exactly as `getMarketingCampaignStats` counts\nthem but without conversions. Authorises once for the whole page, with the same permission\nas `getMarketingCampaignStats` (marketing view). Read only. Ids that match no campaign are\nleft out of the result.",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-campaigns.getMarketingCampaignStats",
@@ -5618,7 +5618,7 @@
   ],
   "typeRefs": {},
   "doc": "",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-campaigns.getMarketingLifecycleStats",
@@ -5692,7 +5692,7 @@
   ],
   "typeRefs": {},
   "doc": "---------------------------------------------------------------------------\nReads\n---------------------------------------------------------------------------",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-campaigns.pauseMarketingCampaign",
@@ -5936,7 +5936,7 @@
   "params": [],
   "typeRefs": {},
   "doc": "",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-contacts.listMarketingTags",
@@ -5945,7 +5945,7 @@
   "params": [],
   "typeRefs": {},
   "doc": "",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-contacts.previewMarketingAudience",
@@ -5960,7 +5960,7 @@
   ],
   "typeRefs": {},
   "doc": "",
-  "readOnly": false
+  "readOnly": true
  },
  {
   "name": "marketing-contacts.resubscribeBusinessContact",
