@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   CashingUpService,
@@ -263,5 +263,40 @@ describe('takeOverTillSession', () => {
     expect(TILL_TAKEOVER_MESSAGES.reason_required).toBe('Give a reason for taking this day over by hand.')
     expect(TILL_TAKEOVER_MESSAGES.changed).toBe('This day changed while you were taking it over. Refresh the page and try again.')
     expect(TILL_SENT_CASHUP_MESSAGE).toBe('This cash-up was sent by the till and cannot be changed here. To correct it, take it over by hand.')
+  })
+})
+
+describe('upsertSession after the till cash-up go-live date (TILL_CASHUP_FROM)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('refuses a new hand cash-up on or after the go-live date, without calling the RPC', async () => {
+    vi.stubEnv('TILL_CASHUP_FROM', '2027-01-01')
+    const { supabase, calls } = client({})
+    await expect(
+      CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2027-01-01' }, 'user-1'),
+    ).rejects.toThrow('From 1 January 2027 the till sends each day\'s cash-up')
+    await expect(CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2027-02-14' }, 'user-1')).rejects.toThrow(
+      'Close the day on the till',
+    )
+    expect(calls.rpc).not.toHaveBeenCalled()
+  })
+
+  it('still allows a day before go-live, and an edit of a hand row that already exists', async () => {
+    vi.stubEnv('TILL_CASHUP_FROM', '2027-01-01')
+    const { supabase, calls } = client({ source: { source: 'manual' } })
+    await CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2026-12-31' }, 'user-1')
+    await CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2027-01-02' }, 'user-1', 'session-1')
+    expect(calls.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('changes nothing when the setting is unset or not a real date', async () => {
+    vi.stubEnv('TILL_CASHUP_FROM', '2027-02-30')
+    const { supabase, calls } = client({})
+    await CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2027-03-01' }, 'user-1')
+    vi.stubEnv('TILL_CASHUP_FROM', '')
+    await CashingUpService.upsertSession(supabase, { ...dto, sessionDate: '2027-03-01' }, 'user-1')
+    expect(calls.rpc).toHaveBeenCalledTimes(2)
   })
 })
