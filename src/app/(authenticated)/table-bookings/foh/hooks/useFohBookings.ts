@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   FohScheduleResponse,
   FohUpcomingEvent,
@@ -20,11 +20,15 @@ export type UseFohBookingsReturn = {
   upcomingEventsLoaded: boolean
 }
 
+/** How often the "next event" line looks again: events do not change minute to minute. */
+export const FOH_UPCOMING_EVENTS_REFRESH_MS = 15 * 60 * 1000
+
 export function useFohBookings(input: {
   date: string
-  clockNow: Date
+  /** Kept for callers; the next-event line no longer reloads on every clock tick. */
+  clockNow?: Date
 }): UseFohBookingsReturn {
-  const { date, clockNow } = input
+  const { date } = input
 
   const [schedule, setSchedule] = useState<FohScheduleResponse['data'] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -34,6 +38,12 @@ export function useFohBookings(input: {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [upcomingEvents, setUpcomingEvents] = useState<FohUpcomingEvent[]>([])
   const [upcomingEventsLoaded, setUpcomingEventsLoaded] = useState(false)
+
+  // The day on screen and the newest schedule read, so a reply that arrives after the day has
+  // changed, or after a newer read was sent, is dropped instead of drawing the wrong day.
+  const dateRef = useRef(date)
+  dateRef.current = date
+  const latestRequestRef = useRef(0)
 
   const fetchSchedule = useCallback(async (requestedDate: string) => {
     const response = await fetch(`/api/foh/schedule?date=${encodeURIComponent(requestedDate)}`, {
@@ -68,10 +78,11 @@ export function useFohBookings(input: {
     async function load() {
       setLoading(true)
       setErrorMessage(null)
+      const requestId = ++latestRequestRef.current
       try {
         const payload = await fetchSchedule(date)
 
-        if (!isCancelled) {
+        if (!isCancelled && requestId === latestRequestRef.current) {
           setSchedule(payload)
           setLastUpdatedAt(new Date())
         }
@@ -96,11 +107,16 @@ export function useFohBookings(input: {
 
   const reloadSchedule = useCallback(
     async ({ requestedDate = date, surfaceError = true }: { requestedDate?: string; surfaceError?: boolean } = {}) => {
+      const requestId = ++latestRequestRef.current
+      // Stale: the day changed while this read was out, or a newer read has been sent since.
+      const isStale = () => requestedDate !== dateRef.current || requestId !== latestRequestRef.current
       try {
         const data = await fetchSchedule(requestedDate)
+        if (isStale()) return
         setSchedule(data)
         setLastUpdatedAt(new Date())
       } catch (error) {
+        if (isStale()) return
         if (surfaceError) {
           setErrorMessage(error instanceof Error ? error.message : 'Failed to reload Front of House schedule')
         }
@@ -132,11 +148,13 @@ export function useFohBookings(input: {
     }
 
     void loadUpcomingEvents()
+    const intervalId = window.setInterval(() => { void loadUpcomingEvents() }, FOH_UPCOMING_EVENTS_REFRESH_MS)
 
     return () => {
       cancelled = true
+      window.clearInterval(intervalId)
     }
-  }, [clockNow, fetchUpcomingEvents])
+  }, [date, fetchUpcomingEvents])
 
   return {
     schedule,

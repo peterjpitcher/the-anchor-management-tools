@@ -33,6 +33,33 @@ export type PendingMove =
       toTableName: string
     }
 
+export type DragPointer = { x: number; y: number }
+
+/**
+ * Where the drag ghost is, outside React state. The pointer moves on every frame of a drag, and as
+ * state each move re-rendered the whole FOH screen; now only the ghost, which subscribes, redraws.
+ */
+export type DragPointerStore = {
+  subscribe: (listener: () => void) => () => void
+  get: () => DragPointer | null
+}
+
+function createDragPointerStore(): DragPointerStore & { set: (pointer: DragPointer | null) => void } {
+  let current: DragPointer | null = null
+  const listeners = new Set<() => void>()
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    get: () => current,
+    set(pointer) {
+      current = pointer
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
 interface DragBookingData {
   bookingId: string
   bookingLabel: string
@@ -56,7 +83,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
   isOutOfBounds: boolean
   isSubmitting: boolean
   confirmError: string | null
-  pointerPosition: { x: number; y: number } | null
+  pointerStore: DragPointerStore
   sensors: ReturnType<typeof useSensors>
   onDragStart: (event: DragStartEvent) => void
   onDragMove: (event: DragMoveEvent) => void
@@ -70,7 +97,9 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [confirmError, setConfirmError] = useState<string | null>(null)
-  const [pointerPosition, setPointerPosition] = useState<{ x: number; y: number } | null>(null)
+  const pointerStoreRef = useRef<ReturnType<typeof createDragPointerStore> | null>(null)
+  if (!pointerStoreRef.current) pointerStoreRef.current = createDragPointerStore()
+  const pointerStore = pointerStoreRef.current
 
   // Track drag data in a ref so callbacks always have fresh data without re-renders
   const dragDataRef = useRef<DragBookingData | null>(null)
@@ -78,6 +107,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
   const pointerOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
   // Use a ref for isOutOfBounds to avoid stale closures in onDragEnd
   const isOutOfBoundsRef = useRef(false)
+  const liveSnapTimeRef = useRef<string | null>(null)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -88,6 +118,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
     if (!data) return
     dragDataRef.current = data
     setIsDragging(true)
+    liveSnapTimeRef.current = data.fromTime
     setLiveSnapTime(data.fromTime)
     setConfirmError(null)
 
@@ -103,11 +134,11 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
       pointerOffsetRef.current = { x: 0, y: 0 }
     }
 
-    setPointerPosition({
+    pointerStore.set({
       x: pointerEvent.clientX + pointerOffsetRef.current.x,
       y: pointerEvent.clientY + pointerOffsetRef.current.y,
     })
-  }, [])
+  }, [pointerStore])
 
   const onDragMove = useCallback((event: DragMoveEvent) => {
     const data = dragDataRef.current
@@ -117,21 +148,26 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
     const pointerX = pointerEvent.clientX + event.delta.x
     const pointerY = pointerEvent.clientY + event.delta.y
 
-    setPointerPosition({ 
-      x: pointerX + pointerOffsetRef.current.x, 
-      y: pointerY + pointerOffsetRef.current.y 
+    pointerStore.set({
+      x: pointerX + pointerOffsetRef.current.x,
+      y: pointerY + pointerOffsetRef.current.y,
     })
 
     const containerRect = timelineRef.current.getBoundingClientRect()
 
-    // Out-of-bounds detection
+    // Out-of-bounds detection. State is set only when it changes: even a same-value set can cost
+    // the screen a render, and this runs on every pointer move.
     if (pointerX < containerRect.left || pointerX > containerRect.right) {
-      isOutOfBoundsRef.current = true
-      setIsOutOfBounds(true)
+      if (!isOutOfBoundsRef.current) {
+        isOutOfBoundsRef.current = true
+        setIsOutOfBounds(true)
+      }
       return
     }
-    isOutOfBoundsRef.current = false
-    setIsOutOfBounds(false)
+    if (isOutOfBoundsRef.current) {
+      isOutOfBoundsRef.current = false
+      setIsOutOfBounds(false)
+    }
 
     // Calculate snap position from pointer position
     const offsetPx = pointerX - containerRect.left
@@ -143,13 +179,18 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
       data.durationMinutes,
       15,
     )
-    setLiveSnapTime(timeString)
-  }, [timelineRef])
+    // The screen re-renders only when the snapped time crosses a 15-minute step.
+    if (liveSnapTimeRef.current !== timeString) {
+      liveSnapTimeRef.current = timeString
+      setLiveSnapTime(timeString)
+    }
+  }, [timelineRef, pointerStore])
 
   const onDragEnd = useCallback((event: DragEndEvent) => {
     setIsDragging(false)
+    liveSnapTimeRef.current = null
     setLiveSnapTime(null)
-    setPointerPosition(null)
+    pointerStore.set(null)
 
     // Prefer the ref (set by onDragStart), fall back to event data for isolated calls
     const data = dragDataRef.current ?? (event.active.data.current as DragBookingData | undefined) ?? null
@@ -227,7 +268,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
         toTableName,
       })
     }
-  }, [timelineRef])
+  }, [timelineRef, pointerStore])
 
   const confirm = useCallback(async () => {
     // Guard: if no pending move, do nothing (isSubmitting is already false)
@@ -283,7 +324,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>): {
     isOutOfBounds,
     isSubmitting,
     confirmError,
-    pointerPosition,
+    pointerStore,
     sensors,
     onDragStart,
     onDragMove,

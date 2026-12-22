@@ -130,11 +130,11 @@ export const FohChangeTimeModal = React.memo(function FohChangeTimeModal(props: 
 
         {/* Every change texts or emails the guest, so a mistap is not silent. Staff are told
             that before they pick, not after. */}
-        <p className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+        <Alert tone="warning" size="sm" role="status">
           {isSeated
             ? 'This party is already seated. Changing the time will still tell them their booking has moved, and will free their table for the old time.'
             : 'The guest is told about every time change.'}
-        </p>
+        </Alert>
 
         {options.length === 0 ? (
           <p className="text-sm text-text-muted">

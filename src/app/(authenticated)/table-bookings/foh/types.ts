@@ -288,3 +288,14 @@ export type BookingVisualState =
   | 'visited_waiting_for_review'
   | 'review_clicked'
   | 'unknown'
+
+/** A booking found on any date by reference or phone (`GET /api/foh/booking-lookup`). */
+export type FohBookingLookupResult = {
+  id: string
+  booking_reference: string | null
+  booking_date: string
+  booking_time: string | null
+  party_size: number | null
+  status: string | null
+  guest_name: string | null
+}

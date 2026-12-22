@@ -20,27 +20,20 @@
   "src/app/(authenticated)/table-bookings/foh/FohClockWidget.tsx": {
     "compat-import": 1,
     "raw-button": 2,
-    "hot-toast-import": 1,
     "rounded-md": 1
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohBookingDetailModal.tsx": {
     "raw-button": 1,
-    "rounded-md": 7
+    "rounded-md": 6
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohChangeTimeModal.tsx": {
     "compat-import": 1,
     "raw-button": 2,
-    "rounded-md": 3
+    "rounded-md": 2
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohCreateBookingModal.tsx": {
-    "raw-button": 2,
-    "raw-input": 7,
-    "raw-label": 7,
-    "rounded-md": 11
-  },
-  "src/app/(authenticated)/table-bookings/foh/components/FohHeader.tsx": {
-    "raw-button": 2,
-    "raw-input": 1
+    "raw-button": 1,
+    "rounded-md": 10
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohMiniModals.tsx": {
     "compat-import": 1
