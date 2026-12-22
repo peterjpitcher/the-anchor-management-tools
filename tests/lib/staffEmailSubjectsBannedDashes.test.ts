@@ -202,6 +202,9 @@ describe('holiday request received email', () => {
       ) as never
     )
 
+    // The employment check and the email log run on the service role.
+    vi.mocked(createAdminClient).mockReturnValue(fixtureDb({ employees: EMPLOYEE }, inserts))
+
     const result = await submitLeaveRequest({ employeeId: EMPLOYEE_ID, startDate: '2026-11-02', endDate: '2026-11-06' })
 
     expect(result.success).toBe(true)

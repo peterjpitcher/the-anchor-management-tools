@@ -591,6 +591,30 @@
   "readOnly": false
  },
  {
+  "name": "calendar-links.resetPortalCalendarLink",
+  "module": "calendar-links",
+  "export": "resetPortalCalendarLink",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": true
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Reset a staff portal calendar link, so the old address stops working (for example after it was\nshared by mistake). With no employeeId it resets the caller's own link; a member of staff may\nonly reset their own. Resetting someone else's link needs employees edit. The person has to\nsubscribe again with the new address shown on My Shifts.",
+  "readOnly": false
+ },
+ {
+  "name": "calendar-links.resetRotaFeedLink",
+  "module": "calendar-links",
+  "export": "resetRotaFeedLink",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Reset the caller's own rota calendar feed link (Rota, More, Subscribe to Calendar), so the old\naddress stops working. Needs rota view, the same as the feed itself.",
+  "readOnly": false
+ },
+ {
   "name": "calendar-notes.canViewCalendarNotes",
   "module": "calendar-notes",
   "export": "canViewCalendarNotes",
@@ -5192,7 +5216,7 @@
    }
   ],
   "typeRefs": {
-   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  employeeId: z.string().uuid(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
+   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  // Required for a manager filing for someone else (leave create). Anyone else files for\n  // themselves: their employee comes from the session and this may be left out.\n  employeeId: z.string().uuid().optional(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
   },
   "doc": "",
   "readOnly": false

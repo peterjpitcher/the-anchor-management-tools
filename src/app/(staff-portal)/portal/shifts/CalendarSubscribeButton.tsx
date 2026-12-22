@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Button, Card, CardBody, CardHeader, LinkButton, Icon } from '@/ds'
+import { ResetCalendarLinkButton } from '@/components/features/calendar-links/ResetCalendarLinkButton'
 
 export default function CalendarSubscribeButton({ feedUrl }: { feedUrl: string }) {
   const [copied, setCopied] = useState(false)
@@ -45,6 +46,7 @@ export default function CalendarSubscribeButton({ feedUrl }: { feedUrl: string }
           >
             {copied ? <span className="text-success-fg">Copied</span> : 'Copy Link'}
           </Button>
+          <ResetCalendarLinkButton kind="portal" />
         </div>
       </CardBody>
     </Card>

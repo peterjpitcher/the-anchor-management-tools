@@ -69,11 +69,16 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // ---------------------------------------------------------------------------
 
 const SubmitLeaveSchema = z.object({
-  employeeId: z.string().uuid(),
+  // Required for a manager filing for someone else (leave create). Anyone else files for
+  // themselves: their employee comes from the session and this may be left out.
+  employeeId: z.string().uuid().optional(),
   startDate: z.string().regex(ISO_DATE_PATTERN),
   endDate: z.string().regex(ISO_DATE_PATTERN),
   note: z.string().max(500).nullable().optional(),
 });
+
+// A manager booking approved holiday always names the employee.
+const BookApprovedHolidaySchema = SubmitLeaveSchema.extend({ employeeId: z.string().uuid() });
 
 const UpdateLeaveDatesSchema = z.object({
   requestId: z.string().uuid(),
@@ -103,6 +108,21 @@ type UpdateLeaveDatesRpcResult = {
 type EmployeeLeaveSettings = {
   holiday_allowance_days?: number | null;
 };
+
+// The employee record of the signed-in user, while they are current staff; null otherwise.
+async function currentUserEmployeeId(): Promise<string | null> {
+  const supabase = await createClient();
+  const { user } = await getCurrentUser();
+  if (!user) return null;
+  const { data, error } = await supabase
+    .from('employees')
+    .select('employee_id, status, employment_end_date')
+    .eq('auth_user_id', user.id)
+    .in('status', ['Active', 'Started Separation'])
+    .maybeSingle();
+  if (error) console.error('[leave] Failed to load the employee record for self-service:', error);
+  return data && isCurrentStaff(data) ? data.employee_id : null;
+}
 
 // Returns true if the current session user IS the employee identified by employeeId
 async function isOwnEmployeeRecord(employeeId: string): Promise<boolean> {
@@ -244,12 +264,25 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
   const parsed = SubmitLeaveSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: leaveInputError(parsed.error) };
 
-  const { startDate, endDate, employeeId, note } = parsed.data;
+  const { startDate, endDate, note } = parsed.data;
 
-  const canRequest = await checkUserPermission('leave', 'request');
+  // Only leave create may file for someone else. Everyone else (leave request holders and staff
+  // self-service) files for the employee their own login belongs to; an employeeId sent for anyone
+  // else is refused rather than trusted.
   const canCreate = await checkUserPermission('leave', 'create');
-  const selfService = !canRequest && !canCreate ? await isOwnEmployeeRecord(employeeId) : false;
-  if (!canRequest && !canCreate && !selfService) return { success: false, error: 'Permission denied' };
+  let employeeId: string;
+  if (canCreate && parsed.data.employeeId) {
+    employeeId = parsed.data.employeeId;
+  } else {
+    const ownEmployeeId = await currentUserEmployeeId();
+    if (!ownEmployeeId) {
+      return { success: false, error: canCreate ? 'Choose an employee' : 'Permission denied' };
+    }
+    if (parsed.data.employeeId && parsed.data.employeeId !== ownEmployeeId) {
+      return { success: false, error: 'Permission denied' };
+    }
+    employeeId = ownEmployeeId;
+  }
 
   if (new Date(endDate) < new Date(startDate)) {
     return { success: false, error: 'End date must be on or after start date' };
@@ -353,8 +386,10 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
       ),
     });
 
+    // Service role: a member of staff filing their own request holds no permission that lets them
+    // write the email log (rota_email_log RLS, migration 20261219163000).
     await settleRotaEmailLogWrite(
-      supabase.from('rota_email_log').insert({
+      createAdminClient().from('rota_email_log').insert({
         email_type: 'holiday_submitted',
         entity_type: 'leave_request',
         entity_id: request.id,
@@ -599,7 +634,7 @@ export async function bookApprovedHoliday(input: {
   { success: true; leaveDays: { employee_id: string; leave_date: string; request_id: string; status: 'approved' }[] } |
   { success: false; error: string; conflicts?: LeaveShiftConflict[] }
 > {
-  const parsed = SubmitLeaveSchema.safeParse(input);
+  const parsed = BookApprovedHolidaySchema.safeParse(input);
   if (!parsed.success) return { success: false, error: leaveInputError(parsed.error) };
 
   const canCreate = await checkUserPermission('leave', 'create');

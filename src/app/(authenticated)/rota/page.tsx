@@ -1,6 +1,7 @@
 import { checkUserPermission } from '@/app/actions/rbac';
 import { redirect } from 'next/navigation';
 import { generateRotaFeedToken } from '@/lib/portal/calendar-token';
+import { getRotaFeedTokenVersion } from '@/lib/portal/calendar-token-versions';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PageLayout, Icon, LinkButton } from '@/ds';
@@ -69,6 +70,8 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/');
+  // Started now and awaited where the feed link is built, so it adds no round trip of its own.
+  const feedVersionPromise = getRotaFeedTokenVersion(user.id).catch(() => null);
 
   const [
     canView,
@@ -240,7 +243,9 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
   const publishedShifts = (publishedShiftRows ?? []) as PublishedShiftSnapshot[];
 
   // Per-user HMAC token: no global secret reaches the browser
-  const feedToken = generateRotaFeedToken(user.id);
+  // The link version moves when the person resets their link; a failed read shows the original
+  // link, which then simply fails to verify if it has been reset.
+  const feedToken = generateRotaFeedToken(user.id, (await feedVersionPromise) ?? 0);
   const feedUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/rota/feed?token=${feedToken}&uid=${user.id}`;
 
   return (

@@ -12,10 +12,13 @@ import {
   type PublishedShiftWithEmployee,
 } from '@/lib/ics/utils';
 import { verifyRotaFeedToken } from '@/lib/portal/calendar-token';
+import { getRotaFeedTokenVersion } from '@/lib/portal/calendar-token-versions';
 import { PermissionService } from '@/services/permission';
 import { displayName } from '@/lib/employees/display-name';
 
 export const dynamic = 'force-dynamic';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The shift rows this feed reads, with the employee embed widened to carry the
@@ -34,8 +37,17 @@ export async function GET(req: NextRequest): Promise<Response> {
     return new Response('Unauthorized', { status: 401 });
   }
 
-  // Verify the per-user HMAC token
-  if (!verifyRotaFeedToken(userId, token)) {
+  if (!UUID_PATTERN.test(userId)) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+
+  // Verify the per-user HMAC token against the person's current link version (0 until they reset it)
+  // A failed read must not fall back to version 0, which would bring a reset link back to life.
+  const linkVersion = await getRotaFeedTokenVersion(userId);
+  if (linkVersion === null) {
+    return new Response('Service unavailable', { status: 503 });
+  }
+  if (!verifyRotaFeedToken(userId, token, linkVersion)) {
     return new Response('Unauthorized', { status: 401 });
   }
 
