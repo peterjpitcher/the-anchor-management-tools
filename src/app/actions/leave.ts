@@ -793,7 +793,7 @@ export async function getLeaveRequests(filters?: {
   // It used to read every request ever made, and grows each year.
   const unfiltered = !filters?.status && !filters?.employeeId && !filters?.holidayYear && !filters?.allHistory;
   if (unfiltered) {
-    const { holidayYearStartMonth, holidayYearStartDay } = await getRotaSettings();
+    const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
     const currentYear = getHolidayYear(getTodayIsoDate(), holidayYearStartMonth, holidayYearStartDay);
     query = query.or(`status.eq.pending,holiday_year.gte.${currentYear}`);
   }
@@ -832,7 +832,7 @@ export async function getHolidayUsageForEmployees(pairs: Array<{ employeeId: str
 
   const supabase = await createClient();
   const [rotaSettings, allowanceConsuming] = await Promise.all([
-    getRotaSettings(),
+    loadRotaSettings(),
     getAllowanceConsumingTypes(supabase),
   ]);
   const { defaultHolidayDays, holidayYearStartMonth, holidayYearStartDay } = rotaSettings;
