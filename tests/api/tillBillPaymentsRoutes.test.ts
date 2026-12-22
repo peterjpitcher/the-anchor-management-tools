@@ -100,6 +100,7 @@ const stripe = vi.hoisted(() => ({
   captureStripePaymentIntent: vi.fn(),
   cancelStripePaymentIntent: vi.fn(),
   createStripeRefund: vi.fn(),
+  retrieveStripeRefund: vi.fn(),
   isStripeConfigured: vi.fn(),
   getStripePublishableKey: vi.fn(),
 }))
@@ -646,6 +647,68 @@ describe('POST .../refund', () => {
     expect((await answer(await refundRoute(post(`/${HOLD}/refund`, { amountPence: 100, requestId: 'f' }), params(HOLD)))).body.data).toMatchObject({ state: 'failed', refundedPence: 600 })
     stripe.createStripeRefund.mockResolvedValueOnce({ id: 're_c', status: 'canceled', amount: 100, currency: 'gbp', payment_intent: 'pi_1' })
     expect((await answer(await refundRoute(post(`/${HOLD}/refund`, { amountPence: 100, requestId: 'c' }), params(HOLD)))).body.data).toMatchObject({ state: 'cancelled', refundedPence: 600 })
+  })
+
+  describe('a repeat call for a refund still pending', () => {
+    const stripeRefund = (status: string) => ({ id: 're_1', status, amount: 1250, currency: 'gbp', payment_intent: 'pi_1' })
+    const ask = async () => answer(await refundRoute(post(`/${HOLD}/refund`, { amountPence: 1250, requestId: 'req-1' }), params(HOLD)))
+
+    beforeEach(async () => {
+      stripe.createStripeRefund.mockResolvedValueOnce(stripeRefund('pending'))
+      await ask()
+    })
+
+    it('answers completed once Stripe has succeeded, stores it, and asks Stripe no more', async () => {
+      stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund('succeeded'))
+      const expected = { state: 'completed', refundId: 're_1', amountPence: 1250, refundedPence: 1250, paymentState: 'refunded' }
+      expect((await ask()).body.data).toEqual(expected)
+      expect(stripe.retrieveStripeRefund).toHaveBeenCalledWith('re_1')
+      expect(db.tables.till_bill_payment_refunds[0]).toMatchObject({ status: 'completed', stripe_refund_id: 're_1' })
+      // Final now: answered from the store.
+      expect((await ask()).body.data).toEqual(expected)
+      expect(stripe.retrieveStripeRefund).toHaveBeenCalledTimes(1)
+      expect(stripe.createStripeRefund).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers pending while Stripe still says pending, and writes nothing', async () => {
+      const refunds = structuredClone(db.tables.till_bill_payment_refunds)
+      const payments = structuredClone(db.tables.till_bill_payments)
+      stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund('pending'))
+      expect((await ask()).body.data).toMatchObject({ state: 'pending', refundedPence: 1250 })
+      expect(db.tables.till_bill_payment_refunds).toEqual(refunds)
+      expect(db.tables.till_bill_payments).toEqual(payments)
+    })
+
+    it('answers failed, stores it, gives the amount back to the payment and never sends a second refund', async () => {
+      stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund('failed'))
+      const expected = { state: 'failed', refundId: 're_1', amountPence: 1250, refundedPence: 0, paymentState: 'completed' }
+      expect((await ask()).body.data).toEqual(expected)
+      expect(db.tables.till_bill_payment_refunds[0]).toMatchObject({ status: 'failed' })
+      expect(db.tables.till_bill_payments[0]).toMatchObject({ refunded_pence: 0, state: 'completed' })
+      expect((await ask()).body.data).toEqual(expected)
+      expect(stripe.retrieveStripeRefund).toHaveBeenCalledTimes(1)
+      expect(stripe.createStripeRefund).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers 502 STRIPE_REFUND_FAILED when Stripe cannot be reached, and leaves the rows alone', async () => {
+      const refunds = structuredClone(db.tables.till_bill_payment_refunds)
+      const payments = structuredClone(db.tables.till_bill_payments)
+      stripe.retrieveStripeRefund.mockRejectedValueOnce(stripeError(0))
+      const out = await ask()
+      expect(out.status).toBe(502)
+      expect(out.body.error.code).toBe('STRIPE_REFUND_FAILED')
+      expect(db.tables.till_bill_payment_refunds).toEqual(refunds)
+      expect(db.tables.till_bill_payments).toEqual(payments)
+      expect(stripe.createStripeRefund).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['till_bill_payment_refunds', 'till_bill_payments'])('fails visibly (500) when writing %s fails', async (table) => {
+      stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund('succeeded'))
+      db.failOn = { table, action: 'update' }
+      const out = await ask()
+      expect(out.status).toBe(500)
+      expect(out.body.success).toBe(false)
+    })
   })
 
   it('refuses a requestId reused for another amount (409 REQUEST_ID_REUSED)', async () => {
