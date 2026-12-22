@@ -31,8 +31,8 @@ import QuotesClient from '@/app/(authenticated)/quotes/_components/QuotesClient'
 const SIX_PAGES = [
   'src/app/(authenticated)/invoices/_components/InvoicesClient.tsx',
   'src/app/(authenticated)/quotes/_components/QuotesClient.tsx',
-  'src/app/(authenticated)/invoices/recurring/page.tsx',
-  'src/app/(authenticated)/invoices/catalog/page.tsx',
+  'src/app/(authenticated)/invoices/recurring/RecurringInvoicesClient.tsx',
+  'src/app/(authenticated)/invoices/catalog/CatalogClient.tsx',
   'src/app/(authenticated)/invoices/vendors/VendorsClient.tsx',
   'src/app/(authenticated)/invoices/export/page.tsx',
 ]

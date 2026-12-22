@@ -1,12 +1,12 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import RecordPaymentPage from '@/app/(authenticated)/invoices/[id]/payment/page'
-import EditInvoicePage from '@/app/(authenticated)/invoices/[id]/edit/page'
+import RecordPaymentClient from '@/app/(authenticated)/invoices/[id]/payment/RecordPaymentClient'
+import EditInvoiceClient from '@/app/(authenticated)/invoices/[id]/edit/EditInvoiceClient'
 import type { InvoiceWithDetails } from '@/types/invoices'
 
 /**
  * The record payment and edit invoice pages go back to the invoice page and name it as that page
- * is titled ("Invoice INV-001"), with "Back to Invoice" only until the invoice has loaded.
+ * is titled ("Invoice INV-001"). Both load the invoice on the server, so the name is there at once.
  */
 
 // One router object for the whole test: the edit page reloads whenever the router changes.
@@ -56,29 +56,15 @@ const invoice: InvoiceWithDetails = {
 }
 
 describe('Invoice child page back button', () => {
-  it('names the invoice page once the invoice has loaded', async () => {
-    let resolveInvoice: (value: { invoice: InvoiceWithDetails }) => void = () => {}
-    mockGetInvoice.mockReturnValue(new Promise((resolve) => { resolveInvoice = resolve }))
+  it('names the invoice page on record payment', () => {
+    render(<RecordPaymentClient invoice={invoice} receiptContext={null} />)
 
-    render(<RecordPaymentPage />)
-
-    expect(screen.getAllByRole('button', { name: 'Back to Invoice' }).length).toBeGreaterThan(0)
-
-    resolveInvoice({ invoice })
-
-    expect((await screen.findAllByRole('button', { name: 'Back to Invoice INV-001' })).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Back to Invoice INV-001' }).length).toBeGreaterThan(0)
   })
 
-  it('does the same on the edit invoice page', async () => {
-    let resolveInvoice: (value: { invoice: InvoiceWithDetails }) => void = () => {}
-    mockGetInvoice.mockReturnValue(new Promise((resolve) => { resolveInvoice = resolve }))
+  it('does the same on the edit invoice page', () => {
+    render(<EditInvoiceClient invoice={{ ...invoice, status: 'draft' }} vendors={[]} catalogItems={[]} />)
 
-    render(<EditInvoicePage />)
-
-    expect(screen.getAllByRole('button', { name: 'Back to Invoice' }).length).toBeGreaterThan(0)
-
-    resolveInvoice({ invoice: { ...invoice, status: 'draft' } })
-
-    expect((await screen.findAllByRole('button', { name: 'Back to Invoice INV-001' })).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Back to Invoice INV-001' }).length).toBeGreaterThan(0)
   })
 })
