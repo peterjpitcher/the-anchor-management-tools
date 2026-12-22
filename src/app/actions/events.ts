@@ -396,6 +396,13 @@ async function prepareEventDataFromFormData(formData: FormData, _existingEventId
     gallery_image_urls: parseJsonFormField(rawData.gallery_image_urls, stringArrayFormFieldSchema, categoryDefaults.gallery_image_urls || [], 'gallery_image_urls'),
     promo_sms_enabled: rawData.promo_sms_enabled === 'true' ? true : rawData.promo_sms_enabled === 'false' ? false : categoryDefaults.promo_sms_enabled ?? true,
     bookings_enabled: rawData.bookings_enabled === 'true' ? true : rawData.bookings_enabled === 'false' ? false : categoryDefaults.bookings_enabled ?? true,
+    // Only when the form sends it: '' follows the category, so an older caller changes nothing.
+    ...(typeof rawData.marketing_checklist_enabled === 'string'
+      ? {
+          marketing_checklist_enabled:
+            rawData.marketing_checklist_enabled === 'true' ? true : rawData.marketing_checklist_enabled === 'false' ? false : null
+        }
+      : {}),
     // London wall-time (from the datetime-local input) → UTC ISO instant, or null when blank.
     booking_cutoff_at: londonLocalInputToUtcIso(typeof rawData.booking_cutoff_at === 'string' ? rawData.booking_cutoff_at : '')
   };

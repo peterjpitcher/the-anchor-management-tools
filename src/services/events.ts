@@ -137,6 +137,7 @@ export type CreateEventInput = {
   gallery_image_urls?: string[];
   faqs?: Array<{ question: string; answer: string; sort_order?: number }>;
   promo_sms_enabled?: boolean;
+  marketing_checklist_enabled?: boolean | null;
   bookings_enabled?: boolean;
   booking_cutoff_at?: string | null;
 };
@@ -256,6 +257,32 @@ async function updateEventBookingCutoff(
       metadata: { eventId }
     })
     throw new Error('Failed to update event booking cutoff')
+  }
+
+  return data
+}
+
+// Written after the event transaction, which only saves the columns it names.
+async function updateEventMarketingChecklist(
+  eventId: string,
+  input: Pick<UpdateEventInput, 'marketing_checklist_enabled'>
+) {
+  if (input.marketing_checklist_enabled === undefined) return null
+
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('events')
+    .update({ marketing_checklist_enabled: input.marketing_checklist_enabled })
+    .eq('id', eventId)
+    .select('*')
+    .maybeSingle()
+
+  if (error) {
+    logger.error('Failed to update the event marketing checklist setting', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { eventId }
+    })
+    throw new Error('Failed to update the event marketing checklist setting')
   }
 
   return data
@@ -543,6 +570,7 @@ export const eventSchema = z.object({
   }),
   faqs: z.array(eventFaqSchema).default([]),
   promo_sms_enabled: z.boolean().optional(),
+  marketing_checklist_enabled: z.boolean().nullable().optional(),
   bookings_enabled: z.boolean().optional(),
   booking_cutoff_at: z.preprocess(
     (val) => (val === '' || val === undefined ? null : val),
@@ -653,7 +681,10 @@ export class EventService {
     const cutoffEvent = await updateEventBookingCutoff(event.id, {
       booking_cutoff_at: input.booking_cutoff_at,
     })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const checklistEvent = await updateEventMarketingChecklist(event.id, {
+      marketing_checklist_enabled: input.marketing_checklist_enabled,
+    })
+    const savedEvent = checklistEvent || cutoffEvent || discountEvent || event
 
     // Attempt marketing link generation — non-blocking for save, but capture failures
     let marketingLinksWarning: string | null = null
@@ -970,7 +1001,10 @@ export class EventService {
     const cutoffEvent = await updateEventBookingCutoff(id, {
       booking_cutoff_at: input.booking_cutoff_at,
     })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const checklistEvent = await updateEventMarketingChecklist(id, {
+      marketing_checklist_enabled: input.marketing_checklist_enabled,
+    })
+    const savedEvent = checklistEvent || cutoffEvent || discountEvent || event
 
     // Attempt marketing link refresh — non-blocking for save, but capture failures
     let marketingLinksWarning: string | null = null
