@@ -28,13 +28,13 @@ import {
   toast,
   Icon,
 } from '@/ds';
-import { approvePayrollMonth, sendPayrollEmail, updatePayrollPeriod, upsertShiftNote, updatePayrollRowTimes, deletePayrollRow } from '@/app/actions/payroll';
+import { approvePayrollMonth, reopenPayrollMonth, sendPayrollEmail, updatePayrollPeriod, upsertShiftNote, updatePayrollRowTimes, deletePayrollRow } from '@/app/actions/payroll';
 import type { PayrollRow } from '@/lib/rota/excel-export';
 import type { PayrollEmployeeSummary } from '@/lib/rota/email-templates';
 import type { PayrollMonthApproval, PayrollPeriod } from '@/app/actions/payroll';
 import type { RotaDayInfo } from '@/app/actions/rota-day-info';
 import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
-import { validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
+import { PAYROLL_ISSUE_TEXT, payrollIssues, validatePayrollPeriodRange, type PayrollIssue, type PayrollIssueKind } from '@/lib/rota/payroll-guards';
 import { hasCouldntWorkPayrollFlag, isCouldntWorkPayrollFlag, parsePayrollFlags, payrollFlagLabel } from '@/lib/rota/payroll-flags';
 import { ROTA_CALENDAR_NOTE_CLASSES, ROTA_DAY_INFO_CLASSES } from '@/lib/rota/status-ui';
 import type { RotaLayoutProps } from '../_shared/layout';
@@ -201,6 +201,60 @@ function FlagChips({ flags, couldntWorkReason }: { flags: string; couldntWorkRea
   );
 }
 
+const ISSUE_KIND_ORDER: PayrollIssueKind[] = ['still_clocked_in', 'auto_closed', 'not_checked', 'no_clock_in', 'no_rate', 'unscheduled'];
+
+/**
+ * Everything on this month a manager has to sort before approving (and unrostered time worth a
+ * look), grouped by kind. Each entry jumps to its day in the table below.
+ */
+function PayrollIssuesPanel({ issues, onShowDay }: { issues: PayrollIssue[]; onShowDay: (date: string) => void }) {
+  if (issues.length === 0) return null;
+  const blockingCount = issues.filter(issue => issue.blocking).length;
+
+  return (
+    <Section
+      title="Issues"
+      description={
+        blockingCount > 0
+          ? `${blockingCount} thing${blockingCount === 1 ? '' : 's'} to sort before payroll can be approved.`
+          : 'Nothing stops approval, but these are worth a look.'
+      }
+    >
+      <Card padding="none">
+        <ul className="divide-y divide-border">
+          {ISSUE_KIND_ORDER.map(kind => {
+            const items = issues.filter(issue => issue.kind === kind);
+            if (items.length === 0) return null;
+            const text = PAYROLL_ISSUE_TEXT[kind];
+            const blocking = items[0].blocking;
+            return (
+              <li key={kind} className="space-y-2 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge size="sm" tone={blocking ? 'danger' : 'warning'}>{items.length}</Badge>
+                  <span className="text-sm font-medium text-text-strong">{text.title}</span>
+                  <span className="text-xs text-text-muted">{blocking ? `Blocks approval: ${text.action}.` : `${text.action.charAt(0).toUpperCase()}${text.action.slice(1)}.`}</span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {items.map(issue => (
+                    <Button
+                      key={`${kind}-${issue.shiftId ?? ''}-${issue.sessionId ?? ''}-${issue.date}`}
+                      type="button"
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => onShowDay(issue.date)}
+                    >
+                      {issue.employeeName}, {formatDate(issue.date)}
+                    </Button>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    </Section>
+  );
+}
 
 export default function PayrollClient({
   layout,
@@ -230,6 +284,11 @@ export default function PayrollClient({
   const [editPayOutsideRota, setEditPayOutsideRota] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<PayrollRow | null>(null);
+  const [confirmReopen, setConfirmReopen] = useState(false);
+
+  // Once emailed, the month is locked: edits wait until someone reopens it.
+  const isSent = Boolean(approval?.email_sent_at);
+  const canEditRows = canApprove && !isSent;
 
   useEffect(() => {
     setApproval(initialApproval);
@@ -314,6 +373,15 @@ export default function PayrollClient({
       return next;
     });
 
+  const showDay = (date: string) => {
+    setExpandedDates(prev => new Set(prev).add(date));
+    // After the row has rendered open.
+    window.setTimeout(() => {
+      const target = document.getElementById(`payroll-day-${date}`);
+      if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  };
+
   const expandAll = () => setExpandedDates(new Set(sortedDates));
   const collapseAll = () => setExpandedDates(new Set());
 
@@ -331,6 +399,18 @@ export default function PayrollClient({
     totalActual: employees.reduce((s, e) => s + e.actualHours, 0),
     totalPlanned: employees.reduce((s, e) => s + e.plannedHours, 0),
   }), [employees]);
+
+  const issues = useMemo(() => payrollIssues(initialRows), [initialRows]);
+  const blockingIssueCount = issues.filter(issue => issue.blocking).length;
+
+  const handleReopen = async () => {
+    const result = await reopenPayrollMonth(year, month);
+    if (!result.success) { toast.error(result.error); return; }
+    toast.success('Payroll reopened. Make your changes, then approve and send it again.');
+    setConfirmReopen(false);
+    setApproval(null);
+    router.refresh();
+  };
 
   const employeeCards = useMemo(() => {
     const today = getTodayIsoDate();
@@ -352,6 +432,7 @@ export default function PayrollClient({
       const result = await sendPayrollEmail(year, month);
       if (!result.success) { toast.error((result as { success: false; error: string }).error); return; }
       toast.success('Payroll email sent to accountant');
+      router.refresh();
     });
   };
 
@@ -384,7 +465,15 @@ export default function PayrollClient({
             </Button>
           )}
           {canApprove && !approval && (
-            <Button type="button" size="sm" variant="primary" onClick={handleApprove} disabled={initialRows.length === 0} loading={approvePending}>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={handleApprove}
+              disabled={initialRows.length === 0 || blockingIssueCount > 0}
+              title={blockingIssueCount > 0 ? 'Sort the issues listed on this page first' : undefined}
+              loading={approvePending}
+            >
               Approve Payroll
             </Button>
           )}
@@ -392,6 +481,34 @@ export default function PayrollClient({
       }
     >
       {notice}
+
+      {approval?.email_sent_at && (
+        approval.stale_since ? (
+          <Alert
+            tone="warning"
+            title="Changed since sent: reopen and resend"
+            actions={canApprove ? (
+              <Button type="button" size="sm" variant="secondary" onClick={() => setConfirmReopen(true)}>
+                Reopen Payroll
+              </Button>
+            ) : undefined}
+          >
+            Pay for this month changed on {formatDateInLondon(approval.stale_since, { day: 'numeric', month: 'short', year: 'numeric' })}, after it was sent to the accountant (a clock-in, an automatic clock-out or a rota change). The figures below are the current ones; the accountant has the old ones.
+          </Alert>
+        ) : (
+          <Alert
+            tone="info"
+            title="Sent to the accountant"
+            actions={canApprove ? (
+              <Button type="button" size="sm" variant="secondary" onClick={() => setConfirmReopen(true)}>
+                Reopen Payroll
+              </Button>
+            ) : undefined}
+          >
+            This month is locked. To change anything, reopen it, then approve and send it again.
+          </Alert>
+        )
+      )}
 
       {/* Which month, and the pay period it covers. */}
       <div className="flex flex-wrap items-end gap-3">
@@ -456,6 +573,8 @@ export default function PayrollClient({
       {/* Cycle stats: planned against actual to date, and earned */}
       <PayrollSummaryBar rows={initialRows} />
 
+      <PayrollIssuesPanel issues={issues} onShowDay={showDay} />
+
       {/* Pivot table: dates, then employees */}
       <Section
         title="Daily Breakdown"
@@ -493,7 +612,7 @@ export default function PayrollClient({
                   <TableHead align="right">Diff</TableHead>
                   <TableHead align="right">Pay rate</TableHead>
                   <TableHead>Flags</TableHead>
-                  <TableHead className="w-16"><span className="sr-only">Actions</span></TableHead>
+                  {canEditRows && <TableHead className="w-16"><span className="sr-only">Actions</span></TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -524,7 +643,7 @@ export default function PayrollClient({
                         />
                       </TableCell>
                       <TableCell className="whitespace-normal font-semibold text-text-strong">
-                        {formatDate(date)}
+                        <span id={`payroll-day-${date}`} className="scroll-mt-24">{formatDate(date)}</span>
                         <span className="ml-2 text-xs font-normal text-text-soft">{dayRows.length} shift{dayRows.length !== 1 ? 's' : ''}</span>
                         <DayInfoChips info={dayInfo?.[date]} />
                       </TableCell>
@@ -535,7 +654,7 @@ export default function PayrollClient({
                       <TableCell>
                         {dayHasFlags && <Badge size="sm" tone={PAYROLL_DAY_FLAGGED_TONE}>Flagged</Badge>}
                       </TableCell>
-                      <TableCell />
+                      {canEditRows && <TableCell />}
                     </TableRow>,
 
                     /* Employee rows (expanded) */
@@ -586,7 +705,7 @@ export default function PayrollClient({
                               </p>
                             )}
                           </TableCell>
-                          <TableCell>
+                          {canEditRows && <TableCell>
                             <div className="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                               <IconButton
                                 type="button"
@@ -618,7 +737,7 @@ export default function PayrollClient({
                                 icon={<Icon name="trash" size={14} />}
                               />
                             </div>
-                          </TableCell>
+                          </TableCell>}
                         </TableRow>
                       );
                     }) : []),
@@ -636,7 +755,7 @@ export default function PayrollClient({
                   </TableCell>
                   <TableCell align="right" className="text-xs font-medium text-text-muted">Varies</TableCell>
                   <TableCell />
-                  <TableCell />
+                  {canEditRows && <TableCell />}
                 </tr>
               </tfoot>
             </Table>
@@ -655,7 +774,9 @@ export default function PayrollClient({
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-text-muted">Pay rate</span>
                     <Badge tone={PAYROLL_PAY_RATE_TONE[card.hourlyRate != null ? 'set' : 'missing']}>
-                      {card.hourlyRate != null ? `£${card.hourlyRate.toFixed(2)} per hour` : 'Not set'}
+                      {card.hourlyRates.length > 1
+                        ? `Varies: ${card.hourlyRates.map(rate => `£${rate.toFixed(2)}`).join(', ')}`
+                        : card.hourlyRate != null ? `£${card.hourlyRate.toFixed(2)} per hour` : 'Not set'}
                     </Badge>
                   </div>
                   <div className="space-y-1 text-xs text-text-muted">
@@ -793,6 +914,20 @@ export default function PayrollClient({
             : undefined
         }
         confirmLabel="Delete"
+        tone="danger"
+      />
+
+      <ConfirmDialog
+        open={confirmReopen}
+        onClose={() => setConfirmReopen(false)}
+        onConfirm={handleReopen}
+        title="Reopen Payroll"
+        message={
+          approval?.email_sent_at
+            ? 'This clears the approval for a month already sent to the accountant, so you can correct it. You will need to approve it and email the accountant again. The reopen is recorded.'
+            : 'This clears the approval so the month can be changed and approved again.'
+        }
+        confirmLabel="Reopen"
         tone="danger"
       />
     </PageLayout>

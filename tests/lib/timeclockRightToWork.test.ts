@@ -33,7 +33,7 @@ function install(world: World): void {
   const from = (table: string) => {
     let action = 'select'
     const c: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'is', 'limit', 'order']) c[method] = () => c
+    for (const method of ['select', 'eq', 'is', 'limit', 'order', 'gte', 'lte']) c[method] = () => c
     c.in = () => c
     c.insert = (row: Row) => { action = 'insert'; world.inserts.push(row); return c }
     c.update = (row: Row) => { action = 'update'; world.updates.push(row); return c }

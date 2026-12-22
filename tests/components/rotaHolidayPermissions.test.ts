@@ -25,8 +25,11 @@ describe('holiday permission wiring', () => {
     expect(rotaPage).toContain("checkUserPermission('leave', 'view'")
     expect(rotaPage).toContain("checkUserPermission('leave', 'create'")
     expect(rotaPage).toContain("checkUserPermission('leave', 'edit'")
-    expect(rotaGrid).toContain('onBookHoliday={canCreateLeave')
-    expect(rotaGrid).toContain('return canViewLeave && ld ?')
+    // The day cell is EmployeeDayCell: it gets the leave permissions as props and gates on them.
+    expect(rotaGrid).toContain('canCreateLeave={canCreateLeave}')
+    expect(rotaGrid).toContain('canViewLeave={canViewLeave}')
+    expect(rotaGrid).toContain('onBookHoliday={canCreateLeave && !isPending')
+    expect(rotaGrid).toContain('onLeaveClick={canViewLeave && leaveRequestId ?')
     expect(rotaGrid).toContain('canEdit={canEditLeave}')
     expect(rotaGrid).not.toContain('onBookHoliday={canEdit &&')
   })
