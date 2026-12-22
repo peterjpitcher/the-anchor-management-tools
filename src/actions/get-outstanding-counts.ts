@@ -6,7 +6,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { format, subDays } from 'date-fns'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { currentBusinessDate } from '@/lib/checklists/settings'
-import { buildEventChecklist, type EventChecklistStatusRecord } from '@/lib/event-checklist'
+import {
+  buildEventChecklist,
+  EVENT_CHECKLIST_EVENT_SELECT,
+  type EventChecklistStatusRecord
+} from '@/lib/event-checklist'
 import { maintenanceDueSoonCutoff } from '@/lib/maintenance/counts'
 import { MAINTENANCE_OPEN_STATUSES } from '@/types/maintenance'
 import { loadParkingBalances } from '@/lib/parking/balance'
@@ -130,7 +134,7 @@ async function computeOutstandingCounts(): Promise<CachedOutstandingCounts> {
   ] = await Promise.all([
     // Events: upcoming events used for checklist todo count
     db.from('events')
-      .select('id, name, date')
+      .select(EVENT_CHECKLIST_EVENT_SELECT)
       .gte('date', todayIso),
 
     // Menu Management
@@ -221,7 +225,7 @@ async function computeOutstandingCounts(): Promise<CachedOutstandingCounts> {
 
     eventsCount = events.reduce((total, event) => {
       const checklist = buildEventChecklist(
-        { id: event.id, name: event.name, date: event.date },
+        event,
         statusesByEvent.get(event.id) ?? [],
         todayIso
       )
