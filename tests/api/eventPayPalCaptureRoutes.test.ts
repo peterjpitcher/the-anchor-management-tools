@@ -40,7 +40,7 @@ import { alertEventPaymentNeedsAPerson } from '@/lib/events/payment-alerts'
 import { POST as externalCapture } from '@/app/api/external/event-bookings/[id]/paypal/capture-order/route'
 import { POST as guestCapture } from '@/app/g/[token]/event-payment/paypal/capture-order/route'
 
-const BOOKING = 'booking-1'
+const BOOKING = '7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7'
 
 function request(url: string) {
   return new NextRequest(url, { method: 'POST', body: JSON.stringify({ orderId: 'ORDER-1' }), headers: { 'content-type': 'application/json' } })
@@ -145,5 +145,35 @@ describe.each(routes)('$name', ({ capture, call }) => {
     expect(sendEventPaymentManualReviewEmail).not.toHaveBeenCalled()
     expect(alertEventPaymentNeedsAPerson).toHaveBeenCalledTimes(1)
     expect(alertEventPaymentNeedsAPerson).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bookingId: BOOKING, kind: 'capture_pending' }))
+  })
+})
+
+describe.each(routes)('$name when the capture itself fails', ({ capture, call }) => {
+  // BK-029: PayPal may already hold the money, so a crash is a 502 telling the guest to ring
+  // before paying again, never a bare 500 and never "try again".
+  it('answers 502 with the call-before-paying-again refusal, and messages nobody', async () => {
+    vi.mocked(capture).mockRejectedValueOnce(new Error('PayPal timed out after capture'))
+
+    const response = await call()
+
+    expect(response.status).toBe(502)
+    const body = await response.json()
+    expect(body).toMatchObject({ success: false, error: 'payment_blocked', code: 'payment_blocked' })
+    expect(body.message).toContain('before paying again')
+    expect(sendEventPaymentConfirmationEmail).not.toHaveBeenCalled()
+    expect(sendEventPaymentConfirmationSms).not.toHaveBeenCalled()
+  })
+})
+
+describe('website capture route booking id', () => {
+  it('refuses a booking id that is not a uuid with a 400, before any capture is tried', async () => {
+    const response = await externalCapture(
+      request('http://localhost/api/external/event-bookings/not-a-uuid/paypal/capture-order'),
+      { params: Promise.resolve({ id: 'not-a-uuid' }) },
+    )
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+    expect(captureEventPayPalOrderByBookingId).not.toHaveBeenCalled()
   })
 })

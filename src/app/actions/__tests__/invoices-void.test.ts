@@ -34,6 +34,12 @@ vi.mock('@/lib/errors', () => ({
   getErrorMessage: vi.fn((e: unknown) => (e as Error)?.message || String(e)),
 }))
 
+// Billing-run holds are covered in src/lib/oj-projects/__tests__/void-release.test.ts.
+vi.mock('@/lib/oj-projects/void-release', () => ({
+  countOjRowsHeldByRunsForInvoice: vi.fn().mockResolvedValue({ count: 0 }),
+  releaseOjRowsHeldByRunsForVoidedInvoice: vi.fn().mockResolvedValue({ success: true }),
+}))
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
   revalidateTag: vi.fn(),
@@ -44,230 +50,154 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
 
-function buildChain(result: { data: unknown; error: unknown }) {
-  const chain: Record<string, ReturnType<typeof vi.fn>> = {}
-  const methods = ['select', 'eq', 'is', 'ilike', 'order', 'limit', 'maybeSingle', 'single', 'update']
-  for (const m of methods) {
-    chain[m] = vi.fn().mockReturnValue(chain)
-  }
-  const proxy = new Proxy(chain, {
-    get(target, prop) {
-      if (prop === 'then') {
-        return (resolve: (v: unknown) => void) => resolve(result)
-      }
-      if (typeof target[prop as string] === 'function') {
-        return (..._args: unknown[]) => proxy
-      }
-      return target[prop as string]
-    },
-  })
-  return proxy
+type TableResults = {
+  invoice?: Record<string, unknown> | null
+  paymentCount?: number
+  entryCount?: number
+  recurringCount?: number
+  voidedRow?: Record<string, unknown> | null
 }
 
-let permissionCallOrder: string[] = []
+/**
+ * The admin client as voidInvoice uses it: one invoices read, three counts, the conditional
+ * void update and the OJ reversal updates. Records every update and every filter on it.
+ */
+function mockAdmin(results: TableResults) {
+  const updates: Array<{ table: string; values: unknown; filters: Array<[string, unknown]> }> = []
+  const from = vi.fn((table: string) => {
+    let mode: 'select' | 'count' | 'update' = 'select'
+    let current: { table: string; values: unknown; filters: Array<[string, unknown]> } | null = null
+    const chain: any = {
+      select: vi.fn((_cols?: string, opts?: { count?: string }) => {
+        if (opts?.count) mode = 'count'
+        return chain
+      }),
+      update: vi.fn((values: unknown) => {
+        mode = 'update'
+        current = { table, values, filters: [] }
+        updates.push(current)
+        return chain
+      }),
+      eq: vi.fn((col: string, val: unknown) => {
+        current?.filters.push([col, val])
+        return chain
+      }),
+      is: vi.fn(() => chain),
+      maybeSingle: vi.fn(() => {
+        if (mode === 'update') {
+          return Promise.resolve({ data: results.voidedRow === undefined ? { id: 'inv-1' } : results.voidedRow, error: null })
+        }
+        return Promise.resolve({ data: results.invoice ?? null, error: null })
+      }),
+      then: (resolve: (v: unknown) => void) => {
+        if (mode === 'count') {
+          const count = table === 'invoice_payments'
+            ? results.paymentCount ?? 0
+            : table === 'oj_entries'
+              ? results.entryCount ?? 0
+              : results.recurringCount ?? 0
+          return resolve({ count, error: null })
+        }
+        return resolve({ data: null, error: null })
+      },
+    }
+    return chain
+  })
+  const admin = { from }
+  vi.mocked(createAdminClient).mockReturnValue(admin as any)
+  return { admin, updates }
+}
+
+function mockSession() {
+  vi.mocked(createClient).mockResolvedValue({
+    auth: {
+      getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1', email: 'admin@test.com' } } }),
+    },
+  } as any)
+}
+
+const SENT_INVOICE = { id: 'inv-1', invoice_number: 'INV-001', status: 'sent', paid_amount: 0, internal_notes: null }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  permissionCallOrder = []
+  mockSession()
 })
 
 describe('voidInvoice', () => {
-  it('returns error when invoice has payments (paid_amount > 0)', async () => {
-    // Both permissions granted
+  it('refuses without invoices delete permission', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValueOnce(false)
+    mockAdmin({ invoice: SENT_INVOICE })
+    expect((await voidInvoice('inv-1', 'Test void')).error).toBe('You do not have permission to void invoices')
+  })
+
+  it('requires a reason', async () => {
     vi.mocked(checkUserPermission).mockResolvedValue(true)
+    mockAdmin({ invoice: SENT_INVOICE })
+    expect((await voidInvoice('inv-1', '   ')).error).toBe('Invoice ID and void reason are required')
+  })
 
-    const mockSb = {
-      from: vi.fn().mockReturnValue(
-        buildChain({
-          data: {
-            id: 'inv-1',
-            invoice_number: 'INV-001',
-            status: 'sent',
-            paid_amount: 50,
-            internal_notes: null,
-          },
-          error: null,
-        })
-      ),
-      auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: 'user-1', email: 'admin@test.com' } },
-        }),
-      },
-    }
-    vi.mocked(createClient).mockResolvedValue(mockSb as any)
-
+  it('refuses when paid_amount is above zero', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValue(true)
+    const { updates } = mockAdmin({ invoice: { ...SENT_INVOICE, paid_amount: 50 } })
     const result = await voidInvoice('inv-1', 'Test void')
-
     expect(result.error).toBe('Cannot void an invoice with payments. Issue a credit note instead.')
-    expect(result.success).toBeUndefined()
+    expect(updates).toHaveLength(0)
   })
 
-  it('successfully voids an unpaid invoice', async () => {
+  it('refuses when an invoice_payments row exists even if paid_amount is zero', async () => {
     vi.mocked(checkUserPermission).mockResolvedValue(true)
-
-    const mockSb = {
-      from: vi.fn().mockReturnValue(
-        buildChain({
-          data: {
-            id: 'inv-1',
-            invoice_number: 'INV-001',
-            status: 'sent',
-            paid_amount: 0,
-            internal_notes: null,
-          },
-          error: null,
-        })
-      ),
-      auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: 'user-1', email: 'admin@test.com' } },
-        }),
-      },
-    }
-    vi.mocked(createClient).mockResolvedValue(mockSb as any)
-
-    // Admin client for the void updates
-    const adminUpdateChain = buildChain({ data: null, error: null })
-    const mockAdmin = {
-      from: vi.fn().mockReturnValue(adminUpdateChain),
-    }
-    vi.mocked(createAdminClient).mockReturnValue(mockAdmin as any)
-
-    const result = await voidInvoice('inv-1', 'Duplicate invoice')
-
-    expect(result.success).toBe(true)
-    expect(result.error).toBeUndefined()
-    // Admin client should have been called to update invoices, oj_entries, and oj_recurring_charge_instances
-    expect(mockAdmin.from).toHaveBeenCalledWith('invoices')
-    expect(mockAdmin.from).toHaveBeenCalledWith('oj_entries')
-    expect(mockAdmin.from).toHaveBeenCalledWith('oj_recurring_charge_instances')
-  })
-
-  it('reverses linked oj_entries and recurring instances to unbilled status', async () => {
-    vi.mocked(checkUserPermission).mockResolvedValue(true)
-
-    const mockSb = {
-      from: vi.fn().mockReturnValue(
-        buildChain({
-          data: {
-            id: 'inv-1',
-            invoice_number: 'INV-001',
-            status: 'sent',
-            paid_amount: 0,
-            internal_notes: 'Some notes',
-          },
-          error: null,
-        })
-      ),
-      auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: 'user-1', email: 'admin@test.com' } },
-        }),
-      },
-    }
-    vi.mocked(createClient).mockResolvedValue(mockSb as any)
-
-    // Track which tables and update payloads the admin client receives
-    const updateCalls: Array<{ table: string; values: unknown }> = []
-
-    function buildAdminChain(result: { data: unknown; error: unknown }) {
-      const updateFn = vi.fn()
-      const obj = {
-        select: vi.fn().mockReturnThis(),
-        eq: vi.fn().mockReturnThis(),
-        is: vi.fn().mockReturnThis(),
-        single: vi.fn().mockReturnThis(),
-        update: updateFn,
-        then: (resolve: (v: unknown) => void) => resolve(result),
-      }
-      updateFn.mockReturnValue(obj)
-      return { obj, updateFn }
-    }
-
-    const mockAdmin = {
-      from: vi.fn().mockImplementation((table: string) => {
-        const { obj, updateFn } = buildAdminChain({ data: null, error: null })
-        // Intercept update calls
-        updateFn.mockImplementation((values: unknown) => {
-          updateCalls.push({ table, values })
-          return obj
-        })
-        return obj
-      }),
-    }
-    vi.mocked(createAdminClient).mockReturnValue(mockAdmin as any)
-
-    await voidInvoice('inv-1', 'Wrong vendor')
-
-    // Admin client should have been called for all three tables
-    expect(mockAdmin.from).toHaveBeenCalledWith('invoices')
-    expect(mockAdmin.from).toHaveBeenCalledWith('oj_entries')
-    expect(mockAdmin.from).toHaveBeenCalledWith('oj_recurring_charge_instances')
-
-    // oj_entries should be reversed with status=unbilled, billing_run_id=null, invoice_id=null
-    const entriesUpdate = updateCalls.find((c) => c.table === 'oj_entries')
-    expect(entriesUpdate).toBeDefined()
-    expect(entriesUpdate?.values).toEqual({
-      status: 'unbilled',
-      billing_run_id: null,
-      invoice_id: null,
-      billed_at: null,
-      paid_at: null,
-      updated_at: expect.any(String),
-    })
-
-    // oj_recurring_charge_instances should also be reversed
-    const recurringUpdate = updateCalls.find((c) => c.table === 'oj_recurring_charge_instances')
-    expect(recurringUpdate).toBeDefined()
-    expect(recurringUpdate?.values).toEqual({
-      status: 'unbilled',
-      billing_run_id: null,
-      invoice_id: null,
-      billed_at: null,
-      paid_at: null,
-      updated_at: expect.any(String),
-    })
-  })
-
-  it('requires both invoices:delete and oj_projects:manage permissions', async () => {
-    // First call (invoices:delete) = true, second call (oj_projects:manage) = false
-    vi.mocked(checkUserPermission)
-      .mockResolvedValueOnce(true)   // invoices delete
-      .mockResolvedValueOnce(false)  // oj_projects manage
-
-    const mockSb = {
-      from: vi.fn().mockReturnValue(buildChain({ data: null, error: null })),
-      auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: 'user-1', email: 'admin@test.com' } },
-        }),
-      },
-    }
-    vi.mocked(createClient).mockResolvedValue(mockSb as any)
-
+    const { updates } = mockAdmin({ invoice: SENT_INVOICE, paymentCount: 1 })
     const result = await voidInvoice('inv-1', 'Test void')
+    expect(result.error).toBe('Cannot void an invoice with payments. Issue a credit note instead.')
+    expect(updates).toHaveLength(0)
+  })
 
-    expect(result.error).toBe(
+  it('refuses a status that cannot move to void', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValue(true)
+    mockAdmin({ invoice: { ...SENT_INVOICE, status: 'written_off' } })
+    expect((await voidInvoice('inv-1', 'Test void')).error).toMatch(/cannot be voided/)
+  })
+
+  it('voids an unpaid invoice with a conditional update on its status', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValue(true)
+    const { updates } = mockAdmin({ invoice: SENT_INVOICE })
+    const result = await voidInvoice('inv-1', 'Duplicate invoice')
+    expect(result).toEqual({ success: true })
+    const invoiceUpdate = updates.find((u) => u.table === 'invoices')
+    expect(invoiceUpdate?.values).toMatchObject({ status: 'void', internal_notes: expect.stringContaining('Reason: Duplicate invoice') })
+    expect(invoiceUpdate?.filters).toContainEqual(['status', 'sent'])
+  })
+
+  it('reports a concurrent change instead of overwriting it', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValue(true)
+    mockAdmin({ invoice: SENT_INVOICE, voidedRow: null })
+    expect((await voidInvoice('inv-1', 'Test void')).error).toMatch(/changed while it was being voided/)
+  })
+
+  it('does not need oj_projects manage when nothing is linked', async () => {
+    vi.mocked(checkUserPermission).mockImplementation(async (module: string) => module === 'invoices')
+    mockAdmin({ invoice: SENT_INVOICE })
+    expect((await voidInvoice('inv-1', 'Test void')).success).toBe(true)
+  })
+
+  it('needs oj_projects manage when OJ items are linked', async () => {
+    vi.mocked(checkUserPermission).mockImplementation(async (module: string) => module === 'invoices')
+    mockAdmin({ invoice: SENT_INVOICE, entryCount: 2 })
+    expect((await voidInvoice('inv-1', 'Test void')).error).toBe(
       'You do not have permission to manage OJ Projects entries (required for voiding)'
     )
   })
 
-  it('returns error when invoices:delete permission is denied', async () => {
-    vi.mocked(checkUserPermission).mockResolvedValueOnce(false) // invoices delete
+  it('asks for confirmation before unbilling linked OJ items, then reverses them', async () => {
+    vi.mocked(checkUserPermission).mockResolvedValue(true)
+    mockAdmin({ invoice: SENT_INVOICE, entryCount: 1, recurringCount: 1 })
+    const first = await voidInvoice('inv-1', 'Wrong vendor')
+    expect(first.code).toBe('OJ_LINKED_ITEMS')
 
-    const mockSb = {
-      from: vi.fn().mockReturnValue(buildChain({ data: null, error: null })),
-      auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: 'user-1', email: 'admin@test.com' } },
-        }),
-      },
-    }
-    vi.mocked(createClient).mockResolvedValue(mockSb as any)
-
-    const result = await voidInvoice('inv-1', 'Test void')
-
-    expect(result.error).toBe('You do not have permission to void invoices')
+    const { updates } = mockAdmin({ invoice: SENT_INVOICE, entryCount: 1, recurringCount: 1 })
+    const second = await voidInvoice('inv-1', 'Wrong vendor', { force: true })
+    expect(second.success).toBe(true)
+    expect(updates.find((u) => u.table === 'oj_entries')?.values).toMatchObject({ status: 'unbilled', invoice_id: null })
+    expect(updates.find((u) => u.table === 'oj_recurring_charge_instances')?.values).toMatchObject({ status: 'unbilled', invoice_id: null })
   })
 })

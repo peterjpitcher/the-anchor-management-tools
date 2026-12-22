@@ -22,16 +22,58 @@ export function parsePeriodId(value: string | null): string | null {
   return value && UUID.test(value) ? value : null
 }
 
+/**
+ * The period the booking function would price with when the caller named none: create_table_booking_core_v06
+ * treats the legacy 'christmas' purpose as accepting a Christmas-kind period, and a yes with no id as
+ * accepting whichever live period covers the date. Without this, /load with purpose=christmas and no
+ * period_id quoted GBP 0 to a party of 4 to 6 that create then charged. Null when no period applies.
+ */
+async function impliedPeriodId(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: { date: string; periodAnswer?: boolean | null; legacyChristmas?: boolean }
+): Promise<string | null | 'error'> {
+  if (!input.periodAnswer && !input.legacyChristmas) return null
+  const { data, error } = await supabase.rpc('get_booking_period_for_date', { p_date: input.date })
+  if (error) {
+    logger.error('get_booking_period_for_date failed for a deposit quote', {
+      error: new Error(error.message),
+      metadata: { date: input.date },
+    })
+    return 'error'
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as { id?: string | null; period_kind?: string | null } | null
+  if (!row?.id) return null
+  if (input.periodAnswer === true || (input.legacyChristmas && row.period_kind === 'christmas')) return row.id
+  return null
+}
+
 /** null when the figure cannot be worked out: the caller must not quote one then. */
 export async function quoteTableBookingDeposit(
   supabase: SupabaseClient<any, 'public', any>,
-  input: { date: string; partySize: number; periodId?: string | null; periodAnswer?: boolean | null }
+  input: {
+    date: string
+    partySize: number
+    periodId?: string | null
+    periodAnswer?: boolean | null
+    /** The legacy purpose=christmas, which create reads as accepting the Christmas period. */
+    legacyChristmas?: boolean
+  }
 ): Promise<TableBookingDepositQuote | null> {
+  let periodId = input.periodId ?? null
+  let periodAnswer = input.periodAnswer ?? false
+  if (!periodId) {
+    const implied = await impliedPeriodId(supabase, input)
+    if (implied === 'error') return null
+    if (implied) {
+      periodId = implied
+      periodAnswer = true
+    }
+  }
   const { data, error } = await supabase.rpc('resolve_table_booking_deposit', {
     p_party_size: input.partySize,
     p_booking_date: input.date,
-    p_period_id: input.periodId ?? undefined,
-    p_period_answer: input.periodId ? input.periodAnswer ?? false : undefined,
+    p_period_id: periodId ?? undefined,
+    p_period_answer: periodId ? periodAnswer : undefined,
   })
   if (error) {
     logger.error('resolve_table_booking_deposit failed for a deposit quote', {

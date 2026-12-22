@@ -17,6 +17,8 @@ export type FohBooking = {
   payment_method?: string | null
   deposit_amount?: number | null
   deposit_amount_locked?: number | null
+  /** Deposit still held after completed refunds, in pounds; null when none is held or unknown. Read by the till. */
+  deposit_held_gbp?: number | null
   hold_expires_at?: string | null
   notes: string | null
   /** The guest's own notes, without the event label that `notes` may carry (BK-052). */
@@ -288,3 +290,14 @@ export type BookingVisualState =
   | 'visited_waiting_for_review'
   | 'review_clicked'
   | 'unknown'
+
+/** A booking found on any date by reference or phone (`GET /api/foh/booking-lookup`). */
+export type FohBookingLookupResult = {
+  id: string
+  booking_reference: string | null
+  booking_date: string
+  booking_time: string | null
+  party_size: number | null
+  status: string | null
+  guest_name: string | null
+}

@@ -14,7 +14,12 @@ const FRIENDLY_MESSAGES: Record<string, { title: string; message: string }> = {
   otp_expired: {
     title: 'Link Already Used or Expired',
     message:
-      'This link was already used or has expired. You can request another password reset from the sign-in page.',
+      'This link was already used or has expired. If you were resetting your password, request a new reset email below.',
+  },
+  verify_failed: {
+    title: 'Link Could Not Be Confirmed',
+    message:
+      'We could not confirm that link. If you were resetting your password, request a new reset email and try again.',
   },
   over_email_send_rate_limit: {
     title: 'Too Many Reset Attempts',
@@ -28,10 +33,12 @@ const FRIENDLY_MESSAGES: Record<string, { title: string; message: string }> = {
   },
 }
 
-function getFriendlyMessage(code?: string | string[]) {
-  if (!code) return null
-  const normalized = Array.isArray(code) ? code[0] : code
-  return FRIENDLY_MESSAGES[normalized.toLowerCase()] ?? null
+/** Codes for a dead or broken emailed link, where a fresh reset email is the way forward. */
+const RESET_LINK_CODES = new Set(['missing_state', 'missing_token', 'otp_expired', 'verify_failed'])
+
+function normaliseCode(code?: string | string[]) {
+  const first = Array.isArray(code) ? code[0] : code
+  return first ? first.toLowerCase() : undefined
 }
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>
@@ -42,9 +49,10 @@ type PageProps = {
 
 export default async function ErrorPage({ searchParams }: PageProps) {
   const params = await searchParams
-  const code = params.code
-  const friendly = getFriendlyMessage(code)
-  const codeStr = code ? (Array.isArray(code) ? code[0] : code) : undefined
+  const code = normaliseCode(params.code)
+  // Only a code this page recognises is echoed back as a reference: the query string is written
+  // by whoever made the link, so anything else is not shown.
+  const friendly = code && Object.hasOwn(FRIENDLY_MESSAGES, code) ? FRIENDLY_MESSAGES[code] : null
 
   return (
     <ErrorClient
@@ -53,7 +61,8 @@ export default async function ErrorPage({ searchParams }: PageProps) {
         friendly?.message ??
         'We were not able to complete that request. Try again in a moment, or contact support if the issue continues.'
       }
-      code={codeStr}
+      code={friendly ? code : undefined}
+      showResetLink={Boolean(code && RESET_LINK_CODES.has(code))}
     />
   )
 }

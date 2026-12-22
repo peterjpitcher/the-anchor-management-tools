@@ -1,7 +1,28 @@
 import { formatDate, getTodayIsoDate } from '@/lib/dateUtils'
 import { Event } from '@/types/database'
 
-type EventWithDate = Pick<Event, 'id' | 'name' | 'date'>
+type EventChecklistCategory = { default_marketing_checklist_enabled?: boolean | null }
+
+export interface EventChecklistSwitches {
+  /** The event's own setting. Null or missing means: use the category's. */
+  marketing_checklist_enabled?: boolean | null
+  category?: EventChecklistCategory | EventChecklistCategory[] | null
+}
+
+type EventWithDate = Pick<Event, 'id' | 'name' | 'date'> & EventChecklistSwitches
+
+/**
+ * What every checklist read selects from `events`. Leaving a switch out would make an opted-out
+ * event look opted in, so select through this rather than listing columns.
+ */
+export const EVENT_CHECKLIST_EVENT_SELECT =
+  'id, name, date, marketing_checklist_enabled, category:event_categories(default_marketing_checklist_enabled)'
+
+/** The event's own setting wins, then its category's, then on. */
+export function isEventChecklistEnabled(event: EventChecklistSwitches): boolean {
+  const category = Array.isArray(event.category) ? event.category[0] : event.category
+  return event.marketing_checklist_enabled ?? category?.default_marketing_checklist_enabled ?? true
+}
 
 export interface EventChecklistDefinition {
   key: string
@@ -55,6 +76,9 @@ export function buildEventChecklist(
   statuses: EventChecklistStatusRecord[] = [],
   todayIso: string = getTodayIsoDate()
 ): EventChecklistItem[] {
+  // Opted out: no tasks, so nothing is ever due, overdue, counted or emailed.
+  if (!isEventChecklistEnabled(event)) return []
+
   const statusMap = new Map<string, EventChecklistStatusRecord>()
   statuses.forEach((status) => {
     if (status.task_key) {

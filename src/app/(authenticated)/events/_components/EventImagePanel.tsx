@@ -353,7 +353,6 @@ export function EventImagePanel({ eventId, ref, onQueueChange, onSquareChange }:
 
       <VariantPromptBox />
 
-
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {EVENT_IMAGE_VARIANT_ORDER.map((variant) => {
           const config = EVENT_IMAGE_VARIANTS[variant]

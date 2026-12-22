@@ -2,8 +2,9 @@
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/env'
-import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, createSimplePayPalOrder, getPayPalOrder } from '@/lib/paypal'
+import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, createSimplePayPalOrder, getPayPalOrder, isPayPalOrderAlreadyCapturedError } from '@/lib/paypal'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
+import { paypalAmountsMatch, readAlreadyCapturedOrder, writePrivateBookingAudit } from '@/lib/payments/paypal-capture-checks'
 import { verifyPortalAccess } from '@/lib/private-bookings/portal-access'
 import { logger } from '@/lib/logger'
 import { finalizeDepositPayment } from '@/services/private-bookings'
@@ -37,10 +38,6 @@ function getPayPalOrderCurrency(order: any): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim().toUpperCase() : null
 }
 
-function amountsMatch(actual: number, expected: number): boolean {
-  return Math.abs(actual - expected) <= 0.01
-}
-
 function getPayPalOrderApproveUrl(order: any): string | null {
   const links = Array.isArray(order?.links) ? order.links : []
   const link = links.find((candidate: any) => candidate?.rel === 'payer-action')
@@ -62,23 +59,6 @@ function isReusablePayPalOrder(order: any): boolean {
 function paymentOrderRequestId(bookingId: string, updatedAt: string | null | undefined): string {
   const generation = updatedAt?.replace(/[^0-9]/g, '').slice(0, 17) || 'initial'
   return `pb-deposit-portal-${bookingId}-${generation}`
-}
-
-async function writePrivateBookingAudit(
-  admin: ReturnType<typeof createAdminClient>,
-  params: {
-    operationType: string
-    bookingId: string
-    additionalInfo: Record<string, unknown>
-  }
-) {
-  return admin.from('audit_logs').insert({
-    operation_type: params.operationType,
-    resource_type: 'private_booking',
-    resource_id: params.bookingId,
-    operation_status: 'success',
-    additional_info: params.additionalInfo,
-  })
 }
 
 /**
@@ -140,7 +120,7 @@ export async function createDepositPaymentOrderByToken(
         isReusablePayPalOrder(existingOrder)
         && payPalOrderBelongsToBooking(existingOrder, bookingId)
         && existingAmount !== null
-        && amountsMatch(existingAmount, depositAmount)
+        && paypalAmountsMatch(existingAmount, depositAmount)
         && existingCurrency === PAYPAL_DEFAULT_CURRENCY
         && approveUrl
       ) {
@@ -304,7 +284,7 @@ export async function captureDepositPaymentByToken(
 
     if (
       orderAmount === null ||
-      !amountsMatch(orderAmount, expectedAmount) ||
+      !paypalAmountsMatch(orderAmount, expectedAmount) ||
       orderCurrency !== PAYPAL_DEFAULT_CURRENCY
     ) {
       logger.error('Portal capture: order amount mismatch before capture', {
@@ -328,7 +308,19 @@ export async function captureDepositPaymentByToken(
     }
     captureClaimed = true
 
-    const captureResult = await capturePayPalPayment(paypalOrderId, PAYPAL_DEFAULT_CURRENCY)
+    let captureResult: Awaited<ReturnType<typeof capturePayPalPayment>>
+    try {
+      captureResult = await capturePayPalPayment(paypalOrderId, PAYPAL_DEFAULT_CURRENCY)
+    } catch (captureError) {
+      // Already captured (a double submit, or a retry after a dropped connection): the money is in
+      // PayPal, so carry on with the order's completed capture instead of telling a paid guest it
+      // failed.
+      const recovered = isPayPalOrderAlreadyCapturedError(captureError)
+        ? await readAlreadyCapturedOrder(paypalOrderId)
+        : null
+      if (!recovered) throw captureError
+      captureResult = recovered
+    }
     paymentCaptured = true
 
     // From this point onward PayPal has taken the money. Persist that fact before
@@ -388,7 +380,7 @@ export async function captureDepositPaymentByToken(
 
     // Validate captured amount matches expected deposit
     const capturedAmount = parseFloat(captureResult.amount)
-    if (!amountsMatch(capturedAmount, expectedAmount)) {
+    if (!paypalAmountsMatch(capturedAmount, expectedAmount)) {
       logger.error('Portal capture: amount mismatch', {
         metadata: { bookingId, paypalOrderId, capturedAmount, expectedAmount }
       })
@@ -401,6 +393,12 @@ export async function captureDepositPaymentByToken(
       method: 'paypal',
       paypalCaptureId: captureResult.transactionId,
     }, admin)
+
+    // PayPal took an amount the booking does not owe: a manager has been told, and the guest is
+    // told their payment is being checked rather than confirmed.
+    if (finalizeResult.needsReview) {
+      return pendingConfirmationResponse
+    }
 
     // Staff cancelled the booking while PayPal was taking the money. It is recorded on the booking
     // and a manager has been told; the guest is told the truth rather than "confirmed".

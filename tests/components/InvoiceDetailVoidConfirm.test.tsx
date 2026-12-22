@@ -24,10 +24,12 @@ vi.mock('@/app/actions/invoice-reminders', () => ({
   resumeInvoiceReminders: vi.fn(),
 }))
 
+const permissionActions = vi.hoisted(() => ({ current: ['create', 'edit', 'delete'] }))
+
 vi.mock('@/contexts/PermissionContext', () => ({
   usePermissions: () => ({
     loading: false,
-    hasPermission: (_module: string, action: string) => ['create', 'edit'].includes(action),
+    hasPermission: (_module: string, action: string) => permissionActions.current.includes(action),
   }),
 }))
 
@@ -102,11 +104,11 @@ describe('InvoiceDetailClient void confirmation', () => {
 
     // Void is a header action, drawn in the desktop header and the phone nav row.
     fireEvent.click(screen.getAllByRole('button', { name: 'Void' })[0])
-    expect(await screen.findByText('Void this invoice?')).toBeInTheDocument()
+    expect(await screen.findByText('Void this invoice? This cannot be undone.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    await waitFor(() => expect(screen.queryByText('Void this invoice?')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Void this invoice? This cannot be undone.')).not.toBeInTheDocument())
     expect(mockUpdateInvoiceStatus).not.toHaveBeenCalled()
   })
 
@@ -116,13 +118,34 @@ describe('InvoiceDetailClient void confirmation', () => {
 
     // Void is a header action, drawn in the desktop header and the phone nav row.
     fireEvent.click(screen.getAllByRole('button', { name: 'Void' })[0])
-    await screen.findByText('Void this invoice?')
+    await screen.findByText('Void this invoice? This cannot be undone.')
+    fireEvent.change(document.getElementById('void-reason') as HTMLElement, { target: { value: 'Raised twice' } })
     const voidButtons = screen.getAllByRole('button', { name: 'Void' })
     fireEvent.click(voidButtons[voidButtons.length - 1])
 
     await waitFor(() => expect(mockUpdateInvoiceStatus).toHaveBeenCalledTimes(1))
     expect(statusSent(mockUpdateInvoiceStatus.mock.calls[0])).toBe('void')
     expect(forceSent(mockUpdateInvoiceStatus.mock.calls[0])).toBeNull()
+    expect((mockUpdateInvoiceStatus.mock.calls[0][0] as FormData).get('reason')).toBe('Raised twice')
+  })
+
+  it('will not void without a reason', async () => {
+    render(<InvoiceDetailClient initialInvoice={sentInvoice} emailConfigured={false} />)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Void' })[0])
+    await screen.findByText('Void this invoice? This cannot be undone.')
+    const voidButtons = screen.getAllByRole('button', { name: 'Void' })
+    fireEvent.click(voidButtons[voidButtons.length - 1])
+
+    expect(await screen.findByText('Enter a reason for voiding this invoice.')).toBeInTheDocument()
+    expect(mockUpdateInvoiceStatus).not.toHaveBeenCalled()
+  })
+
+  it('does not offer Void without the invoices delete permission', () => {
+    permissionActions.current = ['create', 'edit']
+    render(<InvoiceDetailClient initialInvoice={sentInvoice} emailConfigured={false} />)
+    expect(screen.queryAllByRole('button', { name: 'Void' })).toHaveLength(0)
+    permissionActions.current = ['create', 'edit', 'delete']
   })
 
   it('asks a second time when OJ Projects items are linked, and forces the void on yes', async () => {
@@ -133,7 +156,8 @@ describe('InvoiceDetailClient void confirmation', () => {
 
     // Void is a header action, drawn in the desktop header and the phone nav row.
     fireEvent.click(screen.getAllByRole('button', { name: 'Void' })[0])
-    await screen.findByText('Void this invoice?')
+    await screen.findByText('Void this invoice? This cannot be undone.')
+    fireEvent.change(document.getElementById('void-reason') as HTMLElement, { target: { value: 'Raised twice' } })
     const voidButtons = screen.getAllByRole('button', { name: 'Void' })
     fireEvent.click(voidButtons[voidButtons.length - 1])
 
@@ -155,7 +179,8 @@ describe('InvoiceDetailClient void confirmation', () => {
 
     // Void is a header action, drawn in the desktop header and the phone nav row.
     fireEvent.click(screen.getAllByRole('button', { name: 'Void' })[0])
-    await screen.findByText('Void this invoice?')
+    await screen.findByText('Void this invoice? This cannot be undone.')
+    fireEvent.change(document.getElementById('void-reason') as HTMLElement, { target: { value: 'Raised twice' } })
     const voidButtons = screen.getAllByRole('button', { name: 'Void' })
     fireEvent.click(voidButtons[voidButtons.length - 1])
 

@@ -52,6 +52,28 @@ export interface PendingPaymentRuleResult {
   money: ParkingMoneyRows
 }
 
+/** The metadata marker for a capture PayPal is holding. Read by the webhook and the expiry cron. */
+export const PARKING_CAPTURE_HELD_STATUS = 'PENDING'
+
+/** What staff are told when they try to change the money on a booking whose payment PayPal is holding. */
+export const PARKING_HELD_CAPTURE_REFUSAL =
+  'PayPal is holding this guest\'s payment for review. Wait until PayPal finishes before changing what they pay.'
+
+/** True when a payment row's stored capture was one PayPal held for review (PENDING). */
+export function parkingPaymentCaptureWasHeld(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== 'object') return false
+  const record = metadata as Record<string, unknown>
+  // capture_status is written since the hold fix; captureStatus is what older rows carry, because
+  // they spread the whole capture result into metadata.
+  const status = record.capture_status ?? record.captureStatus
+  return typeof status === 'string' && status.trim().toUpperCase() === PARKING_CAPTURE_HELD_STATUS
+}
+
+/** True when any pending row on the booking carries a capture PayPal is holding. */
+export function hasHeldParkingCapture(payments: ReadonlyArray<{ status?: string | null; metadata?: unknown }>): boolean {
+  return payments.some((payment) => payment.status === 'pending' && parkingPaymentCaptureWasHeld(payment.metadata))
+}
+
 /**
  * The pending-payment rule (spec section 5): a live booking has at most one pending payment row,
  * and when it has one, that row is for exactly what is owed now. Any pending row that breaks the
@@ -79,6 +101,12 @@ export async function enforcePendingPaymentRule(
   const nowIso = (options.now ?? new Date()).toISOString()
 
   for (const row of pendingRows) {
+    // A row PayPal is holding money against is never expired: the webhook settles it when PayPal
+    // finishes, and an expired row would leave that money unrecorded.
+    if (parkingPaymentCaptureWasHeld(row.metadata)) {
+      if (!kept) kept = row
+      continue
+    }
     const matches = due !== null && Math.abs(Number(row.amount) - due.amount) <= 0.005
     if (matches && !kept) {
       kept = row

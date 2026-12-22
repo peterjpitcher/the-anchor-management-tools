@@ -250,7 +250,7 @@ async function createCheckoutOrder(options: CheckoutOrderOptions) {
   const requestId = options.requestId || `order-${options.customId}`;
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/checkout/orders`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/checkout/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -439,7 +439,7 @@ export async function createInlinePayPalOrder(options: InlinePayPalOrderOptions)
   const requestId = options.requestId || `inline-${options.customId}`;
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/checkout/orders`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/checkout/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -486,11 +486,14 @@ export async function capturePayPalPayment(orderId: string, expectedCurrency?: s
     : null;
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/checkout/orders/${orderId}/capture`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/checkout/orders/${orderId}/capture`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
+        // Makes a retried capture (timeout, dropped connection) idempotent at PayPal: the
+        // second call returns the first capture instead of failing or double-charging.
+        'PayPal-Request-Id': `capture-${orderId}`,
       },
     }),
     RetryConfigs.api
@@ -526,6 +529,8 @@ export async function capturePayPalPayment(orderId: string, expectedCurrency?: s
     amount: capture.amount.value,
     currency: captureCurrency,
     customId: data.purchase_units[0].custom_id || null,
+    /** When PayPal took the money (the capture's create_time), for stamping the booking. */
+    createTime: typeof capture?.create_time === 'string' ? capture.create_time : null,
   };
 }
 
@@ -554,7 +559,7 @@ export async function refundPayPalPayment(
   };
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/payments/captures/${captureId}/refund`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/payments/captures/${captureId}/refund`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -599,7 +604,7 @@ export async function getPayPalRefund(refundId: string): Promise<{
   const { baseUrl } = getPayPalConfig();
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/payments/refunds/${refundId}`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/payments/refunds/${refundId}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -854,7 +859,7 @@ export async function getPayPalOrder(orderId: string) {
   const { baseUrl } = getPayPalConfig();
 
   const response = await retry(
-    async () => fetch(`${baseUrl}/v2/checkout/orders/${orderId}`, {
+    async () => fetchWithTimeout(`${baseUrl}/v2/checkout/orders/${orderId}`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },

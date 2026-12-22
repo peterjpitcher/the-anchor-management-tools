@@ -25,6 +25,7 @@ import { resolveTextLandingDay } from '@/lib/sms/landing-day'
 import { settleWrite } from '@/lib/supabase/settle-write'
 import { hasParkingReminderBeenSent } from '@/lib/parking/reminder-history'
 import { ensurePendingPaymentLink } from '@/lib/parking/reminder-payment-link'
+import { PARKING_CAPTURE_HELD_STATUS } from '@/lib/parking/payments'
 
 // Its own time limit rather than the 15-second project default (BK-212).
 export const maxDuration = 60
@@ -497,6 +498,26 @@ async function processPendingPaymentLifecycle(
 
     const msUntilDue = dueAt.getTime() - now.getTime()
     if (msUntilDue <= 0) {
+      // PayPal is holding a capture for this booking for review (BK-019): the guest has paid as
+      // far as they know, and the webhook confirms or fails it. Expiring now would give the space
+      // away and then revive it on release with no capacity check.
+      const { data: heldCapture, error: heldError } = await supabase
+        .from('parking_booking_payments')
+        .select('id')
+        .eq('booking_id', booking.id)
+        .eq('status', 'pending')
+        .contains('metadata', { capture_status: PARKING_CAPTURE_HELD_STATUS })
+        .limit(1)
+        .maybeSingle()
+      if (heldError) {
+        errors += 1
+        continue
+      }
+      if (heldCapture) {
+        skipped += 1
+        continue
+      }
+
       const expireResult = await updateParkingBookingById(
         supabase,
         booking.id,

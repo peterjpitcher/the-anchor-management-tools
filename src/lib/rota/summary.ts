@@ -1,6 +1,7 @@
 import { differenceInYears, parseISO } from 'date-fns';
 import { calculatePaidHours, computePlannedShiftPremiumPay } from '@/lib/rota/pay-calculator';
 import { HOLIDAY_PAY_PERCENTAGE } from '@/lib/rota/constants';
+import { groupRateRows, resolveHourlyRateOn } from '@/lib/rota/pay-rate-resolver';
 
 export type RotaSummaryPayrollPeriod = {
   year: number;
@@ -179,26 +180,18 @@ function resolveHourlyRate(
 ): { rate: number; source: 'override' | 'age_band' } | null {
   if (rateContext.salaryEmployeeIds.has(employeeId)) return null;
 
-  const override = rateContext.rateOverrides.find(
-    row => row.employee_id === employeeId && row.effective_from <= shiftDate,
+  // Same rule as payroll (pay-rate-resolver.ts): the higher of the personal and age-band rate,
+  // so the rota's cost estimate matches what is actually paid.
+  const resolved = resolveHourlyRateOn(
+    {
+      overrides: rateContext.rateOverrides.filter(row => row.employee_id === employeeId),
+      dateOfBirth: rateContext.dobMap.get(employeeId) ?? null,
+      bands: rateContext.ageBands,
+      bandRates: groupRateRows(rateContext.bandRates, row => row.band_id),
+    },
+    shiftDate,
   );
-  if (override) return { rate: Number(override.hourly_rate), source: 'override' };
-
-  const dob = rateContext.dobMap.get(employeeId);
-  if (!dob) return null;
-
-  const age = differenceInYears(parseISO(shiftDate), parseISO(dob));
-  const band = rateContext.ageBands.find(
-    row => age >= row.min_age && (row.max_age === null || age <= row.max_age),
-  );
-  if (!band) return null;
-
-  const bandRate = rateContext.bandRates.find(
-    row => row.band_id === band.id && row.effective_from <= shiftDate,
-  );
-  if (!bandRate) return null;
-
-  return { rate: Number(bandRate.hourly_rate), source: 'age_band' };
+  return resolved ? { rate: resolved.rate, source: resolved.source } : null;
 }
 
 function summariseCostStatus(

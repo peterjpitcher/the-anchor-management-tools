@@ -540,7 +540,7 @@ describe('PrivateBookingService mutation row-effect guards', () => {
     ).rejects.toThrow('Booking not found')
   })
 
-  it('cancelBooking throws not-found when cancellation update affects no rows', async () => {
+  it('cancelBooking stops when the guarded cancellation write changes no row (already cancelled)', async () => {
     const fetchSingle = vi.fn().mockResolvedValue({
       data: {
         id: 'booking-1',
@@ -559,7 +559,7 @@ describe('PrivateBookingService mutation row-effect guards', () => {
 
     const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+    const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect, not: vi.fn().mockReturnValue({ select: cancelSelect }) })
 
     mockedCreateClient.mockResolvedValue({
       from: vi.fn((table: string) => {
@@ -576,7 +576,7 @@ describe('PrivateBookingService mutation row-effect guards', () => {
 
     await expect(
       PrivateBookingService.cancelBooking('booking-1', 'Customer requested')
-    ).rejects.toThrow('Booking not found')
+    ).rejects.toThrow('already been cancelled')
   })
 
   it('expireBooking throws not-found when expiry update affects no rows', async () => {
@@ -644,6 +644,9 @@ describe('PrivateBookingService mutation row-effect guards', () => {
       deposit_paid_date: null,
       cancelled_at: '2026-02-16T11:11:23.573Z',
       cancellation_reason: 'Cancelled via edit form',
+      refund_due_amount: 237.5,
+      refund_due_by: '2026-03-02',
+      deposit_refund_status: 'refund_due',
     }
 
     const fetchSingle = vi.fn().mockResolvedValue({ data: cancelledBooking, error: null })
@@ -675,6 +678,10 @@ describe('PrivateBookingService mutation row-effect guards', () => {
     expect(written!.status).toBe('draft')
     expect(written!.cancelled_at).toBeNull()
     expect(written!.cancellation_reason).toBeNull()
+    // The refund the cancellation promised goes with it (bookings review 19 December 2026).
+    expect(written!.refund_due_amount).toBeNull()
+    expect(written!.refund_due_by).toBeNull()
+    expect(written!.deposit_refund_status).toBeNull()
   })
 
   it('updateBooking throws not-found when booking update affects no rows', async () => {
@@ -809,6 +816,51 @@ describe('PrivateBookingService mutation row-effect guards', () => {
     expect(selectCalls[1]).not.toContain('date_tbd')
     expect(updatePayload).not.toHaveProperty('date_tbd')
     expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  // Bookings review, 19 December 2026: a PayPal order made for the old deposit stayed on the booking,
+  // and the sweep could capture it at the old figure.
+  it('updateBooking clears the PayPal order when the deposit amount changes', async () => {
+    const booking = {
+      status: 'draft',
+      contact_phone: null,
+      customer_first_name: 'Alex',
+      customer_last_name: 'Smith',
+      customer_name: 'Alex Smith',
+      event_date: '2026-03-10',
+      start_time: '18:00',
+      setup_date: null,
+      setup_time: null,
+      end_time: null,
+      end_time_next_day: false,
+      customer_id: null,
+      internal_notes: null,
+      balance_due_date: null,
+      calendar_event_id: null,
+      hold_expiry: null,
+      deposit_paid_date: null,
+      deposit_amount: 250,
+      date_tbd: false,
+    }
+    let updatePayload: Record<string, unknown> | null = null
+    const update = vi.fn((payload: Record<string, unknown>) => {
+      updatePayload = payload
+      return {
+        eq: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: { ...booking, deposit_amount: 300 }, error: null }) }),
+        }),
+      }
+    })
+    mockedCreateClient.mockResolvedValue({
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({ eq: vi.fn().mockReturnValue({ single: vi.fn().mockResolvedValue({ data: booking, error: null }) }) })),
+        update,
+      })),
+    })
+
+    await PrivateBookingService.updateBooking('booking-1', { deposit_amount: 300 })
+
+    expect(updatePayload).toMatchObject({ deposit_amount: 300, paypal_deposit_order_id: null })
   })
 
   it('updateBooking allows contact email corrections on cancelled bookings', async () => {

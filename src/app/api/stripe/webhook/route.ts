@@ -15,6 +15,7 @@ import {
   sendTableBookingConfirmedAfterDepositSmsIfAllowed,
 } from '@/lib/table-bookings/bookings'
 import { settleWrite } from '@/lib/supabase/settle-write'
+import { syncTillBillPaymentRefundsFromStripe } from '@/lib/till/bill-payments-service'
 
 export const runtime = 'nodejs'
 
@@ -333,12 +334,32 @@ async function handleCheckoutSessionCompleted(
   })
 }
 
+/**
+ * A refund's later status (a pending refund that fails or is cancelled). Only the till bill payment
+ * ledger counts pending refunds, so only it is brought up to date; other ledgers learn of refunds
+ * from `charge.refunded` alone.
+ */
+async function handleRefundStatusChanged(
+  supabase: ReturnType<typeof createAdminClient>,
+  refund: any
+): Promise<void> {
+  const paymentIntentId = typeof refund?.payment_intent === 'string' ? refund.payment_intent : null
+  if (!paymentIntentId) return
+  await syncTillBillPaymentRefundsFromStripe(supabase, paymentIntentId, { data: [refund] })
+}
+
 async function handleChargeRefunded(
   supabase: ReturnType<typeof createAdminClient>,
   charge: any
 ): Promise<void> {
   const paymentIntentId = typeof charge?.payment_intent === 'string' ? charge.payment_intent : null
   if (!paymentIntentId) {
+    return
+  }
+
+  // A till bill payment (A18) refunded in the Stripe dashboard: record it on the till ledger, which
+  // is kept apart from `payments`. Nothing else here applies to those intents.
+  if (await syncTillBillPaymentRefundsFromStripe(supabase, paymentIntentId, charge?.refunds)) {
     return
   }
 
@@ -621,6 +642,8 @@ export async function POST(request: NextRequest) {
     // acknowledged, so Stripe does not retry them.
     } else if (event.type === 'charge.refunded') {
       await handleChargeRefunded(supabase, event.data?.object)
+    } else if (event.type === 'refund.updated' || event.type === 'refund.failed') {
+      await handleRefundStatusChanged(supabase, event.data?.object)
     }
 
     try {

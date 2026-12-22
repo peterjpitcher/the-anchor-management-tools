@@ -52,16 +52,14 @@ const BOOKING_ID = '00000000-0000-4000-8000-000000000001'
 const CUSTOMER_ID = '00000000-0000-4000-8000-000000000011'
 const ITEM_ID = '00000000-0000-4000-8000-000000000021'
 
-// What the booking's table assignment held before the edit. Deliberately not the booking's own
-// window: assignments can carry a turnaround gap, so a restore has to use what was stored.
+// What the booking's table assignment held before the edit (assignments can carry a turnaround gap).
 const ORIGINAL_ASSIGNMENT = {
   id: '00000000-0000-4000-8000-000000000031',
   start_datetime: '2026-07-20T17:00:00.000Z',
   end_datetime: '2026-07-20T18:45:00.000Z',
 }
 
-// The route reads each assignment's current window before moving it, so that it can put the
-// table back if the booking update is then refused.
+// An assignment read, for mocks that still offer one (the route no longer reads assignments).
 function assignmentWindowRead(rows: Array<Record<string, unknown>> = [ORIGINAL_ASSIGNMENT]) {
   const eq = vi.fn().mockResolvedValue({ data: rows, error: null })
   return vi.fn().mockReturnValue({ eq })
@@ -118,6 +116,7 @@ describe('BOH table booking edit routes', () => {
         }
         throw new Error(`Unexpected table: ${table}`)
       }),
+      rpc: vi.fn().mockResolvedValue({ data: { state: 'updated', high_chairs_granted: 0 }, error: null }),
     }
 
     ;(requireBohTableBookingPermission as unknown as Mock).mockResolvedValue({
@@ -143,14 +142,14 @@ describe('BOH table booking edit routes', () => {
 
     expect(response.status).toBe(200)
     expect(payload).toEqual({ success: true, data: { id: BOOKING_ID, high_chair_count: 0 } })
-    expect(assignmentUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      start_datetime: expect.any(String),
-      end_datetime: expect.any(String),
+    // The window, tables and gap move in one database call; the route never writes assignments.
+    expect(assignmentUpdate).not.toHaveBeenCalled()
+    expect(supabase.rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({
+      p_booking_date: '2026-07-25',
+      p_booking_time: '19:30:00',
+      p_duration_minutes: 120,
     }))
     expect(bookingUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      booking_date: '2026-07-25',
-      booking_time: '19:30',
-      duration_minutes: 120,
       customer_id: CUSTOMER_ID,
       dietary_requirements: ['vegetarian'],
       allergies: ['nuts'],
@@ -269,7 +268,7 @@ describe('BOH table booking edit routes', () => {
   })
 })
 
-describe('BOH table booking edit: a refused booking update', () => {
+describe('BOH table booking edit: a refused move', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -281,60 +280,43 @@ describe('BOH table booking edit: a refused booking update', () => {
     hint: null,
   }
 
-  // An 18:00 food booking whose table assignment moves first and whose booking update is then
-  // refused with `bookingUpdateError`.
-  function buildSupabase(bookingUpdateError: Record<string, unknown>) {
-    const bookingLoadMaybeSingle = vi.fn().mockResolvedValue({
-      data: {
-        id: BOOKING_ID,
-        status: 'confirmed',
-        booking_date: '2026-07-20',
-        booking_time: '18:00:00',
-        duration_minutes: 105,
-        customer_id: CUSTOMER_ID,
-        special_requirements: null,
-        dietary_requirements: [],
-        allergies: [],
-        celebration_type: null,
-        internal_notes: null,
-        high_chair_count: 0,
-        is_outside_seating: false,
-      },
-      error: null,
-    })
+  // An 18:00 food booking whose move is refused by reschedule_table_booking_v07 with `moveError`.
+  // The function is one transaction, so nothing has moved and there is nothing to put back.
+  function buildSupabase(moveError: Record<string, unknown>) {
     const bookingSelect = vi.fn().mockReturnValue({
-      eq: vi.fn().mockReturnValue({ maybeSingle: bookingLoadMaybeSingle }),
-    })
-    const bookingUpdate = vi.fn().mockReturnValue({
       eq: vi.fn().mockReturnValue({
-        select: vi.fn().mockReturnValue({
-          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: bookingUpdateError }),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: {
+            id: BOOKING_ID,
+            status: 'confirmed',
+            booking_date: '2026-07-20',
+            booking_time: '18:00:00',
+            duration_minutes: 105,
+            customer_id: CUSTOMER_ID,
+            special_requirements: null,
+            dietary_requirements: [],
+            allergies: [],
+            celebration_type: null,
+            internal_notes: null,
+            high_chair_count: 0,
+            is_outside_seating: false,
+          },
+          error: null,
         }),
       }),
     })
-
-    const assignmentEq = vi.fn().mockResolvedValue({ error: null })
-    const assignmentUpdate = vi.fn().mockReturnValue({ eq: assignmentEq })
-
+    const bookingUpdate = vi.fn()
+    const assignmentUpdate = vi.fn()
     const supabase = {
       from: vi.fn((table: string) => {
-        if (table === 'table_bookings') {
-          return { select: bookingSelect, update: bookingUpdate }
-        }
-        if (table === 'booking_table_assignments') {
-          return { select: assignmentWindowRead(), update: assignmentUpdate }
-        }
+        if (table === 'table_bookings') return { select: bookingSelect, update: bookingUpdate }
+        if (table === 'booking_table_assignments') return { update: assignmentUpdate }
         throw new Error(`Unexpected table: ${table}`)
       }),
+      rpc: vi.fn().mockResolvedValue({ data: null, error: moveError }),
     }
-
-    ;(requireBohTableBookingPermission as unknown as Mock).mockResolvedValue({
-      ok: true,
-      supabase,
-      userId: 'user-1',
-    })
-
-    return { assignmentUpdate, assignmentEq }
+    ;(requireBohTableBookingPermission as unknown as Mock).mockResolvedValue({ ok: true, supabase, userId: 'user-1' })
+    return { assignmentUpdate, bookingUpdate }
   }
 
   const moveToLateEvening = () =>
@@ -347,40 +329,30 @@ describe('BOH table booking edit: a refused booking update', () => {
       params: Promise.resolve({ id: BOOKING_ID }),
     })
 
-  it('puts the table back and tells staff the kitchen is not serving', async () => {
-    const { assignmentUpdate, assignmentEq } = buildSupabase(KITCHEN_NOT_SERVING)
+  it('tells staff the kitchen is not serving, and writes nothing else', async () => {
+    const { assignmentUpdate, bookingUpdate } = buildSupabase(KITCHEN_NOT_SERVING)
 
     const response = await moveToLateEvening()
 
     expect(response.status).toBe(400)
     await expect(response.json()).resolves.toEqual({ error: KITCHEN_NOT_SERVING.message })
-    // Moved to the new window first, then restored to exactly what it held before.
-    expect(assignmentUpdate).toHaveBeenCalledTimes(2)
-    expect(assignmentUpdate).toHaveBeenNthCalledWith(2, {
-      start_datetime: ORIGINAL_ASSIGNMENT.start_datetime,
-      end_datetime: ORIGINAL_ASSIGNMENT.end_datetime,
-    })
-    expect(assignmentEq).toHaveBeenNthCalledWith(2, 'id', ORIGINAL_ASSIGNMENT.id)
+    expect(assignmentUpdate).not.toHaveBeenCalled()
+    expect(bookingUpdate).not.toHaveBeenCalled()
     expect(sendTableBookingRescheduledNotificationIfAllowed).not.toHaveBeenCalled()
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(logger.error).not.toHaveBeenCalled()
   })
 
-  it('puts the table back and logs when the update fails for any other reason', async () => {
-    const { assignmentUpdate } = buildSupabase({
-      code: 'XX000',
-      message: 'connection reset',
-      details: null,
-      hint: null,
-    })
+  it('logs and answers 500 when the move fails for any other reason', async () => {
+    const { bookingUpdate } = buildSupabase({ code: 'XX000', message: 'connection reset', details: null, hint: null })
 
     const response = await moveToLateEvening()
 
     expect(response.status).toBe(500)
     await expect(response.json()).resolves.toEqual({ error: 'Failed to update booking' })
-    expect(assignmentUpdate).toHaveBeenCalledTimes(2)
+    expect(bookingUpdate).not.toHaveBeenCalled()
     expect(logger.error).toHaveBeenCalledWith(
-      expect.stringMatching(/failed to update booking/i),
+      expect.stringMatching(/reschedule_table_booking_v07 failed/i),
       expect.objectContaining({
         metadata: expect.objectContaining({ bookingId: BOOKING_ID, code: 'XX000', message: 'connection reset' }),
       }),

@@ -79,7 +79,18 @@ export async function getSiteSettings(): Promise<{ settings?: SiteSettings; erro
     .single()
 
   if (error) return { error: error.message }
-  return { settings: data as SiteSettings }
+
+  // The venue details show read-only to every signed-in user on the Settings page, but the
+  // internal notification addresses are for people who can see or change settings.
+  const [canView, canManage] = await Promise.all([
+    checkUserPermission('settings', 'view', user.id),
+    checkUserPermission('settings', 'manage', user.id),
+  ])
+  const settings = data as SiteSettings
+  if (!canView && !canManage) {
+    return { settings: { ...settings, admin_email: null, cc_email: null } }
+  }
+  return { settings }
 }
 
 export async function updateSiteSettings(formData: FormData): Promise<{ success?: boolean; error?: string }> {

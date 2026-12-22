@@ -581,12 +581,14 @@ describe('DailyClient', () => {
       expect(buttonNames()).not.toContain('Approve')
     })
 
-    it('leaves a hand-entered day exactly as before: typeable, with Edit Takings, and the denominations summed', () => {
+    it('leaves a hand-entered day as before: typeable, with Edit Takings, and the denominations summed', () => {
       const { container } = render(
         <DailyClient {...baseProps} existingSession={tillSession({ source: 'manual', till_reference: null, till_close_no: null, till_float_amount: null })} />
       )
       expect(screen.queryByText('Sent by the till')).not.toBeInTheDocument()
-      expect(screen.getAllByRole('button', { name: 'Delete' }).length).toBeGreaterThan(0)
+      // Past draft, so it is voided rather than deleted (only a draft is ever deleted).
+      expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Void' }).length).toBeGreaterThan(0)
       expect(screen.getByRole('button', { name: 'Edit Takings' })).toBeInTheDocument()
       expect(screen.getByText('Total counted:').nextElementSibling).toHaveTextContent('£600.00')
       fireEvent.click(screen.getByRole('button', { name: 'Edit Takings' }))

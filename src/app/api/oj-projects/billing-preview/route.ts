@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { GET as runOjProjectsBilling } from '@/app/api/cron/oj-projects-billing/route'
 
+export const runtime = 'nodejs'
+export const maxDuration = 120
+
 export async function GET(request: Request) {
   const hasPermission = await checkUserPermission('oj_projects', 'view')
   if (!hasPermission) {

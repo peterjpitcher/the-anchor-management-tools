@@ -3,7 +3,7 @@ import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/a
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getParkingBooking } from '@/lib/parking/repository'
-import { captureParkingPayment } from '@/lib/parking/payments'
+import { captureParkingPayment, ParkingCaptureDeclinedError, ParkingCapturePendingError } from '@/lib/parking/payments'
 import { logger } from '@/lib/logger'
 
 // booking_id uses .string().min(1) rather than .uuid() so that an invalid-format
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
       return createApiResponse({
         success: true,
         data: { booking_id: booking.id, reference: booking.reference, status: 'confirmed' },
-      }, 200)
+      }, 200, {}, 'POST')
     }
 
     if (booking.status === 'cancelled' || booking.status === 'expired') {
@@ -63,6 +63,18 @@ export async function POST(request: NextRequest) {
     try {
       confirmed = await captureParkingPayment(booking, order_id, { client: supabase })
     } catch (error) {
+      // PayPal is holding the money for review: not confirmed, and the guest must not pay again.
+      // A manager has been told; the webhook settles it.
+      if (error instanceof ParkingCapturePendingError) {
+        return createErrorResponse(
+          'PayPal is still processing this payment. Please contact us; do not pay again.',
+          'CAPTURE_PENDING',
+          409
+        )
+      }
+      if (error instanceof ParkingCaptureDeclinedError) {
+        return createErrorResponse('PayPal declined this payment. No money was taken.', 'CAPTURE_DECLINED', 402)
+      }
       logger.error('PayPal capture failed in website capture endpoint', {
         error: error instanceof Error ? error : new Error(String(error)),
         metadata: { booking_id, order_id },
@@ -73,6 +85,6 @@ export async function POST(request: NextRequest) {
     return createApiResponse({
       success: true,
       data: { booking_id: confirmed.id, reference: confirmed.reference, status: confirmed.status },
-    }, 200)
+    }, 200, {}, 'POST')
   }, ['parking:create'], request)
 }

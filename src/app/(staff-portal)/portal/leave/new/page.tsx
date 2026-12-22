@@ -1,26 +1,16 @@
-import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { Card, CardBody, CardHeader } from '@/ds';
 import { StandalonePageHeader } from '@/components/shells/StandaloneShell';
 import LeaveRequestForm from '../LeaveRequestForm';
-import { isCurrentStaff } from '@/lib/employees/current-staff';
+import { lookupPortalWorker } from '@/lib/portal/worker';
 
 export const dynamic = 'force-dynamic';
 
 export default async function NewLeaveRequestPage() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/auth/login');
-
-  const { data: employee } = await supabase
-    .from('employees')
-    .select('employee_id, first_name, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .single();
-
+  const found = await lookupPortalWorker();
+  if (found.kind === 'signed_out') redirect('/auth/login');
   // My Holiday says why: not linked, or past their last working day.
-  if (!employee || !isCurrentStaff(employee)) redirect('/portal/leave');
+  if (found.kind !== 'worker') redirect('/portal/leave');
 
   return (
     <>
@@ -33,7 +23,7 @@ export default async function NewLeaveRequestPage() {
       <Card>
         <CardHeader title="Holiday Dates" />
         <CardBody>
-          <LeaveRequestForm employeeId={employee.employee_id} />
+          <LeaveRequestForm employeeId={found.worker.employeeId} />
         </CardBody>
       </Card>
     </>

@@ -127,6 +127,23 @@ describe('Stripe webhook and till bill payment intents', () => {
     expect(logger.error).not.toHaveBeenCalled()
   })
 
+  it.each(['refund.updated', 'refund.failed'])('passes %s to the till bill payment ledger and acknowledges it', async (type) => {
+    const { client, touched, writes } = recordingClient()
+    ;(createAdminClient as unknown as Mock).mockReturnValue(client)
+
+    const res = await deliver(
+      type,
+      { id: 're_till_1', payment_intent: 'pi_till_1', status: 'failed', amount: 500, metadata: { till_online_payment_id: HOLD } },
+      `evt_${type}`,
+    )
+
+    expect(res.status).toBe(200)
+    expect(touched).toContain('till_bill_payments')
+    // No bill payment matches in this client, so nothing is written beyond the webhook's own log.
+    expect(writes.filter((write) => write.table !== 'webhook_logs')).toEqual([])
+    expect(logger.error).not.toHaveBeenCalled()
+  })
+
   it('acknowledges a checkout.session.expired that carries a till hold id without error and without a table booking', async () => {
     const { client, writes } = recordingClient()
     ;(createAdminClient as unknown as Mock).mockReturnValue(client)

@@ -591,6 +591,30 @@
   "readOnly": false
  },
  {
+  "name": "calendar-links.resetPortalCalendarLink",
+  "module": "calendar-links",
+  "export": "resetPortalCalendarLink",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": true
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Reset a staff portal calendar link, so the old address stops working (for example after it was\nshared by mistake). With no employeeId it resets the caller's own link; a member of staff may\nonly reset their own. Resetting someone else's link needs employees edit. The person has to\nsubscribe again with the new address shown on My Shifts.",
+  "readOnly": false
+ },
+ {
+  "name": "calendar-links.resetRotaFeedLink",
+  "module": "calendar-links",
+  "export": "resetRotaFeedLink",
+  "params": [],
+  "typeRefs": {},
+  "doc": "Reset the caller's own rota calendar feed link (Rota, More, Subscribe to Calendar), so the old\naddress stops working. Needs rota view, the same as the feed itself.",
+  "readOnly": false
+ },
+ {
   "name": "calendar-notes.canViewCalendarNotes",
   "module": "calendar-notes",
   "export": "canViewCalendarNotes",
@@ -694,9 +718,9 @@
    }
   ],
   "typeRefs": {
-   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Z Report Cash' or 'Expected Cash'\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
+   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Expected Cash' (or the older 'Z Report Cash' header)\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
   },
-  "doc": "",
+  "doc": "Import past cash-ups from a spreadsheet (the import screen sends up to 100 rows a call). Needs\n`cashing_up` create. Rows are imported as approved only when the caller also has approve;\notherwise as submitted, for an approver to check. A date that already has a cash-up is refused,\nnever overwritten. Dates are YYYY-MM-DD or the UK DD/MM/YYYY; anything else is refused.",
   "readOnly": false
  },
  {
@@ -931,7 +955,7 @@
   "export": "upsertAndSubmitSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -946,7 +970,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save and submit a cash-up for approval. Needs `cashing_up` create or edit, and submit. Changing a\nday that is already approved also needs approve (it goes back to submitted); a locked or voided\nday cannot be changed.",
   "readOnly": false
  },
  {
@@ -955,7 +979,7 @@
   "export": "upsertSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -970,7 +994,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save a cash-up from the daily screen without submitting it. The status the screen sends is\nignored: a new day is saved as a draft, an existing draft or submitted day goes back to draft,\nand an approved day stays approved, which only someone with `cashing_up` approve may do. A\nlocked or voided day cannot be saved. Needs `cashing_up` create (new day) or edit (existing).",
   "readOnly": false
  },
  {
@@ -2156,10 +2180,100 @@
     "name": "endDate",
     "type": "string",
     "optional": true
+   },
+   {
+    "name": "limit",
+    "type": "number",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Recent changes to one employee record, newest first: by default the last 30 days. `limit`\ncaps the rows read (the profile's Recent Changes panel asks for five).",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeAttachmentsPage",
+  "module": "employee-profile",
+  "export": "getEmployeeAttachmentsPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older documents on an employee record, for \"Show older documents\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeHolidaysTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeHolidaysTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Holidays tab: the dated leave rows (for the totals and the year list), the allowance, and\nthe requests for the current holiday year. The requests for another year come from\ngetLeaveRequests when that year is chosen.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeNotesPage",
+  "module": "employee-profile",
+  "export": "getEmployeeNotesPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older notes on an employee record, for \"Show older notes\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeePayTabData",
+  "module": "employee-profile",
+  "export": "getEmployeePayTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Pay tab: the pay settings, the rate overrides and today's rate, read side by side so nothing\nwaits on anything else. Today's rate comes from getHourlyRate, the one shared rate rule.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeReliabilityTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeReliabilityTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Reliability tab: the employee's reliability scores and recent events.",
   "readOnly": true
  },
  {
@@ -2248,6 +2362,31 @@
    "NoteFormState": "type NoteFormState = {\n  type: 'success' | 'error';\n  message: string;\n  errors?: {\n    general?: string[];\n    note_text?: string[];\n    employee_id?: string[];\n  } | null;\n} | null;"
   },
   "doc": "Note Actions",
+  "readOnly": false
+ },
+ {
+  "name": "employeeActions.createEmployeeWithSetup",
+  "module": "employeeActions",
+  "export": "createEmployeeWithSetup",
+  "params": [
+   {
+    "name": "employeeForm",
+    "type": "FormData",
+    "optional": false
+   },
+   {
+    "name": "setup",
+    "type": "NewEmployeeSetupInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "NewEmployeeSetupInput": "interface NewEmployeeSetupInput {\n  contacts: Array<{\n    priority: 'Primary' | 'Secondary'\n    name: string\n    relationship: string | null\n    phone_number: string | null\n    mobile_number: string | null\n    address: string | null\n  }>\n  rightToWork: {\n    document_type: RightToWorkDocumentType\n    check_method: RightToWorkCheckMethod\n    document_reference: string | null\n    document_details: string | null\n    verification_date: string\n    document_expiry_date: string | null\n    follow_up_date: string | null\n  } | null\n  checklist: NewEmployeeChecklistField[]\n}",
+   "RightToWorkDocumentType": "type RightToWorkDocumentType = 'Passport' | 'Biometric Residence Permit' | 'Share Code' | 'Other' | 'List A' | 'List B'",
+   "RightToWorkCheckMethod": "type RightToWorkCheckMethod = 'manual' | 'online' | 'digital'",
+   "NewEmployeeChecklistField": "type NewEmployeeChecklistField =\n  | 'private_whatsapp_added'\n  | 'team_whatsapp_added'\n  | 'till_system_setup'\n  | 'training_flow_setup'"
+  },
+  "doc": "The New Employee page's save: creates the employee, then adds their emergency contacts, right to\nwork check and office checklist ticks, one after another on the server, with one permission check\nand one revalidate. Each step writes the same audit row as its own action does. The sections are\nchecked before the employee is created, so a bad value never leaves a half-made record; a step\nthat fails after that (a server fault) is returned in followUpErrors and the employee is kept.\nA right to work scan is uploaded by the browser afterwards (it needs the employee's id).",
   "readOnly": false
  },
  {
@@ -2679,6 +2818,21 @@
   "readOnly": true
  },
  {
+  "name": "employeeInvite.getPendingOnboardingInvites",
+  "module": "employeeInvite",
+  "export": "getPendingOnboardingInvites",
+  "params": [
+   {
+    "name": "employeeIds",
+    "type": "string[]",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The latest unused onboarding invite for each of these employees, so the roster and the profile\ncan say when it was sent and when it runs out. Someone with no entry has no pending link.\nRead-only.",
+  "readOnly": true
+ },
+ {
   "name": "employeeInvite.inviteEmployee",
   "module": "employeeInvite",
   "export": "inviteEmployee",
@@ -2870,6 +3024,29 @@
   },
   "doc": "",
   "readOnly": true
+ },
+ {
+  "name": "employeeRehire.rehireEmployee",
+  "module": "employeeRehire",
+  "export": "rehireEmployee",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "input",
+    "type": "RehireEmployeeInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "RehireEmployeeInput": "type RehireEmployeeInput = {\n  /** Their new first day, YYYY-MM-DD. */\n  employmentStartDate: string\n  /** Onboarding sends them through the onboarding link again; Active puts them straight back on. */\n  status: RehireEmployeeStatus\n  /** A new job title, when the role has changed. Left out, the old title stays. */\n  jobTitle?: string\n}",
+   "RehireEmployeeStatus": "type RehireEmployeeStatus = 'Onboarding' | 'Active'"
+  },
+  "doc": "Bring a Former employee back. The record (and its email address, which must be unique) is\nreused, so their history stays in one place instead of a second record being needed.\n\nWhat changes: the status (Onboarding or Active), a new start date, the old last working day\ncleared and, if given, a new job title. What does not come back: their old system permissions.\nMarking them as Former deleted their roles and their login, and access is granted fresh by\nwhoever manages users, so nobody gets back more than they need by accident.",
+  "readOnly": false
  },
  {
   "name": "employeeSeparation.beginEmployeeSeparation",
@@ -4512,6 +4689,21 @@
   "readOnly": false
  },
  {
+  "name": "gdpr.previewGuestErasure",
+  "module": "gdpr",
+  "export": "previewGuestErasure",
+  "params": [
+   {
+    "name": "subjectIdentifier",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Read-only: what an erasure for this identifier would reach, so the screen can show the\nresolved guest and their record counts before anyone confirms. Super admins only, like the\nerasure itself. Changes nothing.",
+  "readOnly": true
+ },
+ {
   "name": "import-messages.importMissedMessages",
   "module": "import-messages",
   "export": "importMissedMessages",
@@ -4619,24 +4811,6 @@
   "typeRefs": {},
   "doc": "------------------------------------------------------------------ *\nCustomer facing, authorised by the signed token\n------------------------------------------------------------------\nMint a fresh PayPal link from the portal page.\n\nDeliberately triggered by a button press rather than on page load: email\nscanners open links, and creating a payment order because a spam filter\nlooked at the message is not something to do by accident.",
   "readOnly": false
- },
- {
-  "name": "invoicePayPalActions.describeUnpayable",
-  "module": "invoicePayPalActions",
-  "export": "describeUnpayable",
-  "params": [
-   {
-    "name": "invoice",
-    "type": "PayableInvoice | null",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "PayableInvoice": "type PayableInvoice = InvoiceBalanceInput & {\n  id: string\n  invoice_number: string\n  status: string\n  total_amount: number\n  paid_amount: number\n  due_date: string\n  vendor_id: string\n  paypal_order_id: string | null\n  sent_at: string | null\n  updated_at: string | null\n  vendor: {\n    name: string | null\n    email: string | null\n    paypal_payments_enabled?: boolean | null\n  } | null\n}",
-   "InvoiceBalanceInput": "interface InvoiceBalanceInput {\n  total_amount?: number | string | null\n  paid_amount?: number | string | null\n  credits?: Array<{ status: string; amount_inc_vat: number | string }> | null\n}"
-  },
-  "doc": "Why this invoice cannot be paid online, or null when it can.",
-  "readOnly": true
  },
  {
   "name": "invoicePayPalActions.getInvoicePortalLink",
@@ -4984,10 +5158,15 @@
     "name": "reason",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{ force?: boolean }",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Voids an invoice. The one void path: the invoice page (through updateInvoiceStatus) and agents\nboth come here, so the same rules apply to both.\n\n- Needs invoices delete, and a reason, which is kept in the internal notes and the audit log.\n- Refused once any payment has been recorded (paid_amount or an invoice_payments row): issue a\n  credit note instead.\n- Refused from a status that cannot move to void (paid, written off, already void).\n- An invoice with linked OJ Projects items also needs oj_projects manage, and is refused with\n  code OJ_LINKED_ITEMS until the caller confirms with `force: true`; those items then go back\n  to unbilled.\n- The update only applies if the status is still the one checked, so a payment or another\n  change that lands in between is not overwritten.",
   "readOnly": false
  },
  {
@@ -5141,6 +5320,21 @@
   "readOnly": true
  },
  {
+  "name": "leave.getHolidayUsageForEmployees",
+  "module": "leave",
+  "export": "getHolidayUsageForEmployees",
+  "params": [
+   {
+    "name": "pairs",
+    "type": "Array<{ employeeId: string; holidayYear: number }>",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "---------------------------------------------------------------------------\nHoliday usage for many employees at once (the manager leave list)\n---------------------------------------------------------------------------\nApproved and pending allowance days, and the allowance, for each employee and holiday year\nasked for (keyed `${employeeId}:${holidayYear}`), plus what each request costs in its year\n(keyed `${requestId}:${holidayYear}`). One read of the settings, one of the allowances and one\npaged read of the leave days, instead of three reads per employee.",
+  "readOnly": true
+ },
+ {
   "name": "leave.getLeaveRequestById",
   "module": "leave",
   "export": "getLeaveRequestById",
@@ -5162,7 +5356,7 @@
   "params": [
    {
     "name": "filters",
-    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n}",
+    "type": "{\n  status?: 'pending' | 'approved' | 'declined';\n  employeeId?: string;\n  holidayYear?: number;\n  /** Read every holiday year. Without this or another filter, the list is pending requests plus the current holiday year on. */\n  allHistory?: boolean;\n}",
     "optional": true
    }
   ],
@@ -5207,7 +5401,7 @@
    }
   ],
   "typeRefs": {
-   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  employeeId: z.string().uuid(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
+   "SubmitLeaveSchema": "const SubmitLeaveSchema = z.object({\n  // Required for a manager filing for someone else (leave create). Anyone else files for\n  // themselves: their employee comes from the session and this may be left out.\n  employeeId: z.string().uuid().optional(),\n  startDate: z.string().regex(ISO_DATE_PATTERN),\n  endDate: z.string().regex(ISO_DATE_PATTERN),\n  note: z.string().max(500).nullable().optional(),\n});"
   },
   "doc": "",
   "readOnly": false
@@ -6332,6 +6526,11 @@
     "name": "id",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
+    "optional": false
    }
   ],
   "typeRefs": {},
@@ -6346,6 +6545,11 @@
    {
     "name": "id",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -6366,6 +6570,11 @@
    {
     "name": "flag",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "enabled",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -6997,7 +7206,7 @@
   "typeRefs": {
    "MileageGranularity": "type MileageGranularity = 'monthly' | 'quarterly' | 'annually' | 'all'"
   },
-  "doc": "---------------------------------------------------------------------------\nINSIGHTS\n---------------------------------------------------------------------------\nFetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination.",
+  "doc": "Fetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination. The result also carries the bars for every granularity.",
   "readOnly": true
  },
  {
@@ -7174,6 +7383,21 @@
   "readOnly": true
  },
  {
+  "name": "oj-projects/client-statement.getStatementRecipients",
+  "module": "oj-projects/client-statement",
+  "export": "getStatementRecipients",
+  "params": [
+   {
+    "name": "vendorId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Who an emailed statement would go to (To and copies), read-only. The Email\nStatement button shows this in its confirmation before anything is sent.",
+  "readOnly": true
+ },
+ {
   "name": "oj-projects/client-statement.sendStatementEmail",
   "module": "oj-projects/client-statement",
   "export": "sendStatementEmail",
@@ -7318,7 +7542,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Deletes an entry. Deleting an entry on a sent invoice voids and replaces that\ninvoice, so it needs `confirm_invoice_replacement=true` (otherwise code\nINVOICE_REPLACEMENT_CONFIRMATION_REQUIRED is returned).",
   "readOnly": false
  },
  {
@@ -7378,7 +7602,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Edits an entry. Rates and VAT stay as logged unless `reprice=true` (or the\nclient or type changes, allowed only while unbilled). An invoiced entry\nrevises its invoice; if that invoice was sent, the call returns\ncode INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED until resent with\n`confirm_invoice_replacement=true`, because the sent invoice is voided and\nreplaced by a draft.",
   "readOnly": false
  },
  {
@@ -7410,6 +7634,36 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.addProjectContact",
+  "module": "oj-projects/project-contacts",
+  "export": "addProjectContact",
+  "params": [
+   {
+    "name": "formData",
+    "type": "FormData",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Tags one of the client's contacts on a project. The contact must belong to the project's client.",
+  "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.getAvailableProjectContacts",
+  "module": "oj-projects/project-contacts",
+  "export": "getAvailableProjectContacts",
+  "params": [
+   {
+    "name": "projectId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The client's contacts that are not yet tagged on this project, for the Add\ncontact picker on the project page.",
+  "readOnly": true
  },
  {
   "name": "oj-projects/project-contacts.getProjectContacts",
@@ -7508,12 +7762,12 @@
   "params": [
    {
     "name": "options",
-    "type": "{ vendorId?: string; status?: string }",
+    "type": "{\n  vendorId?: string\n  status?: string\n  includeArchived?: boolean\n  withDetails?: boolean\n}",
     "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Projects with their usage figures.\n\n- `status`: one status, or 'all'. With no status, only active and paused\n  projects are returned.\n- 'all' leaves out archived projects unless `includeArchived` is set: they\n  are the bulk of a long-running client's history and no list needs them by\n  default.\n- `withDetails` adds the brief and internal notes, for the project edit form.",
   "readOnly": true
  },
  {
@@ -8288,10 +8542,37 @@
     "name": "month",
     "type": "number",
     "optional": false
+   },
+   {
+    "name": "knownPeriod",
+    "type": "PayrollPeriod",
+    "optional": true
+   }
+  ],
+  "typeRefs": {
+   "PayrollPeriod": "type PayrollPeriod = {\n  id: string;\n  year: number;\n  month: number;\n  period_start: string; // YYYY-MM-DD\n  period_end: string;   // YYYY-MM-DD\n};"
+  },
+  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "readOnly": false
+ },
+ {
+  "name": "payroll.reopenPayrollMonth",
+  "module": "payroll",
+  "export": "reopenPayrollMonth",
+  "params": [
+   {
+    "name": "year",
+    "type": "number",
+    "optional": false
+   },
+   {
+    "name": "month",
+    "type": "number",
+    "optional": false
    }
   ],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet payroll review data for a month\nReturns planned vs actual per hourly employee\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nReopen a payroll month that has been approved (and perhaps sent)\n---------------------------------------------------------------------------\nClears a month's payroll approval, including one already emailed to the accountant, so its\nfigures can be corrected, approved again and resent. Needs payroll approve permission. The\nold approval (when it was approved and sent, and whether pay had changed since) is kept in\nthe audit log.",
   "readOnly": false
  },
  {
@@ -8383,11 +8664,6 @@
     "name": "month",
     "type": "number",
     "optional": false
-   },
-   {
-    "name": "payOutsideRota",
-    "type": "boolean",
-    "optional": true
    }
   ],
   "typeRefs": {},
@@ -9027,29 +9303,12 @@
    },
    {
     "name": "variant",
-    "type": "'detail' | 'edit' | 'items' | 'messages'",
+    "type": "'detail' | 'edit' | 'messages'",
     "optional": true
    }
   ],
   "typeRefs": {},
   "doc": "Get single private booking by ID",
-  "readOnly": true
- },
- {
-  "name": "privateBookingActions.getPrivateBookings",
-  "module": "privateBookingActions",
-  "export": "getPrivateBookings",
-  "params": [
-   {
-    "name": "filters",
-    "type": "{\n  status?: BookingStatus\n  fromDate?: string\n  toDate?: string\n  customerId?: string\n}",
-    "optional": true
-   }
-  ],
-  "typeRefs": {
-   "BookingStatus": "type BookingStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'"
-  },
-  "doc": "Get all private bookings with optional filtering (this should use PrivateBookingService.getBookings)",
   "readOnly": true
  },
  {
@@ -10118,11 +10377,14 @@
   "params": [
    {
     "name": "{\n  field,\n  value,\n}",
-    "type": "{\n  field: 'sms_notifications' | 'email_notifications'\n  value: boolean\n}",
+    "type": "{\n  field: NotificationField\n  value: boolean\n}",
     "optional": false
    }
   ],
-  "typeRefs": {},
+  "typeRefs": {
+   "NotificationField": "type NotificationField = (typeof NOTIFICATION_FIELDS)[number]",
+   "NOTIFICATION_FIELDS": "const NOTIFICATION_FIELDS = ['sms_notifications', 'email_notifications'] as const"
+  },
   "doc": "",
   "readOnly": false
  },
@@ -10247,7 +10509,7 @@
   "typeRefs": {
    "QuoteStatus": "type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired'"
   },
-  "doc": "The Quotes page in one read: the list (optionally one stored status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the stored status, as getQuotes does: \"sent\" still\nincludes lapsed sent quotes (shown as expired) and \"expired\" only quotes stored as expired.",
+  "doc": "The Quotes page in one read: the list (optionally one status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the status the list shows: a sent quote past its\nvalid-until date counts as expired, not sent. The Quotes page loads every quote once and\nfilters and pages in the browser, so changing the filter costs no round trip.",
   "readOnly": true
  },
  {
@@ -12478,7 +12740,7 @@
   "export": "getRotaSettings",
   "params": [],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Rota settings for the settings screen (and agents). Checked: the result carries\nthe manager and accountant email addresses. Server code that only needs the\nholiday year or wage target reads `loadRotaSettings` from\n`@/lib/rota/settings-loader` instead.",
   "readOnly": true
  },
  {
@@ -12741,11 +13003,6 @@
     "name": "weekStart",
     "type": "string",
     "optional": false
-   },
-   {
-    "name": "userId",
-    "type": "string",
-    "optional": true
    }
   ],
   "typeRefs": {},
@@ -12808,6 +13065,11 @@
     "name": "newShiftDate",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{\n    /** The shift's updated_at as the grid last loaded it (see updateShift). */\n    expectedUpdatedAt?: string | null;\n  }",
+    "optional": true
    }
   ],
   "typeRefs": {},
@@ -12877,6 +13139,11 @@
     "name": "updates",
     "type": "Partial<Pick<RotaShift,\n    | 'name' | 'start_time' | 'end_time' | 'unpaid_break_minutes' | 'notes' | 'status' | 'is_overnight' | 'department'\n    | 'rate_multiplier' | 'rate_override' | 'premium_reason' | 'premium_start_time' | 'premium_end_time'\n  >>",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{\n    /**\n     * The shift's updated_at as the editor last loaded it. When given, the save is\n     * refused if somebody else has changed the shift since, instead of silently\n     * overwriting their edit.\n     */\n    expectedUpdatedAt?: string | null;\n  }",
+    "optional": true
    }
   ],
   "typeRefs": {
@@ -14105,7 +14372,7 @@
   "export": "getOpenSessions",
   "params": [],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------\nWho is clocked in now, for the signed-in front-of-house screens and checklists. Needs a signed-in\nuser: as a server action it is callable from any browser. The public kiosk page reads the same\nlist on the server through loadOpenSessions, so nothing about it crosses to a signed-out caller.",
   "readOnly": true
  },
  {
@@ -14824,6 +15091,15 @@
   ],
   "typeRefs": {},
   "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "vendor-contacts.getVendorPrimaryContacts",
+  "module": "vendor-contacts",
+  "export": "getVendorPrimaryContacts",
+  "params": [],
+  "typeRefs": {},
+  "doc": "The primary contact of every vendor, keyed by vendor id, for the Vendors list. One query for\nthe whole list instead of one per row from the browser. The contact table is readable by\nsuper admins only, so it is read with the admin client after the invoices view check.",
   "readOnly": true
  },
  {

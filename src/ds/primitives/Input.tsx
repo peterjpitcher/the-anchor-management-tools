@@ -15,18 +15,14 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   icon?: React.ReactNode
   /** @deprecated Use `icon` instead */
   leftIcon?: React.ReactNode
-  /** @deprecated Accepted for backward compatibility */
-  leftElement?: React.ReactNode
   /** Shown inside the field at its right edge, such as a unit (%). It does not take clicks. */
   rightElement?: React.ReactNode
-  /** @deprecated Inputs are always full-width. Accepted for backward compatibility. */
-  fullWidth?: boolean
   /** @deprecated Accepted for backward compatibility */
   inputSize?: string
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, warning, hint, icon, leftIcon, leftElement, rightElement, fullWidth: _fw, inputSize: _is, id: idProp, className, disabled, onWheel, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
+  ({ label, error, warning, hint, icon, leftIcon, rightElement, inputSize: _is, id: idProp, className, disabled, onWheel, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
     const resolvedIcon = icon ?? leftIcon
     const autoId = useId()
     const id = idProp ?? autoId

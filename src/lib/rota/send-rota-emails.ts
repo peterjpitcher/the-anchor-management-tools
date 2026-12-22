@@ -9,6 +9,12 @@ import { buildStaffRotaEmailHtml, buildRotaChangeEmailHtml, type ShiftSummary, t
 import { displayName } from '@/lib/employees/display-name';
 import { isCurrentStaff } from '@/lib/employees/current-staff';
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
+import {
+  claimIdempotencyKey,
+  computeIdempotencyRequestHash,
+  persistIdempotencyResponse,
+  releaseIdempotencyClaim,
+} from '@/lib/api/idempotency';
 
 function addDays(isoDate: string, n: number): string {
   const d = new Date(isoDate + 'T00:00:00Z');
@@ -36,10 +42,79 @@ type ShiftRow = {
   is_open_shift: boolean;
 };
 
+export type SendRotaWeekEmailsOptions = {
+  /**
+   * When set, each employee's email is claimed in idempotency_keys under
+   * `<onceKeyPrefix>:<weekId>:<employeeId>` before it is sent, so a re-run (a
+   * Vercel retry, a manual re-trigger) never emails the same person twice. A send
+   * that definitely did not go gives the claim back; an uncertain one keeps it,
+   * because the email may have gone and a person has to check before a re-send.
+   * The publish action leaves this out: a publish is a deliberate, one-off send.
+   */
+  onceKeyPrefix?: string;
+  /** How long a claim holds. Defaults to 7 days, past the week being emailed. */
+  claimTtlHours?: number;
+};
+
+const DEFAULT_CLAIM_TTL_HOURS = 7 * 24;
+
+type ClaimOutcome = { proceed: true; key: string | null; hash: string } | { proceed: false; reason: 'already_sent' | 'claim_failed' };
+
+async function claimStaffEmail(
+  supabase: ReturnType<typeof createAdminClient>,
+  key: string | null,
+  ttlHours: number,
+): Promise<ClaimOutcome> {
+  if (!key) return { proceed: true, key: null, hash: '' };
+  const hash = computeIdempotencyRequestHash({ onceKey: key });
+  try {
+    const claim = await claimIdempotencyKey(supabase, key, hash, ttlHours);
+    if (claim.state !== 'claimed') return { proceed: false, reason: 'already_sent' };
+    return { proceed: true, key, hash };
+  } catch (error) {
+    // Could not tell whether it was already sent. The cron reports errors, and a
+    // person can re-run it, so skipping is safer than a possible duplicate.
+    console.error('[rota] Could not claim a staff rota email; it was not sent', {
+      key,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { proceed: false, reason: 'claim_failed' };
+  }
+}
+
+async function settleStaffEmailClaim(
+  supabase: ReturnType<typeof createAdminClient>,
+  claim: { key: string | null; hash: string },
+  outcome: { success: boolean; uncertain?: boolean },
+  ttlHours: number,
+): Promise<void> {
+  if (!claim.key) return;
+  try {
+    if (outcome.success || outcome.uncertain === true) {
+      await persistIdempotencyResponse(
+        supabase,
+        claim.key,
+        claim.hash,
+        { state: outcome.success ? 'sent' : 'uncertain' },
+        ttlHours,
+      );
+    } else {
+      await releaseIdempotencyClaim(supabase, claim.key, claim.hash);
+    }
+  } catch (error) {
+    console.error('[rota] Could not settle a staff rota email claim', {
+      key: claim.key,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export async function sendRotaWeekEmails(
   weekId: string,
   weekStart: string,
-): Promise<{ sent: number; errors: number }> {
+  options: SendRotaWeekEmailsOptions = {},
+): Promise<{ sent: number; errors: number; alreadySent?: number }> {
+  const claimTtlHours = options.claimTtlHours ?? DEFAULT_CLAIM_TTL_HOURS;
   const weekEnd = addDays(weekStart, 6);
   const supabase = createAdminClient();
 
@@ -86,7 +161,14 @@ export async function sendRotaWeekEmails(
     `Your shifts: ${fmtDate(weekStart, false)} to ${fmtDate(weekEndStr, true)}`;
 
   const results = await Promise.allSettled(
-    eligible.map(async emp => {
+    eligible.map(async (emp): Promise<boolean | 'already_sent'> => {
+      const claim = await claimStaffEmail(
+        supabase,
+        options.onceKeyPrefix ? `${options.onceKeyPrefix}:${weekId}:${emp.employee_id}` : null,
+        claimTtlHours,
+      );
+      if (!claim.proceed) return claim.reason === 'already_sent' ? 'already_sent' : false;
+
       const empShifts = shiftsByEmployee[emp.employee_id]!;
       // Goes to the employee and greets them, so use the name they go by.
       const empName = displayName(emp, 'there');
@@ -114,6 +196,13 @@ export async function sendRotaWeekEmails(
         html: buildStaffRotaEmailHtml(empName, weekStart, weekEnd, shiftSummaries, openShiftSummaries),
       });
 
+      await settleStaffEmailClaim(
+        supabase,
+        claim,
+        { success: emailResult.success, uncertain: emailResult.uncertain },
+        claimTtlHours,
+      );
+
       await settleRotaEmailLogWrite(
         supabase.from('rota_email_log').insert({
           email_type: 'staff_rota',
@@ -131,12 +220,14 @@ export async function sendRotaWeekEmails(
     }),
   );
 
+  let alreadySent = 0;
   for (const result of results) {
-    if (result.status === 'fulfilled' && result.value) sent++;
+    if (result.status === 'fulfilled' && result.value === 'already_sent') alreadySent++;
+    else if (result.status === 'fulfilled' && result.value) sent++;
     else errors++;
   }
 
-  return { sent, errors };
+  return options.onceKeyPrefix ? { sent, errors, alreadySent } : { sent, errors };
 }
 
 // ---------------------------------------------------------------------------

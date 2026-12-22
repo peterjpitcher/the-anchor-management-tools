@@ -177,7 +177,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
                 eligibilityStatus: event.target.value as EligibilityStatus,
               }))
             }
-            fullWidth
           />
         </Field>
 
@@ -191,7 +190,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
                 subscriberType: event.target.value as SubscriberType,
               }))
             }
-            fullWidth
           />
         </Field>
 
@@ -205,7 +203,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             onChange={(event) =>
               setForm((prev) => ({ ...prev, marketingBasis: event.target.value }))
             }
-            fullWidth
           />
         </Field>
 
@@ -219,7 +216,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
               setForm((prev) => ({ ...prev, basisEvidence: event.target.value }))
             }
             rows={3}
-            fullWidth
           />
         </Field>
 
@@ -228,7 +224,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             value={form.note}
             onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
             rows={2}
-            fullWidth
           />
         </Field>
 

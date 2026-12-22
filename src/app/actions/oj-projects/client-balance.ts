@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
+import { invoiceOutstanding, sumOwedInvoiceBalance } from '@/lib/oj-projects/outstanding-balance'
 import { DEFAULT_HOURLY_RATE_EX_VAT, resolveRate } from '@/lib/oj-projects/rates'
 import { loadAccountPosition } from '@/lib/oj-projects/account-position-loader'
 import { getEntryCharge } from '@/lib/oj-projects/charges'
@@ -93,21 +94,16 @@ export async function getClientBalance(
 
   if (displayInvoicesError) return { error: displayInvoicesError.message }
 
-  const outstandingOf = (inv: { total_amount?: unknown; paid_amount?: unknown }) =>
-    Math.max(Number(inv.total_amount || 0) - Number(inv.paid_amount || 0), 0)
-
-  // Unpaid invoice balance: sum of (total - paid) for invoices the client has
-  // actually been sent. Drafts are excluded and reported on their own.
-  const unpaidInvoiceBalance = roundMoney(
-    (unsettledInvoices || [])
-      .filter((inv) => !['paid', 'void', 'written_off', 'draft'].includes(inv.status))
-      .reduce((acc, inv) => acc + outstandingOf(inv), 0)
-  )
+  // Unpaid invoice balance: what the client owes on invoices they have actually
+  // been sent, by the one definition every OJ figure uses
+  // (@/lib/oj-projects/outstanding-balance). Drafts are not owed; they are
+  // reported on their own.
+  const unpaidInvoiceBalance = sumOwedInvoiceBalance(unsettledInvoices)
 
   const draftInvoiceTotal = roundMoney(
     (unsettledInvoices || [])
       .filter((inv) => inv.status === 'draft')
-      .reduce((acc, inv) => acc + outstandingOf(inv), 0)
+      .reduce((acc, inv) => acc + invoiceOutstanding(inv), 0)
   )
 
   // Unbilled entries: use the rate snapshots stored at entry creation time

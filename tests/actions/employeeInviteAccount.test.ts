@@ -116,6 +116,34 @@ describe('createEmployeeAccount', () => {
     expect(signInWithPassword).toHaveBeenCalledWith({ email: 'starter@example.com', password: PASSWORD })
   })
 
+  it('records a success audit row once the login is created and linked', async () => {
+    const createUser = vi.fn().mockResolvedValue({ data: { user: { id: 'auth-user-1' } }, error: null })
+    mockedCreateAdminClient.mockReturnValue(inviteClient({ createUser }))
+
+    await createEmployeeAccount('token-value', PASSWORD)
+
+    expect(mockedAudit).toHaveBeenCalledWith(expect.objectContaining({
+      user_email: 'starter@example.com',
+      operation_type: 'create_account',
+      resource_type: 'employee',
+      resource_id: 'employee-1',
+      operation_status: 'success',
+      additional_info: { auth_user_id: 'auth-user-1', invite_type: 'onboarding' },
+    }))
+  })
+
+  it('still creates the account when the success audit write fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockedAudit.mockRejectedValue(new Error('audit down'))
+    const createUser = vi.fn().mockResolvedValue({ data: { user: { id: 'auth-user-1' } }, error: null })
+    mockedCreateAdminClient.mockReturnValue(inviteClient({ createUser }))
+
+    const result = await createEmployeeAccount('token-value', PASSWORD)
+
+    expect(result).toEqual({ success: true, signedIn: true })
+    consoleError.mockRestore()
+  })
+
   it('tells the starter plainly what to do when their email already has a login', async () => {
     // Supabase reports this with the code email_exists; the old check looked for "already
     // registered", which the real message ("has already been registered") does not contain.

@@ -139,7 +139,7 @@ export function EventListView({
               const bookedRatio = capacity !== null && capacity > 0 ? booked / capacity : 0
               const linkClicks = (event as Event & { link_clicks?: number }).link_clicks ?? 0
               return (
-                <TableRow key={event.id} onClick={() => onEventClick(event)}>
+                <TableRow key={event.id} href={`/events/${event.id}`}>
                   <TableCell>
                     {/* Ticking the box selects the event; it must not also open it through the row. */}
                     <div onClick={(e) => e.stopPropagation()}>
@@ -150,7 +150,7 @@ export function EventListView({
                       />
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell rowLink>
                     <div className="font-medium text-text-strong">{event.name}</div>
                     <div className="text-xs text-text-muted">{event.id.slice(0, 8)}</div>
                   </TableCell>

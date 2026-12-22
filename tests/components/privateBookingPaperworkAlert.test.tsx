@@ -218,6 +218,29 @@ describe('private booking page: paperwork outstanding warning', () => {
     expect(paperworkAlert()).toBeNull()
   })
 
+  describe('for staff who cannot see prices', () => {
+    // The server strips the prices and the contract snapshot, and works out whether the contract
+    // is out of date from the real figures before it does (contract_stale).
+    const accepted = {
+      pricing_hidden: true,
+      contract_version: 1,
+      contract_sent_at: '2026-10-01T10:00:00Z',
+      contract_accepted_at: '2026-10-02T10:00:00Z',
+      contract_terms: null,
+      items: [{ id: 'item-1', booking_id: 'booking-1', item_type: 'space', space_id: 'room-1', description: 'Main bar', quantity: 1, unit_price: 0, line_total: 0, created_at: '2026-09-01T10:00:00Z' }],
+    }
+
+    it('does not call an accepted contract out of date because its prices were hidden', () => {
+      renderBooking({ ...accepted, contract_stale: null })
+      expect(paperworkAlert()).toBeNull()
+    })
+
+    it("uses the server's answer when the booking really changed", () => {
+      renderBooking({ ...accepted, contract_stale: { changes: ['guest numbers'], currentVersion: 1, nextVersion: 2, accepted: true } })
+      expect(sentences(paperworkAlert() as HTMLElement)[0]).toBe('The booking has changed since the contract was sent. Send the new version.')
+    })
+  })
+
   it('shows nothing while the event is more than 14 days away', () => {
     renderBooking({ event_date: daysFromToday(15) })
     expect(paperworkAlert()).toBeNull()

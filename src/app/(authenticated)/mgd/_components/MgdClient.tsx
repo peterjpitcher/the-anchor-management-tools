@@ -19,18 +19,14 @@ import {
   Field,
   Alert,
   Stat,
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
+  DataTable,
   Icon,
   RowActions,
+  type Column,
 } from '@/ds'
 import { toast } from '@/ds'
-import { formatDateInLondon } from '@/lib/dateUtils'
-import { buildMgdHmrcLines } from '@/lib/mgd/hmrcFormat'
+import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils'
+import { buildMgdHmrcLines, mgdDutyForNetTake } from '@/lib/mgd/hmrcFormat'
 import { CollectionForm, type CollectionFormStatus } from './CollectionForm'
 import {
   getCollections,
@@ -68,6 +64,18 @@ function isLocked(ret: MgdReturn | null): boolean {
   return ret?.status === 'submitted' || ret?.status === 'paid'
 }
 
+/**
+ * The duty due on a return: 20% of the period's net takings, worked out from the total as the HMRC
+ * boxes are, so this figure and Box 5 always agree.
+ */
+function returnDutyDue(ret: MgdReturn): number {
+  return mgdDutyForNetTake(ret.total_net_take)
+}
+
+// Module level so DataTable gets the same function on every render.
+const collectionRowKey = (collection: MgdCollection): string => collection.id
+const returnRowKey = (ret: MgdReturn): string => ret.id
+
 const formatCurrency = (value: number): string =>
   new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', minimumFractionDigits: 2 }).format(value)
 
@@ -102,6 +110,8 @@ interface MgdClientProps {
   /** Why the current period's collections could not be loaded, if they could not. */
   initialCollectionsError?: string | null
   initialReturns: MgdReturn[]
+  /** Whether the user may record collections and change returns. View-only users see figures only. */
+  canManage?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +123,7 @@ export function MgdClient({
   initialCollections,
   initialCollectionsError = null,
   initialReturns,
+  canManage = false,
 }: MgdClientProps): React.ReactElement {
   const searchParams = useSearchParams()
 
@@ -196,7 +207,7 @@ export function MgdClient({
     () => ({
       period: (a: MgdReturn, b: MgdReturn) => a.period_start.localeCompare(b.period_start),
       netTake: (a: MgdReturn, b: MgdReturn) => (a.total_net_take ?? 0) - (b.total_net_take ?? 0),
-      mgd: (a: MgdReturn, b: MgdReturn) => (a.total_mgd ?? 0) - (b.total_mgd ?? 0),
+      mgd: (a: MgdReturn, b: MgdReturn) => returnDutyDue(a) - returnDutyDue(b),
       status: (a: MgdReturn, b: MgdReturn) => a.status.localeCompare(b.status),
       datePaid: (a: MgdReturn, b: MgdReturn) => (a.date_paid ?? '').localeCompare(b.date_paid ?? ''),
     }),
@@ -218,7 +229,7 @@ export function MgdClient({
         ret.status,
         ret.date_paid ?? '',
         String(ret.total_net_take ?? 0),
-        String(ret.total_mgd ?? 0),
+        String(returnDutyDue(ret)),
       ].some((value) => value.toLowerCase().includes(term))
     )
   }, [returnSearch, sortedReturns])
@@ -342,7 +353,7 @@ export function MgdClient({
         'Period Start': ret.period_start,
         'Period End': ret.period_end,
         'Net Take': ret.total_net_take ?? 0,
-        'MGD Due': ret.total_mgd ?? 0,
+        'MGD Due': returnDutyDue(ret),
         'VAT on Supplier': ret.total_vat_on_supplier ?? 0,
         Status: ret.status,
         'Date Paid': ret.date_paid ?? '',
@@ -351,7 +362,117 @@ export function MgdClient({
     )
   }
 
-  const recordCollectionButton = locked ? (
+  const collectionColumns: Column<MgdCollection>[] = [
+    {
+      key: 'date',
+      header: 'Date',
+      sortable: true,
+      cell: (c) => (
+        <span className="text-text">
+          {formatDateInLondon(c.collection_date, { day: 'numeric', month: 'short', year: 'numeric' })}
+        </span>
+      ),
+    },
+    {
+      key: 'netTake',
+      header: 'Net Take',
+      align: 'right',
+      sortable: true,
+      cell: (c) => <span className="tabular-nums">{formatCurrency(c.net_take)}</span>,
+    },
+    {
+      key: 'mgdAmount',
+      header: 'MGD (20%)',
+      align: 'right',
+      sortable: true,
+      cell: (c) => <span className="tabular-nums text-text-muted">{formatCurrency(c.mgd_amount)}</span>,
+    },
+    {
+      key: 'vatOnSupplier',
+      header: 'VAT on Supplier',
+      align: 'right',
+      sortable: true,
+      cell: (c) => <span className="tabular-nums">{formatCurrency(c.vat_on_supplier)}</span>,
+    },
+  ]
+  if (canManage) {
+    collectionColumns.push({
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (c) =>
+        locked ? (
+          <span className="text-xs text-text-muted">Locked</span>
+        ) : (
+          <RowActions
+            className="justify-end"
+            actions={[
+              {
+                key: 'edit',
+                label: 'Edit',
+                icon: <Icon name="edit" size={16} />,
+                onSelect: () => { setEditingCollection(c); setShowForm(true) },
+              },
+              {
+                key: 'delete',
+                label: 'Delete',
+                icon: <Icon name="trash" size={16} />,
+                tone: 'danger',
+                onSelect: () => { setDeletingId(c.id); setShowDeleteConfirm(true) },
+              },
+            ]}
+          />
+        ),
+    })
+  }
+
+  const returnColumns: Column<MgdReturn>[] = [
+    {
+      key: 'period',
+      header: 'Period',
+      sortable: true,
+      cell: (r) => <span className="font-medium">{periodLabel(r.period_start, r.period_end)}</span>,
+    },
+    {
+      key: 'netTake',
+      header: 'Net Take',
+      align: 'right',
+      sortable: true,
+      cell: (r) => <span className="tabular-nums">{formatCurrency(r.total_net_take ?? 0)}</span>,
+    },
+    {
+      key: 'mgd',
+      header: 'MGD',
+      align: 'right',
+      sortable: true,
+      cell: (r) => <span className="tabular-nums">{formatCurrency(returnDutyDue(r))}</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      align: 'center',
+      sortable: true,
+      cell: (r) => (
+        <Badge tone={MGD_RETURN_STATUS_TONE[r.status]}>
+          {mgdReturnStatusLabel(r.status)}
+        </Badge>
+      ),
+    },
+    {
+      key: 'datePaid',
+      header: 'Date Paid',
+      sortable: true,
+      cell: (r) => (
+        <span className="text-text-muted">
+          {r.date_paid
+            ? formatDateInLondon(r.date_paid, { day: 'numeric', month: 'short', year: 'numeric' })
+            : '-'}
+        </span>
+      ),
+    },
+  ]
+
+  const recordCollectionButton = !canManage ? undefined : locked ? (
     <Tooltip content={`Return is ${viewingReturn?.status}. Reopen to add collections.`}>
       <Button variant="primary" size="sm" disabled>
         Record Collection
@@ -372,9 +493,8 @@ export function MgdClient({
     <PageLayout {...MGD_COLLECTIONS_LAYOUT} headerActions={recordCollectionButton}>
       {/* Info alert */}
       <Alert tone="info" title="How it works">
-        MGD is charged on <strong>net takings</strong> (cash in minus prizes paid out) per dutiable machine.
-        Two rates apply: <strong>5%</strong> for low-stake/prize Cat D machines, <strong>20%</strong> for Cat C and
-        standard machines. Returns are filed quarterly on form MGD7.
+        MGD is charged on <strong>net takings</strong> (cash in minus prizes paid out) at the standard rate
+        of <strong>20%</strong>. Returns are filed quarterly on form MGD7.
       </Alert>
 
       {/* Current Return Period */}
@@ -389,17 +509,17 @@ export function MgdClient({
               <Button variant="secondary" size="sm" onClick={() => setShowHmrcFormat(true)}>
                 HMRC Format
               </Button>
-              {viewingReturn.status !== 'open' && (
+              {canManage && viewingReturn.status !== 'open' && (
                 <Button variant="secondary" size="sm" onClick={() => setShowReopenConfirm(true)}>
                   Reopen
                 </Button>
               )}
-              {viewingReturn.status === 'open' && (
+              {canManage && viewingReturn.status === 'open' && (
                 <Button variant="primary" size="sm" onClick={handleSubmitReturn} loading={submitting}>
                   Mark as Submitted
                 </Button>
               )}
-              {viewingReturn.status === 'submitted' && (
+              {canManage && viewingReturn.status === 'submitted' && (
                 <Button variant="primary" size="sm" onClick={() => setShowPayDialog(true)}>
                   Mark as Paid
                 </Button>
@@ -410,12 +530,12 @@ export function MgdClient({
           <div className="space-y-4">
             <StatGrid columns={3}>
               <Stat label="Net Takings" value={formatCurrency(viewingReturn.total_net_take ?? 0)} />
-              <Stat label="MGD Due (20%)" value={formatCurrency(viewingReturn.total_mgd ?? 0)} />
+              <Stat label="MGD Due (20%)" value={formatCurrency(returnDutyDue(viewingReturn))} />
               <Stat label="VAT on Supplier" value={formatCurrency(viewingReturn.total_vat_on_supplier ?? 0)} />
             </StatGrid>
             <StatGrid columns={2}>
               <Stat label="Collections in Period" value={String(viewingReturn.collection_count ?? collections.length)} />
-              <MachineCountField viewingReturn={viewingReturn} locked={locked} onSaved={refreshData} />
+              <MachineCountField viewingReturn={viewingReturn} locked={locked || !canManage} onSaved={refreshData} />
             </StatGrid>
           </div>
         </Section>
@@ -463,80 +583,15 @@ export function MgdClient({
             }
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead
-                  sortable
-                  sortDirection={collectionSort.column === 'date' ? collectionSort.direction : null}
-                  onSort={() => toggleCollectionSort('date')}
-                >
-                  Date
-                </TableHead>
-                <TableHead
-                  align="right"
-                  sortable
-                  sortDirection={collectionSort.column === 'netTake' ? collectionSort.direction : null}
-                  onSort={() => toggleCollectionSort('netTake')}
-                >
-                  Net Take
-                </TableHead>
-                <TableHead
-                  align="right"
-                  sortable
-                  sortDirection={collectionSort.column === 'mgdAmount' ? collectionSort.direction : null}
-                  onSort={() => toggleCollectionSort('mgdAmount')}
-                >
-                  MGD (20%)
-                </TableHead>
-                <TableHead
-                  align="right"
-                  sortable
-                  sortDirection={collectionSort.column === 'vatOnSupplier' ? collectionSort.direction : null}
-                  onSort={() => toggleCollectionSort('vatOnSupplier')}
-                >
-                  VAT on Supplier
-                </TableHead>
-                <TableHead align="right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleCollections.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell className="text-text">
-                    {formatDateInLondon(c.collection_date, { day: 'numeric', month: 'short', year: 'numeric' })}
-                  </TableCell>
-                  <TableCell align="right" className="tabular-nums">{formatCurrency(c.net_take)}</TableCell>
-                  <TableCell align="right" className="tabular-nums text-text-muted">{formatCurrency(c.mgd_amount)}</TableCell>
-                  <TableCell align="right" className="tabular-nums">{formatCurrency(c.vat_on_supplier)}</TableCell>
-                  <TableCell align="right">
-                    {locked ? (
-                      <span className="text-xs text-text-muted">Locked</span>
-                    ) : (
-                      <RowActions
-                        className="justify-end"
-                        actions={[
-                          {
-                            key: 'edit',
-                            label: 'Edit',
-                            icon: <Icon name="edit" size={16} />,
-                            onSelect: () => { setEditingCollection(c); setShowForm(true) },
-                          },
-                          {
-                            key: 'delete',
-                            label: 'Delete',
-                            icon: <Icon name="trash" size={16} />,
-                            tone: 'danger',
-                            onSelect: () => { setDeletingId(c.id); setShowDeleteConfirm(true) },
-                          },
-                        ]}
-                      />
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable
+            data={visibleCollections}
+            columns={collectionColumns}
+            getRowKey={collectionRowKey}
+            sortKey={collectionSort.column}
+            sortDirection={collectionSort.direction}
+            onSortChange={(key) => toggleCollectionSort(key)}
+            bordered={false}
+          />
         )}
       </Card>
 
@@ -570,84 +625,28 @@ export function MgdClient({
             }
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead
-                  sortable
-                  sortDirection={returnSort.column === 'period' ? returnSort.direction : null}
-                  onSort={() => toggleReturnSort('period')}
-                >
-                  Period
-                </TableHead>
-                <TableHead
-                  align="right"
-                  sortable
-                  sortDirection={returnSort.column === 'netTake' ? returnSort.direction : null}
-                  onSort={() => toggleReturnSort('netTake')}
-                >
-                  Net Take
-                </TableHead>
-                <TableHead
-                  align="right"
-                  sortable
-                  sortDirection={returnSort.column === 'mgd' ? returnSort.direction : null}
-                  onSort={() => toggleReturnSort('mgd')}
-                >
-                  MGD
-                </TableHead>
-                <TableHead
-                  align="center"
-                  sortable
-                  sortDirection={returnSort.column === 'status' ? returnSort.direction : null}
-                  onSort={() => toggleReturnSort('status')}
-                >
-                  Status
-                </TableHead>
-                <TableHead
-                  sortable
-                  sortDirection={returnSort.column === 'datePaid' ? returnSort.direction : null}
-                  onSort={() => toggleReturnSort('datePaid')}
-                >
-                  Date Paid
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleReturns.map((r) => {
-                const isSelected =
-                  selectedPeriod?.periodStart === r.period_start &&
-                  selectedPeriod?.periodEnd === r.period_end
-                return (
-                  <TableRow
-                    key={r.id}
-                    onClick={() => switchPeriod(r.period_start, r.period_end)}
-                    className={`cursor-pointer ${isSelected ? 'bg-primary-soft' : ''}`}
-                  >
-                    <TableCell className="font-medium">{periodLabel(r.period_start, r.period_end)}</TableCell>
-                    <TableCell align="right" className="tabular-nums">{formatCurrency(r.total_net_take ?? 0)}</TableCell>
-                    <TableCell align="right" className="tabular-nums">{formatCurrency(r.total_mgd ?? 0)}</TableCell>
-                    <TableCell align="center">
-                      <Badge tone={MGD_RETURN_STATUS_TONE[r.status]}>
-                        {mgdReturnStatusLabel(r.status)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-text-muted">
-                      {r.date_paid
-                        ? formatDateInLondon(r.date_paid, { day: 'numeric', month: 'short', year: 'numeric' })
-                        : '-'}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+          <DataTable
+            data={visibleReturns}
+            columns={returnColumns}
+            getRowKey={returnRowKey}
+            sortKey={returnSort.column}
+            sortDirection={returnSort.direction}
+            onSortChange={(key) => toggleReturnSort(key)}
+            onRowClick={(ret) => { void switchPeriod(ret.period_start, ret.period_end) }}
+            clickableRows
+            rowClassName={(ret) =>
+              selectedPeriod?.periodStart === ret.period_start && selectedPeriod?.periodEnd === ret.period_end
+                ? 'bg-primary-soft'
+                : undefined
+            }
+            bordered={false}
+          />
         )}
       </Card>
 
       {/* Collection form modal */}
       <Modal
-        open={showForm}
+        open={showForm && canManage}
         onClose={() => { setShowForm(false); setEditingCollection(undefined) }}
         title={editingCollection ? 'Edit Collection' : 'Record Collection'}
         footer={
@@ -717,7 +716,7 @@ export function MgdClient({
         }
       >
         <Field label="Date Paid">
-          <Input type="date" value={datePaid} onChange={(e) => setDatePaid(e.target.value)} />
+          <Input type="date" value={datePaid} max={getTodayIsoDate()} onChange={(e) => setDatePaid(e.target.value)} />
         </Field>
       </Modal>
 

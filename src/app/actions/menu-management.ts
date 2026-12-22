@@ -12,6 +12,16 @@ import {
   DishSchema, CreateDishInput, UpdateDishInput,
 } from '@/services/menu';
 import { getErrorMessage } from '@/lib/errors';
+import { getCurrentUser } from '@/lib/supabase/current-user';
+
+/** Who made the change, for every audit entry below. getCurrentUser is shared per render. */
+async function auditActor(): Promise<{ user_id?: string; user_email?: string }> {
+  const { user } = await getCurrentUser();
+  if (!user) return {};
+  return { user_id: user.id, ...(user.email ? { user_email: user.email } : {}) };
+}
+
+const TargetBooleanSchema = z.boolean();
 
 /**
  * Lists every menu ingredient with its latest prices. By default each ingredient also lists the
@@ -59,6 +69,7 @@ export async function createMenuIngredient(input: CreateIngredientInput) {
     const ingredient = await MenuService.createIngredient(payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'create',
       resource_type: 'menu_ingredient',
       resource_id: ingredient.id,
@@ -88,6 +99,7 @@ export async function updateMenuIngredient(id: string, input: UpdateIngredientIn
     const ingredient = await MenuService.updateIngredient(id, payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_ingredient',
       resource_id: id,
@@ -117,6 +129,7 @@ export async function recordMenuIngredientPrice(input: RecordIngredientPriceInpu
 
     // DEFECT-008 fix: add missing audit log for price recording.
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'create',
       resource_type: 'menu_ingredient_price',
       resource_id: input.ingredient_id,
@@ -145,6 +158,7 @@ export async function deleteMenuIngredient(id: string) {
     await MenuService.deleteIngredient(id);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'delete',
       resource_type: 'menu_ingredient',
       resource_id: id,
@@ -198,6 +212,7 @@ export async function createMenuRecipe(input: CreateRecipeInput) {
     const recipe = await MenuService.createRecipe(payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'create',
       resource_type: 'menu_recipe',
       resource_id: recipe.id,
@@ -228,6 +243,7 @@ export async function updateMenuRecipe(id: string, input: UpdateRecipeInput) {
     const recipe = await MenuService.updateRecipe(id, payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_recipe',
       resource_id: id,
@@ -258,6 +274,7 @@ export async function deleteMenuRecipe(id: string) {
     await MenuService.deleteRecipe(id);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'delete',
       resource_type: 'menu_recipe',
       resource_id: id,
@@ -311,6 +328,7 @@ export async function createMenuDish(input: CreateDishInput) {
     const dish = await MenuService.createDish(payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'create',
       resource_type: 'menu_dish',
       resource_id: dish.id,
@@ -341,6 +359,7 @@ export async function updateMenuDish(id: string, input: UpdateDishInput) {
     const dish = await MenuService.updateDish(id, payload);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_dish',
       resource_id: id,
@@ -371,6 +390,7 @@ export async function deleteMenuDish(id: string) {
     await MenuService.deleteDish(id);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'delete',
       resource_type: 'menu_dish',
       resource_id: id,
@@ -419,6 +439,7 @@ export async function updateIngredientPackCost(id: string, packCost: number) {
     const { previousValue } = await MenuService.updateIngredientPackCost(id, validatedPrice);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_ingredient',
       resource_id: id,
@@ -437,16 +458,17 @@ export async function updateIngredientPackCost(id: string, packCost: number) {
   }
 }
 
-export async function toggleIngredientActive(id: string) {
+export async function toggleIngredientActive(id: string, isActive: boolean) {
   try {
     const hasPermission = await checkUserPermission('menu_management', 'manage');
     if (!hasPermission) {
       return { error: 'You do not have permission to manage menu ingredients' };
     }
 
-    const { previousValue, newValue } = await MenuService.toggleIngredientActive(id);
+    const { previousValue, newValue } = await MenuService.toggleIngredientActive(id, TargetBooleanSchema.parse(isActive));
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_ingredient',
       resource_id: id,
@@ -465,7 +487,7 @@ export async function toggleIngredientActive(id: string) {
   }
 }
 
-export async function toggleIngredientDietaryFlag(id: string, flag: string) {
+export async function toggleIngredientDietaryFlag(id: string, flag: string, enabled: boolean) {
   try {
     const hasPermission = await checkUserPermission('menu_management', 'manage');
     if (!hasPermission) {
@@ -475,10 +497,12 @@ export async function toggleIngredientDietaryFlag(id: string, flag: string) {
     const validatedFlag = IngredientDietaryFlagSchema.parse(flag);
     const { previousValue, newValue, dietaryFlags } = await MenuService.toggleIngredientDietaryFlag(
       id,
-      validatedFlag
+      validatedFlag,
+      TargetBooleanSchema.parse(enabled)
     );
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_ingredient',
       resource_id: id,
@@ -509,6 +533,7 @@ export async function updateDishPrice(id: string, sellingPrice: number) {
     const { previousValue } = await MenuService.updateDishPrice(id, validatedPrice);
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_dish',
       resource_id: id,
@@ -555,6 +580,7 @@ export async function verifyDishAllergens(id: string) {
     if (error) throw error;
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_dish',
       resource_id: id,
@@ -576,16 +602,17 @@ export async function verifyDishAllergens(id: string) {
   }
 }
 
-export async function toggleDishActive(id: string) {
+export async function toggleDishActive(id: string, isActive: boolean) {
   try {
     const hasPermission = await checkUserPermission('menu_management', 'manage');
     if (!hasPermission) {
       return { error: 'You do not have permission to manage menu dishes' };
     }
 
-    const { previousValue, newValue } = await MenuService.toggleDishActive(id);
+    const { previousValue, newValue } = await MenuService.toggleDishActive(id, TargetBooleanSchema.parse(isActive));
 
     await logAuditEvent({
+      ...(await auditActor()),
       operation_type: 'update',
       resource_type: 'menu_dish',
       resource_id: id,

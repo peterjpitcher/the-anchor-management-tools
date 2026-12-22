@@ -1,5 +1,3 @@
-'use client';
-
 import type { EmployeeHealthRecord } from '@/types/database';
 import { HEALTH_QUESTIONS } from '@/lib/employees/health-questions';
 import OlderHealthAnswers from './OlderHealthAnswers';

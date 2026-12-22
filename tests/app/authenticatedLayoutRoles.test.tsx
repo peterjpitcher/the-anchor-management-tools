@@ -27,8 +27,15 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/app/(authenticated)/AuthenticatedLayout', () => ({ default: () => null }))
 
 import Layout from '@/app/(authenticated)/layout'
+import { createClient as createServerClient } from '@/lib/supabase/server'
 
-type ShellProps = { userRoleLabel: string; isSuperAdmin: boolean; initialPermissions: unknown[] }
+type ShellProps = {
+  userRoleLabel: string
+  isSuperAdmin: boolean
+  initialPermissions: unknown[]
+  user: { id: string; email: string | null; name: string }
+  fohEmployeeId: string | null
+}
 
 const user = { id: 'user-1' }
 const permissions = [{ module_name: 'events', action: 'view' }]
@@ -87,5 +94,33 @@ describe('authenticated layout role lookup (S2)', () => {
     mocks.getUserPermissions.mockResolvedValue({ success: true, data: [] })
     mocks.getRoleNames.mockResolvedValue(['portal_shift_manager'])
     await expect(Layout({ children: 'page' })).rejects.toThrow('NEXT_REDIRECT /portal/shifts')
+  })
+  it('hands the shell the signed-in user, so the page renders without a browser auth check', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      user: { id: 'user-1', email: 'sam@example.com', user_metadata: { full_name: 'Sam Smith' } },
+      error: null,
+    })
+    mocks.getRoleNames.mockResolvedValue(['manager'])
+    const element = (await Layout({ children: 'page' })) as { props: ShellProps }
+
+    expect(element.props.user).toEqual({ id: 'user-1', email: 'sam@example.com', name: 'Sam Smith' })
+    expect(element.props.fohEmployeeId).toBeNull()
+  })
+
+  it('looks up an FOH-only user\'s employee id on the server for the clock-in band', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ user: { id: 'foh-1', email: 'foh@example.com' }, error: null })
+    mocks.getUserPermissions.mockResolvedValue({ success: true, data: [{ module_name: 'table_bookings', action: 'view' }] })
+    mocks.getRoleNames.mockResolvedValue(['foh_staff'])
+    const query = { select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn() }
+    query.select.mockReturnValue(query)
+    query.eq.mockReturnValue(query)
+    query.maybeSingle.mockResolvedValue({ data: { employee_id: 'emp-9' }, error: null })
+    vi.mocked(createServerClient).mockImplementationOnce((async () => ({ from: () => query })) as never)
+
+    const element = (await Layout({ children: 'page' })) as { props: ShellProps }
+
+    expect(query.eq).toHaveBeenCalledWith('email_address', 'foh@example.com')
+    expect(element.props.fohEmployeeId).toBe('emp-9')
+    expect(element.props.user.name).toBe('foh')
   })
 })

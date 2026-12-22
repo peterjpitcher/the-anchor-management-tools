@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Alert, Drawer, Button, Field, Input, Select, Textarea, DateTimePicker,
-  Checkbox, ConfirmDialog, Empty, FormFooter, PageLoading, Spinner, SubHeading, toast, Switch,
+  ConfirmDialog, FormFooter, Spinner, SubHeading, toast, Switch,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { createEvent, updateEvent } from '@/app/actions/events'
@@ -202,6 +202,12 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
   const [faqs, setFaqs] = useState<{ question: string; answer: string; sort_order?: number }[]>([])
   const [faqsModified, setFaqsModified] = useState(false)
 
+  // ── Checklist switch (the tasks themselves are ticked on the event page) ──
+  // '' follows the category, 'true' and 'false' are this event's own setting.
+  const [checklistSetting, setChecklistSetting] = useState('')
+  const categoryChecklistEnabled =
+    categories.find((c) => c.id === categoryId)?.default_marketing_checklist_enabled ?? true
+  const checklistOn = checklistSetting === '' ? categoryChecklistEnabled : checklistSetting === 'true'
 
   // ── AI content ──
   const [aiLoading, setAiLoading] = useState(false)
@@ -252,6 +258,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       setBookingsEnabled(event.bookings_enabled ?? true)
       setBookingCutoffAt(event.booking_cutoff_at ? utcIsoToLondonLocalInput(event.booking_cutoff_at) : '')
       setPromoSmsEnabled(event.promo_sms_enabled ?? true)
+      setChecklistSetting(event.marketing_checklist_enabled == null ? '' : String(event.marketing_checklist_enabled))
       setHeroImageUrl(event.hero_image_url || '')
       setSlug(event.slug || '')
       setMetaTitle(event.meta_title || '')
@@ -292,6 +299,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       setBookingsEnabled(true)
       setBookingCutoffAt('')
       setPromoSmsEnabled(true)
+      setChecklistSetting('')
       setHeroImageUrl('')
       setSlug('')
       setMetaTitle('')
@@ -477,6 +485,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       formData.set('bookings_enabled', String(bookingsEnabled))
       formData.set('booking_cutoff_at', bookingCutoffAt) // London wall-time or '' (cleared)
       formData.set('promo_sms_enabled', String(promoSmsEnabled))
+      formData.set('marketing_checklist_enabled', checklistSetting)
 
       // Time & schedule
       if (doorsTime) formData.set('doors_time', doorsTime)
@@ -967,19 +976,33 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           />
         </FieldGroup>
 
-        {/* ── Checklist: ticked on the event's page, the one place it is edited ── */}
-        {isEdit && event && (
-          <FieldGroup title="Checklist">
-            <p className="text-sm text-text-muted">Tick off prep tasks in the checklist on the event&apos;s page.</p>
-            <Link
-              className="inline-block rounded-sm text-sm font-semibold text-primary underline focus-visible:outline-hidden focus-visible:shadow-ring"
-              href={`/events/${event.id}`}
-              onClick={onClose}
-            >
-              Open the checklist
-            </Link>
-          </FieldGroup>
-        )}
+        {/* ── Checklist: the switch is set here; tasks are ticked on the event's page, the one place they are edited ── */}
+        <FieldGroup title="Checklist">
+          <Select
+            label="Marketing checklist"
+            options={[
+              { value: '', label: `Follow the category (${categoryChecklistEnabled ? 'on' : 'off'})` },
+              { value: 'true', label: 'On for this event' },
+              { value: 'false', label: 'Off for this event' },
+            ]}
+            value={checklistSetting}
+            onChange={(e) => setChecklistSetting(e.target.value)}
+          />
+          {!checklistOn ? (
+            <p className="text-sm text-text-muted">No marketing tasks or overdue reminders for this event.</p>
+          ) : isEdit && event ? (
+            <>
+              <p className="text-sm text-text-muted">Tick off prep tasks in the checklist on the event&apos;s page.</p>
+              <Link
+                className="inline-block rounded-sm text-sm font-semibold text-primary underline focus-visible:outline-hidden focus-visible:shadow-ring"
+                href={`/events/${event.id}`}
+                onClick={onClose}
+              >
+                Open the checklist
+              </Link>
+            </>
+          ) : null}
+        </FieldGroup>
 
         {/* ── Keyword Strategy ── */}
         <KeywordStrategyCard

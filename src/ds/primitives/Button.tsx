@@ -13,13 +13,9 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   /** @deprecated Use `icon` instead */
   leftIcon?: React.ReactNode
   iconRight?: React.ReactNode
-  /** @deprecated Use `iconRight` instead */
-  rightIcon?: React.ReactNode
   loading?: boolean
   /** @deprecated Accepted for backward compatibility */
   fullWidth?: boolean
-  /** @deprecated Use IconButton or icon-only Button instead */
-  iconOnly?: boolean
 }
 
 const variantStyles: Record<ButtonVariant, string> = {
@@ -68,10 +64,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       icon,
       leftIcon,
       iconRight,
-      rightIcon,
       loading,
       fullWidth,
-      iconOnly: _iconOnly,
       children,
       className,
       disabled,
@@ -103,7 +97,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     >
       {loading ? <Spinner /> : (icon ?? leftIcon) ? (icon ?? leftIcon) : null}
       {children}
-      {(iconRight ?? rightIcon) && !loading ? (iconRight ?? rightIcon) : null}
+      {iconRight && !loading ? iconRight : null}
     </button>
   )
 )

@@ -67,7 +67,7 @@ describe('every staff booking path offers the notice and records the yes', () =>
     'src/app/(authenticated)/table-bookings/foh/components/FohCreateBookingModal.tsx',
     'src/app/(authenticated)/events/[id]/AddManualBookingForm.tsx',
     'src/app/(event-kiosk)/events/[id]/check-in/EventCheckInClient.tsx',
-    'src/app/(authenticated)/private-bookings/new/page.tsx',
+    'src/app/(authenticated)/private-bookings/new/NewPrivateBookingForm.tsx',
   ])('%s shows the notice', (file) => {
     expect(readFileSync(join(process.cwd(), file), 'utf8')).toContain('<StaffMarketingConsentField')
   })

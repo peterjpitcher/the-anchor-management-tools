@@ -16,7 +16,7 @@ import {
   sanitizeBookingSearchTerm,
 } from './types';
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection';
-import { loadPrivateBookingEmailTimeline } from '@/lib/private-bookings/email-timeline';
+import { buildPrivateBookingEmailTimeline, loadPrivateBookingEmails } from '@/lib/private-bookings/email-timeline';
 import { isDepositAwaitingConfirmation } from '@/lib/private-bookings/deposit-confirmation';
 import {
   contractProblem,
@@ -398,9 +398,15 @@ export async function fetchPrivateBookings(options: {
     const bookingTotal = toNumber(booking.gross_total ?? booking.calculated_total ?? booking.total_amount);
     const ledger = ledgers.get(booking.id);
     const paymentSum = ledger?.eventPaidTotal ?? 0;
-    const balanceRemaining = ledger?.originalInvoiceId ? ledger.invoiceBalanceTotal : Math.max(0, bookingTotal - paymentSum);
+    // A broken invoice link makes this row's balance unknowable; the row shows the problem and
+    // the rest of the list loads as normal.
+    const ledgerError = ledger?.linkError ?? null;
+    const balanceRemaining = ledgerError
+      ? undefined
+      : ledger?.originalInvoiceId ? ledger.invoiceBalanceTotal : Math.max(0, bookingTotal - paymentSum);
     return {
       ...booking,
+      payment_ledger_error: ledgerError,
       hold_expiry: booking.hold_expiry ?? undefined,
       is_date_tbd: isBookingDateTbd(booking),
       balance_remaining: balanceRemaining,
@@ -470,22 +476,33 @@ export async function fetchPrivateBookingsForCalendar(): Promise<{ data: Private
   return { data };
 }
 
-export async function getBookingById(id: string): Promise<PrivateBookingWithDetails> {
-  const supabase = await createClient();
+/** How many history entries the booking page shows before "Show full history". */
+export const BOOKING_DETAIL_HISTORY_LIMIT = 50;
 
-  const { data, error } = await supabase
+/**
+ * One booking with what its page shows. The page's other reads (payments ledger, emails) run
+ * alongside the main query. The history is the newest BOOKING_DETAIL_HISTORY_LIMIT entries unless
+ * `fullHistory` is set; `audit_trail_has_more` says when older ones were left out. The booking's
+ * texts are not read here: the Messages page reads them.
+ */
+export async function getBookingById(
+  id: string,
+  options: { fullHistory?: boolean } = {}
+): Promise<PrivateBookingWithDetails> {
+  const supabase = await createClient();
+  const historyLimit = options.fullHistory ? null : BOOKING_DETAIL_HISTORY_LIMIT;
+
+  let bookingQuery = supabase
     .from('private_bookings')
     .select(`
       *,
       customer:customers(id, first_name, last_name, email, phone:mobile_number),
       items:private_booking_items(
         *,
-        space:venue_spaces(*),
-        package:catering_packages(*),
-        vendor:vendors(*)
+        space:venue_spaces(id, name),
+        package:catering_packages(id, name, pricing_model),
+        vendor:vendors(id, name, service_type)
       ),
-      documents:private_booking_documents!private_booking_documents_booking_id_fkey(*),
-      sms_queue:private_booking_sms_queue(*),
       payments:private_booking_payments(*),
       audits:private_booking_audit(
         id,
@@ -506,9 +523,18 @@ export async function getBookingById(id: string): Promise<PrivateBookingWithDeta
     `)
     .order('display_order', { ascending: true, foreignTable: 'private_booking_items' })
     .order('created_at', { ascending: true, foreignTable: 'private_booking_payments' })
-    .order('performed_at', { ascending: false, foreignTable: 'private_booking_audit' })
-    .eq('id', id)
-    .maybeSingle();
+    .order('performed_at', { ascending: false, foreignTable: 'private_booking_audit' });
+  if (historyLimit !== null) {
+    // One more than shown, so the page knows there is older history.
+    bookingQuery = bookingQuery.limit(historyLimit + 1, { foreignTable: 'private_booking_audit' });
+  }
+
+  // Started together; the booking's own errors are still reported first.
+  const ledgerPromise = readBookingPaymentLedger(id);
+  ledgerPromise.catch(() => undefined);
+  const emailsPromise = loadPrivateBookingEmails(id, historyLimit === null ? 500 : historyLimit);
+
+  const { data, error } = await bookingQuery.eq('id', id).maybeSingle();
 
   if (error) {
     logger.error('Error fetching private booking:', { error: error instanceof Error ? error : new Error(String(error)) });
@@ -528,7 +554,24 @@ export async function getBookingById(id: string): Promise<PrivateBookingWithDeta
     payments?: PrivateBookingPayment[];
   };
 
-  const ledger = await readBookingPaymentLedger(id);
+  // BK-188: the room a website enquiry asked for, by name. Read on its own rather than embedded,
+  // so the booking's other reads of venue_spaces never meet a second foreign key.
+  const requestedSpaceId = (bookingCore as { requested_space_id?: string | null }).requested_space_id;
+  const requestedSpacePromise: Promise<string | null> = requestedSpaceId
+    ? Promise.resolve(
+        supabase
+          .from('venue_spaces')
+          .select('id, name')
+          .eq('id', requestedSpaceId)
+          .maybeSingle()
+      ).then(({ data: requestedSpace }) => (requestedSpace?.name as string | null | undefined) ?? null)
+    : Promise.resolve(null);
+
+  const [ledger, emails, requestedSpaceName] = await Promise.all([
+    ledgerPromise,
+    emailsPromise,
+    requestedSpacePromise,
+  ]);
   const items = bookingCore.items ?? [];
 
    
@@ -546,22 +589,18 @@ export async function getBookingById(id: string): Promise<PrivateBookingWithDeta
       ? 'Required'
       : 'Not Required';
 
-  const audits = (auditsData ?? []) as PrivateBookingAuditWithUser[];
-  const auditTrail = [...audits, ...(await loadPrivateBookingEmailTimeline(id, audits))].sort(
+  let audits = (auditsData ?? []) as PrivateBookingAuditWithUser[];
+  let historyHasMore = false;
+  if (historyLimit !== null && audits.length > historyLimit) {
+    audits = audits.slice(0, historyLimit);
+    historyHasMore = true;
+  }
+  let auditTrail = [...audits, ...buildPrivateBookingEmailTimeline(id, emails.rows, audits)].sort(
     (a, b) => new Date(b.performed_at).getTime() - new Date(a.performed_at).getTime()
   );
-
-  // BK-188: the room a website enquiry asked for, by name. Read on its own rather than embedded,
-  // so the booking's other reads of venue_spaces never meet a second foreign key.
-  let requestedSpaceName: string | null = null;
-  const requestedSpaceId = (bookingCore as { requested_space_id?: string | null }).requested_space_id;
-  if (requestedSpaceId) {
-    const { data: requestedSpace } = await supabase
-      .from('venue_spaces')
-      .select('id, name')
-      .eq('id', requestedSpaceId)
-      .maybeSingle();
-    requestedSpaceName = (requestedSpace?.name as string | null | undefined) ?? null;
+  if (historyLimit !== null && auditTrail.length > historyLimit) {
+    auditTrail = auditTrail.slice(0, historyLimit);
+    historyHasMore = true;
   }
 
   const bookingWithDetails: PrivateBookingWithDetails = {
@@ -572,6 +611,7 @@ export async function getBookingById(id: string): Promise<PrivateBookingWithDeta
     deposit_status: depositStatus,
     days_until_event: daysUntilEvent,
     audit_trail: auditTrail,
+    audit_trail_has_more: historyHasMore,
     payments: ledger.payments,
     applied_deposit_amount: ledger.appliedDepositAmount,
     supplementary_charges_total: ledger.supplementaryChargesTotal,
@@ -608,48 +648,6 @@ export async function getBookingByIdForEdit(id: string): Promise<PrivateBookingW
   return data as PrivateBookingWithDetails;
 }
 
-export async function getBookingByIdForItems(id: string): Promise<PrivateBookingWithDetails & { calculated_total: number }> {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from('private_bookings')
-    .select(
-      `
-        *,
-        customer:customers(id, first_name, last_name, email, phone:mobile_number),
-        items:private_booking_items(
-          *,
-          space:venue_spaces(*),
-          package:catering_packages(*),
-          vendor:vendors(*)
-        )
-      `
-    )
-    .order('display_order', { ascending: true, foreignTable: 'private_booking_items' })
-    .eq('id', id)
-    .maybeSingle();
-
-  if (error) {
-    logger.error('Error fetching private booking items:', { error: error instanceof Error ? error : new Error(String(error)) });
-    throw new Error(error.message || 'An error occurred');
-  }
-
-  if (!data) {
-    throw new Error('Booking not found');
-  }
-
-   
-  const items = data.items ?? [];
-   
-  const calculatedTotal = items.reduce((sum: number, item: any) => sum + toNumber(item.line_total), 0);
-
-  return {
-    ...(data as PrivateBookingWithDetails),
-    calculated_total: calculatedTotal,
-  };
-}
-
- 
 export async function getBookingByIdForMessages(id: string): Promise<PrivateBookingWithDetails & { sms_queue: any[] }> {
   const supabase = await createClient();
 

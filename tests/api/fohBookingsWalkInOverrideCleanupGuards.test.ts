@@ -164,6 +164,10 @@ describe('FOH bookings walk-in override cleanup guards', () => {
             error: null,
           })
         }
+        // The table went between the pre-check and the locked assign.
+        if (fn === 'assign_walk_in_tables_v01') {
+          return Promise.resolve({ data: { state: 'blocked', reason: 'no_table' }, error: null })
+        }
 
         const picked = walkInOverridePickerRpc(fn)
         if (picked) return Promise.resolve(picked)

@@ -4,7 +4,7 @@ import { startTransition, useActionState, useEffect, useRef, useState, type Form
 import { useRouter } from 'next/navigation';
 import { deleteEmployee } from '@/app/actions/employeeActions';
 import { Alert, Button, Icon, Modal, toast } from '@/ds';
-import { EmployeeActionButton, type EmployeeHeaderAction } from './employeeHeaderActions';
+import { EmployeeActionButton, type EmployeeHeaderAction } from './employee-header-action';
 
 interface DeleteEmployeeButtonProps {
   employeeId: string;

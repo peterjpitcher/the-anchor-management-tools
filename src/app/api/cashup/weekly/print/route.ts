@@ -9,6 +9,9 @@ import { generateWeeklyCashupHTML, WeeklyReportRow } from '@/lib/cashing-up-pdf-
 import { CashingUpService } from '@/services/cashing-up.service';
 import { PermissionService } from '@/services/permission';
 import { getDocumentLogoDataUri } from '@/lib/pdf/document-logo'
+import { isValidIsoDate } from '@/lib/dateUtils';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -17,6 +20,9 @@ export async function GET(request: NextRequest) {
 
   if (!siteId || !weekStartDate) {
     return new NextResponse('Missing siteId or weekStartDate', { status: 400 });
+  }
+  if (!isValidIsoDate(weekStartDate) || !UUID_PATTERN.test(siteId)) {
+    return new NextResponse('Invalid siteId or weekStartDate', { status: 400 });
   }
 
   const supabase = await createClient();

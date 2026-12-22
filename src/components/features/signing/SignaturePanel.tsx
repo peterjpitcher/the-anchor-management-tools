@@ -26,6 +26,11 @@ export interface SignaturePanelProps {
   title?: string
   /** Shown when nothing has been sent yet. */
   emptyText?: string
+  /**
+   * Called after a chase, withdrawal or in-person start, for a record whose list loads itself
+   * (the employee Signing tab). Left out, the page is refreshed instead.
+   */
+  onChanged?: () => void
 }
 
 function formatWhen(iso: string): string {
@@ -50,8 +55,10 @@ export function SignaturePanel({
   sendActions,
   title = 'Documents for Signature',
   emptyText = 'Nothing has been sent for signature yet.',
+  onChanged,
 }: SignaturePanelProps): React.JSX.Element {
   const router = useRouter()
+  const refresh = (): void => (onChanged ? onChanged() : router.refresh())
   const [pending, startTransition] = useTransition()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [voiding, setVoiding] = useState<SigningDocumentSummary | null>(null)
@@ -77,7 +84,7 @@ export function SignaturePanel({
         return
       }
       toast.success(`New link sent to ${name}. Their earlier link no longer works.`)
-      router.refresh()
+      refresh()
     })
 
   const signInPerson = (partyId: string): void =>
@@ -96,7 +103,7 @@ export function SignaturePanel({
       } catch {
         setInPerson({ url: result.data.url, qr: null })
       }
-      router.refresh()
+      refresh()
     })
 
   const confirmVoid = (): void => {
@@ -111,7 +118,7 @@ export function SignaturePanel({
       toast.success('Request withdrawn. The link no longer works.')
       setVoiding(null)
       setVoidReason('')
-      router.refresh()
+      refresh()
     })
   }
 

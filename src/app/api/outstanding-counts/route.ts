@@ -1,22 +1,17 @@
 import { NextResponse } from 'next/server'
-import { getOutstandingCounts } from '@/actions/get-outstanding-counts'
-import { createClient } from '@/lib/supabase/server'
+import { getOutstandingCountsForSignedInUser } from '@/actions/get-outstanding-counts'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 export async function GET() {
   try {
-    const supabase = await createClient()
-    const {
-      data: { user }
-    } = await supabase.auth.getUser()
-
-    if (!user) {
+    // One session check per poll: the counts loader does it and answers null when signed out.
+    const counts = await getOutstandingCountsForSignedInUser()
+    if (!counts) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
     }
 
-    const counts = await getOutstandingCounts()
     return NextResponse.json({ success: true, data: counts })
   } catch (error) {
     console.error('Error fetching outstanding counts:', error)

@@ -34,7 +34,8 @@ describe('win-back campaign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('42 customers')).toBeInTheDocument()
-    expect(send).toBeEnabled()
+    // The count shows a render before Send enables, so wait for Send itself (it failed CI under load).
+    await waitFor(() => expect(send).toBeEnabled())
     expect(send).toHaveClass('bg-danger')
 
     fireEvent.change(screen.getByLabelText(/SMS message/), { target: { value: 'A different message' } })
@@ -64,7 +65,10 @@ describe('win-back campaign', () => {
     openCard()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('42 customers')
-    fireEvent.click(screen.getByRole('button', { name: 'Send Campaign' }))
+    // The count and the enabled button can land in separate renders: wait for the button too.
+    const send = screen.getByRole('button', { name: 'Send Campaign' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/42 opted-in customers/)).toBeInTheDocument()

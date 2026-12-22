@@ -144,7 +144,7 @@ const permissions = {
   canEditPayments: false,
   canRefund: false,
   canInvoice: false,
-  canViewPricing: false,
+  canViewPricing: true,
 }
 
 async function openVendorForm(): Promise<void> {

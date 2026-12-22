@@ -15,6 +15,7 @@ import {
 import { isMessagingFlagOn } from '@/lib/messaging/flags'
 import { runDepositHoldReminders, type DepositReminderRunResult } from '@/lib/table-bookings/deposit-hold-reminder'
 import { issueLapsedHoldLead } from '@/lib/table-bookings/christmas-leads'
+import { HOLD_GRACE_MS } from '@/lib/table-bookings/lapsed-hold'
 
 /**
  * Cancels table bookings whose deposit hold ran out unpaid: the one place this happens (BK-113,
@@ -38,11 +39,16 @@ import { issueLapsedHoldLead } from '@/lib/table-bookings/christmas-leads'
 export const maxDuration = 60
 
 /**
- * How long after the hold ends before the booking is cancelled. The payment page refuses a capture
- * once the hold has passed, but a guest already inside PayPal may still be finishing; the event
- * hold path has always allowed the same margin.
+ * How long after the hold ends before the booking is cancelled: HOLD_GRACE_MS, shared with the
+ * capture path, which lets a guest already inside PayPal finish paying in that time while the
+ * booking's tables are still free.
  */
-const HOLD_GRACE_MS = 10 * 60 * 1000
+
+/**
+ * Stop starting new bookings after this long, well inside maxDuration (60s): each may wait on a
+ * PayPal read (8 second timeout). What is left is picked up five minutes later, oldest hold first.
+ */
+const TIME_BUDGET_MS = 40_000
 
 /**
  * When PayPal cannot be read, the booking is left for the next run rather than cancelled on a
@@ -88,6 +94,10 @@ async function cancelLapsedDepositHolds(request: NextRequest): Promise<Response>
       .eq('deposit_waived', false)
       .not('hold_expires_at', 'is', null)
       .lte('hold_expires_at', graceCutoffIso)
+      // A hold already flagged "deposit to check" is a person's now: PayPal holds money for it that
+      // could not be recorded automatically, and asking again every five minutes changes nothing.
+      .is('deposit_review_needed_at', null)
+      .order('hold_expires_at', { ascending: true })
       .limit(1000)
 
     if (error) {
@@ -113,7 +123,12 @@ async function cancelLapsedDepositHolds(request: NextRequest): Promise<Response>
     let guestsNotReached = 0
     let paidAfterAll = 0
     let deferred = 0
+    let leftForNextRun = 0
     for (const booking of (candidates ?? []) as unknown as PendingDepositBooking[]) {
+      if (Date.now() - now.getTime() > TIME_BUDGET_MS) {
+        leftForNextRun++
+        continue
+      }
       const holdExpiry = booking.hold_expires_at ? Date.parse(booking.hold_expires_at) : Number.NaN
       if (!Number.isFinite(holdExpiry) || holdExpiry > now.getTime() - HOLD_GRACE_MS) continue
 
@@ -298,7 +313,7 @@ async function cancelLapsedDepositHolds(request: NextRequest): Promise<Response>
     }
 
     logger.info('[deposit-timeout] completed', {
-      metadata: { cancelled, guestsNotReached, paidAfterAll, deferred, reminders }
+      metadata: { cancelled, guestsNotReached, paidAfterAll, deferred, leftForNextRun, reminders }
     })
     return NextResponse.json({
       cancelled,
@@ -306,6 +321,7 @@ async function cancelLapsedDepositHolds(request: NextRequest): Promise<Response>
       ...(guestsNotReached > 0 ? { guestsNotReached } : {}),
       ...(paidAfterAll > 0 ? { paidAfterAll } : {}),
       ...(deferred > 0 ? { deferred } : {}),
+      ...(leftForNextRun > 0 ? { leftForNextRun } : {}),
     })
   } catch (error) {
     logger.error('[deposit-timeout] fatal error', { error: error instanceof Error ? error : new Error(String(error)) })
