@@ -1363,8 +1363,23 @@ export async function updatePayrollRowTimes(
   //    Such a create is unlinked (no linked_shift_id), so under the linked-only rule
   //    it pays base unless it later gains its own explicit override — matching the
   //    portal. If the payroll screen ever edits premium, forward it via `premium`.
+  // An existing session keeps its own work date. A clock-in just after midnight can be linked to
+  // the previous evening's shift, and its payroll row then carries the shift's date; reading the
+  // times on that date would move the session back a whole day.
+  let sessionWorkDate = workDate;
+  if (sessionId) {
+    const { data: existing, error: existingError } = await supabase
+      .from('timeclock_sessions')
+      .select('work_date')
+      .eq('id', sessionId)
+      .maybeSingle();
+    if (existingError) return { success: false, error: 'Could not load the clock-in to update. Please try again.' };
+    if (!existing) return { success: false, error: 'Session not found' };
+    sessionWorkDate = existing.work_date as string;
+  }
+
   const result = sessionId
-    ? await updateTimeclockSession(sessionId, workDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true })
+    ? await updateTimeclockSession(sessionId, sessionWorkDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true })
     : await createTimeclockSession(employeeId, workDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true });
 
   if (!result.success) return result;

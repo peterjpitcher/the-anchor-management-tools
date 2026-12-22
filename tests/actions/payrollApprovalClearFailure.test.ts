@@ -68,6 +68,8 @@ function buildDatabase(approvalDelete: 'ok' | 'refused') {
       rota_shifts: (query) => (called(query, 'update')
         ? { data: { id: 'shift-1' }, error: null }
         : { data: { id: 'shift-1', employee_id: 'emp-1', shift_date: '2026-10-03', start_time: '18:00', end_time: '23:00', status: 'scheduled' }, error: null }),
+      // The session being edited keeps its own work date.
+      timeclock_sessions: () => ({ data: { work_date: '2026-10-03' }, error: null }),
       // Neighbouring-month lookups (maybeSingle) find no row, so only this month changes.
       payroll_periods: (query) => (called(query, 'maybeSingle')
         ? { data: null, error: null }
