@@ -389,7 +389,7 @@ Recruitment: 12 months from the latest application (PR-69). Holiday pay records:
 
 - This is wave 2 (overview section 9): people, rota, leave, clock, payroll, training, recruitment, checklists and maintenance all switch on one quiet weekday morning at the start of a pay period (SW-15), with the till's clock-in and staff look-up calls and the public recruitment pages (SW-17).
 - The switch comes after the previous run is sent, never in December (SW-16). Sign-in accounts and roles already moved in wave 0.
-- The last pay run before wave 2 is produced and sent by the old app. The new app works out the same period in shadow from copied data, and wave 2 goes ahead only when the two agree to the penny. The first pay run after the switch is produced by the new app alone (SW-22).
+- The last pay run before wave 2 is produced and sent by the old app. The new app works out the same period in shadow from copied data, and the two are compared like for like, person by person: pay for hours worked must agree to the penny, and holiday pay and any other deliberate change in the calculation are listed separately and approved by an owner and the accountant (overview SW-22). Wave 2 goes ahead only when both are done. The first pay run after the switch is produced by the new app alone (SW-22).
 - The whole open period moves, every session from its start date, and is paid only from the new system. The old app becomes read only for these modules.
 - Nobody should be clocked in at the moment of switch; any open session moves as open.
 - The till's saved offline clock-ins are sent and counted before and after.

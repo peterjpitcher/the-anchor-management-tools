@@ -286,7 +286,7 @@ PayPal recovery is one Payments job, replacing both booking safety crons.
 Switch-over day:
 - Table bookings switch in wave 3, on one quiet weekday morning with Customers, events, private hire and the other guest modules (overview section 9). Messaging and Payments are already built.
 - Make the old screens read only, make the final move, check counts and totals, then point website and till at the v1 API; the new app also answers the old route shapes for a short overlap (SW-17).
-- If the menu handover has not happened when wave 3 switches, the published menu copy is filled once from the old app's menu data in the same shape, so wave 3 does not wait for the till.
+- If the menu handover has not happened when wave 3 switches, the old app's menu screens stay the one place menus are edited and the published menu copy is refreshed from them at least hourly (overview SW-24), so wave 3 does not wait for the till and price and allergen changes keep reaching guests.
 - Unexpired holds keep their expiry. There is already one PayPal webhook, on the new Payments module since wave 1 (SW-19); from wave 3 it keeps table booking events instead of passing them to the old app, and open PayPal orders are captured into the new ledger.
 - Guest links already sent keep working, because their token hashes are carried across.
 - Any open Stripe session or unsettled Stripe deposit is closed or settled by hand in Stripe before the switch, and the result recorded.

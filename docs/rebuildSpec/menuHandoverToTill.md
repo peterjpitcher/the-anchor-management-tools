@@ -251,7 +251,7 @@ Each step can be released on its own and changes nothing for guests until the sw
 
 Before the day: T1 to T6, A1 to A5, W1 and W2 are live, and the checks in section 8 are signed.
 
-If the menu handover has not happened when wave 3 of the rebuild switches, the published menu copy is filled once from the old app's menu data in the same shape, so wave 3 does not wait for the till.
+If the menu handover has not happened when wave 3 of the rebuild switches, the old app's menu screens stay the one place menus are edited and the published menu copy is refreshed from them at least hourly (overview SW-24), so wave 3 does not wait for the till and price and allergen changes keep reaching guests.
 
 1. Turn on the freeze. The old menu screens are now read only.
 2. Take the final export, load the last differences into the till and publish.
