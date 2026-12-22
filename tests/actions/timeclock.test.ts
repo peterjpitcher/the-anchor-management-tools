@@ -55,6 +55,7 @@ import {
   getOpenSessions,
   createTimeclockSession,
   deleteTimeclockSession,
+  approveTimeclockSession,
 } from '@/app/actions/timeclock'
 
 const mockedPermission = checkUserPermission as unknown as Mock
@@ -555,6 +556,33 @@ describe('Timeclock actions', () => {
   // -----------------------------------------------------------------------
   // deleteTimeclockSession
   // -----------------------------------------------------------------------
+
+  describe('approveTimeclockSession', () => {
+    it('marks the clock-in as checked and its clock times as the times to pay', async () => {
+      mockedPermission.mockResolvedValue(true)
+      const eq = vi.fn().mockResolvedValue({ error: null })
+      const update = vi.fn().mockReturnValue({ eq })
+      mockAdminClient({ from: vi.fn().mockReturnValue({ update }) })
+
+      const result = await approveTimeclockSession('session-1')
+
+      expect(result).toEqual({ success: true })
+      // Approval is the manager agreeing the times, so time outside the rota is paid too.
+      expect(update).toHaveBeenCalledWith({ is_reviewed: true, pay_outside_rota: true })
+      expect(eq).toHaveBeenCalledWith('id', 'session-1')
+    })
+
+    it('changes nothing without permission', async () => {
+      mockedPermission.mockResolvedValue(false)
+      const update = vi.fn()
+      mockAdminClient({ from: vi.fn().mockReturnValue({ update }) })
+
+      const result = await approveTimeclockSession('session-1')
+
+      expect(result).toEqual({ success: false, error: 'Permission denied' })
+      expect(update).not.toHaveBeenCalled()
+    })
+  })
 
   describe('deleteTimeclockSession', () => {
     it('should return permission denied when user cannot manage timeclock', async () => {

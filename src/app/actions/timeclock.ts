@@ -732,7 +732,9 @@ export async function approveTimeclockSession(
 
   const { error } = await supabase
     .from('timeclock_sessions')
-    .update({ is_reviewed: true })
+    // Approving is the manager agreeing these clock times, so they are what gets paid,
+    // including any time before the rota start or after the rota end.
+    .update({ is_reviewed: true, pay_outside_rota: true })
     .eq('id', sessionId);
 
   if (error) return { success: false, error: error.message };
