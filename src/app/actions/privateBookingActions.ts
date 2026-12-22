@@ -2533,6 +2533,12 @@ export async function captureDepositPayment(
     revalidatePath('/private-bookings')
     revalidatePath('/events')
     revalidateTag('dashboard', { expire: 0 })
+    if (finalizeResult.needsReview) {
+      return {
+        success: true,
+        warning: 'PayPal took an amount that does not match the deposit this booking owes, so it was not recorded as the deposit. A manager has been told: refund the difference or correct the booking.',
+      }
+    }
     if (finalizeResult.paidAfterClose) {
       return {
         success: true,

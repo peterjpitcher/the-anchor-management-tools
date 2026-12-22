@@ -13370,6 +13370,7 @@ export type Database = {
           paypal_deposit_order_id: string | null
           paypal_reconciliation_attempts: number
           paypal_reconciliation_last_error: string | null
+          paypal_reconciliation_last_checked_at: string | null
           portal_links_revoked_at: string | null
           post_event_outcome: string | null
           post_event_outcome_decided_at: string | null
@@ -13475,6 +13476,7 @@ export type Database = {
           paypal_deposit_order_id?: string | null
           paypal_reconciliation_attempts?: number
           paypal_reconciliation_last_error?: string | null
+          paypal_reconciliation_last_checked_at?: string | null
           portal_links_revoked_at?: string | null
           post_event_outcome?: string | null
           post_event_outcome_decided_at?: string | null
@@ -13579,6 +13581,7 @@ export type Database = {
           paypal_deposit_order_id?: string | null
           paypal_reconciliation_attempts?: number
           paypal_reconciliation_last_error?: string | null
+          paypal_reconciliation_last_checked_at?: string | null
           portal_links_revoked_at?: string | null
           post_event_outcome?: string | null
           post_event_outcome_decided_at?: string | null
@@ -19885,7 +19888,9 @@ export type Database = {
             | null
           payment_status: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id: string | null
+          paypal_deposit_checked_at: string | null
           paypal_deposit_order_id: string | null
+          paypal_deposit_order_closed_at: string | null
           reminder_sent: boolean | null
           requires_accessible_table: boolean
           review_clicked_at: string | null
@@ -19972,7 +19977,9 @@ export type Database = {
             | null
           payment_status?: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id?: string | null
+          paypal_deposit_checked_at?: string | null
           paypal_deposit_order_id?: string | null
+          paypal_deposit_order_closed_at?: string | null
           reminder_sent?: boolean | null
           requires_accessible_table?: boolean
           review_clicked_at?: string | null
@@ -20058,7 +20065,9 @@ export type Database = {
             | null
           payment_status?: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id?: string | null
+          paypal_deposit_checked_at?: string | null
           paypal_deposit_order_id?: string | null
+          paypal_deposit_order_closed_at?: string | null
           reminder_sent?: boolean | null
           requires_accessible_table?: boolean
           review_clicked_at?: string | null

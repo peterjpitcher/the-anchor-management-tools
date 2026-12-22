@@ -11,6 +11,8 @@ import {
   isPayPalOrderNotFoundError,
 } from '@/lib/paypal'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
+import { paypalAmountsMatch } from '@/lib/payments/paypal-capture-checks'
+import { alertEventPaymentNeedsAPerson } from '@/lib/events/payment-alerts'
 import { loadPayPalPayerPrefill } from '@/lib/payments/paypal-payer-prefill'
 import { logger } from '@/lib/logger'
 import { EVENT_CAPTURE_PENDING_STATUS, isEventCapturePendingPayment } from '@/lib/events/payment-awaiting-decision'
@@ -87,10 +89,6 @@ function parseIsoDate(value: string | null | undefined): Date | null {
 /** The payment link is a guest link: always the guest host, whatever appBaseUrl the caller passed. */
 function resolveBaseUrl(): string {
   return getGuestAppUrl()
-}
-
-function amountsMatch(left: number, right: number): boolean {
-  return Math.abs(Number(left.toFixed(2)) - Number(right.toFixed(2))) < 0.01
 }
 
 /**
@@ -500,7 +498,7 @@ async function createEventPayPalOrderFromPreview(
       if (
         isReusablePayPalOrder(remote) &&
         remoteAmount !== null &&
-        amountsMatch(remoteAmount, preview.totalAmount) &&
+        paypalAmountsMatch(remoteAmount, preview.totalAmount) &&
         remoteCurrency === preview.currency.toUpperCase() &&
         remoteCustomId === `event_booking:${preview.bookingId}`
       ) {
@@ -696,7 +694,7 @@ async function captureEventPayPalOrderFromPreview(
   const orderCustomId = extractOrderCustomId(order)
   if (
     orderAmount === null ||
-    !amountsMatch(orderAmount, preview.totalAmount) ||
+    !paypalAmountsMatch(orderAmount, preview.totalAmount) ||
     orderCurrency !== preview.currency.toUpperCase() ||
     orderCustomId !== `event_booking:${preview.bookingId}`
   ) {
@@ -733,11 +731,28 @@ async function captureEventPayPalOrderFromPreview(
     captureId = capture.transactionId
     capturedAmount = Number(capture.amount)
     capturedCurrency = (capture.currency || preview.currency).toUpperCase()
-    if (!captureId || !Number.isFinite(capturedAmount) || !amountsMatch(capturedAmount, preview.totalAmount)) {
-      return { state: 'blocked', reason: 'capture_amount_mismatch' }
-    }
-    if (capture.customId && capture.customId !== `event_booking:${preview.bookingId}`) {
-      return { state: 'blocked', reason: 'capture_reference_mismatch' }
+    // Past this point PayPal may have taken the money: a refusal must reach a person, not just the
+    // guest's screen.
+    const capturedMismatch =
+      !captureId || !Number.isFinite(capturedAmount) || !paypalAmountsMatch(capturedAmount, preview.totalAmount)
+        ? 'capture_amount_mismatch'
+        : capture.customId && capture.customId !== `event_booking:${preview.bookingId}`
+          ? 'capture_reference_mismatch'
+          : null
+    if (capturedMismatch) {
+      if (payPalCaptureOutcome(capture.captureStatus) !== 'declined') {
+        await alertEventPaymentNeedsAPerson(supabase, {
+          bookingId: preview.bookingId,
+          kind: 'captured_not_matching',
+          reason: capturedMismatch,
+          amount: Number.isFinite(capturedAmount) ? capturedAmount : null,
+          currency: capturedCurrency,
+          orderId: input.orderId,
+          captureId,
+          source: 'event payment capture',
+        })
+      }
+      return { state: 'blocked', reason: capturedMismatch }
     }
     const outcome = payPalCaptureOutcome(capture.captureStatus)
     if (outcome !== 'completed') {

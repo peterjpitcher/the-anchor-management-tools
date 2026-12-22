@@ -46,6 +46,8 @@ function createSupabaseMock({
     paypal_deposit_order_id: string
     paypal_deposit_capture_id: string | null
     customer_id?: string | null
+    party_size?: number
+    deposit_amount?: number | null
   } | null
   bookingUpdateError?: { message: string } | null
 } = {}) {
@@ -57,10 +59,13 @@ function createSupabaseMock({
   const tbSelectEq = vi.fn().mockReturnValue({ maybeSingle: tbMaybeSingle })
   const tbSelect = vi.fn().mockReturnValue({ eq: tbSelectEq })
 
-  // table_bookings — update chain
-  const tbUpdateIs = vi.fn().mockResolvedValue({ error: bookingUpdateError })
-  const tbUpdateEq = vi.fn().mockReturnValue({ is: tbUpdateIs })
-  const tbUpdate = vi.fn().mockReturnValue({ eq: tbUpdateEq })
+  // table_bookings — update chain: .eq().is().not().select().maybeSingle(), one row changed
+  const tbUpdateChain: Record<string, unknown> = {}
+  for (const m of ['eq', 'is', 'not', 'select']) tbUpdateChain[m] = vi.fn().mockReturnValue(tbUpdateChain)
+  tbUpdateChain.maybeSingle = vi.fn().mockResolvedValue(
+    bookingUpdateError ? { data: null, error: bookingUpdateError } : { data: { id: existingBooking?.id ?? null }, error: null },
+  )
+  const tbUpdate = vi.fn().mockReturnValue(tbUpdateChain)
 
   const from = vi.fn().mockImplementation((table: string) => {
     if (table === 'webhook_logs') {
@@ -168,6 +173,9 @@ describe('POST /api/webhooks/paypal/table-bookings', () => {
         paypal_deposit_order_id: VALID_ORDER_ID,
         paypal_deposit_capture_id: null, // not yet captured
         customer_id: null,
+        // What the booking owes; the webhook now checks the capture against it.
+        party_size: 1,
+        deposit_amount: 5,
       },
     })
     vi.mocked(createAdminClient).mockReturnValue(mockSupabase as any)

@@ -1251,6 +1251,9 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     const nextDeposit = toNumber(input.deposit_amount)
     updatePayload.deposit_waived = nextDeposit === 0
     updatePayload.deposit_waived_reason = nextDeposit === 0 ? (input.deposit_waived_reason || null) : null
+    // A PayPal order made for the old amount must not be reused or captured by the sweep (as
+    // updateDepositAmount and deposit confirmation already do): the next payment link makes a fresh one.
+    updatePayload.paypal_deposit_order_id = null
   } else {
     delete updatePayload.deposit_waived
     delete updatePayload.deposit_waived_reason

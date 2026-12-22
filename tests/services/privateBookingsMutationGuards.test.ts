@@ -818,6 +818,51 @@ describe('PrivateBookingService mutation row-effect guards', () => {
     expect(update).toHaveBeenCalledTimes(1)
   })
 
+  // Bookings review, 19 December 2026: a PayPal order made for the old deposit stayed on the booking,
+  // and the sweep could capture it at the old figure.
+  it('updateBooking clears the PayPal order when the deposit amount changes', async () => {
+    const booking = {
+      status: 'draft',
+      contact_phone: null,
+      customer_first_name: 'Alex',
+      customer_last_name: 'Smith',
+      customer_name: 'Alex Smith',
+      event_date: '2026-03-10',
+      start_time: '18:00',
+      setup_date: null,
+      setup_time: null,
+      end_time: null,
+      end_time_next_day: false,
+      customer_id: null,
+      internal_notes: null,
+      balance_due_date: null,
+      calendar_event_id: null,
+      hold_expiry: null,
+      deposit_paid_date: null,
+      deposit_amount: 250,
+      date_tbd: false,
+    }
+    let updatePayload: Record<string, unknown> | null = null
+    const update = vi.fn((payload: Record<string, unknown>) => {
+      updatePayload = payload
+      return {
+        eq: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: { ...booking, deposit_amount: 300 }, error: null }) }),
+        }),
+      }
+    })
+    mockedCreateClient.mockResolvedValue({
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({ eq: vi.fn().mockReturnValue({ single: vi.fn().mockResolvedValue({ data: booking, error: null }) }) })),
+        update,
+      })),
+    })
+
+    await PrivateBookingService.updateBooking('booking-1', { deposit_amount: 300 })
+
+    expect(updatePayload).toMatchObject({ deposit_amount: 300, paypal_deposit_order_id: null })
+  })
+
   it('updateBooking allows contact email corrections on cancelled bookings', async () => {
     const { update, getUpdatePayload } = mockCancelledBookingUpdate({
       contact_email: 'mandy@ukacc2000.co.uk',

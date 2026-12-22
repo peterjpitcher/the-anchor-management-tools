@@ -50,6 +50,14 @@ export const maxDuration = 60
 /** Look back far enough to catch a booking cancelled by the hold timeout. */
 const LOOKBACK_DAYS = 30
 const MAX_CANDIDATES = 200
+/** PayPal reads at once. Small: it is one account's API, and each read is bounded by a timeout. */
+const CONCURRENCY = 4
+/**
+ * Stop starting new checks after this long, well inside maxDuration (60s), so a slow PayPal run
+ * ends cleanly with its record written rather than being killed part-way. Each PayPal read has its
+ * own 8 second timeout. The rest wait for the next run, oldest visit first.
+ */
+const TIME_BUDGET_MS = 40_000
 
 type Candidate = TableDepositOrderBooking
 
@@ -64,37 +72,63 @@ async function reconcileTableBookingDeposits(request: NextRequest): Promise<Resp
     return NextResponse.json({ error: authResult.reason ?? 'Unauthorized' }, { status: 401 })
   }
 
+  const startedAt = Date.now()
   const supabase = createAdminClient()
-  const since = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const since = new Date(startedAt - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
   let checked = 0
   let recovered = 0
+  let closedOrders = 0
+  let skippedForTime = 0
   const needsAttention: string[] = []
 
   // Any booking that started a PayPal payment and has no capture recorded. Cancelled ones
   // are included deliberately: those are exactly the cases where the guest paid and the
-  // timeout cron cancelled them anyway, and they are the ones a human must see.
+  // timeout cron cancelled them anyway, and they are the ones a human must see. An order PayPal
+  // has said can never be paid is left out (paypal_deposit_order_closed_at).
   const { data: candidates, error } = await supabase
     .from('table_bookings')
     .select(TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS)
     .not('paypal_deposit_order_id', 'is', null)
     .is('paypal_deposit_capture_id', null)
+    .is('paypal_deposit_order_closed_at', null)
     // By activity, not by when the booking was made (BK-047): a deposit order raised weeks after
     // booking (a party grown to 15, a Christmas booking made early) touches updated_at, and was
     // never checked when this read created_at.
     .gte('updated_at', since)
-    .order('updated_at', { ascending: false })
+    // Oldest visit first, never-visited first of all: stuck orders cannot starve new ones.
+    .order('paypal_deposit_checked_at', { ascending: true, nullsFirst: true })
     .limit(MAX_CANDIDATES)
 
   if (error) {
     throw new Error(`Could not load the deposits to check: ${error.message}`)
   }
 
-  for (const booking of (candidates ?? []) as Candidate[]) {
-    if (!booking.paypal_deposit_order_id) continue
-    checked++
+  const queue = ((candidates ?? []) as Candidate[]).filter((booking) => Boolean(booking.paypal_deposit_order_id))
 
+  async function visit(booking: Candidate): Promise<void> {
+    checked++
     const result = await reconcileTableDepositOrder(supabase, booking, { source: 'reconciliation_cron' })
+
+    // Stamp the visit; and an order PayPal says can never be paid is not asked about again.
+    // Not touching updated_at, which is what the 30-day window reads.
+    const nowIso = new Date().toISOString()
+    const stamp: Record<string, string> = { paypal_deposit_checked_at: nowIso }
+    if (result.outcome === 'not_paid' && result.terminal) {
+      stamp.paypal_deposit_order_closed_at = nowIso
+      closedOrders++
+    }
+    const { error: stampError } = await supabase
+      .from('table_bookings')
+      .update(stamp)
+      .eq('id', booking.id)
+      .eq('paypal_deposit_order_id', booking.paypal_deposit_order_id as string)
+    if (stampError) {
+      logger.warn('[table-booking-paypal-reconciliation] could not stamp a visit', {
+        metadata: { bookingId: booking.id, error: stampError.message },
+      })
+    }
+
     if (result.outcome === 'needs_attention') {
       needsAttention.push(booking.booking_reference ?? booking.id)
     } else if (result.outcome === 'recorded') {
@@ -106,6 +140,25 @@ async function reconcileTableBookingDeposits(request: NextRequest): Promise<Resp
     }
   }
 
+  // A small pool: each worker takes the next booking until the queue or the time runs out.
+  let next = 0
+  async function worker(): Promise<void> {
+    while (next < queue.length) {
+      if (Date.now() - startedAt > TIME_BUDGET_MS) return
+      const booking = queue[next++]
+      try {
+        await visit(booking)
+      } catch (visitError) {
+        logger.error('[table-booking-paypal-reconciliation] a booking check threw', {
+          error: visitError instanceof Error ? visitError : new Error(String(visitError)),
+          metadata: { bookingId: booking.id },
+        })
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()))
+  skippedForTime = queue.length - next
+
   if (needsAttention.length > 0) {
     logger.error('Table booking deposits were reconciled and need a human to check them', {
       metadata: { bookings: needsAttention },
@@ -113,10 +166,16 @@ async function reconcileTableBookingDeposits(request: NextRequest): Promise<Resp
   }
 
   logger.info('[table-booking-paypal-reconciliation] completed', {
-    metadata: { checked, recovered, needsAttention: needsAttention.length },
+    metadata: { checked, recovered, closedOrders, skippedForTime, needsAttention: needsAttention.length },
   })
 
-  return NextResponse.json({ checked, recovered, needsAttention })
+  return NextResponse.json({
+    checked,
+    recovered,
+    needsAttention,
+    ...(closedOrders > 0 ? { closedOrders } : {}),
+    ...(skippedForTime > 0 ? { skippedForTime } : {}),
+  })
 }
 
 export const GET = withCronRun('table-booking-paypal-reconciliation', reconcileTableBookingDeposits, {

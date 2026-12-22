@@ -44,6 +44,7 @@ const fetchBookingsChain = {
   not: vi.fn(() => fetchBookingsChain),
   is: vi.fn(() => fetchBookingsChain),
   in: vi.fn(() => fetchBookingsChain),
+  order: vi.fn(() => fetchBookingsChain),
   limit: mockFetchLimit,
 }
 
@@ -51,6 +52,8 @@ const mockClearMaybeSingle = vi.fn()
 const clearOrderChain = {
   eq: vi.fn(() => clearOrderChain),
   is: vi.fn(() => clearOrderChain),
+  // The visit stamp: .update({ paypal_reconciliation_last_checked_at }).in('id', ids)
+  in: vi.fn(() => Promise.resolve({ error: null })),
   select: vi.fn(() => ({ maybeSingle: mockClearMaybeSingle })),
 }
 
@@ -155,12 +158,12 @@ describe('PayPal deposit reconciliation cron', () => {
 
     expect(response.status).toBe(200)
     expect(body.results).toEqual([{ bookingId: 'booking-1', outcome: 'cleared_exhausted_retries' }])
-    expect(mockUpdate).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    expect(mockUpdate).toHaveBeenNthCalledWith(2, expect.objectContaining({
       paypal_reconciliation_attempts: 5,
       paypal_reconciliation_last_error: expect.stringContaining('PayPal lookup failed'),
       updated_at: expect.any(String),
     }))
-    expect(mockUpdate).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(mockUpdate).toHaveBeenNthCalledWith(3, expect.objectContaining({
       paypal_deposit_order_id: null,
       paypal_reconciliation_attempts: 0,
       paypal_reconciliation_last_error: null,
@@ -281,5 +284,38 @@ describe('PayPal deposit reconciliation cron', () => {
         additional_info: expect.objectContaining({ reason: 'booking_closed', order_status: 'APPROVED' }),
       }))
     })
+  })
+
+  // Bookings review, 19 December 2026: the sweep captured an approved order and only then compared
+  // the amount, so a deposit staff had changed after the guest approved was taken at the old figure.
+  it('never captures an approved order whose amount no longer matches the deposit, and clears it', async () => {
+    const { finalizeDepositPayment } = await import('@/services/private-bookings')
+    mockGetPayPalOrder.mockResolvedValueOnce({
+      status: 'APPROVED',
+      purchase_units: [{ amount: { value: '80.00', currency_code: 'GBP' } }],
+    })
+
+    const response = await callRoute()
+    const body = await response.json()
+
+    expect(body.results).toEqual([{ bookingId: 'booking-1', outcome: 'amount_mismatch_not_captured' }])
+    expect(mockCapturePayPalPayment).not.toHaveBeenCalled()
+    expect(finalizeDepositPayment).not.toHaveBeenCalled()
+    expect(mockAlertMoneyNeedsAPerson).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: 'amount_mismatch' }))
+    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ paypal_deposit_order_id: null }))
+    expect(mockAuditInsert).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'paypal_deposit_order_cleared_amount_mismatch',
+      additional_info: expect.objectContaining({ reason: 'deposit_amount_changed' }),
+    }))
+  })
+
+  it('visits the oldest-checked bookings first and stamps each visit', async () => {
+    mockGetPayPalOrder.mockResolvedValueOnce({ status: 'CREATED', purchase_units: [{ amount: { value: '100.00', currency_code: 'GBP' } }] })
+
+    await callRoute()
+
+    expect(fetchBookingsChain.order).toHaveBeenCalledWith('paypal_reconciliation_last_checked_at', { ascending: true, nullsFirst: true })
+    expect(mockUpdate).toHaveBeenNthCalledWith(1, { paypal_reconciliation_last_checked_at: expect.any(String) })
+    expect(clearOrderChain.in).toHaveBeenCalledWith('id', ['booking-1'])
   })
 })

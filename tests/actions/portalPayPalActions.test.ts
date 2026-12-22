@@ -15,6 +15,7 @@ vi.mock('@/lib/paypal', () => ({
   capturePayPalPayment: vi.fn(),
   createSimplePayPalOrder: vi.fn(),
   getPayPalOrder: vi.fn(),
+  isPayPalOrderAlreadyCapturedError: (error: unknown) => (error as Error | null)?.message === 'ORDER_ALREADY_CAPTURED',
 }))
 
 vi.mock('@/lib/api/idempotency', () => ({
@@ -343,6 +344,32 @@ describe('portalPayPalActions', () => {
       admin,
       'private-booking-deposit-capture:booking-1',
       'capture-hash',
+    )
+  })
+
+  // Bookings review, 19 December 2026: a retried capture PayPal answers ORDER_ALREADY_CAPTURED told
+  // a paid guest it failed. The money is in, so the order's completed capture is recorded instead.
+  it('records the completed capture when PayPal says the order was already captured', async () => {
+    mockedVerifyBookingToken.mockReturnValue('booking-1')
+    const { admin } = mockAdminForCapture()
+    mockedGetPayPalOrder
+      .mockResolvedValueOnce(payPalOrderForBooking())
+      .mockResolvedValueOnce({
+        status: 'COMPLETED',
+        purchase_units: [{
+          custom_id: 'pb-deposit-booking-1',
+          payments: { captures: [{ id: 'CAPTURE-EARLIER', status: 'COMPLETED', amount: { value: '250.00', currency_code: 'GBP' } }] },
+        }],
+      })
+    mockedCapturePayPalPayment.mockRejectedValue(new Error('ORDER_ALREADY_CAPTURED'))
+    mockedFinalizeDepositPayment.mockResolvedValue({ alreadyRecorded: false })
+
+    const result = await captureDepositPaymentByToken('portal-token', 'ORDER-OLD')
+
+    expect(result).toEqual({ success: true, bookingConfirmed: true })
+    expect(mockedFinalizeDepositPayment).toHaveBeenCalledWith(
+      { bookingId: 'booking-1', amount: 250, method: 'paypal', paypalCaptureId: 'CAPTURE-EARLIER' },
+      admin,
     )
   })
 
