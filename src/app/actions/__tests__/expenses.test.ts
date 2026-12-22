@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 function createQueryChain(resolvedValue: { data?: unknown; error?: unknown; count?: number } = { data: null, error: null }) {
   const chain: Record<string, unknown> = {}
-  const methods = ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'ilike', 'order', 'single', 'maybeSingle']
+  const methods = ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'ilike', 'order', 'single', 'maybeSingle', 'range']
 
   for (const method of methods) {
     chain[method] = vi.fn(() => chain)
