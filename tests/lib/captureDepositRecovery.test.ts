@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   capturePayPalPayment: vi.fn(),
   alert: vi.fn(),
   tablesFree: vi.fn(),
+  reconcile: vi.fn(),
 }))
 
 class FakeAlreadyCaptured extends Error {}
@@ -28,6 +29,10 @@ vi.mock('@/lib/table-bookings/deposit-alerts', () => ({ alertTableDepositNeedsAP
 vi.mock('@/lib/table-bookings/lapsed-hold', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/table-bookings/lapsed-hold')>()),
   lapsedHoldTablesStillFree: mocks.tablesFree,
+}))
+vi.mock('@/lib/table-bookings/paypal-deposit-reconcile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/table-bookings/paypal-deposit-reconcile')>()),
+  reconcileTableDepositOrder: mocks.reconcile,
 }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -167,6 +172,20 @@ describe('browser capture of a table deposit', () => {
 
     expect(result).toEqual({ ok: false, code: 'NOT_PAYABLE', blockReason: 'hold_expired' })
     expect(mocks.capturePayPalPayment).not.toHaveBeenCalled()
+  })
+
+  it('sends the payment for review, unconfirmed, when the table goes while the guest is in PayPal', async () => {
+    mocks.tablesFree.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    mocks.reconcile.mockResolvedValue({ outcome: 'needs_attention' })
+    const lapsed = bookingRow({ hold_expires_at: new Date(Date.now() - 3 * 60 * 1000).toISOString() })
+    const { client, updates } = db({ first: lapsed, updated: true, reread: lapsed })
+
+    const result = await captureTableDeposit(client, input)
+
+    expect(mocks.capturePayPalPayment).toHaveBeenCalled()
+    expect(mocks.reconcile).toHaveBeenCalledWith(client, expect.objectContaining({ id: BOOKING_ID }), { source: input.source })
+    expect(updates).toHaveLength(0)
+    expect(result).toEqual({ ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' })
   })
 
   it('refuses once the grace has passed too', async () => {

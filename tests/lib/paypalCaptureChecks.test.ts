@@ -78,10 +78,11 @@ describe('lapsedHoldTablesStillFree', () => {
   const now = new Date('2026-12-19T12:00:00Z')
   const mine = [{ table_id: 't-1', start_datetime: '2026-12-20T18:00:00Z', end_datetime: '2026-12-20T20:15:00Z' }]
 
-  function db(others: unknown[] | { error: string }) {
+  function db(others: unknown[] | { error: string }, outside = false) {
     let call = 0
     return createRecordingSupabase({
       tables: {
+        table_bookings: () => ({ data: { is_outside_seating: outside }, error: null }),
         booking_table_assignments: () => {
           call++
           if (call === 1) return { data: mine, error: null }
@@ -108,6 +109,10 @@ describe('lapsedHoldTablesStillFree', () => {
 
   it('cannot tell when the read fails, and says so', async () => {
     expect(await lapsedHoldTablesStillFree(db({ error: 'boom' }), 'b-1', now)).toBeNull()
+  })
+
+  it('cannot tell for an outside booking, whose garden places are not tied to a table', async () => {
+    expect(await lapsedHoldTablesStillFree(db([], true), 'b-1', now)).toBeNull()
   })
 })
 

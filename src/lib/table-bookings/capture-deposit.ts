@@ -16,7 +16,12 @@ import {
   sendTableBookingDepositCapturedNotifications,
   type PayPalDepositCaptureBlockReason,
 } from '@/lib/table-bookings/paypal-deposit'
-import { expectedTableDepositGbp } from '@/lib/table-bookings/paypal-deposit-reconcile'
+import {
+  expectedTableDepositGbp,
+  reconcileTableDepositOrder,
+  TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS,
+  type TableDepositOrderBooking,
+} from '@/lib/table-bookings/paypal-deposit-reconcile'
 
 /**
  * Takes a table deposit through PayPal: the one capture path for table bookings (BK-129,
@@ -101,6 +106,46 @@ function auditFailure(bookingId: string, operationType: string, info: Record<str
   })
 }
 
+/**
+ * A deposit taken on a lapsed hold whose tables have since gone, or could not be checked. Recorded
+ * through the reconciliation path, which leaves the booking unconfirmed, flags it "deposit to
+ * check" and tells a person. The guest is told the team knows, never to pay again.
+ */
+async function recordLapsedHoldCaptureForReview(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: { bookingId: string; orderId: string; captureId: string | null; amountGbp: number; source: string },
+): Promise<CaptureTableDepositResult> {
+  try {
+    const { data: fresh, error } = await supabase
+      .from('table_bookings')
+      .select(TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS)
+      .eq('id', input.bookingId)
+      .maybeSingle()
+    if (!error && fresh) {
+      const result = await reconcileTableDepositOrder(supabase, fresh as TableDepositOrderBooking, { source: input.source })
+      if (result.outcome === 'recorded') return { ok: true, alreadyRecorded: true, confirmationChannel: null }
+      if (result.outcome === 'needs_attention' || result.outcome === 'closed_booking' || result.outcome === 'already_recorded') {
+        return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
+      }
+    }
+  } catch (error) {
+    logger.error('Could not record a deposit taken on a lapsed hold', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { bookingId: input.bookingId, orderId: input.orderId },
+    })
+  }
+  await alertTableDepositNeedsAPerson(supabase, {
+    bookingId: input.bookingId,
+    kind: 'capture_not_recorded',
+    amountGbp: input.amountGbp,
+    orderId: input.orderId,
+    captureId: input.captureId,
+    detail: 'its hold had run out and its tables could not be confirmed',
+    source: input.source,
+  })
+  return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
+}
+
 export async function captureTableDeposit(
   supabase: SupabaseClient<any, 'public', any>,
   input: CaptureTableDepositInput,
@@ -145,7 +190,8 @@ export async function captureTableDeposit(
     if (blockReason) {
       return { ok: false, code: 'NOT_PAYABLE', blockReason }
     }
-    if (isLapsedHold(booking, now) && (await lapsedHoldTablesStillFree(supabase, bookingId, now)) !== true) {
+    const paidOnLapsedHold = isLapsedHold(booking, now)
+    if (paidOnLapsedHold && (await lapsedHoldTablesStillFree(supabase, bookingId, now)) !== true) {
       return { ok: false, code: 'NOT_PAYABLE', blockReason: 'hold_expired' }
     }
 
@@ -301,6 +347,15 @@ export async function captureTableDeposit(
         source,
       })
       return { ok: false, code: 'CAPTURED_AMOUNT_MISMATCH' }
+    }
+
+    // A lapsed hold does not hold its tables, so another booking may have taken them while the guest
+    // was in PayPal. Check again now the money is taken; if they have gone (or cannot be checked),
+    // record the payment through the reconciliation path, which flags it for a person and never
+    // confirms onto a taken table. This narrows the gap to the moment between this read and the
+    // write below; the reconciliation sweep applies the same check to anything recorded later.
+    if (paidOnLapsedHold && (await lapsedHoldTablesStillFree(supabase, bookingId, new Date())) !== true) {
+      return recordLapsedHoldCaptureForReview(supabase, { bookingId, orderId, captureId, amountGbp: capturedAmountGbp, source })
     }
 
     const { data: updated, error: updateError } = await supabase

@@ -50,7 +50,9 @@ type AssignmentRow = { table_id: string; start_datetime: string; end_datetime: s
 /**
  * Are this booking's tables still free of every other live booking over its own time?
  * Answers null when it cannot tell (a read failed), which callers must treat as "not free".
- * A booking with no table assigned has nothing to collide with and answers true.
+ * A booking with no table assigned has nothing to collide with and answers true. An outside
+ * booking (`is_outside_seating`) answers null: its garden places are counted in
+ * `outside_reservations`, not tied to a table, so this cannot tell whether they have gone.
  */
 export async function lapsedHoldTablesStillFree(
   supabase: SupabaseClient<any, 'public', any>,
@@ -62,6 +64,13 @@ export async function lapsedHoldTablesStillFree(
     .select('table_id, start_datetime, end_datetime')
     .eq('table_booking_id', bookingId)
   if (ownError) return null
+
+  const { data: seating, error: seatingError } = await supabase
+    .from('table_bookings')
+    .select('is_outside_seating')
+    .eq('id', bookingId)
+    .maybeSingle()
+  if (seatingError || !seating || (seating as { is_outside_seating?: boolean | null }).is_outside_seating === true) return null
 
   const mine = ((own ?? []) as AssignmentRow[]).filter((row) => row?.table_id && row.start_datetime && row.end_datetime)
   if (mine.length === 0) return true
