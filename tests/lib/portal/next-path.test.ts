@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safePortalNextPath, safeRelativePath } from '@/lib/portal/next-path'
+import { safePortalNextPath, safeRedirectPath, safeRelativePath } from '@/lib/portal/next-path'
 
 // A backslash, built at run time so nothing here depends on how the file is escaped.
 const BS = String.fromCharCode(92)
@@ -82,5 +82,39 @@ describe('safePortalNextPath', () => {
 
   it('only allows the portal prefix in the path, not in the query', () => {
     expect(safePortalNextPath('/dashboard?next=/portal/training')).toBeNull()
+  })
+})
+
+describe('safeRedirectPath', () => {
+  it.each([
+    '/events',
+    '/customers/123?tab=notes#x',
+    '/auth/reset',
+    '/customers?search=john%20smith',
+  ])('keeps %s', (path) => {
+    expect(safeRedirectPath(path, '/fallback')).toBe(path)
+  })
+
+  it.each([
+    ['a protocol-relative link', '//evil.example'],
+    ['a slash then backslash', `/${BS}evil.example`],
+    ['two backslashes', `${BS}${BS}evil.example`],
+    ['a full link', 'https://evil.example'],
+    ['an encoded second slash', '/%2Fevil.example'],
+    ['two encoded slashes', '%2F%2Fevil.example'],
+    ['an encoded backslash', '/%5Cevil.example'],
+    ['an encoded tab', '/%09/evil.example'],
+    ['an encoded space in the path', '/%20/evil.example'],
+    ['an encoded trailing space', '/events%20'],
+    ['a space', '/ /evil.example'],
+    ['a tab', '/\t/evil.example'],
+    ['surrounding space', ' /events'],
+    ['a dot segment before a double slash', '/.//evil.example'],
+    ['a broken escape', '/events%'],
+    ['an empty string', ''],
+    ['null', null],
+    ['nothing', undefined],
+  ])('falls back for %s', (_label, raw) => {
+    expect(safeRedirectPath(raw, '/fallback')).toBe('/fallback')
   })
 })

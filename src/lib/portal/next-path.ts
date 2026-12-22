@@ -95,3 +95,29 @@ export function safePortalNextPath(raw: unknown): string | null {
   if (!pathname.startsWith(PORTAL_PATH_PREFIX)) return null
   return path
 }
+
+/**
+ * A `next` address on an auth link as a same-site path, or `fallback`. On top of
+ * `safeRelativePath`: surrounding whitespace is refused, and the value must still be a path on
+ * this site after one round of percent-decoding, so `/%2F%2Fevil.example` and `/%5Cevil.example`
+ * cannot turn into another site later. An encoded space in the query or hash (`?q=john%20smith`)
+ * is ordinary and allowed. The value returned comes from the undecoded one.
+ */
+export function safeRedirectPath(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string' || raw !== raw.trim()) return fallback
+  const path = safeRelativePath(raw)
+  if (!path) return fallback
+
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    return fallback
+  }
+  const suffixStart = decoded.search(/[?#]/)
+  const checkable =
+    suffixStart === -1
+      ? decoded
+      : decoded.slice(0, suffixStart) + decoded.slice(suffixStart).replace(/ /g, '+')
+  return checkable === checkable.trim() && safeRelativePath(checkable) ? path : fallback
+}
