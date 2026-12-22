@@ -172,31 +172,6 @@ BEGIN
   IF r.total_this_month <> 180 THEN RAISE EXCEPTION 'I8 this month %', r.total_this_month; END IF;
 END $$;
 
--- I10: quote and lines in one transaction; refused once converted.
-DO $$
-DECLARE v_quote uuid; v_lines integer; v_total numeric;
-BEGIN
-  INSERT INTO public.quotes (quote_number, valid_until, status) VALUES ('QTE-2', CURRENT_DATE + 30, 'sent') RETURNING id INTO v_quote;
-  INSERT INTO public.quote_line_items (quote_id, description, quantity, unit_price) VALUES (v_quote, 'old', 1, 1);
-  PERFORM public.update_quote_with_line_items(v_quote,
-    jsonb_build_object('vendor_id', NULL, 'quote_date', CURRENT_DATE::text, 'valid_until', (CURRENT_DATE + 14)::text,
-      'subtotal_amount', 20, 'discount_amount', 0, 'vat_amount', 4, 'total_amount', 24, 'quote_discount_percentage', 0),
-    '[{"description":"new A","quantity":1,"unit_price":10,"vat_rate":20},{"description":"new B","quantity":1,"unit_price":10,"vat_rate":20}]');
-  SELECT count(*) INTO v_lines FROM public.quote_line_items WHERE quote_id = v_quote AND description LIKE 'new%';
-  SELECT total_amount INTO v_total FROM public.quotes WHERE id = v_quote;
-  IF v_lines <> 2 OR v_total <> 24 OR EXISTS (SELECT 1 FROM public.quote_line_items WHERE quote_id = v_quote AND description = 'old') THEN
-    RAISE EXCEPTION 'I10 update wrong: lines % total %', v_lines, v_total;
-  END IF;
-
-  UPDATE public.quotes SET converted_to_invoice_id = gen_random_uuid() WHERE id = v_quote;
-  BEGIN
-    PERFORM public.update_quote_with_line_items(v_quote, '{}'::jsonb, '[{"description":"x"}]');
-    RAISE EXCEPTION 'I10 converted quote was edited';
-  EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM <> 'quote_not_editable' THEN RAISE; END IF;
-  END;
-END $$;
-
 -- I19: unique numbers added (no duplicates here) and enforced.
 DO $$
 BEGIN

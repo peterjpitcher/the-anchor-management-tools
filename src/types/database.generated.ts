@@ -26707,10 +26707,6 @@ export type Database = {
         }
         Returns: Json
       }
-      update_quote_with_line_items: {
-        Args: { p_line_items: Json; p_quote_data: Json; p_quote_id: string }
-        Returns: Json
-      }
       update_recipe_transaction: {
         Args: { p_ingredients?: Json; p_recipe_data: Json; p_recipe_id: string }
         Returns: Json
