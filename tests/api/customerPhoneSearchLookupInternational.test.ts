@@ -69,12 +69,12 @@ function buildLookupSupabase(options: {
   const legacyRows = options.legacyRows ?? []
 
   const canonicalLimit = vi.fn().mockResolvedValue({ data: canonicalRows, error: null })
-  const canonicalOrder = vi.fn().mockReturnValue({ limit: canonicalLimit })
+  const canonicalOrder: Mock = vi.fn(() => ({ limit: canonicalLimit, order: canonicalOrder }))
   const canonicalIn = vi.fn().mockReturnValue({ order: canonicalOrder })
   const canonicalSelect = vi.fn().mockReturnValue({ in: canonicalIn })
 
   const legacyLimit = vi.fn().mockResolvedValue({ data: legacyRows, error: null })
-  const legacyOrder = vi.fn().mockReturnValue({ limit: legacyLimit })
+  const legacyOrder: Mock = vi.fn(() => ({ limit: legacyLimit, order: legacyOrder }))
   const legacyIn = vi.fn().mockReturnValue({ order: legacyOrder })
   const legacySelect = vi.fn().mockReturnValue({ in: legacyIn })
 
