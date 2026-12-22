@@ -36,6 +36,22 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // A path segment that is a signed token (/sign/<token>, /g/<token>/..., /invoice-portal/<token>).
 const OPAQUE_SEGMENT_PATTERN = /^[A-Za-z0-9._~%+=-]{24,}$/
 
+// Health and free text, matched anywhere in the key so that camelCase names (dietaryNote,
+// allergyDetail, specialRiskNotes) are caught too. Sentry's terms forbid health details. A job
+// payload carries the text of an SMS, and a database error's details and hint can quote the row.
+// "health" alone is left out: metadata.health on the PayPal webhook check is a status, not a person.
+const FREE_TEXT_KEY_PATTERN =
+  /allerg|dietar|medical|illness|disab|accessib|special[_-]?(req|risk)|sick[_-]?reason|guest[_-]?reason|treatment|notes?$|requirements$|payload|message[_-]?body|^body$|^details$|^hint$|health[_-]?(data|records?|details)/i
+
+// Postgres quotes the row it refused: Failing row contains (...), Key (name)=(value), and invalid
+// input syntax for type uuid: "the value". A refused booking row holds allergies and notes. [\s\S],
+// not ., so that text running over several lines is removed whole.
+const DB_FAILING_ROW_PATTERN = /\bFailing row contains \([\s\S]*\)/g
+const DB_KEY_VALUE_PATTERN = /\bKey \([^)]*\)=\([^)]*\)/g
+const DB_BAD_INPUT_PATTERN = /(\binvalid input (?:syntax|value) for [^:"\n]*: )"[^"]*"/g
+// JSON.parse quotes the start of what it could not read, shortened with ... by newer Node.
+const JSON_SNIPPET_PATTERN = /(\bUnexpected token [^,\n]*, )"[^"]*"((?:\.\.\.)? is not valid JSON)/g
+
 // The visitor's internet address, under any of its usual names.
 const IP_KEY_PATTERN = /^(client|remote|user|visitor)?[_-]?ip([_-]?addr(ess)?)?$|^remote[_-]?addr$|forwarded[_-]?for$/i
 
@@ -44,6 +60,10 @@ const MAX_DEPTH = 8
 /** Redacts email addresses and phone numbers inside free text. */
 export function scrubText(text: string): string {
   return text
+    .replace(DB_FAILING_ROW_PATTERN, 'Failing row contains ([redacted])')
+    .replace(DB_KEY_VALUE_PATTERN, 'Key ([redacted])')
+    .replace(DB_BAD_INPUT_PATTERN, `$1"${REDACTED}"`)
+    .replace(JSON_SNIPPET_PATTERN, `$1"${REDACTED}"$2`)
     // Links inside free text (an SMS body in a logged job payload, say) can carry signed guest
     // tokens, so each one gets the same path and query scrubbing as a request URL.
     .replace(URL_IN_TEXT_PATTERN, (url) => scrubUrl(url))
@@ -99,7 +119,7 @@ export function scrubUrl(url: string): string {
 
 /** Recursively scrubs strings and drops values held under sensitive keys. Never mutates input. */
 function scrubValue(value: unknown, depth = 0, key?: string): unknown {
-  if (key && (SENSITIVE_KEY_PATTERN.test(key) || IP_KEY_PATTERN.test(key)) && value !== null && value !== undefined) {
+  if (key && (SENSITIVE_KEY_PATTERN.test(key) || IP_KEY_PATTERN.test(key) || FREE_TEXT_KEY_PATTERN.test(key)) && value !== null && value !== undefined) {
     return REDACTED
   }
   // A bare path, such as the request_path Next.js puts in an event's contexts, can hold a signed token.
