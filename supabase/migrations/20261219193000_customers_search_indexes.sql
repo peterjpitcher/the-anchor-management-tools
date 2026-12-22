@@ -1,6 +1,6 @@
 -- Customer list search and ordering indexes (customers section review, 19 December 2026).
 --
--- DRAFT: not applied. Apply through prod-migrate as part of a change Peter has approved.
+-- Applied to production on 22 December 2026 via prod-migrate (production version 20261222080538), with Peter's approval.
 --
 -- The customer list (getCustomerList in src/app/actions/customers.ts) searches with
 -- `ilike '%term%'` on first_name, last_name, email and mobile_number, OR-ed together, and runs
