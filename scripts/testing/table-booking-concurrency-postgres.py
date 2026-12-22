@@ -17,6 +17,7 @@ Each first session holds its transaction open briefly (pg_sleep) so the second r
 """
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -37,7 +38,13 @@ def parallel(db, first, second):
     b = db.popen(f"BEGIN;\n{second}\nCOMMIT;\n")
     out = []
     for proc in (a, b):
-        stdout, stderr = proc.communicate(timeout=60)
+        try:
+            stdout, stderr = proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            for other in (a, b):
+                other.kill()
+            stdout, stderr = proc.communicate()
+            raise RuntimeError(f'FAIL a session hung for 60 seconds (lock wait?): {stderr.strip()}')
         out.append((proc.returncode, stdout.strip().splitlines()[0] if stdout.strip() else '', stderr.strip()))
     return out
 

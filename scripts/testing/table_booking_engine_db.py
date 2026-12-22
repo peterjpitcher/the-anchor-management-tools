@@ -62,12 +62,16 @@ class Db:
         return done.stdout.strip()
 
     def popen(self, text):
-        """Starts a psql session in the background (for concurrency tests). Returns the Popen."""
-        proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        """Starts a psql session in the background (for concurrency tests). Returns the Popen.
+
+        The script goes to psql as a file (-f) with stdin on /dev/null, so the session starts at once and the
+        caller can read it with communicate(). Writing it to a stdin pipe and closing that first broke
+        communicate() on Python 3.12, which flushes the closed pipe (CI, 19 December 2026)."""
+        fd, path = tempfile.mkstemp(suffix='.sql', dir=self.socket.parent)
+        with os.fdopen(fd, 'w') as script:
+            script.write(text)
+        return subprocess.Popen(self.command + ['-f', path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=self.env)
-        proc.stdin.write(text)
-        proc.stdin.close()
-        return proc
 
     def check(self, expression, label):
         if self.sql(f'SELECT ({expression})::text;') != 'true':
