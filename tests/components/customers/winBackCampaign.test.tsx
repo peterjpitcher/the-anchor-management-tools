@@ -47,6 +47,7 @@ describe('win-back campaign', () => {
     openCard()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('42 customers')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send Campaign' })).toBeEnabled())
 
     fireEvent.change(screen.getByLabelText(/Customers inactive for/), { target: { value: '12' } })
     expect(screen.getByRole('button', { name: 'Send Campaign' })).toBeDisabled()
@@ -65,7 +66,10 @@ describe('win-back campaign', () => {
     openCard()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('42 customers')
-    fireEvent.click(screen.getByRole('button', { name: 'Send Campaign' }))
+    // The preview transition can still be pending for a render after the count shows.
+    const send = screen.getByRole('button', { name: 'Send Campaign' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/42 opted-in customers/)).toBeInTheDocument()
