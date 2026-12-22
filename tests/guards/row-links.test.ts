@@ -20,7 +20,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 // `<TableRow` followed, before the tag closes, by an onClick that only calls router.push.
-const NAV_ONLY_ROW = /<TableRow\b[^>]*?onClick=\{\s*\(\)\s*=>\s*router\.push\(/s
+const NAV_ONLY_ROW = /<TableRow\b[^>]*?onClick=\{\s*\(\)\s*=>\s*router\.push\(/
 // The same on a DataTable.
 const NAV_ONLY_DATATABLE_ROW = /onRowClick=\{\s*\(\w*\)\s*=>\s*router\.push\(/
 
