@@ -117,6 +117,14 @@ export function ExpensesClient({
       const result = await getExpenses({ ...nextFilters, page: nextPage })
       if (seq !== requestSeq.current) return
       if (result.success && result.data) {
+        // A delete can leave the current page past the end: go back to the last page that exists.
+        const matched = result.total ?? result.data.length
+        const size = result.pageSize ?? pageSize
+        const lastPage = Math.max(1, Math.ceil(matched / Math.max(size, 1)))
+        if (result.data.length === 0 && nextPage > lastPage) {
+          loadPage(nextFilters, lastPage)
+          return
+        }
         setExpenses(result.data)
         setTotal(result.total ?? result.data.length)
         if (result.pageSize) setPageSize(result.pageSize)
