@@ -127,7 +127,7 @@ export default async function RotaPage({ searchParams }: RotaPageProps) {
   ] = await Promise.all([
     getOrCreateRotaWeek(weekStart),
     getActiveEmployeesForRota(weekStart),
-    getWeekShifts(weekStart, user.id),
+    getWeekShifts(weekStart),
     getShiftTemplates(),
     getLeaveDaysForWeek(weekStart),
     getRotaWeekDayInfo(weekStart, weekEnd),

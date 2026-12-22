@@ -20,7 +20,7 @@ import { sendEmail } from '@/lib/email/emailService';
 import { differenceInYears, parseISO } from 'date-fns';
 import { toZonedTime, fromZonedTime } from 'date-fns-tz';
 import { logAuditEvent } from '@/app/actions/audit';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import {
   PAYROLL_COULDNT_WORK_FLAG,
   PAYROLL_NO_CLOCK_IN_FLAG,
@@ -905,7 +905,7 @@ export async function sendPayrollEmail(year: number, month: number): Promise<
   const canSend = await checkUserPermission('payroll', 'send');
   if (!canSend) return { success: false, error: 'Permission denied' };
 
-  const { accountantEmail: ACCOUNTANT_EMAIL, managerEmail: MANAGER_EMAIL } = await getRotaSettings();
+  const { accountantEmail: ACCOUNTANT_EMAIL, managerEmail: MANAGER_EMAIL } = await loadRotaSettings();
   if (!ACCOUNTANT_EMAIL) return { success: false, error: 'Accountant email is not configured — set it in Settings → Rota Settings' };
 
   const supabase = await createClient();

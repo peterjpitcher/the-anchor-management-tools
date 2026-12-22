@@ -11,7 +11,7 @@ import { assertCleanText } from '../mocks/emailRenderChecks'
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
-vi.mock('@/app/actions/rota-settings', () => ({ getRotaSettings: vi.fn() }))
+vi.mock('@/lib/rota/settings-loader', () => ({ loadRotaSettings: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }))
@@ -46,7 +46,7 @@ vi.mock('@/lib/logger', () => ({
 
 import { sendEmail } from '@/lib/email/emailService'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { sendRotaWeekChangeEmails, sendRotaWeekEmails, type DiffShiftRow } from '@/lib/rota/send-rota-emails'
@@ -136,7 +136,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   vi.mocked(sendEmail).mockResolvedValue({ success: true, messageId: 'email-1' } as never)
   vi.mocked(checkUserPermission).mockResolvedValue(true)
-  vi.mocked(getRotaSettings).mockResolvedValue({
+  vi.mocked(loadRotaSettings).mockResolvedValue({
     holidayYearStartMonth: 4,
     holidayYearStartDay: 6,
     accountantEmail: 'accounts@example.com',

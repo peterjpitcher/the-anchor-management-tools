@@ -22,7 +22,7 @@ import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { logAuditEvent } from '@/app/actions/audit';
 import { displayName } from '@/lib/employees/display-name';
 import { isCurrentStaff } from '@/lib/employees/current-staff';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import {
   recordHolidayAuditOnly,
   recordHolidayReliabilityEvents,
@@ -307,7 +307,7 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
       .neq('status', 'declined')
       .lte('start_date', endDate)
       .gte('end_date', startDate),
-    getRotaSettings(),
+    loadRotaSettings(),
   ]);
 
   const { data: overlapping, error: overlappingError } = overlappingRes;
@@ -651,7 +651,7 @@ export async function bookApprovedHoliday(input: {
 
   const supabase = await createClient();
 
-  const { holidayYearStartMonth, holidayYearStartDay } = await getRotaSettings();
+  const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
   const holidayYear = getHolidayYear(startDate, holidayYearStartMonth, holidayYearStartDay);
   const { data: { user } } = await supabase.auth.getUser();
   const bookedAt = new Date().toISOString();
@@ -803,7 +803,7 @@ export async function getHolidayUsage(employeeId: string, holidayYear: number): 
       .select('holiday_allowance_days')
       .eq('employee_id', employeeId)
       .maybeSingle(),
-    getRotaSettings(),
+    loadRotaSettings(),
     getAllowanceConsumingTypes(supabase),
   ]);
 
@@ -1089,7 +1089,7 @@ export async function updateLeaveRequestDates(
   // does that check itself, under the employee leave lock and in the same transaction
   // as the write (D8), and returns the clashing shifts with a 'rota_conflict' code.
 
-  const { holidayYearStartMonth, holidayYearStartDay } = await getRotaSettings();
+  const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
   const holidayYear = getHolidayYear(parsedStartDate, holidayYearStartMonth, holidayYearStartDay);
   const admin = createAdminClient();
 

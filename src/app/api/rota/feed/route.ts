@@ -70,20 +70,22 @@ export async function GET(req: NextRequest): Promise<Response> {
   const toStr = to.toISOString().split('T')[0];
 
   // ── QA-005: Lightweight ETag pre-check before full ICS generation ──
-  const { data: meta } = await supabase
-    .from('rota_published_shifts')
-    .select('published_at')
-    .gte('shift_date', fromStr)
-    .lte('shift_date', toStr)
-    .order('published_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const { count } = await supabase
-    .from('rota_published_shifts')
-    .select('*', { count: 'exact', head: true })
-    .gte('shift_date', fromStr)
-    .lte('shift_date', toStr);
+  // The two reads are independent, so they run side by side.
+  const [{ data: meta }, { count }] = await Promise.all([
+    supabase
+      .from('rota_published_shifts')
+      .select('published_at')
+      .gte('shift_date', fromStr)
+      .lte('shift_date', toStr)
+      .order('published_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('rota_published_shifts')
+      .select('*', { count: 'exact', head: true })
+      .gte('shift_date', fromStr)
+      .lte('shift_date', toStr),
+  ]);
 
   const metaEtag = `"meta-${createHash('sha256').update(`${meta?.published_at ?? 'none'}-${count ?? 0}`).digest('hex').substring(0, 32)}"`;
 

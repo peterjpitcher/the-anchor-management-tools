@@ -11,7 +11,7 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import { z } from 'zod';
 import { logAuditEvent } from '@/app/actions/audit';
 import { sendRotaWeekEmails, sendRotaWeekChangeEmails, type DiffShiftRow } from '@/lib/rota/send-rota-emails';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import { sendEmail } from '@/lib/email/emailService';
 import { formatDate, formatDateInLondon, parseLondonDateTimeLocal } from '@/lib/dateUtils';
 import { hasPremium } from '@/lib/rota/pay-calculator';
@@ -231,6 +231,16 @@ function timeToMinutes(time: string): number {
   return h * 60 + m;
 }
 
+/**
+ * A shift whose end time is at or before its start time finishes the next day.
+ * The server sets is_overnight from the times on every write, so the flag can
+ * never disagree with them (the SQL leave and overlap checks use the same rule:
+ * `is_overnight OR end_time <= start_time`).
+ */
+function overnightFromTimes(startTime: string, endTime: string): boolean {
+  return timeToMinutes(endTime) <= timeToMinutes(startTime);
+}
+
 type PremiumWindowInput = {
   rateMultiplier?: number | null;
   rateOverride?: number | null;
@@ -411,6 +421,9 @@ function shiftEmailSummary(shift: {
 // whole set is clear.
 // ---------------------------------------------------------------------------
 
+// Not exported: a 'use server' module may only export async functions.
+const SHIFT_CHANGED_BY_SOMEONE_ELSE = 'This shift was changed by someone else. Refresh to see the latest version.';
+
 type GuardedShiftWrite = {
   /** Caller key, echoed back, so a batch can match new ids to the rows it sent. */
   ref: string;
@@ -418,6 +431,12 @@ type GuardedShiftWrite = {
   shiftId?: string | null;
   /** snake_case rota_shifts columns to set. */
   values: Record<string, unknown>;
+  /**
+   * Optimistic concurrency for an update: the shift's updated_at as the caller
+   * last saw it. The RPC refuses the write (status 'stale', reason 'shift_changed')
+   * when the row has moved on since, so two managers cannot overwrite each other.
+   */
+  expectedUpdatedAt?: string | null;
 };
 
 type LeaveConflictRow = {
@@ -526,6 +545,7 @@ async function writeShiftsWithLeaveGuard(
     p_shifts: entries.map(entry => ({
       ref: entry.ref,
       shift_id: entry.shiftId ?? null,
+      expected_updated_at: entry.expectedUpdatedAt ?? null,
       values: entry.values,
     })),
   });
@@ -550,7 +570,7 @@ async function writeShiftsWithLeaveGuard(
       success: false,
       error: result.reason === 'shift_missing'
         ? 'Shift not found'
-        : 'That shift changed while you were editing it. Refresh and try again.',
+        : SHIFT_CHANGED_BY_SOMEONE_ELSE,
     };
   }
 
@@ -1138,9 +1158,14 @@ export async function getShiftAuditTrail(shiftId: string): Promise<
 // Load a week's shifts with employee data
 // ---------------------------------------------------------------------------
 
-export async function getWeekShifts(weekStart: string, userId?: string): Promise<
+export async function getWeekShifts(weekStart: string): Promise<
   { success: true; data: RotaShift[] } | { success: false; error: string }
 > {
+  // The user is always resolved from the session here. This is a server action, so
+  // a caller-supplied user id could be anyone's and would bypass the check.
+  const { user } = await getCurrentUser();
+  if (!user) return { success: false, error: 'Permission denied' };
+  const userId = user.id;
   const canView = await checkUserPermission('rota', 'view', userId);
   if (!canView) return { success: false, error: 'Permission denied' };
 
@@ -1407,7 +1432,7 @@ export async function getRotaSummaryForWeek(
     checkUserPermission('payroll', 'view'),
     checkUserPermission('cashing_up', 'view'),
     checkUserPermission('cashing_up', 'edit'),
-    getRotaSettings(),
+    loadRotaSettings(),
     getPayrollPeriodForDate(weekStart),
   ]);
 
@@ -1685,6 +1710,9 @@ export async function createShift(input: z.infer<typeof CreateShiftSchema>): Pro
     return { success: false, error: `Shift date must be within this rota week (${weekStart} to ${weekEnd})` };
   }
 
+  // The flag follows the times, whatever the client sent.
+  const createIsOvernight = overnightFromTimes(parsed.data.startTime, parsed.data.endTime);
+
   // Validate the RAW premium input (before normalisation) so a window supplied
   // without a rate is reported rather than silently dropped.
   const windowError = validatePremiumWindow(
@@ -1696,7 +1724,7 @@ export async function createShift(input: z.infer<typeof CreateShiftSchema>): Pro
     },
     parsed.data.startTime,
     parsed.data.endTime,
-    parsed.data.isOvernight,
+    createIsOvernight,
   );
   if (windowError) return { success: false, error: windowError };
 
@@ -1719,7 +1747,7 @@ export async function createShift(input: z.infer<typeof CreateShiftSchema>): Pro
       unpaid_break_minutes: parsed.data.unpaidBreakMinutes,
       department: parsed.data.department,
       notes: parsed.data.notes ?? null,
-      is_overnight: parsed.data.isOvernight,
+      is_overnight: createIsOvernight,
       ...premium,
       ...initialAcceptanceForShift({
         employee_id: parsed.data.isOpenShift ? null : (parsed.data.employeeId ?? null),
@@ -1769,6 +1797,14 @@ export async function updateShift(
     | 'name' | 'start_time' | 'end_time' | 'unpaid_break_minutes' | 'notes' | 'status' | 'is_overnight' | 'department'
     | 'rate_multiplier' | 'rate_override' | 'premium_reason' | 'premium_start_time' | 'premium_end_time'
   >>,
+  options: {
+    /**
+     * The shift's updated_at as the editor last loaded it. When given, the save is
+     * refused if somebody else has changed the shift since, instead of silently
+     * overwriting their edit.
+     */
+    expectedUpdatedAt?: string | null;
+  } = {},
 ): Promise<{ success: true; data: RotaShift; warning?: string } | { success: false; error: string }> {
   const canEdit = await checkUserPermission('rota', 'edit');
   if (!canEdit) return { success: false, error: 'Permission denied' };
@@ -1778,13 +1814,36 @@ export async function updateShift(
 
   const { data: current, error: currentError } = await supabase
     .from('rota_shifts')
-    .select('id, employee_id, is_open_shift, status, shift_date, name, start_time, end_time, unpaid_break_minutes, department, notes, is_overnight, acceptance_status, acceptance_decided_at, acceptance_decided_by, acceptance_note, auto_accept_reason, auto_accept_warning_sent_at, rate_multiplier, rate_override, premium_reason, premium_start_time, premium_end_time')
+    .select('id, employee_id, is_open_shift, status, shift_date, name, start_time, end_time, unpaid_break_minutes, department, notes, is_overnight, acceptance_status, acceptance_decided_at, acceptance_decided_by, acceptance_note, auto_accept_reason, auto_accept_warning_sent_at, rate_multiplier, rate_override, premium_reason, premium_start_time, premium_end_time, updated_at')
     .eq('id', shiftId)
     .single();
 
   if (currentError || !current) return { success: false, error: 'Shift not found' };
 
+  // Fail fast with the friendly message; the guarded RPC re-checks updated_at
+  // inside its transaction, so a change landing after this read is still caught.
+  const expectedUpdatedAt = options.expectedUpdatedAt ?? null;
+  if (
+    expectedUpdatedAt &&
+    current.updated_at &&
+    new Date(current.updated_at as string).getTime() !== new Date(expectedUpdatedAt).getTime()
+  ) {
+    return { success: false, error: SHIFT_CHANGED_BY_SOMEONE_ELSE };
+  }
+
   const currentValues = current as Record<string, unknown>;
+
+  // is_overnight follows the effective times whenever the times (or the flag) are
+  // being edited, so the stored flag can never disagree with them.
+  if ('start_time' in updates || 'end_time' in updates || 'is_overnight' in updates) {
+    updates = {
+      ...updates,
+      is_overnight: overnightFromTimes(
+        (updates.start_time ?? current.start_time) as string,
+        (updates.end_time ?? current.end_time) as string,
+      ),
+    };
+  }
 
   // Premium: any of the five columns present in `updates` means the manager is
   // editing the premium. Re-validate the window against the effective (possibly
@@ -1855,6 +1914,7 @@ export async function updateShift(
     ref: 'shift',
     shiftId,
     values: updatePayload,
+    expectedUpdatedAt,
   }]);
 
   if (!written.success) return { success: false, error: written.error };
@@ -2958,6 +3018,10 @@ export async function moveShift(
   shiftId: string,
   newEmployeeId: string | null, // null = make it an open shift
   newShiftDate: string,
+  options: {
+    /** The shift's updated_at as the grid last loaded it (see updateShift). */
+    expectedUpdatedAt?: string | null;
+  } = {},
 ): Promise<{ success: true; data: RotaShift } | { success: false; error: string }> {
   const canEdit = await checkUserPermission('rota', 'edit');
   if (!canEdit) return { success: false, error: 'Permission denied' };
@@ -2967,11 +3031,20 @@ export async function moveShift(
 
   const { data: currentShift, error: shiftError } = await supabase
     .from('rota_shifts')
-    .select('week_id, employee_id, shift_date, status, start_time, is_open_shift')
+    .select('week_id, employee_id, shift_date, status, start_time, is_open_shift, updated_at')
     .eq('id', shiftId)
     .single();
 
   if (shiftError || !currentShift) return { success: false, error: 'Shift not found' };
+
+  const expectedUpdatedAt = options.expectedUpdatedAt ?? null;
+  if (
+    expectedUpdatedAt &&
+    currentShift.updated_at &&
+    new Date(currentShift.updated_at as string).getTime() !== new Date(expectedUpdatedAt).getTime()
+  ) {
+    return { success: false, error: SHIFT_CHANGED_BY_SOMEONE_ELSE };
+  }
 
   const { data: week, error: weekError } = await supabase
     .from('rota_weeks')
@@ -3005,6 +3078,7 @@ export async function moveShift(
         start_time: currentShift.start_time,
       }),
     },
+    expectedUpdatedAt,
   }]);
 
   if (!written.success) return { success: false, error: written.error };
@@ -3104,7 +3178,7 @@ export async function autoPopulateWeekFromTemplates(
       end_time: (t.end_time as string).slice(0, 5),
       unpaid_break_minutes: t.unpaid_break_minutes,
       department: t.department,
-      is_overnight: false,
+      is_overnight: overnightFromTimes(t.start_time as string, t.end_time as string),
       ...initialAcceptanceForShift({
         employee_id: t.employee_id ?? null,
         is_open_shift: !t.employee_id,
@@ -3238,7 +3312,7 @@ export async function addShiftsFromTemplates(
       end_time: (t.end_time as string).slice(0, 5),
       unpaid_break_minutes: t.unpaid_break_minutes,
       department: t.department,
-      is_overnight: false,
+      is_overnight: overnightFromTimes(t.start_time as string, t.end_time as string),
       // Templates carry no premium yet (per-template premium is deferred, spec D7)
       // — insert nulls so the column list is explicit and future-proof.
       rate_multiplier: null,
@@ -3727,10 +3801,13 @@ export async function publishRotaWeek(weekId: string): Promise<
     operation_status: 'success',
   });
 
-  // Notify staff — fire-and-forget, errors must not block publish.
+  // Notify staff after the response is sent. after() keeps the serverless
+  // function alive until the sends finish; a bare `void` promise can be frozen
+  // or killed when the response returns, silently dropping emails.
   // On first publish: everyone with shifts gets their full schedule.
   // On re-publish: only staff whose shifts changed get an update email.
   if (weekRow?.week_start) {
+    const publishWeekStart = weekRow.week_start as string;
     if (isRepublish) {
       const newShiftsForDiff: DiffShiftRow[] = rowsToPublish.map(s => ({
         id: s.id,
@@ -3743,9 +3820,21 @@ export async function publishRotaWeek(weekId: string): Promise<
         is_open_shift: s.is_open_shift,
         status: s.status,
       }));
-      void sendRotaWeekChangeEmails(weekId, weekRow.week_start, previousPublishedShifts, newShiftsForDiff);
+      after(async () => {
+        try {
+          await sendRotaWeekChangeEmails(weekId, publishWeekStart, previousPublishedShifts, newShiftsForDiff);
+        } catch (err: unknown) {
+          console.error('[RotaEmail] Change emails failed after publish for week', weekId, err);
+        }
+      });
     } else {
-      void sendRotaWeekEmails(weekId, weekRow.week_start);
+      after(async () => {
+        try {
+          await sendRotaWeekEmails(weekId, publishWeekStart);
+        } catch (err: unknown) {
+          console.error('[RotaEmail] Week emails failed after publish for week', weekId, err);
+        }
+      });
     }
   }
 

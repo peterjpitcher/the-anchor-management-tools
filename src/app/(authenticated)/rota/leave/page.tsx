@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Alert, Card, Empty, PageLayout, Section } from '@/ds';
 import { createClient } from '@/lib/supabase/server';
 import { getLeaveRequests, getHolidayUsage } from '@/app/actions/leave';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import LeaveManagerClient from './LeaveManagerClient';
 import { getRotaNavItems } from '../_shared/nav';
 import { displayName } from '@/lib/employees/display-name';
@@ -30,7 +30,7 @@ export default async function LeaveManagementPage() {
       .select('employee_id, first_name, last_name, preferred_name')
       .order('first_name'),
     getRotaNavItems(),
-    getRotaSettings(),
+    loadRotaSettings(),
   ]);
 
   // A failed load shows the error, never an empty list.
