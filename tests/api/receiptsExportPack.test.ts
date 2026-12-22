@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     roles: [] as Array<{ roles: { name: string } }>,
     objects: new Map<string, Uint8Array | null>(),
     downloads: [] as string[],
+    lists: [] as string[],
   },
   checkUserPermission: vi.fn(),
   getUser: vi.fn(),
@@ -66,6 +67,13 @@ vi.mock('@/lib/supabase/admin', () => ({
     },
     storage: {
       from: () => ({
+        list: async (folder: string) => {
+          mocks.state.lists.push(folder)
+          const names = [...mocks.state.objects.keys()]
+            .filter((path) => path.startsWith(`${folder}/`))
+            .map((path) => ({ name: path.slice(folder.length + 1), id: `object-${path}` }))
+          return { data: names, error: null }
+        },
         download: async (path: string) => {
           mocks.state.downloads.push(path)
           if (!mocks.state.objects.has(path)) return { data: null, error: { message: 'Object not found' } }
@@ -150,7 +158,7 @@ async function unzip(response: Response): Promise<{ names: string[]; text: (name
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  Object.assign(mocks.state, { reads: [], readCount: 0, ranges: [], selects: [], failRead: null, roles: [], downloads: [] })
+  Object.assign(mocks.state, { reads: [], readCount: 0, ranges: [], selects: [], failRead: null, roles: [], downloads: [], lists: [] })
   mocks.state.objects = new Map()
   mocks.checkUserPermission.mockImplementation(async (module: string, action: string) => module === 'receipts' && action === 'export')
   mocks.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'peter@example.test' } } })
@@ -213,7 +221,12 @@ describe('GET /api/receipts/export', () => {
     const pack = await unzip(response)
 
     expect(response.status).toBe(200)
-    expect(response.headers.get('X-Receipts-Missing-Files')).toBe('3')
+    // The pack streams: only the file storage did not hold is known before the first byte. The
+    // empty and the unreadable file are found while streaming and named in the pack.
+    expect(response.headers.get('X-Receipts-Missing-Files')).toBe('1')
+    expect(response.headers.get('Content-Length')).toBeNull()
+    // f2 is not in storage, so it is not even asked for.
+    expect(mocks.state.downloads).not.toContain('2026/f2')
     expect(pack.names).toContain('MISSING_FILES.txt')
     expect(pack.names.filter((name) => name.startsWith('receipts/'))).toEqual([
       'receipts/2026-07-14 - £12.50 - Tesco - f1.pdf',
@@ -222,7 +235,7 @@ describe('GET /api/receipts/export', () => {
     const missing = await pack.text('MISSING_FILES.txt')
     expect(missing).toContain('3 files could not be included')
     expect(missing).toContain('file: f2.pdf')
-    expect(missing).toContain('why: Object not found')
+    expect(missing).toContain('why: The file is not in storage.')
     expect(missing).toContain('why: The stored file is empty.')
     expect(missing).toContain('why: socket hang up')
 
@@ -254,6 +267,17 @@ describe('GET /api/receipts/export', () => {
     ])
   })
 
+  it('streams the pack rather than building it in memory first', async () => {
+    quarter([payment('p1', [file('f1')])])
+
+    const response = await get()
+
+    expect(response.body).toBeInstanceOf(ReadableStream)
+    expect(mocks.state.lists).toEqual(['2026'])
+    const pack = await unzip(response)
+    expect(pack.names).toContain('receipts/2026-07-14 - £12.50 - Tesco - f1.pdf')
+  })
+
   it('refuses to ship a pack when the quarter changed while it was being built', async () => {
     const first = [payment('p1', [file('f1')]), payment('p2')]
     quarter(first)
@@ -265,6 +289,8 @@ describe('GET /api/receipts/export', () => {
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toEqual({ error: 'The quarter changed while the pack was being built. Please try again.' })
     expect(mocks.logAuditEvent).not.toHaveBeenCalled()
+    // The re-check comes before streaming, so nothing was downloaded for a pack that is refused.
+    expect(mocks.state.downloads).toEqual([])
   })
 
   it('refuses to ship a pack when a transaction arrived, or went, while it was being built', async () => {
@@ -328,7 +354,10 @@ describe('GET /api/receipts/export', () => {
     quarter([payment('p1')])
     mocks.logAuditEvent.mockRejectedValue(new Error('audit table is down'))
 
-    expect((await get()).status).toBe(200)
+    const response = await get()
+    expect(response.status).toBe(200)
+    // The pack streams, so it is read to the end, where the audit entry is written.
+    expect((await unzip(response)).names).toContain('Receipts_Q3_2026.csv')
   })
 
   it('lists expense images that could not be included, for a super admin', async () => {
@@ -342,13 +371,26 @@ describe('GET /api/receipts/export', () => {
     const response = await get()
     const pack = await unzip(response)
 
-    expect(response.headers.get('X-Receipts-Missing-Files')).toBe('1')
+    // Expense images are added while the pack streams, so they are counted in the pack, not the header.
+    expect(response.headers.get('X-Receipts-Missing-Files')).toBe('0')
     const missing = await pack.text('MISSING_FILES.txt')
     expect(missing).toContain('Expense receipt images that could not be included:')
     expect(missing).toContain('- expenses/Lunch 2026-07-01.jpg')
     // No receipt file was missing, so that heading is not there.
     expect(missing).not.toContain('Receipts pack for Q3 2026')
     expect(mocks.logAuditEvent.mock.calls[0][0].additional_info).toMatchObject({ expense_images_missing: 1, included_claim_summary: true })
+  })
+
+  it('breaks the download, rather than ship a pack cut short, when building fails mid-stream', async () => {
+    quarter([payment('p1', [file('f1')])])
+    mocks.state.roles = [{ roles: { name: 'super_admin' } }]
+    mocks.appendClaimSummaryPdf.mockRejectedValue(new Error('pdf render failed'))
+
+    const response = await get()
+
+    expect(response.status).toBe(200)
+    await expect(response.arrayBuffer()).rejects.toThrow()
+    expect(mocks.logAuditEvent).not.toHaveBeenCalled()
   })
 
   it('says so, in the pack, when the quarter is empty', async () => {

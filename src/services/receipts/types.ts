@@ -156,8 +156,28 @@ export type ReceiptAiSuggestion = {
   reasoning: string | null
 }
 
-export type ReceiptWorkspaceTransaction = ReceiptTransaction & {
-  files: ReceiptFile[]
+/** Payment columns the workspace list does not read (see `WORKSPACE_TRANSACTION_COLUMNS`). */
+type WorkspaceOmittedTransactionColumn =
+  | 'batch_id'
+  | 'dedupe_hash'
+  | 'card_account'
+  | 'merchant_category'
+  | 'merchant_town'
+  | 'external_reference'
+  | 'marked_by'
+  | 'marked_by_email'
+  | 'marked_by_name'
+  | 'marked_at'
+  | 'vendor_rule_id'
+  | 'vendor_updated_at'
+  | 'expense_rule_id'
+  | 'expense_updated_at'
+  | 'ai_confidence'
+  | 'ai_suggested_keywords'
+
+export type ReceiptWorkspaceTransaction = Omit<ReceiptTransaction, WorkspaceOmittedTransactionColumn> &
+  Partial<Pick<ReceiptTransaction, WorkspaceOmittedTransactionColumn>> & {
+  files: Array<Omit<ReceiptFile, 'hash_verified_at' | 'uploaded_by'> & Partial<Pick<ReceiptFile, 'hash_verified_at' | 'uploaded_by'>>>
   autoRule?: Pick<ReceiptRule, 'id' | 'name'> | null
   aiSuggestion?: ReceiptAiSuggestion | null
   /** Something about this payment a person should know: a possible wage payment, or a failed classification. */

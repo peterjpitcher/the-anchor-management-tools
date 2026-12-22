@@ -24,6 +24,7 @@ vi.mock('@/lib/receipts/rule-matching', async (importOriginal) => ({
 }))
 
 import { createAdminClient } from '@/lib/supabase/admin'
+import { getRuleMatch } from '@/lib/receipts/rule-matching'
 import { queryPreviewReceiptRule } from '@/services/receipts/receiptQueries'
 import { performDetectReceiptRuleConflicts } from '@/services/receipts/receiptGovernance'
 
@@ -89,6 +90,9 @@ describe('rule preview and conflict detection paging', () => {
     mockedCreateAdminClient.mockReturnValue({
       from: (table: string) => {
         if (table === 'receipt_rules') {
+          return createQueryStub(() => ({ data: [], error: null })).builder
+        }
+        if (table === 'receipt_settings') {
           return createQueryStub(() => ({ data: [], error: null })).builder
         }
         if (table !== 'receipt_transactions') {
@@ -183,7 +187,7 @@ describe('rule preview and conflict detection paging', () => {
 
     mockedCreateAdminClient.mockReturnValue({
       from: (table: string) => {
-        if (table === 'receipt_rules') {
+        if (table === 'receipt_rules' || table === 'receipt_settings') {
           return createQueryStub(() => ({ data: [], error: null })).builder
         }
         return createQueryStub((calls) => {
@@ -205,5 +209,45 @@ describe('rule preview and conflict detection paging', () => {
         auto_status: 'completed',
       }),
     ).rejects.toThrow('connection reset')
+  })
+
+  it('counts only what a real run would change: the matcher, the lock date and protected fields', async () => {
+    const transactions = [
+      // Dated before the lock: a run leaves it alone.
+      { id: 't1', transaction_date: '2026-01-10', details: 'A', transaction_type: 'Card', amount_in: null, amount_out: 10, status: 'pending', marked_method: null, vendor_name: null, vendor_source: null, expense_category: null, expense_category_source: null },
+      // A person set the vendor and category, and put it back to pending by hand.
+      { id: 't2', transaction_date: '2026-06-10', details: 'B', transaction_type: 'Card', amount_in: null, amount_out: 10, status: 'pending', marked_method: 'manual', vendor_name: 'Other', vendor_source: 'manual', expense_category: 'Travel/Car', expense_category_source: 'manual' },
+      // Free for the rule to change.
+      { id: 't3', transaction_date: '2026-06-11', details: 'C', transaction_type: 'Card', amount_in: null, amount_out: 10, status: 'pending', marked_method: null, vendor_name: null, vendor_source: null, expense_category: null, expense_category_source: null },
+    ]
+    mockedCreateAdminClient.mockReturnValue({
+      from: (table: string) => {
+        if (table === 'receipt_rules') return createQueryStub(() => ({ data: [], error: null })).builder
+        if (table === 'receipt_settings') {
+          return createQueryStub(() => ({
+            data: [
+              { key: 'locked_before', value: { date: '2026-03-31' } },
+              { key: 'rule_matcher', value: { mode: 'word' } },
+            ],
+            error: null,
+          })).builder
+        }
+        return createQueryStub(() => ({ data: transactions, error: null })).builder
+      },
+    })
+
+    const preview = await queryPreviewReceiptRule({
+      name: 'Card payments',
+      match_direction: 'out',
+      auto_status: 'completed',
+      set_vendor_name: 'Some Vendor',
+      set_expense_category: 'Entertainment',
+    })
+
+    expect((getRuleMatch as unknown as Mock).mock.calls[0][2]).toMatchObject({ matcher: 'word' })
+    expect(preview.totalMatching).toBe(3)
+    expect(preview.wouldChangeStatus).toBe(1)
+    expect(preview.wouldChangeVendor).toBe(1)
+    expect(preview.wouldChangeExpense).toBe(1)
   })
 })
