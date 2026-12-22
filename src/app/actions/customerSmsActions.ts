@@ -6,6 +6,13 @@ import { logAuditEvent } from './audit'
 import { revalidatePath } from 'next/cache'
 import { MessageService } from '@/services/messages'
 import { ConsentService } from '@/services/consent'
+import { z } from 'zod'
+
+const INVALID_CUSTOMER_ID = 'Customer not found'
+
+function isUuid(value: unknown): value is string {
+  return z.string().uuid().safeParse(value).success
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
@@ -19,6 +26,13 @@ export async function toggleCustomerSmsOptIn(customerId: string, optIn: boolean)
 
   if (!user) {
     return { error: 'Not authenticated' }
+  }
+
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+  if (typeof optIn !== 'boolean') {
+    return { error: 'Invalid SMS preference' }
   }
 
   const hasPermission = await checkUserPermission('customers', 'manage_contact_preferences', user.id);
@@ -77,6 +91,13 @@ export async function toggleCustomerWhatsAppOptIn(customerId: string, optIn: boo
     return { error: 'Not authenticated' }
   }
 
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+  if (typeof optIn !== 'boolean') {
+    return { error: 'Invalid WhatsApp preference' }
+  }
+
   const hasPermission = await checkUserPermission('customers', 'manage_whatsapp_opt_in', user.id)
 
   const auditBase = {
@@ -124,6 +145,10 @@ export async function toggleCustomerWhatsAppOptIn(customerId: string, optIn: boo
 }
 
 export async function getCustomerSmsStats(customerId: string) {
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+
   const hasPermission = await checkUserPermission('customers', 'view');
   if (!hasPermission) {
     return { error: 'Insufficient permissions' };
@@ -137,6 +162,10 @@ export async function getCustomerSmsStats(customerId: string) {
 }
 
 export async function getCustomerMessages(customerId: string) {
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+
   // This returns the customer's full SMS history, which is message data, so it
   // needs the messages scope as well as the customer one. customers:view alone
   // let an account with no messages permission read every conversation.
@@ -162,6 +191,10 @@ function csvValue(value: unknown): string {
 }
 
 export async function getCustomerConsentAudit(customerId: string) {
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+
   const hasPermission = await checkUserPermission('messages', 'view_consent_audit')
   if (!hasPermission) {
     return { error: 'Insufficient permissions' }
@@ -175,6 +208,10 @@ export async function getCustomerConsentAudit(customerId: string) {
 }
 
 export async function exportCustomerConsentAudit(customerId: string) {
+  if (!isUuid(customerId)) {
+    return { error: INVALID_CUSTOMER_ID }
+  }
+
   const hasPermission = await checkUserPermission('messages', 'export_consent_audit')
   if (!hasPermission) {
     return { error: 'Insufficient permissions' }
