@@ -117,3 +117,70 @@ describe('editing an OJ entry', () => {
     expect(result).toEqual({ error: 'Duration cannot be more than 24 hours for one entry' })
   })
 })
+
+describe('revising a draft invoice after an entry edit', () => {
+  function arrangeDraft(rpcAnswer: unknown) {
+    const db = arrange({ ...snapshots, status: 'billed', invoice_id: INVOICE }, 'draft')
+    const invoiceRow = {
+      id: INVOICE,
+      invoice_number: 'INV-1',
+      vendor_id: VENDOR,
+      status: 'draft',
+      invoice_date: '2026-11-02',
+      due_date: '2026-11-09',
+      reference: 'OJ Projects 2026-10',
+      total_amount: 72,
+      notes: '',
+      internal_notes: '',
+      invoice_discount_percentage: 0,
+    }
+    const linkedEntry = {
+      id: ENTRY,
+      entry_type: 'time',
+      entry_date: '2026-10-10',
+      project_id: PROJECT,
+      duration_minutes_rounded: 60,
+      miles: null,
+      hourly_rate_ex_vat_snapshot: 60,
+      vat_rate_snapshot: 20,
+      mileage_rate_snapshot: null,
+      amount_ex_vat_snapshot: null,
+      billable: true,
+      description: null,
+      work_type_name_snapshot: null,
+      project: { project_code: 'P1', project_name: 'Project' },
+      work_type: null,
+    }
+    const admin = createRecordingSupabase({
+      tables: {
+        invoices: () => ({ data: invoiceRow, error: null }),
+        invoice_payments: () => ({ count: 0, error: null }),
+        oj_entries: (query) => (isUpdate(query) ? { data: null, error: null } : { data: [linkedEntry], error: null }),
+        oj_recurring_charge_instances: () => ({ data: [], error: null }),
+        oj_vendor_billing_settings: () => ({ data: { hourly_rate_ex_vat: 60, vat_rate: 20, mileage_rate: 0.55 }, error: null }),
+      },
+      rpc: () => rpcAnswer,
+    })
+    ;(createAdminClient as unknown as Mock).mockReturnValue(admin.client)
+    return { db, admin }
+  }
+
+  it('does it in one transaction', async () => {
+    const { admin } = arrangeDraft({ data: { id: INVOICE, invoice_number: 'INV-1', total_amount: 72 }, error: null })
+
+    const result = await updateEntry(form({ description: 'Edited' }))
+
+    expect(result).toMatchObject({ success: true, invoiceRevision: { mode: 'updated', invoice_number: 'INV-1' } })
+    expect(admin.rpc).toHaveBeenCalledWith('revise_oj_draft_invoice_transaction', expect.objectContaining({ p_invoice_id: INVOICE }))
+    expect(admin.queries.some((q) => q.table === 'invoice_line_items')).toBe(false)
+  })
+
+  it('falls back to the step-by-step writes until the function is deployed', async () => {
+    const { admin } = arrangeDraft({ data: null, error: { code: 'PGRST202', message: 'not found' } })
+
+    const result = await updateEntry(form({ description: 'Edited' }))
+
+    expect(result).toMatchObject({ success: true, invoiceRevision: { mode: 'updated' } })
+    expect(admin.queries.some((q) => q.table === 'invoice_line_items')).toBe(true)
+  })
+})
