@@ -1,5 +1,5 @@
-import { CustomerLabel, CustomerLabelAssignment } from '@/app/actions/customer-labels'
-import { Icon } from '@/ds'
+import type { CustomerLabelAssignment } from '@/app/actions/customer-labels'
+import { LabelChip } from '@/ds'
 
 interface CustomerLabelDisplayProps {
   assignments: CustomerLabelAssignment[]
@@ -13,24 +13,17 @@ export function CustomerLabelDisplay({ assignments }: CustomerLabelDisplayProps)
   return (
     <div className="flex flex-wrap gap-1">
       {assignments.map((assignment) => {
-        const label = assignment.label as CustomerLabel
+        const label = assignment.label
         if (!label) return null
 
         return (
-          <span
+          <LabelChip
             key={assignment.id}
-            className="inline-flex items-center rounded-pill px-2 py-0.5 text-xs font-medium"
-            style={{ 
-              backgroundColor: `${label.color}20`,
-              color: label.color
-            }}
-          >
-            <Icon name="tag" size={12} className="mr-0.5" />
-            {label.name}
-            {assignment.auto_assigned && (
-              <span className="ml-0.5 opacity-70">(auto)</span>
-            )}
-          </span>
+            name={label.name}
+            color={label.color}
+            autoAssigned={assignment.auto_assigned}
+            size="sm"
+          />
         )
       })}
     </div>

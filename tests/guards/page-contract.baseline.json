@@ -61,12 +61,6 @@
   "src/app/(authenticated)/table-bookings/foh/page.tsx": {
     "pagelayout-spacing": 1
   },
-  "src/components/features/customers/CustomerLabelSelector.tsx": {
-    "raw-button": 1
-  },
-  "src/components/features/customers/CustomerSearchInput.tsx": {
-    "raw-button": 1
-  },
   "src/components/features/events/EventCategoryFormGrouped.tsx": {
     "raw-button": 2
   },

@@ -19,7 +19,7 @@ vi.mock('@/lib/logger', () => ({
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendSMS } from '@/lib/twilio'
-import { sendBulkSms } from '@/lib/sms/bulk'
+import { getMarketingSmsIneligibleReason, sendBulkSms } from '@/lib/sms/bulk'
 
 describe('bulk SMS marketing eligibility', () => {
   beforeEach(() => {
@@ -238,5 +238,31 @@ describe('bulk SMS marketing eligibility', () => {
       error: 'Failed to load customers for bulk SMS',
     })
     expect(sendSMS).not.toHaveBeenCalled()
+  })
+})
+
+describe('getMarketingSmsIneligibleReason', () => {
+  const eligible = {
+    mobile_e164: '+447700900123',
+    mobile_number: null,
+    sms_opt_in: true,
+    marketing_sms_opt_in: true,
+    marketing_sms_opted_out_at: null,
+    sms_status: 'active',
+  }
+
+  it('passes a customer who meets every rule, including a null sms_status on an older row', () => {
+    expect(getMarketingSmsIneligibleReason(eligible)).toBeNull()
+    expect(getMarketingSmsIneligibleReason({ ...eligible, sms_status: null })).toBeNull()
+  })
+
+  it('names the first rule a customer fails', () => {
+    expect(getMarketingSmsIneligibleReason({ ...eligible, mobile_e164: ' ', mobile_number: null })).toBe('no_mobile')
+    expect(getMarketingSmsIneligibleReason({ ...eligible, sms_opt_in: null })).toBe('no_sms_opt_in')
+    expect(getMarketingSmsIneligibleReason({ ...eligible, marketing_sms_opt_in: false })).toBe('no_marketing_sms_opt_in')
+    expect(
+      getMarketingSmsIneligibleReason({ ...eligible, marketing_sms_opted_out_at: '2026-03-01T10:00:00Z' })
+    ).toBe('marketing_sms_refused')
+    expect(getMarketingSmsIneligibleReason({ ...eligible, sms_status: 'sms_deactivated' })).toBe('sms_status_blocked')
   })
 })

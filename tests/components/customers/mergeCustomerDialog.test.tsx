@@ -50,11 +50,11 @@ describe('MergeCustomerDialog', () => {
   it('shows what moves before offering the merge, then merges and opens the kept record', async () => {
     render(<MergeCustomerDialog open onClose={vi.fn()} customerId="dup-1" customerName="Joanne Bloggs" />)
 
-    expect(screen.getByRole('button', { name: 'Check what moves' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Check What Moves' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Merge into/ })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'pick Jo' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Check what moves' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check What Moves' }))
 
     expect(await screen.findByText('3 text messages')).toBeInTheDocument()
     expect(screen.getByText('2 table bookings')).toBeInTheDocument()
@@ -75,7 +75,7 @@ describe('MergeCustomerDialog', () => {
     render(<MergeCustomerDialog open onClose={vi.fn()} customerId="dup-1" customerName="Joanne Bloggs" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'pick Jo' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Check what moves' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check What Moves' }))
 
     expect(await screen.findByText('Both records are booked on the same event. Cancel one of those bookings first.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Merge into/ })).not.toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('MergeCustomerDialog', () => {
     render(<MergeCustomerDialog open onClose={vi.fn()} customerId="dup-1" customerName="Joanne Bloggs" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'pick Jo' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Check what moves' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check What Moves' }))
     fireEvent.click(screen.getByRole('button', { name: 'pick Sam' }))
     answer({ success: true, data: PREVIEW })
 
@@ -95,6 +95,6 @@ describe('MergeCustomerDialog', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByText('3 text messages')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Merge into/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check what moves' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Check What Moves' })).toBeEnabled()
   })
 })

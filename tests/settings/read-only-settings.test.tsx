@@ -151,8 +151,8 @@ describe('Settings read-only behaviour', () => {
     expect(
       screen.queryByRole('button', { name: 'Apply Retroactively' }),
     ).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Edit label')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Delete label')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Edit VIP')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Delete VIP')).not.toBeInTheDocument()
     expect(screen.getByText('VIP')).toBeInTheDocument()
   })
 })
