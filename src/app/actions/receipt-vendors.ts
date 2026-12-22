@@ -30,7 +30,6 @@ function revalidateVendorPaths(): void {
   revalidatePath('/receipts/bulk')
   revalidatePath('/receipts/vendors')
   revalidatePath('/receipts/vendors/manage')
-  revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
   revalidateTag('dashboard', { expire: 0 })
 }

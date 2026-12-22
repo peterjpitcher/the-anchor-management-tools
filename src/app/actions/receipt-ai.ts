@@ -25,7 +25,6 @@ function revalidateAfterClassification(): void {
   revalidatePath('/receipts')
   revalidatePath('/receipts/bulk')
   revalidatePath('/receipts/monthly')
-  revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
   revalidateTag('dashboard', { expire: 0 })
 }

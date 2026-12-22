@@ -11,9 +11,13 @@ import { FinancialService } from '@/services/financials'
 const RECEIPT_PAGE_SIZE = 1000
 
 type ReceiptExpenseRow = {
+  id?: string
   transaction_date: string
   expense_category: string | null
+  amount_in?: number | null
   amount_out: number | null
+  source_type?: string
+  details?: string
 }
 
 function isoDateDaysAgo(daysAgo: number): string {
@@ -158,6 +162,7 @@ describe('FinancialService deletion precision guards', () => {
           throw new Error(`Unexpected table: ${table}`)
         }
         return {
+          select: vi.fn().mockReturnValue({ in: vi.fn().mockResolvedValue({ data: [], error: null }) }),
           upsert: vi.fn().mockResolvedValue({ error: null }),
           delete: deleteMock,
         }
@@ -176,6 +181,32 @@ describe('FinancialService deletion precision guards', () => {
     expect(deleteEqTimeframe).toHaveBeenNthCalledWith(2, 'timeframe', '3m')
   })
 
+  it('reports each value that changed with what it replaced, for the audit trail', async () => {
+    ;(createAdminClient as unknown as Mock).mockReturnValue({
+      from: vi.fn(() => ({
+        select: vi.fn().mockReturnValue({
+          in: vi.fn().mockResolvedValue({
+            data: [
+              { metric_key: 'drinks_sales', timeframe: '1m', target_value: 1000 },
+              { metric_key: 'total_staff', timeframe: '1m', target_value: 400 },
+            ],
+            error: null,
+          }),
+        }),
+        upsert: vi.fn().mockResolvedValue({ error: null }),
+        delete: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) }) }),
+      })),
+    })
+
+    const changes = await FinancialService.savePlTargets([
+      { metric: 'drinks_sales', timeframe: '1m', value: 1200 },
+      { metric: 'total_staff', timeframe: '1m', value: 400 },
+      { metric: 'food_sales', timeframe: '1m', value: null },
+    ])
+
+    expect(changes).toEqual([{ metric: 'drinks_sales', timeframe: '1m', old: 1000, new: 1200 }])
+  })
+
   it('deletes manual inputs by exact metric+timeframe pairs', async () => {
     const manualMetric = MANUAL_METRIC_KEYS[0]
 
@@ -189,6 +220,7 @@ describe('FinancialService deletion precision guards', () => {
           throw new Error(`Unexpected table: ${table}`)
         }
         return {
+          select: vi.fn().mockReturnValue({ in: vi.fn().mockResolvedValue({ data: [], error: null }) }),
           upsert: vi.fn().mockResolvedValue({ error: null }),
           delete: deleteMock,
         }
@@ -248,6 +280,38 @@ describe('FinancialService P&L aggregation correctness', () => {
     expect(mocks.receiptRange).toHaveBeenCalledTimes(2)
     expect(result.actuals['12m'].total_staff).toBe(1001)
     expect(result.expenseTotals['12m']).toBe(1001)
+  })
+
+  it('nets a refund in the same category off the expense line', async () => {
+    const rows: ReceiptExpenseRow[] = [
+      { id: 'a', transaction_date: isoDateDaysAgo(3), expense_category: 'Total Staff', amount_out: 100 },
+      { id: 'b', transaction_date: isoDateDaysAgo(2), expense_category: 'Total Staff', amount_in: 30, amount_out: null },
+    ]
+    const { client } = createFinancialDashboardClient([rows])
+    ;(createAdminClient as unknown as Mock).mockReturnValue(client)
+
+    const result = await FinancialService.getPlDashboardData()
+
+    expect(result.actuals['1m'].total_staff).toBe(70)
+    expect(result.expenseTotals['1m']).toBe(70)
+  })
+
+  it('leaves out a categorised bank payment to Amex that an Amex payment line matches', async () => {
+    const rows: ReceiptExpenseRow[] = [
+      // The Amex purchase, held line by line.
+      { id: 'amex-buy', source_type: 'amex', transaction_date: isoDateDaysAgo(20), details: 'BOOKER LTD', expense_category: 'Total Staff', amount_out: 250 },
+      // Paying the card off: the bank side, categorised by mistake, and the Amex side.
+      { id: 'bank-pay', source_type: 'bank', transaction_date: isoDateDaysAgo(6), details: 'AMERICAN EXPRESS DD', expense_category: 'Total Staff', amount_out: 250 },
+      { id: 'amex-pay', source_type: 'amex', transaction_date: isoDateDaysAgo(4), details: 'PAYMENT RECEIVED - THANK YOU', expense_category: null, amount_in: 250, amount_out: null },
+      // A bank payment to Amex with no matching Amex line stays in.
+      { id: 'bank-fee', source_type: 'bank', transaction_date: isoDateDaysAgo(5), details: 'AMEX MERCHANT FEES', expense_category: 'Total Staff', amount_out: 12 },
+    ]
+    const { client } = createFinancialDashboardClient([rows])
+    ;(createAdminClient as unknown as Mock).mockReturnValue(client)
+
+    const result = await FinancialService.getPlDashboardData()
+
+    expect(result.actuals['1m'].total_staff).toBe(262)
   })
 
   it('includes cant_find transactions in the status filter', async () => {

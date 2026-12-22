@@ -16,6 +16,8 @@ import {
 import type { PLManualActual, PLTarget, PLTimeframe, ReceiptExpenseCategory } from '@/types/database';
 import type { CashupSalesCategory, CashupStatus } from '@/types/cashing-up';
 import { sumOnlineBookingIncomeSince } from '@/lib/finance/online-income';
+import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils';
+import { findCardSettlementIds } from '@/lib/receipts/card-settlement';
 
 const INCLUDED_STATUSES = ['pending', 'completed', 'auto_completed', 'no_receipt_required', 'cant_find'] as const;
 const RECEIPT_PAGE_SIZE = 1000;
@@ -60,15 +62,27 @@ type SaveEntry = {
   value: number | null;
 };
 
+export type PlValueChange = {
+  metric: string;
+  timeframe: PLTimeframe;
+  /** Undefined when the old value could not be read. */
+  old: number | null | undefined;
+  new: number | null;
+};
+
 type DeletionPair = {
   metric: string;
   timeframe: PLTimeframe;
 };
 
 type ReceiptExpenseRow = {
+  id: string;
   transaction_date: string | null;
   expense_category: ReceiptExpenseCategory | null;
+  amount_in: number | null;
   amount_out: number | null;
+  source_type: string | null;
+  details: string | null;
 };
 
 type CashupSalesBreakdownRow = {
@@ -92,13 +106,12 @@ type ImportedSalesRow = {
   total_sales: number | null;
 };
 
+// London's today, not UTC's: between midnight and 1am in summer the UTC date is still yesterday.
 function timeframeStartDate(timeframe: PnlTimeframeKey): string {
+  const today = getTodayIsoDate();
   const config = PNL_TIMEFRAMES.find((item) => item.key === timeframe);
-  if (!config) return new Date().toISOString().slice(0, 10);
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-  start.setUTCDate(start.getUTCDate() - (config.days - 1));
-  return start.toISOString().slice(0, 10);
+  if (!config) return today;
+  return shiftIsoDate(today, -(config.days - 1)) ?? today;
 }
 
 function roundCurrency(value: number): number {
@@ -146,9 +159,17 @@ function createEmptyCashupSummary(): CashupSalesSummary {
   };
 }
 
-function isExpenseOutgoingAmount(value: number | null): value is number {
-  if (typeof value !== 'number') return false;
-  return Number.isFinite(value);
+function toFiniteAmount(value: number | null): number {
+  const numeric = Number(value ?? 0);
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+/**
+ * What a categorised payment adds to its expense line: money out less money in, so a refund
+ * credited back to the same category reduces the line rather than being ignored.
+ */
+function netExpenseAmount(row: Pick<ReceiptExpenseRow, 'amount_in' | 'amount_out'>): number {
+  return toFiniteAmount(row.amount_out) - toFiniteAmount(row.amount_in);
 }
 
 function isValidTimeframe(value: string): value is PLTimeframe {
@@ -230,6 +251,45 @@ async function deleteFinancialRowsByPair(
   }
 }
 
+/**
+ * The values held now for the entries about to be saved, for the audit trail. A failed read is
+ * logged and leaves the old values unknown: it does not stop the save.
+ */
+async function readCurrentPlValues(
+  supabase: ReturnType<typeof createAdminClient>,
+  table: 'pl_targets' | 'pl_manual_actuals',
+  entries: SaveEntry[]
+): Promise<Map<string, number | null> | null> {
+  if (!entries.length) return new Map();
+  const metricKeys = Array.from(new Set(entries.map((entry) => entry.metric)));
+  try {
+    const { data, error } = table === 'pl_targets'
+      ? await supabase.from('pl_targets').select('metric_key, timeframe, target_value').in('metric_key', metricKeys)
+      : await supabase.from('pl_manual_actuals').select('metric_key, timeframe, value').in('metric_key', metricKeys);
+    if (error) throw new Error(error.message);
+    const current = new Map<string, number | null>();
+    for (const row of (data ?? []) as unknown as Array<Record<string, unknown>>) {
+      const value = table === 'pl_targets' ? row.target_value : row.value;
+      current.set(`${row.metric_key}::${row.timeframe}`, typeof value === 'number' ? value : value == null ? null : Number(value));
+    }
+    return current;
+  } catch (error) {
+    console.error(`Failed to read current ${table} values for the audit trail:`, error);
+    return null;
+  }
+}
+
+function describePlChanges(entries: SaveEntry[], current: Map<string, number | null> | null): PlValueChange[] {
+  const changes: PlValueChange[] = [];
+  for (const entry of entries) {
+    const next = entry.value === null || Number.isNaN(entry.value) ? null : entry.value;
+    const old = current ? current.get(`${entry.metric}::${entry.timeframe}`) ?? null : undefined;
+    if (current && old === next) continue;
+    changes.push({ metric: entry.metric, timeframe: entry.timeframe, old, new: next });
+  }
+  return changes;
+}
+
 // TODO(tech-debt): Parallelise page fetches with Promise.all for better performance — tracked in technical debt report PF-1
 // If total count is known upfront, parallelise page fetches to reduce latency on
 // large datasets. Currently sequential because the total is discovered during iteration.
@@ -242,7 +302,7 @@ async function fetchReceiptExpenseRows(
   for (let from = 0; ; from += RECEIPT_PAGE_SIZE) {
     const to = from + RECEIPT_PAGE_SIZE - 1;
     const { data, error } = await supabase.from('receipt_transactions')
-      .select('id, transaction_date, expense_category, amount_out')
+      .select('id, transaction_date, expense_category, amount_in, amount_out, source_type, details')
       .gte('transaction_date', startDate)
       .in('status', INCLUDED_STATUSES)
       .order('transaction_date', { ascending: false })
@@ -638,17 +698,21 @@ export class FinancialService {
 
     try {
       const rows = await fetchReceiptExpenseRows(supabase, oldestStartDate);
+      // Paying off the Amex card is not spend: the Amex lines already hold it. A categorised bank
+      // payment to Amex would otherwise count the same spend twice.
+      const settlementIds = findCardSettlementIds(rows);
 
       rows.forEach((row) => {
         const transactionDate = row.transaction_date;
         const category = row.expense_category;
         if (!transactionDate || !category) return;
+        if (settlementIds.has(row.id)) return;
 
         const key = expenseMetricMap.get(category);
         if (!key) return;
 
-        if (!isExpenseOutgoingAmount(row.amount_out)) return;
-        const amount = row.amount_out;
+        const amount = netExpenseAmount(row);
+        if (amount === 0) return;
 
         PNL_TIMEFRAMES.forEach((timeframe) => {
           if (transactionDate >= timeframeStartMap[timeframe.key]) {
@@ -725,10 +789,11 @@ export class FinancialService {
     };
   }
 
-  static async savePlTargets(entries: SaveEntry[]) {
+  static async savePlTargets(entries: SaveEntry[]): Promise<PlValueChange[]> {
     const supabase = createAdminClient();
     const now = new Date().toISOString();
     entries.forEach((entry) => assertValidSaveEntry(entry, false));
+    const changes = describePlChanges(entries, await readCurrentPlValues(supabase, 'pl_targets', entries));
 
     const upserts = entries
       .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
@@ -759,14 +824,20 @@ export class FinancialService {
         'Failed to clear P&L targets'
       );
     }
+
+    return changes;
   }
 
-  static async savePlManualActuals(entries: SaveEntry[]) {
+  static async savePlManualActuals(entries: SaveEntry[]): Promise<PlValueChange[]> {
     const supabase = createAdminClient();
     const now = new Date().toISOString();
     entries.forEach((entry) => assertValidSaveEntry(entry, true));
 
     const filteredEntries = entries.filter((entry) => MANUAL_METRIC_KEYS.includes(entry.metric));
+    const changes = describePlChanges(
+      filteredEntries,
+      await readCurrentPlValues(supabase, 'pl_manual_actuals', filteredEntries)
+    );
 
     const upserts = filteredEntries
       .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
@@ -797,5 +868,7 @@ export class FinancialService {
         'Failed to clear manual P&L inputs'
       );
     }
+
+    return changes;
   }
 }
