@@ -34,6 +34,11 @@ const FAILURE_QUERY_MESSAGES: Record<string, ParkingPaymentNotice> = {
     title: 'Payment window expired',
     message: 'This payment window has expired. Please contact the team and quote your booking reference.',
   },
+  held: {
+    tone: 'warning',
+    title: 'PayPal is checking your payment',
+    message: 'PayPal is holding your payment while it checks it. Please do not pay again. We will confirm your space as soon as PayPal releases it, or contact you if it does not.',
+  },
   rate_limited: {
     tone: 'warning',
     title: 'Too many attempts',

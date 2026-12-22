@@ -10,6 +10,7 @@ vi.mock('@/lib/paypal', () => ({
   createSimplePayPalOrder: vi.fn(),
   capturePayPalPayment: vi.fn(),
   getPayPalOrder: vi.fn(),
+  isPayPalOrderAlreadyCapturedError: vi.fn(() => false),
 }))
 vi.mock('@/lib/twilio', () => ({ sendSMS: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
@@ -172,6 +173,14 @@ describe('the pending-payment rule', () => {
     // The paid row is never touched.
     expect(paymentsOf(db).find((row) => row.id === 'pay-first')?.status).toBe('paid')
   })
+
+  it('never expires a row PayPal is holding money against, even when the amount has changed', async () => {
+    const held = pendingTopUp({ transaction_id: 'CAPTURE-HELD', metadata: { capture_status: 'PENDING', purpose: 'top_up' } })
+    const db = seed({ booking: booking({ calculated_price: 90 }), payments: [paidRow(), held] })
+    const result = await enforcePendingPaymentRule(db.client as never, booking({ calculated_price: 90 }))
+    expect(result.expired).toEqual([])
+    expect(paymentsOf(db).find((row) => row.id === 'pay-topup')?.status).toBe('pending')
+  })
 })
 
 describe('createParkingPaymentOrder', () => {
@@ -190,6 +199,22 @@ describe('createParkingPaymentOrder', () => {
     })
     expect(result.approveUrl).toBe('https://paypal.test/approve/topup')
     expect(createSimplePayPalOrder).not.toHaveBeenCalled()
+  })
+
+  it('refuses to replace a pending order PayPal is holding money against', async () => {
+    const held = pendingTopUp({ transaction_id: 'CAPTURE-HELD', metadata: { capture_status: 'PENDING', purpose: 'top_up' } })
+    const db = seed({ payments: [paidRow(), held] })
+    await expect(
+      createParkingPaymentOrder(booking({ calculated_price: 90 }), {
+        returnUrl: 'r',
+        cancelUrl: 'c',
+        client: db.client as never,
+        amount: 15,
+        purpose: 'top_up',
+      })
+    ).rejects.toThrow(/holding this guest's payment/)
+    expect(createSimplePayPalOrder).not.toHaveBeenCalled()
+    expect(paymentsOf(db).find((row) => row.id === 'pay-topup')?.status).toBe('pending')
   })
 
   it('retires a pending order for an old amount and makes one for the new amount', async () => {
@@ -224,7 +249,7 @@ describe('createParkingPaymentOrder', () => {
 describe('captureParkingPayment on a top-up', () => {
   beforeEach(() => {
     vi.mocked(getPayPalOrder).mockResolvedValue(orderFor(30) as never)
-    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-TOPUP', amount: '30.00' } as never)
+    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-TOPUP', amount: '30.00', captureStatus: 'COMPLETED' } as never)
   })
 
   it('captures it, marks the row paid, leaves the booking alone and sends the top-up receipt', async () => {
@@ -283,7 +308,7 @@ describe('captureParkingPayment on a top-up', () => {
     const unpaid = booking({ status: 'pending_payment', payment_status: 'pending', calculated_price: 75 })
     const db = seed({ booking: unpaid, payments: [paidRow({ status: 'pending', transaction_id: null, paid_at: null })] })
     vi.mocked(getPayPalOrder).mockResolvedValue(orderFor(75) as never)
-    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-FIRST', amount: '75.00' } as never)
+    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-FIRST', amount: '75.00', captureStatus: 'COMPLETED' } as never)
 
     const result = await captureParkingPayment(unpaid, 'ORDER-FIRST', { client: db.client as never })
 
@@ -313,7 +338,7 @@ describe('reconcileCapturedParkingPayment on a top-up', () => {
       purchase_units: [
         {
           custom_id: BOOKING_ID,
-          payments: { captures: [{ id: 'CAPTURE-TOPUP', amount: { value: '30.00', currency_code: 'GBP' } }] },
+          payments: { captures: [{ id: 'CAPTURE-TOPUP', status: 'COMPLETED', amount: { value: '30.00', currency_code: 'GBP' } }] },
         },
       ],
     } as never)

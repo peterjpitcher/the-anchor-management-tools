@@ -373,6 +373,20 @@ describe('the closing time in force', () => {
   })
 })
 
+describe('special hours reach the booking horizon (cross-app review, 19 December 2026)', () => {
+  it('serves a special day eleven months out, which the old 90 day window left off', async () => {
+    seed({ specials: [special('2027-11-20', { opens: null, closes: null, is_closed: true, note: 'Private event' })] })
+    const data = await hoursAt('2026-12-19T12:00:00Z')
+    expect(data.specialHours.map((row: { date: string }) => row.date)).toContain('2027-11-20')
+  })
+
+  it('serves the requested date own row even past the horizon', async () => {
+    seed({ specials: [special('2028-03-01', { opens: null, closes: null, is_closed: true, note: 'Far off' })] })
+    const data = await hoursAt('2026-12-19T12:00:00Z', '?date=2028-03-01')
+    expect(data.specialHours.map((row: { date: string }) => row.date)).toContain('2028-03-01')
+  })
+})
+
 describe('the legacy route is cacheable', () => {
   it('lets a shared cache hold it for a minute and serve it stale while it refreshes', async () => {
     vi.setSystemTime(new Date('2026-09-11T13:00:00Z'))

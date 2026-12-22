@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { getErrorMessage } from '@/lib/errors';
 import { checkUserPermission } from './rbac';
 import { logAuditEvent } from './audit';
-import { isProtectedShortLinkSlug } from '@/lib/short-links/routing';
+import { isProtectedShortLinkSlug, protectedShortLinkReason } from '@/lib/short-links/routing';
 import {
   ShortLinkService,
   CreateShortLinkSchema,
@@ -28,7 +28,7 @@ async function getProtectedShortLinkError(id: string): Promise<string | null> {
 
   if (error) throw error;
   if (data && isProtectedShortLinkSlug(data.short_code)) {
-    return `The "${data.short_code}" link powers the guest review funnel, so it can't be changed or removed here.`;
+    return `The "${data.short_code}" link ${protectedShortLinkReason(data.short_code)}, so it can't be changed or removed here.`;
   }
   return null;
 }

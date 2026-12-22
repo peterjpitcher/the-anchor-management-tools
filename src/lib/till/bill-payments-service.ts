@@ -8,7 +8,10 @@ import {
   createStripeTillBillPaymentIntent,
   getStripePublishableKey,
   isStripeConfigured,
+  listStripeRefundsForPaymentIntent,
+  readStripeListedRefund,
   retrieveStripePaymentIntent,
+  type StripeListedRefund,
   retrieveStripeRefund,
   type StripePaymentIntent,
 } from '@/lib/payments/stripe'
@@ -600,6 +603,95 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
     logFailure('Failed to refund a till bill payment', error)
     return INTERNAL()
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stripe webhook safety net: refunds made in the Stripe dashboard
+// ---------------------------------------------------------------------------------------------
+
+/** The request id given to a refund this app learns of from Stripe rather than from the till. */
+export function dashboardRefundRequestId(stripeRefundId: string): string {
+  return `stripe-dashboard:${stripeRefundId}`
+}
+
+/**
+ * Records refunds of a till bill payment that were made outside this app, in the Stripe dashboard,
+ * when Stripe sends `charge.refunded` (cross-app review, 19 December 2026), and takes the later
+ * status of any refund it already holds when Stripe sends `refund.updated` or `refund.failed`, so a
+ * pending refund that fails or is cancelled stops counting against the payment. Without this the row
+ * stayed `completed` with nothing refunded, while the customer had the money back.
+ *
+ * Returns false when the intent is not a till bill payment, so the webhook carries on with its
+ * other ledgers. Idempotent: a refund is recorded once, keyed on its Stripe refund id (unique) and
+ * a fixed request id. A refund this app made itself carries `till_online_payment_id` in its Stripe
+ * metadata and is left to the refund route that made it, so the two never race to record it; only
+ * its status is updated here once the route has saved it.
+ * Throws on a database or Stripe failure, so Stripe retries the event.
+ */
+export async function syncTillBillPaymentRefundsFromStripe(
+  db: Db,
+  paymentIntentId: string,
+  chargeRefunds?: unknown,
+): Promise<boolean> {
+  const { data, error } = await db
+    .from('till_bill_payments')
+    .select(BILL_PAYMENT_COLUMNS)
+    .eq('stripe_payment_intent_id', paymentIntentId)
+    .maybeSingle()
+  if (error) throw new DbFailure('read the bill payment for a Stripe refund', error)
+  const row = (data as BillPaymentRow | null) ?? null
+  if (!row) return false
+
+  // Newer Stripe API versions leave `refunds` off the charge in webhook events, so list them.
+  const listed = Array.isArray((chargeRefunds as { data?: unknown } | null)?.data)
+    ? ((chargeRefunds as { data: unknown[] }).data.map(readStripeListedRefund).filter(Boolean) as StripeListedRefund[])
+    : await listStripeRefundsForPaymentIntent(paymentIntentId)
+
+  let recorded = 0
+  for (const refund of listed) {
+    const madeByTill = Boolean(refund.metadata.till_online_payment_id)
+    const status = refundStatusOf(refund.status) ?? 'pending'
+    const amount = typeof refund.amount === 'number' && Number.isSafeInteger(refund.amount) ? refund.amount : null
+    if (!madeByTill && (amount === null || amount <= 0)) continue
+
+    const { data: existing, error: existingError } = await db
+      .from('till_bill_payment_refunds')
+      .select(REFUND_COLUMNS)
+      .eq('stripe_refund_id', refund.id)
+      .maybeSingle()
+    if (existingError) throw new DbFailure('read a dashboard refund', existingError)
+    if (existing) {
+      if ((existing as RefundRow).status !== status) {
+        const { error: statusError } = await db
+          .from('till_bill_payment_refunds')
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq('id', (existing as RefundRow).id)
+        if (statusError) throw new DbFailure('update a dashboard refund', statusError)
+      }
+      continue
+    }
+    // A refund the till asked for is recorded by the refund route that made it; only its later
+    // status (a pending refund that fails or is cancelled) is taken from Stripe here.
+    if (madeByTill) continue
+
+    const { error: insertError } = await db.from('till_bill_payment_refunds').insert({
+      bill_payment_id: row.id,
+      request_id: dashboardRefundRequestId(refund.id),
+      amount_pence: amount as number,
+      stripe_refund_id: refund.id,
+      status,
+    })
+    if (insertError && !isUniqueViolation(insertError)) throw new DbFailure('record a dashboard refund', insertError)
+    if (!insertError) recorded += 1
+  }
+
+  await recomputeRefunded(db, row)
+  if (recorded > 0) {
+    logger.warn('A till bill payment was refunded in the Stripe dashboard; recorded from the webhook', {
+      metadata: { onlinePaymentId: row.till_online_payment_id, refunds: recorded },
+    })
+  }
+  return true
 }
 
 function refundAnswer(row: BillPaymentRow, refund: RefundRow) {

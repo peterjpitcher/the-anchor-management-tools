@@ -452,9 +452,7 @@ export default function ApiKeysManager({
               <li>• POST /api/events/[id]/check-availability - Check availability</li>
               <li>• POST /api/bookings - Create booking</li>
               <li>• GET /api/menu - Full menu</li>
-              <li>• GET /api/menu/specials - Daily specials</li>
               <li>• GET /api/business/hours - Opening hours</li>
-              <li>• GET /api/business/amenities - Venue amenities</li>
             </ul>
           </div>
         </CardBody>
