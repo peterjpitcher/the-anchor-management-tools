@@ -127,7 +127,7 @@ vi.mock('@/lib/logger', () => ({
 import { logAuditEvent } from '@/app/actions/audit'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { cancelEventManualBooking, createEventManualBooking, updateEventManualBookingSeats } from '@/app/actions/events'
+import { cancelEventManualBooking, createEventManualBooking, updateEventManualBookingSeats } from '@/app/actions/event-bookings-staff'
 import { ensureCustomerForPhone } from '@/lib/sms/customers'
 import { createEventManageToken, processEventRefund, updateEventBookingSeatsById } from '@/lib/events/manage-booking'
 import { sendEventBookingSeatUpdateSms } from '@/lib/events/event-payments'

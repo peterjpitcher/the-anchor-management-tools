@@ -16,7 +16,7 @@ import {
   toast,
 } from '@/ds'
 import type { Event } from '@/types/database'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import {
   getEventDoorTakings,
   recordEventBookingAttendance,

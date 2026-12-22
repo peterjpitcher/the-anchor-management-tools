@@ -147,7 +147,7 @@ export async function loadDoorChargeLines(
  * What the bar takes for a booking still to pay on a night paid in advance: every ticket at the
  * full price of its type, never the online price (owner decision EV-02, 4 July 2026), or the
  * event's full price for each seat when the booking has no ticket lines. It is the amount Cash Paid
- * and Card Paid record (resolveManualDoorChargeAmount in src/app/actions/events.ts), so the kiosk
+ * and Card Paid record (resolveManualDoorChargeAmount in src/app/actions/event-booking-payments.ts), so the kiosk
  * and the printed lists ask for the same money. They used to show the online price: on the tasting
  * night of 20 November 2026 a party of four was "£160 due" on paper and £180 at the till.
  */

@@ -12,7 +12,7 @@ vi.mock('@/app/actions/audit', () => audit)
 const rbac = vi.hoisted(() => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/app/actions/rbac', () => rbac)
 const eventsActions = vi.hoisted(() => ({ markEventBookingPaidManually: vi.fn() }))
-vi.mock('@/app/actions/events', () => eventsActions)
+vi.mock('@/app/actions/event-booking-payments', () => eventsActions)
 const service = vi.hoisted(() => ({ createBooking: vi.fn() }))
 vi.mock('@/services/event-bookings', () => ({
   EventBookingService: { createBooking: service.createBooking, normalizeBookingMode: () => 'general' },

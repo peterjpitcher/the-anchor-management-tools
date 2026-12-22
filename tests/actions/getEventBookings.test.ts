@@ -59,7 +59,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-import { getEventBookings } from '@/app/actions/events'
+import { getEventBookings } from '@/app/actions/event-bookings-staff'
 
 describe('getEventBookings', () => {
   beforeEach(() => {

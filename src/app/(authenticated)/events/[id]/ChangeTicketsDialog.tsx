@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Checkbox, Fieldset, Input, Modal, PageLoading, Radio, Select, toast } from '@/ds'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import {
   addEventBookingGuests,
   changeEventBookingTicketType,
   getEventBookingTicketChangeOptions,
   removeEventBookingGuests,
-} from '@/app/actions/events'
+} from '@/app/actions/event-booking-tickets'
 
 type Options = Extract<Awaited<ReturnType<typeof getEventBookingTicketChangeOptions>>, { success: true }>['data']
 type Mode = 'remove' | 'add' | 'change'

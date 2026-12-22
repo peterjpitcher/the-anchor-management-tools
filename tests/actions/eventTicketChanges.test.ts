@@ -65,12 +65,12 @@ vi.mock('@/lib/supabase/admin', () => ({
 }))
 
 import { revalidatePath } from 'next/cache'
+import { decideNoEventRefund } from '@/app/actions/event-booking-payments'
 import {
   addEventBookingGuests,
   changeEventBookingTicketType,
-  decideNoEventRefund,
   removeEventBookingGuests,
-} from '@/app/actions/events'
+} from '@/app/actions/event-booking-tickets'
 
 const BOOKING_ID = '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01'
 const GUEST_ID = '8b3b8e12-ac5a-4f9e-9c69-3a3c5b5e9f34'

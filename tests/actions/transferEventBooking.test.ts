@@ -79,7 +79,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-import { transferEventBooking } from '@/app/actions/events'
+import { transferEventBooking } from '@/app/actions/event-booking-transfer'
 
 describe('transferEventBooking (BK-028)', () => {
   beforeEach(() => {

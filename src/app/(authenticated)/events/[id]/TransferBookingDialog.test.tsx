@@ -8,7 +8,7 @@ const actions = vi.hoisted(() => ({
 }))
 
 vi.mock('@/app/actions/event-transfer-targets', () => ({ getEventTransferTargets: actions.getEventTransferTargets }))
-vi.mock('@/app/actions/events', () => ({
+vi.mock('@/app/actions/event-booking-transfer', () => ({
   getEventTransferPreview: actions.getEventTransferPreview,
   transferEventBooking: actions.transferEventBooking,
 }))

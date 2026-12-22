@@ -1,7 +1,7 @@
 'use client'
 
 import { Modal } from '@/ds'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import type { BookingQuestion } from '@/lib/events/booking-questions'
 import { EventAttendeesEditor } from './EventAttendeesEditor'
 

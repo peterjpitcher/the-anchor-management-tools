@@ -32,22 +32,23 @@ import {
 import type { DescriptionListItem } from '@/ds'
 import { Icon } from '@/ds/icons'
 import type { Event } from '@/types/database'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import { filterEventBookings } from '@/lib/events/attendee-search'
 import type { EventMarketingLink } from '@/app/actions/event-marketing-links'
 import type { EventMarketingMessage } from '@/app/actions/event-marketing-messages'
 import type { EventCategory } from '@/types/event-categories'
+import { getEventById, deleteEvent } from '@/app/actions/events'
 import {
-  getEventById,
-  decideNoEventRefund,
   getEventBookings,
   updateEventManualBookingSeats,
   cancelEventManualBooking,
+} from '@/app/actions/event-bookings-staff'
+import {
+  decideNoEventRefund,
   getEventBookingRefundInfo,
   markEventBookingPaidManually,
   getEventBookingDoorCharge,
-  deleteEvent,
-} from '@/app/actions/events'
+} from '@/app/actions/event-booking-payments'
 import {
   generateEventMarketingLinks,
 } from '@/app/actions/event-marketing-links'
