@@ -15,8 +15,8 @@ vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn().mockResolvedValue
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
-vi.mock('@/app/actions/rota-settings', () => ({
-  getRotaSettings: vi.fn().mockResolvedValue({ accountantEmail: 'accounts@example.com', managerEmail: 'manager@example.com' }),
+vi.mock('@/lib/rota/settings-loader', () => ({
+  loadRotaSettings: vi.fn().mockResolvedValue({ accountantEmail: 'accounts@example.com', managerEmail: 'manager@example.com' }),
 }))
 vi.mock('@/lib/rota/excel-export', () => ({
   buildPayrollWorkbook: vi.fn().mockResolvedValue(Buffer.from('xlsx')),

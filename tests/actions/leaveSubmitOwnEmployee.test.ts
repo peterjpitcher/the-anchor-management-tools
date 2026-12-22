@@ -11,7 +11,8 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/current-user', () => ({ getCurrentUser: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
-vi.mock('@/app/actions/rota-settings', () => ({ getRotaSettings: vi.fn() }))
+vi.mock('@/lib/rota/settings-loader', () => ({ loadRotaSettings: vi.fn() }))
+vi.mock('@/lib/portal/worker', () => ({ getPortalWorker: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/rota/email-templates', () => ({
   buildHolidaySubmittedEmailHtml: vi.fn(),
@@ -26,7 +27,8 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentUser } from '@/lib/supabase/current-user'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings as getRotaSettings } from '@/lib/rota/settings-loader'
+import { getPortalWorker } from '@/lib/portal/worker'
 import { submitLeaveRequest } from '@/app/actions/leave'
 
 const OWN_EMPLOYEE = '33333333-3333-4333-8333-333333333333'
@@ -54,6 +56,7 @@ let insertedRequests: Array<Record<string, unknown>>
 
 /** The session client: the caller's own employee row, no overlapping leave, inserts succeed. */
 function sessionClient(ownEmployee: string | null): void {
+  ;(getPortalWorker as unknown as Mock).mockResolvedValue(ownEmployee ? { userId: 'user-1', employeeId: ownEmployee } : null)
   ;(createClient as unknown as Mock).mockResolvedValue({
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }) },
     from: vi.fn((table: string) => {
