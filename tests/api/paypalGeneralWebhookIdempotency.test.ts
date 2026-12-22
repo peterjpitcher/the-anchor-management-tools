@@ -46,6 +46,7 @@ import {
 } from '@/lib/api/idempotency'
 import { handleInvoiceCapture, handleInvoiceDenied } from '@/lib/paypal-domains/invoices'
 import { POST } from '@/app/api/webhooks/paypal/route'
+import { runAsPassedOnEvent } from '@/lib/handover/forwardedEvent'
 
 const webhookLogInsert = vi.fn(async () => ({ error: null }))
 
@@ -211,5 +212,37 @@ describe('the canonical PayPal webhook', () => {
     expect(webhookLogInsert).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'unrouted' }),
     )
+  })
+})
+
+describe('an event passed on by the new app (SW-19)', () => {
+  beforeEach(() => {
+    vi.mocked(verifyPayPalWebhookDetailed).mockResolvedValue({ outcome: 'signature_rejected' } as never)
+  })
+
+  it('is processed without asking PayPal to check the signature', async () => {
+    ;(claimIdempotencyKey as unknown as Mock).mockResolvedValue({ state: 'claimed' })
+
+    const response = await runAsPassedOnEvent(() => POST(request(INVOICE_CAPTURE)))
+
+    expect(response.status).toBe(200)
+    expect(handleInvoiceCapture).toHaveBeenCalledTimes(1)
+    expect(verifyPayPalWebhookDetailed).not.toHaveBeenCalled()
+  })
+
+  it('is a duplicate the second time', async () => {
+    ;(claimIdempotencyKey as unknown as Mock).mockResolvedValue({ state: 'replay', response: {} })
+
+    const response = await runAsPassedOnEvent(() => POST(request(INVOICE_CAPTURE)))
+
+    await expect(response.json()).resolves.toMatchObject({ duplicate: true })
+    expect(handleInvoiceCapture).not.toHaveBeenCalled()
+  })
+
+  it('leaves the direct path checking the signature', async () => {
+    const response = await POST(request(INVOICE_CAPTURE))
+
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect(handleInvoiceCapture).not.toHaveBeenCalled()
   })
 })
