@@ -31,6 +31,8 @@ const OPEN_SESSION_COLUMNS = 'id, employee_id, clock_in_at';
 /** The employee fields the identity check may need. */
 interface ClockEmployee {
   timeclock_pin_hash?: string | null;
+  mobile_number?: string | null;
+  phone_number?: string | null;
 }
 
 export type ClockIdentity =
@@ -81,7 +83,7 @@ export async function performClockIn(employeeId: string, identity: ClockIdentity
 
   const { data: employee, error: employeeError } = await supabase
     .from('employees')
-    .select('employee_id, status, employment_end_date, timeclock_pin_hash')
+    .select('employee_id, status, employment_end_date, mobile_number, phone_number, timeclock_pin_hash')
     .eq('employee_id', employeeId)
     .single();
   if (!employee) {
@@ -188,7 +190,7 @@ export async function performClockOut(employeeId: string, identity: ClockIdentit
 
   const { data: employee, error: employeeError } = await supabase
     .from('employees')
-    .select('employee_id, status, timeclock_pin_hash')
+    .select('employee_id, status, mobile_number, phone_number, timeclock_pin_hash')
     .eq('employee_id', employeeId)
     .single();
   if (!employee) {

@@ -1,11 +1,11 @@
 // The public kiosk counts wrong PINs per employee and per address and locks PIN entry after
 // 5 wrong PINs for one employee (or 30 from one address) in 15 minutes. An employee with no PIN
-// set is refused with words that send them to a manager: the phone last-four fallback is gone.
+// set can still use the last four digits of their phone, under the same lockout.
 // Upstash is not configured here, so the per-server-copy counter is the one in use.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ ip: '203.0.113.1', pinHash: null as string | null }))
+const state = vi.hoisted(() => ({ ip: '203.0.113.1', pinHash: null as string | null, mobile: null as string | null }))
 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': state.ip }),
@@ -27,7 +27,7 @@ vi.mock('@/lib/supabase/admin', () => ({
         select: () => ({
           eq: (_column: string, employeeId: string) => ({
             single: async () => ({
-              data: { employee_id: employeeId, status: 'Active', employment_end_date: null, timeclock_pin_hash: state.pinHash },
+              data: { employee_id: employeeId, status: 'Active', employment_end_date: null, timeclock_pin_hash: state.pinHash, mobile_number: state.mobile },
               error: null,
             }),
           }),
@@ -50,6 +50,7 @@ beforeEach(() => {
   run += 1
   state.ip = `203.0.113.${run}`
   state.pinHash = PIN_HASH
+  state.mobile = null
 })
 
 describe('timeclock wrong-PIN lockout', () => {
@@ -87,12 +88,15 @@ describe('timeclock wrong-PIN lockout', () => {
     await expect(clockIn(`emp-fresh-${run}`, '1234')).resolves.toEqual({ success: false, error: LOCKED })
   })
 
-  it('refuses an employee with no PIN set, whatever they type, and points them to a manager', async () => {
+  it('accepts the phone last four when no PIN is set, and locks after 5 wrong tries', async () => {
     state.pinHash = null
+    state.mobile = '07700 900123'
+    const employee = `emp-nopin-${run}`
 
-    const result = await clockIn(`emp-nopin-${run}`, '1234')
-
-    expect(result.success).toBe(false)
-    expect(!result.success && result.error).toMatch(/Ask a manager to set one/)
+    await expect(clockIn(employee, '0123')).resolves.toEqual({ success: false, error: PAST_IDENTITY })
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(clockIn(employee, '9999')).resolves.toEqual({ success: false, error: WRONG })
+    }
+    await expect(clockIn(employee, '0123')).resolves.toEqual({ success: false, error: LOCKED })
   })
 })

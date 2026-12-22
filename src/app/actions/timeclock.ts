@@ -10,7 +10,7 @@ import { toZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { revalidatePath } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { checkUserPermission } from '@/app/actions/rbac';
-import { normalizeTimeclockPin, verifyTimeclockPin } from '@/lib/timeclock/pin';
+import { normalizeTimeclockPin, phoneLastFourMatchesPin, verifyTimeclockPin } from '@/lib/timeclock/pin';
 import { isPinEntryLocked, PIN_LOCKED_MESSAGE, recordWrongPin } from '@/lib/timeclock/pin-attempts';
 import { loadOpenSessions, type OpenSessionWithName } from '@/lib/timeclock/open-sessions';
 import { hasPremium } from '@/lib/rota/pay-calculator';
@@ -72,12 +72,14 @@ async function canUseManagerFohKioskTimeclock(): Promise<boolean> {
 
 /** Shown for any wrong PIN, whoever is chosen: it says nothing about the employee's record. */
 const WRONG_PIN_MESSAGE = 'That PIN is not right. Try again, or ask a manager.';
-const NO_PIN_SET_MESSAGE =
-  'You do not have a timeclock PIN yet. Ask a manager to set one for you on your employee record.';
 
 async function verifyClockIdentity(
   employeeId: string,
-  employee: { timeclock_pin_hash?: string | null },
+  employee: {
+    timeclock_pin_hash?: string | null;
+    mobile_number?: string | null;
+    phone_number?: string | null;
+  },
   pin?: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const normalizedPin = normalizeTimeclockPin(pin);
@@ -87,13 +89,14 @@ async function verifyClockIdentity(
       return { ok: false, error: PIN_LOCKED_MESSAGE };
     }
 
-    // No PIN set: refused. The kiosk used to accept the last four digits of the employee's phone
-    // number here, which anyone with a staff phone list could type.
-    if (!employee.timeclock_pin_hash) {
-      return { ok: false, error: NO_PIN_SET_MESSAGE };
-    }
+    // No PIN set: the last four digits of the employee's phone still work, by owner decision
+    // (22 Dec 2026), until every member of staff has a PIN. Wrong guesses count towards the same
+    // lockout as a set PIN.
+    const matches = employee.timeclock_pin_hash
+      ? verifyTimeclockPin(normalizedPin, employee.timeclock_pin_hash)
+      : phoneLastFourMatchesPin(normalizedPin, employee.mobile_number, employee.phone_number);
 
-    if (verifyTimeclockPin(normalizedPin, employee.timeclock_pin_hash)) {
+    if (matches) {
       return { ok: true };
     }
 

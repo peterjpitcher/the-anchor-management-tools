@@ -36,3 +36,15 @@ export function verifyTimeclockPin(pin: string, storedHash: string | null | unde
   const expected = Buffer.from(expectedHash, 'hex')
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
+
+export function phoneLastFourMatchesPin(pin: string, ...phones: Array<string | null | undefined>): boolean {
+  const normalized = normalizeTimeclockPin(pin)
+  if (!PIN_PATTERN.test(normalized)) {
+    return false
+  }
+
+  return phones.some((phone) => {
+    const digits = normalizeTimeclockPin(phone)
+    return digits.length >= 4 && digits.slice(-4) === normalized
+  })
+}
