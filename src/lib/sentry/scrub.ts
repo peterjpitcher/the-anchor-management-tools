@@ -6,7 +6,7 @@ import type { Breadcrumb, ErrorEvent } from '@sentry/nextjs'
  *
  * The app holds customer names, phones, emails and payment data, and public pages carry signed
  * tokens in the path or the query string. None of that may reach Sentry. Free text cannot be
- * proven clean, so this is a safety net on top of `sendDefaultPii: false`, not a licence to log
+ * proven clean, so this is a safety net on top of `dataCollection` in ./options, not a licence to log
  * personal data.
  */
 
@@ -35,6 +35,9 @@ const OPAQUE_VALUE_PATTERN = /^[A-Za-z0-9._~+/=-]{20,}$/
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // A path segment that is a signed token (/sign/<token>, /g/<token>/..., /invoice-portal/<token>).
 const OPAQUE_SEGMENT_PATTERN = /^[A-Za-z0-9._~%+=-]{24,}$/
+
+// The visitor's internet address, under any of its usual names.
+const IP_KEY_PATTERN = /^(client|remote|user|visitor)?[_-]?ip([_-]?addr(ess)?)?$|^remote[_-]?addr$|forwarded[_-]?for$/i
 
 const MAX_DEPTH = 8
 
@@ -96,10 +99,11 @@ export function scrubUrl(url: string): string {
 
 /** Recursively scrubs strings and drops values held under sensitive keys. Never mutates input. */
 function scrubValue(value: unknown, depth = 0, key?: string): unknown {
-  if (key && SENSITIVE_KEY_PATTERN.test(key) && value !== null && value !== undefined) {
+  if (key && (SENSITIVE_KEY_PATTERN.test(key) || IP_KEY_PATTERN.test(key)) && value !== null && value !== undefined) {
     return REDACTED
   }
-  if (typeof value === 'string') return scrubText(value)
+  // A bare path, such as the request_path Next.js puts in an event's contexts, can hold a signed token.
+  if (typeof value === 'string') return scrubText(value.startsWith('/') ? scrubUrl(value) : value)
   if (value === null || typeof value !== 'object') return value
   if (depth >= MAX_DEPTH) return '[truncated]'
   if (Array.isArray(value)) return value.map((entry) => scrubValue(entry, depth + 1))
@@ -116,15 +120,9 @@ export function scrubRecord(record: Record<string, unknown>): Record<string, unk
   return scrubValue(record) as Record<string, unknown>
 }
 
-const DROPPED_HEADERS = new Set([
-  'authorization',
-  'cookie',
-  'set-cookie',
-  'proxy-authorization',
-  'x-api-key',
-  'x-forwarded-for',
-  'x-real-ip',
-])
+// Named, not refused: Vercel and Next.js put the visitor's address and the page's whole path, signed
+// token included, in headers of their own (x-vercel-forwarded-for, next-url), and may add more.
+const KEPT_HEADERS = new Set(['user-agent', 'referer', 'host'])
 
 /**
  * Sentry `beforeBreadcrumb`. Console breadcrumbs are dropped: our logger prints a context blob
@@ -146,6 +144,11 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
   return next
 }
 
+/** Built files keep their long names, which stack traces need. Only a page's own address is scrubbed. */
+function scrubFrameFile(file: string): string {
+  return /^https?:/i.test(file) && !file.includes('/_next/') ? scrubUrl(file) : file
+}
+
 /**
  * Sentry `beforeSend`. Removes cookies, authorisation headers and request bodies; redacts
  * token-like URL parts, emails and phone numbers in messages, exception values, breadcrumbs, extra
@@ -158,9 +161,11 @@ export function scrubEvent<T extends ErrorEvent>(event: T): T {
     const request = { ...next.request }
     delete request.cookies
     delete request.data
+    // Holds REMOTE_ADDR, the visitor's internet address.
+    delete request.env
     if (request.headers) {
       request.headers = Object.fromEntries(
-        Object.entries(request.headers).filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase())),
+        Object.entries(request.headers).filter(([name]) => KEPT_HEADERS.has(name.toLowerCase())),
       )
       if (typeof request.headers.referer === 'string') request.headers.referer = scrubUrl(request.headers.referer)
       if (typeof request.headers.Referer === 'string') request.headers.Referer = scrubUrl(request.headers.Referer)
@@ -183,9 +188,24 @@ export function scrubEvent<T extends ErrorEvent>(event: T): T {
   if (next.exception?.values) {
     next.exception = {
       ...next.exception,
-      values: next.exception.values.map((entry) =>
-        typeof entry.value === 'string' ? { ...entry, value: scrubText(entry.value) } : entry,
-      ),
+      values: next.exception.values.map((entry) => ({
+        ...entry,
+        ...(typeof entry.value === 'string' ? { value: scrubText(entry.value) } : {}),
+        ...(entry.stacktrace?.frames
+          ? {
+              stacktrace: {
+                ...entry.stacktrace,
+                // A script written into a page is named by the page's own address.
+                frames: entry.stacktrace.frames.map((frame) => ({
+                  ...frame,
+                  vars: undefined,
+                  ...(frame.filename ? { filename: scrubFrameFile(frame.filename) } : {}),
+                  ...(frame.abs_path ? { abs_path: scrubFrameFile(frame.abs_path) } : {}),
+                })),
+              },
+            }
+          : {}),
+      })),
     }
   }
 

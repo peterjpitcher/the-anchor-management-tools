@@ -1,26 +1,27 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { 
-  getCustomerLabels, 
+import { useState, useEffect, useCallback, useRef } from 'react'
+import {
+  getCustomerLabels,
   getCustomerLabelAssignments,
   assignLabelToCustomer,
   removeLabelFromCustomer,
   type CustomerLabel,
   type CustomerLabelAssignment
 } from '@/app/actions/customer-labels'
-import { Button, Dropdown, DropdownItem, PageLoading, toast, Icon } from '@/ds'
+import { Button, Dropdown, DropdownItem, LabelChip, PageLoading, toast, Icon } from '@/ds'
 
 interface CustomerLabelSelectorProps {
   customerId: string
+  /** Without it the labels show as read-only chips: no remove buttons and no Add Label menu. */
   canEdit?: boolean
   onLabelsChange?: (labels: CustomerLabelAssignment[]) => void
   initialLabels?: CustomerLabel[]
   initialAssignments?: CustomerLabelAssignment[]
 }
 
-export function CustomerLabelSelector({ 
-  customerId, 
+export function CustomerLabelSelector({
+  customerId,
   canEdit = false,
   onLabelsChange,
   initialLabels,
@@ -30,6 +31,16 @@ export function CustomerLabelSelector({
   const [customerLabels, setCustomerLabels] = useState<CustomerLabelAssignment[]>(initialAssignments ?? [])
   const [loading, setLoading] = useState(!(initialLabels && initialAssignments))
   const [assigningLabel, setAssigningLabel] = useState<string | null>(null)
+  const [removingLabel, setRemovingLabel] = useState<string | null>(null)
+  // Callers pass an inline arrow, a new function every render. Held in a ref so the load
+  // effect below does not re-run (and refetch) on every parent render.
+  const onLabelsChangeRef = useRef(onLabelsChange)
+  onLabelsChangeRef.current = onLabelsChange
+
+  const applyAssignments = useCallback((next: CustomerLabelAssignment[]) => {
+    setCustomerLabels(next)
+    onLabelsChangeRef.current?.(next)
+  }, [])
 
   const loadData = useCallback(async () => {
     try {
@@ -43,15 +54,14 @@ export function CustomerLabelSelector({
         setAllLabels(labelsResult.data)
       }
       if (assignmentsResult.data) {
-        setCustomerLabels(assignmentsResult.data)
-        onLabelsChange?.(assignmentsResult.data)
+        applyAssignments(assignmentsResult.data)
       }
     } catch (error) {
       console.error('Error loading labels:', error)
     } finally {
       setLoading(false)
     }
-  }, [customerId, onLabelsChange])
+  }, [customerId, applyAssignments])
 
   async function handleAssignLabel(labelId: string) {
     setAssigningLabel(labelId)
@@ -65,7 +75,20 @@ export function CustomerLabelSelector({
         toast.error(result.error)
       } else {
         toast.success('Label assigned')
-        await loadData()
+        // The action only reports success, so add the assignment here rather than refetching
+        // every label and assignment. The id is local; removal goes by label id.
+        const label = allLabels.find((l) => l.id === labelId)
+        applyAssignments([
+          ...customerLabels,
+          {
+            id: `local-${labelId}`,
+            customer_id: customerId,
+            label_id: labelId,
+            assigned_at: new Date().toISOString(),
+            auto_assigned: false,
+            label,
+          },
+        ])
       }
     } catch (error) {
       toast.error('Failed to assign label')
@@ -75,34 +98,37 @@ export function CustomerLabelSelector({
   }
 
   async function handleRemoveLabel(labelId: string) {
+    setRemovingLabel(labelId)
     try {
       const result = await removeLabelFromCustomer(customerId, labelId)
-      
+
       if (result.error) {
         toast.error(result.error)
       } else {
         toast.success('Label removed')
-        await loadData()
+        applyAssignments(customerLabels.filter((assignment) => assignment.label_id !== labelId))
       }
     } catch (error) {
       toast.error('Failed to remove label')
+    } finally {
+      setRemovingLabel(null)
     }
   }
 
-  const assignedLabelIds = customerLabels.map(cl => cl.label_id)
-  const availableLabels = allLabels.filter(l => !assignedLabelIds.includes(l.id))
+  const assignedLabelIds = new Set(customerLabels.map(cl => cl.label_id))
+  const availableLabels = allLabels.filter(l => !assignedLabelIds.has(l.id))
 
   useEffect(() => {
     if (initialLabels && initialAssignments && initialAssignments.every(a => a.customer_id === customerId)) {
+      // The caller already holds these, so there is nothing to tell it.
       setAllLabels(initialLabels)
       setCustomerLabels(initialAssignments)
-      onLabelsChange?.(initialAssignments)
       setLoading(false)
       return
     }
 
-    loadData()
-  }, [customerId, initialAssignments, initialLabels, loadData, onLabelsChange])
+    void loadData()
+  }, [customerId, initialAssignments, initialLabels, loadData])
 
   if (loading) {
     return <PageLoading inline label="Loading labels" className="py-4" />
@@ -113,37 +139,18 @@ export function CustomerLabelSelector({
       {/* Assigned Labels */}
       <div className="flex flex-wrap gap-2">
         {customerLabels.map((assignment) => {
-          const label = assignment.label as CustomerLabel
+          const label = assignment.label
           if (!label) return null
 
           return (
-            <span
+            <LabelChip
               key={assignment.id}
-              className="inline-flex items-center rounded-pill px-3 py-1 text-xs font-medium"
-              style={{ 
-                backgroundColor: `${label.color}20`,
-                color: label.color
-              }}
-            >
-              <Icon name="tag" size={12} className="mr-1" />
-              {label.name}
-              {assignment.auto_assigned && (
-                <span className="ml-1 text-xs opacity-70">(auto)</span>
-              )}
-              {canEdit && !assignment.auto_assigned && (
-                // A plain button: it is the remove control inside a chip drawn in the label's
-                // saved colour. The DS has no removable Badge, and even a small DS IconButton is
-                // a full button height, taller than the chip on desktop. (On phones the global
-                // touch floor in globals.css gives every button 44px, this one included.)
-                <button type="button"
-                  onClick={() => handleRemoveLabel(label.id)}
-                  aria-label={`Remove ${label.name}`}
-                  className="ml-1 rounded-full hover:opacity-70 focus-visible:outline-hidden focus-visible:shadow-ring"
-                >
-                  <Icon name="x" size={12} className="block" />
-                </button>
-              )}
-            </span>
+              name={label.name}
+              color={label.color}
+              autoAssigned={assignment.auto_assigned}
+              removing={removingLabel === label.id}
+              onRemove={canEdit && !assignment.auto_assigned ? () => void handleRemoveLabel(label.id) : undefined}
+            />
           )
         })}
 

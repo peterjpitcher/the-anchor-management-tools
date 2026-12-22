@@ -1,8 +1,8 @@
-import { CustomerWithLoyalty } from '@/lib/customerUtils'
-import { Icon } from '@/ds'
+import type { Customer } from '@/types/database'
 
 interface CustomerNameProps {
-  customer: CustomerWithLoyalty
+  /** Only the name and mobile are read, so any customer-shaped row will do. */
+  customer: Pick<Customer, 'first_name' | 'last_name' | 'mobile_number'>
   showMobile?: boolean
   className?: string
 }
@@ -13,9 +13,6 @@ export function CustomerName({ customer, showMobile = false, className = '' }: C
     <span className={className}>
       {fullName || customer.first_name}
       {showMobile && customer.mobile_number ? ` (${customer.mobile_number})` : ''}
-      {customer.isLoyal && (
-        <Icon name="star" size={16} className="inline-block ml-1 text-cat-6 fill-current" label="Loyal customer" />
-      )}
     </span>
   )
 }

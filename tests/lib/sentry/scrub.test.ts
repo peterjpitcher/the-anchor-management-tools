@@ -147,4 +147,50 @@ describe('scrubEvent', () => {
     expect(event.request?.cookies).toEqual({ session: 'abc' })
     expect(event.user?.email).toBe('jane@example.com')
   })
+
+  const TOKEN = 'Zk3fixtureTokenThatIsFortyThreeCharacters-_'
+  const ADDRESS = '203.0.113.7'
+
+  it('never sends the visitor internet address, whatever it is called', () => {
+    const out = scrubEvent({
+      ...event,
+      request: {
+        url: 'https://x.test/',
+        env: { REMOTE_ADDR: ADDRESS },
+        headers: {
+          'x-forwarded-for': ADDRESS,
+          'X-Real-IP': ADDRESS,
+          'x-vercel-forwarded-for': ADDRESS,
+          'x-vercel-proxied-for': ADDRESS,
+          forwarded: `for=${ADDRESS}`,
+          'cf-connecting-ip': ADDRESS,
+          'x-vercel-ip-city': 'Staines',
+          'user-agent': 'Mozilla',
+        },
+      },
+      extra: { ip: ADDRESS, ipAddress: ADDRESS, client_ip: ADDRESS, remoteAddr: ADDRESS, zip: 'kept', description: 'kept' },
+      user: { id: 'user-1', ip_address: ADDRESS, geo: { city: 'Staines' } },
+    })
+    expect(JSON.stringify(out)).not.toContain(ADDRESS)
+    expect(JSON.stringify(out)).not.toContain('Staines')
+    expect(out.extra).toMatchObject({ zip: 'kept', description: 'kept' })
+  })
+
+  it('redacts a guest link token in the contexts, headers and stack frames Next.js fills in', () => {
+    const chunk = 'https://x.test/_next/static/chunks/a-long-built-file-name-0123456789abcdef.js'
+    const out = scrubEvent({
+      ...event,
+      request: {
+        url: `https://x.test/g/${TOKEN}/card`,
+        headers: { 'next-url': `/g/${TOKEN}/card`, referer: `https://x.test/g/${TOKEN}` },
+      },
+      contexts: { nextjs: { request_path: `/g/${TOKEN}/card`, route_path: '/g/[token]/card' } },
+      exception: {
+        values: [{ type: 'Error', value: 'x', stacktrace: { frames: [{ filename: `https://x.test/g/${TOKEN}` }, { filename: chunk }] } }],
+      },
+    })
+    expect(JSON.stringify(out)).not.toContain(TOKEN)
+    expect(out.contexts?.nextjs).toEqual({ request_path: '/g/:token/card', route_path: '/g/[token]/card' })
+    expect(out.exception?.values?.[0]?.stacktrace?.frames?.[1]?.filename).toBe(chunk)
+  })
 })

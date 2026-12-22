@@ -6,6 +6,14 @@ import { checkUserPermission } from './rbac'
 import { logAuditEvent } from './audit'
 import { sendStaffOneOffEmail } from '@/lib/email/staff-one-off-email'
 import { revalidatePath } from 'next/cache'
+import { z } from 'zod'
+
+const MAX_SUBJECT_LENGTH = 200
+const MAX_BODY_LENGTH = 10_000
+
+function isUuid(value: unknown): value is string {
+  return z.string().uuid().safeParse(value).success
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
@@ -55,15 +63,27 @@ export async function sendCustomerEmail(
     return { error: 'Insufficient permissions' }
   }
 
-  const trimmedSubject = subject.trim()
-  const trimmedBody = body.trim()
+  if (!isUuid(customerId)) {
+    return { error: 'Customer not found' }
+  }
+
+  const trimmedSubject = typeof subject === 'string' ? subject.trim() : ''
+  const trimmedBody = typeof body === 'string' ? body.trim() : ''
 
   if (!trimmedSubject) {
     return { error: 'Subject is required' }
   }
 
+  if (trimmedSubject.length > MAX_SUBJECT_LENGTH) {
+    return { error: `Subject must be ${MAX_SUBJECT_LENGTH} characters or fewer` }
+  }
+
   if (!trimmedBody) {
     return { error: 'Message body is required' }
+  }
+
+  if (trimmedBody.length > MAX_BODY_LENGTH) {
+    return { error: `Message must be ${MAX_BODY_LENGTH.toLocaleString('en-GB')} characters or fewer` }
   }
 
   try {
