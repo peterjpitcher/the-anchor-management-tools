@@ -639,6 +639,23 @@
   "auth": "other"
  },
  {
+  "path": "/api/handover/consent-events",
+  "module": "api/handover/consent-events/route",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/handover/events/[provider]",
+  "module": "api/handover/events/[provider]/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/invoices/[id]/pdf",
   "module": "api/invoices/[id]/pdf/route",
   "methods": [
