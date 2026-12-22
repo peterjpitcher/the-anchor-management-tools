@@ -146,6 +146,7 @@ BEGIN
     UPDATE public.customers SET
       sms_status = CASE WHEN p_scope = 'all' AND sms_status IS DISTINCT FROM 'sms_deactivated' THEN 'opted_out' ELSE sms_status END,
       sms_opt_in = CASE WHEN p_scope = 'all' THEN false ELSE sms_opt_in END,
+      sms_opted_out_at = CASE WHEN p_scope = 'all' THEN COALESCE(sms_opted_out_at, p_occurred_at) ELSE sms_opted_out_at END,
       marketing_sms_opt_in = false,
       marketing_sms_opted_out_at = COALESCE(marketing_sms_opted_out_at, p_occurred_at)
     WHERE mobile_e164 = p_address;
@@ -153,7 +154,7 @@ BEGIN
     -- A deactivated number stays deactivated (SW-5).
     UPDATE public.customers SET sms_status = 'active'
     WHERE mobile_e164 = p_address AND sms_status = 'opted_out'
-      AND COALESCE(marketing_sms_opted_out_at, '-infinity') <= p_occurred_at;
+      AND COALESCE(sms_opted_out_at, marketing_sms_opted_out_at, '-infinity') <= p_occurred_at;
   ELSIF p_channel = 'sms' THEN
     UPDATE public.customers SET marketing_sms_opted_out_at = NULL
     WHERE mobile_e164 = p_address AND marketing_sms_opted_out_at <= p_occurred_at;
@@ -161,13 +162,14 @@ BEGIN
     UPDATE public.customers SET
       whatsapp_status = CASE WHEN p_scope = 'all' THEN 'opted_out' ELSE whatsapp_status END,
       whatsapp_opt_in = CASE WHEN p_scope = 'all' THEN false ELSE whatsapp_opt_in END,
+      whatsapp_opted_out_at = CASE WHEN p_scope = 'all' THEN COALESCE(whatsapp_opted_out_at, p_occurred_at) ELSE whatsapp_opted_out_at END,
       marketing_whatsapp_opt_in = false,
       marketing_whatsapp_opted_out_at = COALESCE(marketing_whatsapp_opted_out_at, p_occurred_at)
     WHERE mobile_e164 = p_address;
   ELSIF p_channel = 'whatsapp' AND p_scope = 'all' THEN
     UPDATE public.customers SET whatsapp_status = 'active'
     WHERE mobile_e164 = p_address AND whatsapp_status = 'opted_out'
-      AND COALESCE(marketing_whatsapp_opted_out_at, '-infinity') <= p_occurred_at;
+      AND COALESCE(whatsapp_opted_out_at, marketing_whatsapp_opted_out_at, '-infinity') <= p_occurred_at;
   ELSIF p_channel = 'whatsapp' THEN
     UPDATE public.customers SET marketing_whatsapp_opted_out_at = NULL
     WHERE mobile_e164 = p_address AND marketing_whatsapp_opted_out_at <= p_occurred_at;

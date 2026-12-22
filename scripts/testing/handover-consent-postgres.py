@@ -29,7 +29,7 @@ create table public.customers (
   marketing_sms_opt_in boolean not null default false, marketing_whatsapp_opt_in boolean not null default false,
   marketing_email_opt_in boolean not null default false,
   marketing_sms_opted_out_at timestamptz, marketing_whatsapp_opted_out_at timestamptz,
-  marketing_email_opted_out_at timestamptz
+  marketing_email_opted_out_at timestamptz, sms_opted_out_at timestamptz, whatsapp_opted_out_at timestamptz
 );
 create table public.email_suppressions (
   email text primary key, reason text not null, updated_at timestamptz not null default now()
@@ -39,6 +39,7 @@ create function public.create_private_booking_invoice_atomic(
   uuid, date, date, text, text, jsonb, jsonb, uuid) returns jsonb language plpgsql as $$
 declare v public.invoices;
 begin
+  -- This app's own next number, which an earlier invoice may already hold.
   insert into public.invoices (invoice_number) values ('OLD-1') returning * into v;
   return jsonb_build_object('created', true, 'invoice', to_jsonb(v));
 end $$;
@@ -113,9 +114,13 @@ def main() -> None:
             sql("update public.customers set whatsapp_status = 'opted_out' where id = 1;")
             check("select count(*) from public.handover_consent_events where channel = 'whatsapp';", '1', 'a WhatsApp stop is recorded')
 
+            sql("insert into public.invoices (invoice_number) values ('OLD-1');")
             check("select (public.handover_create_private_booking_invoice('INV-NEW1', gen_random_uuid(), current_date, current_date, 'r', 'held_separately', '[]', '{}', gen_random_uuid())->'invoice'->>'invoice_number');",
                   'INV-NEW1', 'a new invoice takes the number it is given')
-            check("select invoice_number from public.invoices;", 'INV-NEW1', 'the number is stored')
+            check("select string_agg(invoice_number, ',' order by invoice_number) from public.invoices;", 'INV-NEW1,OLD-1',
+                  'the given number is stored even when the local next number is taken')
+            sql("insert into public.invoices (invoice_number) values ('PLAIN-1');")
+            check("select count(*) from public.invoices where invoice_number = 'PLAIN-1';", '1', 'any other invoice keeps its own number')
             check("select (public.handover_issue_private_booking_charge_batch('INV-NEW2', gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid())->'invoice'->>'invoice_number');",
                   'KEPT', 'an invoice already issued keeps its number')
             check("select has_function_privilege('anon', 'public.handover_apply_consent_event(text,text,text,text,text,timestamptz,text)', 'execute')::text "
