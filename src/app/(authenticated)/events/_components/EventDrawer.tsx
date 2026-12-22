@@ -5,11 +5,12 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Alert, Drawer, Button, Field, Input, Select, Textarea, DateTimePicker,
-  ConfirmDialog, FormFooter, Spinner, SubHeading, toast, Switch,
+  ConfirmDialog, FormFooter, SubHeading, toast, Switch,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { createEvent, updateEvent } from '@/app/actions/events'
 import { EventNightNotice } from './EventNightNotice'
+import { GenerationProgress, type SeoGenerationPhase } from './GenerationProgress'
 import { generateEventSeoContent } from '@/app/actions/event-content'
 import { parseKeywords, keywordsToDisplay, buildKeywordsUnion } from '@/lib/keywords'
 import { KeywordStrategyCard } from '@/components/features/events/KeywordStrategyCard'
@@ -35,7 +36,7 @@ function splitHighlights(text: string): string[] {
   return text.split(/\n/).map((h) => h.trim()).filter(Boolean)
 }
 
-type GenerationPhase = 'checking' | 'drafting' | null
+type GenerationPhase = SeoGenerationPhase | null
 
 interface PreflightIssue {
   type: 'error' | 'warning'
@@ -212,21 +213,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
   // ── AI content ──
   const [aiLoading, setAiLoading] = useState(false)
   const [generationPhase, setGenerationPhase] = useState<GenerationPhase>(null)
-  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [preflightIssues, setPreflightIssues] = useState<PreflightIssue[]>([])
-
-  // Elapsed timer for generation feedback
-  useEffect(() => {
-    if (!aiLoading) {
-      setElapsedSeconds(0)
-      return
-    }
-    const start = Date.now()
-    const interval = setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - start) / 1000))
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [aiLoading])
 
   // Initialize form when event changes
   useEffect(() => {
@@ -1033,19 +1020,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           </div>
 
           {/* Generation phase feedback */}
-          {aiLoading && generationPhase && (
-            <div className="flex items-center gap-2 text-sm text-text-muted">
-              <Spinner size="sm" />
-              <span>
-                {generationPhase === 'checking' && 'Checking event details…'}
-                {generationPhase === 'drafting' && 'Drafting SEO copy…'}
-                {elapsedSeconds >= 10 && ` (${elapsedSeconds}s)`}
-              </span>
-              {elapsedSeconds >= 30 && (
-                <span className="text-warning-fg">Still working…</span>
-              )}
-            </div>
-          )}
+          {aiLoading && generationPhase && <GenerationProgress phase={generationPhase} />}
 
           {/* Preflight issues */}
           {preflightIssues.length > 0 && !aiLoading && (
