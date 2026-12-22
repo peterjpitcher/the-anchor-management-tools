@@ -733,11 +733,37 @@ async function captureEventPayPalOrderFromPreview(
     captureId = capture.transactionId
     capturedAmount = Number(capture.amount)
     capturedCurrency = (capture.currency || preview.currency).toUpperCase()
+    // PayPal has answered the capture by now, so money may have moved. A mismatch here is not a
+    // refusal to show the guest and forget: it goes to manual review, which the routes alert a
+    // manager about (cross-app review, 19 December 2026). The guest is still told to ring before
+    // paying again.
     if (!captureId || !Number.isFinite(capturedAmount) || !amountsMatch(capturedAmount, preview.totalAmount)) {
-      return { state: 'blocked', reason: 'capture_amount_mismatch' }
+      logger.error('Event PayPal capture amount does not match the booking after capture', {
+        error: new Error('capture_amount_mismatch'),
+        metadata: { bookingId: preview.bookingId, orderId: input.orderId, captureId, capturedAmount, expected: preview.totalAmount },
+      })
+      return {
+        state: 'manual_review',
+        bookingId: preview.bookingId,
+        amount: preview.totalAmount,
+        currency: preview.currency,
+        paymentId: null,
+        reason: 'capture_amount_mismatch',
+      }
     }
     if (capture.customId && capture.customId !== `event_booking:${preview.bookingId}`) {
-      return { state: 'blocked', reason: 'capture_reference_mismatch' }
+      logger.error('Event PayPal capture names a different booking after capture', {
+        error: new Error('capture_reference_mismatch'),
+        metadata: { bookingId: preview.bookingId, orderId: input.orderId, captureId, customId: capture.customId },
+      })
+      return {
+        state: 'manual_review',
+        bookingId: preview.bookingId,
+        amount: preview.totalAmount,
+        currency: preview.currency,
+        paymentId: null,
+        reason: 'capture_reference_mismatch',
+      }
     }
     const outcome = payPalCaptureOutcome(capture.captureStatus)
     if (outcome !== 'completed') {

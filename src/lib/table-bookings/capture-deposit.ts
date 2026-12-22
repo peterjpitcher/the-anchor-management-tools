@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
-import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, getPayPalOrder } from '@/lib/paypal'
+import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, getPayPalOrder, isPayPalOrderAlreadyCapturedError } from '@/lib/paypal'
+import { reconcileTableDepositOrder, TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS, type TableDepositOrderBooking } from '@/lib/table-bookings/paypal-deposit-reconcile'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
 import { describePayPalError, type PayPalErrorDetail } from '@/lib/paypal-error-detail'
 import { getCanonicalDeposit } from '@/lib/table-bookings/deposit'
@@ -100,6 +101,45 @@ function auditFailure(bookingId: string, operationType: string, info: Record<str
   })
 }
 
+/**
+ * PayPal said ORDER_ALREADY_CAPTURED. Re-read the order and record it through the same record-only
+ * path as the hourly reconciliation (money-flows review, 19 December 2026). Null when nothing could
+ * be settled, so the caller answers as it did before.
+ */
+async function recoverAlreadyCapturedTableDeposit(
+  supabase: SupabaseClient<any, 'public', any>,
+  bookingId: string,
+  source: string,
+): Promise<CaptureTableDepositResult | null> {
+  try {
+    const { data: booking, error } = await supabase
+      .from('table_bookings')
+      .select(TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS)
+      .eq('id', bookingId)
+      .maybeSingle()
+    if (error || !booking) return null
+    const result = await reconcileTableDepositOrder(supabase, booking as TableDepositOrderBooking, { source })
+    switch (result.outcome) {
+      case 'recorded':
+      case 'already_recorded':
+        // The reconcile path sends the guest their confirmation itself.
+        return { ok: true, alreadyRecorded: true, confirmationChannel: null }
+      case 'needs_attention':
+      case 'closed_booking':
+        // Money taken and a person told: the guest must ring, never pay again.
+        return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
+      default:
+        return null
+    }
+  } catch (error) {
+    logger.error('Could not recover a table deposit PayPal says was already captured', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { bookingId },
+    })
+    return null
+  }
+}
+
 export async function captureTableDeposit(
   supabase: SupabaseClient<any, 'public', any>,
   input: CaptureTableDepositInput,
@@ -181,6 +221,12 @@ export async function captureTableDeposit(
     try {
       capture = await capturePayPalPayment(orderId, input.currency ?? PAYPAL_DEFAULT_CURRENCY)
     } catch (error) {
+      // A double submit, or a retried POST whose first attempt went through: PayPal has the money.
+      // Record it the way the reconciliation cron does, instead of telling the guest it failed.
+      if (isPayPalOrderAlreadyCapturedError(error)) {
+        const recovered = await recoverAlreadyCapturedTableDeposit(supabase, bookingId, input.createdVia)
+        if (recovered) return recovered
+      }
       auditFailure(bookingId, 'payment.capture_failed', {
         orderId,
         error: error instanceof Error ? error.message : String(error),

@@ -279,14 +279,25 @@ describe('capturing the PayPal order for an event booking', () => {
     expect(result).toMatchObject({ state: 'manual_review', reason: 'capture_already_captured_pending_confirmation' })
   })
 
-  it('refuses a capture whose amount does not match, without confirming the booking', async () => {
+  it('sends a capture whose amount does not match to manual review (a manager is alerted), without confirming the booking', async () => {
     const db = database()
     paypal.getPayPalOrder.mockResolvedValueOnce(paypalOrder())
     paypal.capturePayPalPayment.mockResolvedValueOnce({ transactionId: 'CAPTURE-1', status: 'COMPLETED', captureStatus: 'COMPLETED', amount: '8.00', currency: 'GBP', customId: `event_booking:${BOOKING}` })
 
     const result = await captureEventPayPalOrderByBookingId(db.client, { bookingId: BOOKING, orderId: ORDER })
 
-    expect(result).toEqual({ state: 'blocked', reason: 'capture_amount_mismatch' })
+    expect(result).toMatchObject({ state: 'manual_review', reason: 'capture_amount_mismatch', bookingId: BOOKING })
+    expect(db.rpcCalls).toHaveLength(0)
+  })
+
+  it('sends a capture that names another booking to manual review, without confirming', async () => {
+    const db = database()
+    paypal.getPayPalOrder.mockResolvedValueOnce(paypalOrder())
+    paypal.capturePayPalPayment.mockResolvedValueOnce({ transactionId: 'CAPTURE-1', status: 'COMPLETED', captureStatus: 'COMPLETED', amount: '80.00', currency: 'GBP', customId: 'event_booking:someone-else' })
+
+    const result = await captureEventPayPalOrderByBookingId(db.client, { bookingId: BOOKING, orderId: ORDER })
+
+    expect(result).toMatchObject({ state: 'manual_review', reason: 'capture_reference_mismatch' })
     expect(db.rpcCalls).toHaveLength(0)
   })
 
