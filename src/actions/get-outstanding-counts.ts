@@ -359,13 +359,22 @@ async function callerMaySeeMaintenance(userId: string): Promise<boolean> {
 }
 
 export async function getOutstandingCounts(): Promise<OutstandingCounts> {
+  return (await getOutstandingCountsForSignedInUser()) ?? EMPTY_COUNTS
+}
+
+/**
+ * The counts for the signed-in caller, or null when nobody is signed in. GET
+ * /api/outstanding-counts uses this so its one auth check also decides the 401,
+ * instead of checking the session itself and then again here on every poll.
+ */
+export async function getOutstandingCountsForSignedInUser(): Promise<OutstandingCounts | null> {
   // The auth gate stays outside the cache: it reads cookies, which unstable_cache
   // forbids, and it must run per request rather than once per cache window.
   const supabase = await createClient()
   const {
     data: { user },
   } = await supabase.auth.getUser()
-  if (!user) return EMPTY_COUNTS
+  if (!user) return null
 
   const counts = await getCachedOutstandingCounts()
 

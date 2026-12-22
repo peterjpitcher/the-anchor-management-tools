@@ -4,7 +4,15 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { generateApiKey as genKey, hashApiKey } from '@/lib/api/auth'
 import { logAuditEvent } from '@/app/actions/audit'
-import type { ApiKey } from '@/types/api'
+import { PermissionService } from '@/services/permission'
+import {
+  API_KEY_RATE_LIMIT_MAX,
+  API_KEY_RATE_LIMIT_MIN,
+  isGrantableApiKeyScope,
+  isSuperAdminOnlyScope,
+} from '@/lib/api/scopes'
+import { z } from 'zod'
+import type { ApiKeySummary } from '@/types/api'
 import type { ActionType } from '@/types/rbac'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 
@@ -45,14 +53,86 @@ async function requireSettingsPermission(
   return { user, admin }
 }
 
-interface CreateApiKeyData {
-  name: string;
-  description: string;
-  permissions: string[];
-  rate_limit: number;
+/** Every column the screen shows. key_hash is deliberately absent: it never leaves the server. */
+const API_KEY_SUMMARY_COLUMNS =
+  'id, name, description, permissions, rate_limit, is_active, last_used_at, expires_at, created_at, updated_at'
+
+const DEFAULT_RATE_LIMIT = 1000
+
+const apiKeyInputSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100, 'Name must be 100 characters or fewer'),
+  description: z.string().trim().max(500, 'Description must be 500 characters or fewer').optional().default(''),
+  permissions: z
+    .array(z.string().refine(isGrantableApiKeyScope, { message: 'Unknown permission' }))
+    .min(1, 'Choose at least one permission')
+    .transform((values) => Array.from(new Set(values))),
+  // Clamped rather than refused, so a key saved before the range existed can still be edited.
+  rate_limit: z
+    .coerce.number()
+    .catch(DEFAULT_RATE_LIMIT)
+    .transform((value) =>
+      Number.isFinite(value)
+        ? Math.min(API_KEY_RATE_LIMIT_MAX, Math.max(API_KEY_RATE_LIMIT_MIN, Math.round(value)))
+        : DEFAULT_RATE_LIMIT,
+    ),
+})
+
+type ApiKeyInput = z.infer<typeof apiKeyInputSchema>
+
+function parseApiKeyInput(data: unknown): { data: ApiKeyInput } | { error: string } {
+  const parsed = apiKeyInputSchema.safeParse(data)
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? 'Invalid API key details' }
+  }
+  return { data: parsed.data }
 }
 
-export async function getApiKeys(): Promise<{ data: ApiKey[] } | { error: string }> {
+/**
+ * Refuses a change that adds a super-admin-only scope (mcp:full, read:takings, any till scope)
+ * unless the caller is a super admin. Scopes the key already holds may be kept or removed by
+ * anyone with settings:manage; only adding one needs a super admin. A failed role lookup refuses.
+ */
+async function assertMayGrantScopes(
+  userId: string,
+  requested: string[],
+  existing: string[] = [],
+): Promise<{ error: string } | null> {
+  const added = requested.filter((scope) => isSuperAdminOnlyScope(scope) && !existing.includes(scope))
+  if (added.length === 0) return null
+
+  let isSuperAdmin = false
+  try {
+    isSuperAdmin = await PermissionService.isSuperAdmin(userId)
+  } catch (error) {
+    console.error('Error verifying super admin for API key scopes:', error)
+    return { error: 'Failed to verify permissions' }
+  }
+
+  if (!isSuperAdmin) {
+    return { error: `Only a super admin can grant: ${added.join(', ')}` }
+  }
+  return null
+}
+
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+/** Whether the signed-in user is a super admin, for hiding the powerful scopes on the screen. */
+export async function getApiKeyScopeAccess(): Promise<{ canGrantPowerfulScopes: boolean }> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return { canGrantPowerfulScopes: false }
+  try {
+    return { canGrantPowerfulScopes: await PermissionService.isSuperAdmin(user.id) }
+  } catch {
+    return { canGrantPowerfulScopes: false }
+  }
+}
+
+export async function getApiKeys(): Promise<{ data: ApiKeySummary[] } | { error: string }> {
   const permission = await requireSettingsPermission('view')
   if ('error' in permission) {
     return { error: permission.error }
@@ -62,7 +142,7 @@ export async function getApiKeys(): Promise<{ data: ApiKey[] } | { error: string
 
   const { data, error } = await admin
     .from('api_keys')
-    .select('*')
+    .select(API_KEY_SUMMARY_COLUMNS)
     .order('created_at', { ascending: false })
 
   if (error) {
@@ -70,18 +150,25 @@ export async function getApiKeys(): Promise<{ data: ApiKey[] } | { error: string
     return { error: 'Failed to load API keys' }
   }
 
-  return { data: (data ?? []) as ApiKey[] }
+  return { data: (data ?? []) as unknown as ApiKeySummary[] }
 }
 
 export async function generateApiKey(
-  data: CreateApiKeyData,
-): Promise<{ apiKey: ApiKey; plainKey: string } | { error: string }> {
+  input: { name: string; description: string; permissions: string[]; rate_limit: number },
+): Promise<{ apiKey: ApiKeySummary; plainKey: string } | { error: string }> {
   const permission = await requireSettingsPermission('manage')
   if ('error' in permission) {
     return { error: permission.error }
   }
 
   const { admin, user } = permission
+
+  const parsed = parseApiKeyInput(input)
+  if ('error' in parsed) return parsed
+  const data = parsed.data
+
+  const scopeRefusal = await assertMayGrantScopes(user.id, data.permissions)
+  if (scopeRefusal) return scopeRefusal
 
   try {
     const plainKey = await genKey()
@@ -97,7 +184,7 @@ export async function generateApiKey(
         rate_limit: data.rate_limit,
         is_active: true,
       })
-      .select()
+      .select(API_KEY_SUMMARY_COLUMNS)
       .single()
 
     if (error) {
@@ -120,7 +207,7 @@ export async function generateApiKey(
       },
     })
 
-    return { apiKey, plainKey }
+    return { apiKey: apiKey as unknown as ApiKeySummary, plainKey }
   } catch (error) {
     console.error('Error creating API key:', error)
     await logAuditEvent({
@@ -141,16 +228,8 @@ export async function generateApiKey(
   }
 }
 
-interface UpdateApiKeyData {
-  id: string;
-  name: string;
-  description: string;
-  permissions: string[];
-  rate_limit: number;
-}
-
 export async function updateApiKey(
-  data: UpdateApiKeyData,
+  input: { id: string; name: string; description: string; permissions: string[]; rate_limit: number },
 ): Promise<{ success: true } | { error: string }> {
   const permission = await requireSettingsPermission('manage')
   if ('error' in permission) {
@@ -159,15 +238,24 @@ export async function updateApiKey(
 
   const { admin, user } = permission
 
+  const parsedId = z.string().uuid().safeParse(input?.id)
+  if (!parsedId.success) return { error: 'API key not found' }
+  const parsed = parseApiKeyInput(input)
+  if ('error' in parsed) return parsed
+  const data = { id: parsedId.data, ...parsed.data }
+
   try {
     const { data: existing, error: fetchError } = await admin
       .from('api_keys')
-      .select('*')
+      .select(API_KEY_SUMMARY_COLUMNS)
       .eq('id', data.id)
       .maybeSingle()
 
     if (fetchError) throw fetchError
     if (!existing) return { error: 'API key not found' }
+
+    const scopeRefusal = await assertMayGrantScopes(user.id, data.permissions, toStringArray(existing.permissions))
+    if (scopeRefusal) return scopeRefusal
 
     const { error: updateError } = await admin
       .from('api_keys')
@@ -222,7 +310,7 @@ export async function revokeApiKey(
   try {
     const { data: existing, error: fetchError } = await admin
       .from('api_keys')
-      .select('*')
+      .select(API_KEY_SUMMARY_COLUMNS)
       .eq('id', keyId)
       .maybeSingle()
 
@@ -242,7 +330,7 @@ export async function revokeApiKey(
       .from('api_keys')
       .update({ is_active: false })
       .eq('id', keyId)
-      .select()
+      .select(API_KEY_SUMMARY_COLUMNS)
       .maybeSingle()
 
     if (updateError) {
@@ -296,7 +384,7 @@ export async function deleteApiKey(
   try {
     const { data: existing, error: fetchError } = await admin
       .from('api_keys')
-      .select('*')
+      .select(API_KEY_SUMMARY_COLUMNS)
       .eq('id', keyId)
       .maybeSingle()
 

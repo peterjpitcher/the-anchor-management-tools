@@ -4521,6 +4521,21 @@
   "readOnly": false
  },
  {
+  "name": "gdpr.previewGuestErasure",
+  "module": "gdpr",
+  "export": "previewGuestErasure",
+  "params": [
+   {
+    "name": "subjectIdentifier",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Read-only: what an erasure for this identifier would reach, so the screen can show the\nresolved guest and their record counts before anyone confirms. Super admins only, like the\nerasure itself. Changes nothing.",
+  "readOnly": true
+ },
+ {
   "name": "import-messages.importMissedMessages",
   "module": "import-messages",
   "export": "importMissedMessages",
@@ -6343,6 +6358,11 @@
     "name": "id",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
+    "optional": false
    }
   ],
   "typeRefs": {},
@@ -6357,6 +6377,11 @@
    {
     "name": "id",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -6377,6 +6402,11 @@
    {
     "name": "flag",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "enabled",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -10196,11 +10226,14 @@
   "params": [
    {
     "name": "{\n  field,\n  value,\n}",
-    "type": "{\n  field: 'sms_notifications' | 'email_notifications'\n  value: boolean\n}",
+    "type": "{\n  field: NotificationField\n  value: boolean\n}",
     "optional": false
    }
   ],
-  "typeRefs": {},
+  "typeRefs": {
+   "NotificationField": "type NotificationField = (typeof NOTIFICATION_FIELDS)[number]",
+   "NOTIFICATION_FIELDS": "const NOTIFICATION_FIELDS = ['sms_notifications', 'email_notifications'] as const"
+  },
   "doc": "",
   "readOnly": false
  },
@@ -14188,7 +14221,7 @@
   "export": "getOpenSessions",
   "params": [],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------\nWho is clocked in now, for the signed-in front-of-house screens and checklists. Needs a signed-in\nuser: as a server action it is callable from any browser. The public kiosk page reads the same\nlist on the server through loadOpenSessions, so nothing about it crosses to a signed-out caller.",
   "readOnly": true
  },
  {

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Button, Field } from '@/ds'
+import { Button, ConfirmDialog, Field } from '@/ds'
 import CustomerSearchInput from '@/components/features/customers/CustomerSearchInput'
 import {
   ignoreUnmatchedCommunicationAction,
@@ -29,6 +29,7 @@ export function HoldingQueueActions({
   const router = useRouter()
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [confirmIgnoreOpen, setConfirmIgnoreOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   function handleLink(): void {
@@ -53,8 +54,10 @@ export function HoldingQueueActions({
     })
   }
 
+  // Ignoring takes the message out of the queue for good, so it is confirmed first.
   function handleIgnore(): void {
     setMessage(null)
+    setConfirmIgnoreOpen(false)
     startTransition(async () => {
       const formData = new FormData()
       formData.set('unmatchedId', unmatchedId)
@@ -84,11 +87,20 @@ export function HoldingQueueActions({
         <Button type="button" size="sm" onClick={handleLink} loading={isPending}>
           Link
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={handleIgnore} loading={isPending}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmIgnoreOpen(true)} loading={isPending}>
           Ignore
         </Button>
         {message && <p className="text-sm text-danger-fg" role="alert">{message}</p>}
       </div>
+      <ConfirmDialog
+        open={confirmIgnoreOpen}
+        onClose={() => setConfirmIgnoreOpen(false)}
+        onConfirm={handleIgnore}
+        title="Ignore this message?"
+        message="It leaves the holding queue and is not linked to any customer. This cannot be undone here."
+        confirmLabel="Ignore"
+        tone="danger"
+      />
     </div>
   )
 }

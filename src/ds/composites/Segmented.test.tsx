@@ -43,3 +43,40 @@ describe('Segmented', () => {
     expect(screen.getByRole('radio', { name: 'List' })).toHaveAttribute('aria-checked', 'true')
   })
 })
+
+describe('Segmented keyboard', () => {
+  const three = [
+    { id: 'day', label: 'Day' },
+    { id: 'week', label: 'Week' },
+    { id: 'month', label: 'Month' },
+  ]
+
+  it('is one tab stop, on the picked option', () => {
+    render(<Segmented options={three} value="week" onChange={() => {}} aria-label="Range" />)
+
+    expect(screen.getByRole('radio', { name: 'Week' })).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('radio', { name: 'Day' })).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('radio', { name: 'Month' })).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('moves the choice and focus with the arrow keys, wrapping, and with Home and End', () => {
+    const onChange = vi.fn()
+    render(<Segmented options={three} value="week" onChange={onChange} aria-label="Range" />)
+    const week = screen.getByRole('radio', { name: 'Week' })
+
+    fireEvent.keyDown(week, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith('month')
+    expect(screen.getByRole('radio', { name: 'Month' })).toHaveFocus()
+
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Month' }), { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith('day')
+
+    fireEvent.keyDown(week, { key: 'ArrowLeft' })
+    expect(onChange).toHaveBeenLastCalledWith('day')
+
+    fireEvent.keyDown(week, { key: 'End' })
+    expect(onChange).toHaveBeenLastCalledWith('month')
+    fireEvent.keyDown(week, { key: 'Home' })
+    expect(onChange).toHaveBeenLastCalledWith('day')
+  })
+})

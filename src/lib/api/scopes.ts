@@ -130,3 +130,20 @@ export const API_KEY_SCOPE_OPTIONS: readonly ApiKeyScopeOption[] = [
 export function isKnownApiKeyScope(value: string): value is ApiKeyScope {
   return SCOPE_DEFINITIONS.some((scope) => scope.value === value)
 }
+
+/**
+ * Scopes only a super admin may grant from the API keys screen: the agent bridge, the takings
+ * widget and every till scope. Each one acts as a person or reaches money, staff PINs or guest
+ * phone numbers, so holding settings:manage is not enough to hand one out.
+ */
+export function isSuperAdminOnlyScope(value: string): boolean {
+  return value === 'mcp:full' || value === 'read:takings' || value.startsWith('till:') || /^(read|write):till_/.test(value)
+}
+
+/** Every value the screen may store: the defined scopes plus the wildcard. */
+export function isGrantableApiKeyScope(value: string): boolean {
+  return value === API_KEY_WILDCARD_SCOPE || isKnownApiKeyScope(value)
+}
+
+export const API_KEY_RATE_LIMIT_MIN = 1
+export const API_KEY_RATE_LIMIT_MAX = 100_000

@@ -23,10 +23,20 @@ describe('sign-in wording', () => {
     expect(document.body.textContent).not.toMatch(/log ?in/i)
   })
 
-  it('points an expired reset link at the sign-in page', async () => {
+  it('offers a fresh reset email for an expired link', async () => {
     render(await ErrorPage({ searchParams: Promise.resolve({ code: 'otp_expired' }) }))
 
-    expect(screen.getByText(/request another password reset from the sign-in page/)).toBeInTheDocument()
+    expect(screen.getByText(/request a new reset email below/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Request a new reset email' })).toHaveAttribute('href', '/auth/reset-password')
+    expect(screen.getByText('REF-otp_expired')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/log ?in/i)
+  })
+
+  it('does not echo a code it does not recognise, and offers no reset link', async () => {
+    render(await ErrorPage({ searchParams: Promise.resolve({ code: 'Call 0800 SCAM now' }) }))
+
+    expect(screen.getByText('Something Went Wrong')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/SCAM/)
+    expect(screen.queryByRole('link', { name: 'Request a new reset email' })).toBeNull()
   })
 })

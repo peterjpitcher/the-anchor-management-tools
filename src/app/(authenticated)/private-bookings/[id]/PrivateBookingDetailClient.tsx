@@ -68,7 +68,8 @@ import { ConfirmDepositPanel } from './ConfirmDepositPanel'
 import { HireReadinessPanel } from './HireReadinessPanel'
 import { CloseOutPanel } from './CloseOutPanel'
 import { NextStepBar, type NextStepControl } from './NextStepBar'
-import { RecordContractAcceptanceModal } from '@/components/features/signing/RecordContractAcceptanceModal'
+import dynamic from "next/dynamic";
+import { useOpenedOnce } from "@/hooks/use-opened-once";
 import type { NextStep, NextStepActionKind } from '@/services/private-bookings/next-step'
 import { HireNightPanel } from './HireNightPanel'
 import { KitchenLoadEditor, type KitchenLoadSummary } from '@/components/kitchen/KitchenLoadEditor'
@@ -106,7 +107,6 @@ import {
   Textarea,
   toast,
 } from '@/ds'
-import { InvoiceBookingModal } from './InvoiceBookingModal'
 import {
   generatePrivateBookingInvoice,
   previewPrivateBookingInvoice,
@@ -147,6 +147,18 @@ import {
 import { PB_BACK_TO_LIST, PB_DETAIL_NAV, privateBookingContractHref } from '../_shared/nav'
 import { BookingSigningPanel } from '@/components/features/signing/BookingSigningPanel';
 import { BookingSuppliersPanel } from '@/components/features/signing/CommercialSigningPanels';
+
+// Closed-by-default dialogs load their code on demand. The acceptance dialog mounts on first
+// open; the invoice dialog stays mounted (its preview state lives here) but leaves the first load.
+const RecordContractAcceptanceModal = dynamic(
+  () => import("@/components/features/signing/RecordContractAcceptanceModal").then((mod) => mod.RecordContractAcceptanceModal),
+  { ssr: false },
+);
+
+const InvoiceBookingModal = dynamic(
+  () => import("./InvoiceBookingModal").then((mod) => mod.InvoiceBookingModal),
+  { ssr: false },
+);
 
 // Status labels. Colours come from the shared private booking status map.
 const statusConfig: Record<BookingStatus, { label: string }> = {
@@ -1985,6 +1997,7 @@ export default function PrivateBookingDetailClient({
   // The Next step bar opens controls that live further down: the contract acceptance dialog, and
   // the Confirm Deposit dialog (which opens when this count goes up).
   const [showAcceptanceModal, setShowAcceptanceModal] = useState(false);
+  const acceptanceOpenedOnce = useOpenedOnce(showAcceptanceModal);
   const [confirmDepositRequest, setConfirmDepositRequest] = useState(0);
 
   // From the server-loaded refunds, so the badge, the Process Refund button and the payment history
@@ -4046,7 +4059,7 @@ export default function PrivateBookingDetailClient({
         );
       })()}
 
-      {canEdit && (
+      {canEdit && acceptanceOpenedOnce && (
         <RecordContractAcceptanceModal
           bookingId={bookingId}
           open={showAcceptanceModal}

@@ -87,7 +87,7 @@ export function VoucherDetailClient({ layout, detail, staff, printState = null }
   const { voucher, type } = detail
   const [dialog, setDialog] = useState<DialogKind>(null)
   const [busy, setBusy] = useState(false)
-  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey())
+  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey)
 
   const [staffId, setStaffId] = useState('')
   const [reason, setReason] = useState('')

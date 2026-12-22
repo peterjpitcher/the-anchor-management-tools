@@ -32,14 +32,6 @@ export interface TabsProps {
   onTabChange?: (id: string) => void
   /** @deprecated Use `onTabChange` instead */
   onChange?: (id: string) => void
-  /** @deprecated Accepted for backward compatibility */
-  variant?: string
-  /** @deprecated Accepted for backward compatibility */
-  bordered?: boolean
-  /** @deprecated Accepted for backward compatibility */
-  padded?: boolean
-  /** @deprecated Accepted for backward compatibility */
-  destroyInactive?: boolean
   className?: string
   /** Names the tab list for screen readers when no visible heading does. */
   'aria-label'?: string
@@ -54,10 +46,6 @@ export function Tabs({
   activeKey,
   onTabChange,
   onChange,
-  variant: _variant,
-  bordered: _bordered,
-  padded: _padded,
-  destroyInactive: _destroyInactive,
   className,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,

@@ -465,6 +465,34 @@ nav[aria-label="Mobile navigation"] {
 }
 
 /* ================================================
+   CLICKABLE TABLE ROWS (DS TableRow href, DataTable getRowHref)
+   ================================================ */
+/* The row's link (one cell's content) stretches over the row with an ::after
+   overlay. Every other control in the row is lifted above the overlay so it
+   stays clickable. Layered, so a control's own `absolute` or `z-*` class wins. */
+@layer components {
+  [data-row-link-row] :is(a, button, input, select, textarea, label, summary, [role='button'], [role='checkbox'], [data-row-click-ignore='true']):not([data-row-link]) {
+    position: relative;
+    z-index: 1;
+  }
+}
+/* Unlayered: the phone layer caps every ::after at 100vw, and a table that
+   scrolls sideways has rows wider than that. Scoped to a marked row, so a row
+   link outside one (no positioned row) stays an ordinary link. */
+[data-row-link-row] [data-row-link] {
+  outline: none;
+}
+[data-row-link-row] [data-row-link]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  max-width: none;
+}
+[data-row-link-row] [data-row-link]:focus-visible::after {
+  box-shadow: var(--shadow-ring-inset);
+}
+
+/* ================================================
    DESIGN SYSTEM SHELL: sidebar collapse and expand
    ================================================ */
 /* The expanded rail always overlays the page and never reserves its width, so

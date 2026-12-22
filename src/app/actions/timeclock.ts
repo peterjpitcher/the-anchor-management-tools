@@ -10,11 +10,9 @@ import { toZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { revalidatePath } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { checkUserPermission } from '@/app/actions/rbac';
-import {
-  normalizeTimeclockPin,
-  phoneLastFourMatchesPin,
-  verifyTimeclockPin,
-} from '@/lib/timeclock/pin';
+import { normalizeTimeclockPin, phoneLastFourMatchesPin, verifyTimeclockPin } from '@/lib/timeclock/pin';
+import { isPinEntryLocked, PIN_LOCKED_MESSAGE, recordWrongPin } from '@/lib/timeclock/pin-attempts';
+import { loadOpenSessions, type OpenSessionWithName } from '@/lib/timeclock/open-sessions';
 import { hasPremium } from '@/lib/rota/pay-calculator';
 import { isValidIsoDate } from '@/lib/dateUtils';
 import {
@@ -33,10 +31,6 @@ import {
   type ClockOutcome,
   type LinkableShift,
 } from '@/lib/timeclock/clock-core';
-
-// Timeclock uses the service-role (admin) client so that clock in/out works
-// on the public kiosk without Supabase auth session.
-const createClient = () => createAdminClient();
 
 const TIMEZONE = 'Europe/London';
 const MANAGER_IPAD_EMAIL = 'manager@the-anchor.pub';
@@ -83,7 +77,11 @@ async function canUseManagerFohKioskTimeclock(): Promise<boolean> {
   return checkUserPermission('table_bookings', 'view', user.id);
 }
 
+/** Shown for any wrong PIN, whoever is chosen: it says nothing about the employee's record. */
+const WRONG_PIN_MESSAGE = 'That PIN is not right. Try again, or ask a manager.';
+
 async function verifyClockIdentity(
+  employeeId: string,
   employee: {
     timeclock_pin_hash?: string | null;
     mobile_number?: string | null;
@@ -94,15 +92,23 @@ async function verifyClockIdentity(
   const normalizedPin = normalizeTimeclockPin(pin);
 
   if (normalizedPin) {
-    const matchesStoredPin = employee.timeclock_pin_hash
+    if (await isPinEntryLocked(employeeId)) {
+      return { ok: false, error: PIN_LOCKED_MESSAGE };
+    }
+
+    // No PIN set: the last four digits of the employee's phone still work, by owner decision
+    // (22 Dec 2026), until every member of staff has a PIN. Wrong guesses count towards the same
+    // lockout as a set PIN.
+    const matches = employee.timeclock_pin_hash
       ? verifyTimeclockPin(normalizedPin, employee.timeclock_pin_hash)
       : phoneLastFourMatchesPin(normalizedPin, employee.mobile_number, employee.phone_number);
 
-    if (matchesStoredPin) {
+    if (matches) {
       return { ok: true };
     }
 
-    return { ok: false, error: 'Timeclock PIN did not match.' };
+    await recordWrongPin(employeeId);
+    return { ok: false, error: WRONG_PIN_MESSAGE };
   }
 
   if (await canUseAuthenticatedTimeclock()) {
@@ -183,7 +189,7 @@ export type OpenSessionSummary = {
   clock_in_at: string;
 };
 
-const OPEN_SESSION_COLUMNS = 'id, employee_id, clock_in_at';
+// The column list itself lives with the reader, in src/lib/timeclock/open-sessions.ts.
 
 // ---------------------------------------------------------------------------
 // Clock in and clock out
@@ -193,8 +199,8 @@ const OPEN_SESSION_COLUMNS = 'id, employee_id, clock_in_at';
 // Uses the service-role (admin) client: the public kiosk has no auth session.
 // ---------------------------------------------------------------------------
 
-function kioskIdentity(pin?: string): ClockIdentity {
-  return { kind: 'verify', verify: (employee) => verifyClockIdentity(employee, pin) };
+function kioskIdentity(employeeId: string, pin?: string): ClockIdentity {
+  return { kind: 'verify', verify: (employee) => verifyClockIdentity(employeeId, employee, pin) };
 }
 
 function toKioskResult(
@@ -207,50 +213,30 @@ function toKioskResult(
 export async function clockIn(employeeId: string, pin?: string): Promise<
   { success: true; data: OpenSessionSummary } | { success: false; error: string }
 > {
-  return toKioskResult(await performClockIn(employeeId, kioskIdentity(pin)));
+  return toKioskResult(await performClockIn(employeeId, kioskIdentity(employeeId, pin)));
 }
 
 export async function clockOut(employeeId: string, pin?: string): Promise<
   { success: true; data: OpenSessionSummary } | { success: false; error: string }
 > {
-  return toKioskResult(await performClockOut(employeeId, kioskIdentity(pin)));
+  return toKioskResult(await performClockOut(employeeId, kioskIdentity(employeeId, pin)));
 }
 
 // ---------------------------------------------------------------------------
 // Get currently clocked-in sessions (for the FOH display)
 // ---------------------------------------------------------------------------
 
+/**
+ * Who is clocked in now, for the signed-in front-of-house screens and checklists. Needs a signed-in
+ * user: as a server action it is callable from any browser. The public kiosk page reads the same
+ * list on the server through loadOpenSessions, so nothing about it crosses to a signed-out caller.
+ */
 export async function getOpenSessions(): Promise<
-  { success: true; data: (OpenSessionSummary & { employee_name: string })[] } | { success: false; error: string }
+  { success: true; data: OpenSessionWithName[] } | { success: false; error: string }
 > {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from('timeclock_sessions')
-    .select(`
-      ${OPEN_SESSION_COLUMNS},
-      employees!timeclock_sessions_employee_id_fkey(first_name, last_name, preferred_name)
-    `)
-    .is('clock_out_at', null)
-    .order('clock_in_at', { ascending: true });
-
-  if (error) return { success: false, error: error.message };
-
-  const result = (data ?? []).map((row: Record<string, unknown>) => {
-    const emp = row.employees as {
-      first_name: string | null;
-      last_name: string | null;
-      preferred_name: string | null;
-    } | null;
-    return {
-      ...row,
-      // `?? {}` keeps the old behaviour when the join returns no employee row:
-      // displayName then falls through to the 'Unknown' fallback.
-      employee_name: displayName(emp ?? {}, 'Unknown'),
-    };
-  });
-
-  return { success: true, data: result as (TimeclockSession & { employee_name: string })[] };
+  const { user } = await getCurrentUser();
+  if (!user) return { success: false, error: 'Unauthorized' };
+  return loadOpenSessions();
 }
 
 /**

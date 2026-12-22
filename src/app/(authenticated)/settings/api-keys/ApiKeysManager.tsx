@@ -22,13 +22,18 @@ import {
 } from '@/ds';
 import { deleteApiKey, generateApiKey, revokeApiKey, updateApiKey } from './actions';
 import { formatDateTime } from '@/lib/dateUtils';
-import type { ApiKey } from '@/types/api';
-import { API_KEY_SCOPE_OPTIONS } from '@/lib/api/scopes';
+import type { ApiKeySummary as ApiKey } from '@/types/api';
+import { API_KEY_SCOPE_OPTIONS, isSuperAdminOnlyScope } from '@/lib/api/scopes';
 import { activeStateTone } from '../_shared/status-ui';
 
 interface ApiKeysManagerProps {
   initialKeys: ApiKey[];
   canManage: boolean;
+  /**
+   * Super admins only. Without it the agent, takings and till scopes are hidden, except those a
+   * key already holds, which show ticked and locked so an edit keeps them.
+   */
+  canGrantPowerfulScopes?: boolean;
   /** Set when the keys could not be loaded. The page keeps its header and shows the error. */
   loadError?: string | null;
 }
@@ -55,18 +60,26 @@ function KeyForm({
   onCancel,
   isSaving,
   submitLabel,
+  canGrantPowerfulScopes,
 }: {
   initial: KeyFormData;
   onSubmit: (data: KeyFormData) => void;
   onCancel: () => void;
   isSaving: boolean;
   submitLabel: string;
+  canGrantPowerfulScopes: boolean;
 }) {
   const [formData, setFormData] = useState<KeyFormData>(initial);
+  const options = canGrantPowerfulScopes
+    ? PERMISSION_OPTIONS
+    : PERMISSION_OPTIONS.filter(
+        (option) => !isSuperAdminOnlyScope(option.value) || initial.permissions.includes(option.value),
+      );
 
   const handleTogglePermission = (permission: string) => {
     if (permission === '*') {
-      setFormData({ ...formData, permissions: ['*'] });
+      // The wildcard never covers the super-admin-only scopes, so keep any the key holds.
+      setFormData({ ...formData, permissions: ['*', ...formData.permissions.filter(isSuperAdminOnlyScope)] });
     } else {
       const next = formData.permissions.includes(permission)
         ? formData.permissions.filter(p => p !== permission)
@@ -100,11 +113,12 @@ function KeyForm({
       />
 
       <Fieldset legend="Permissions">
-        {PERMISSION_OPTIONS.map(option => (
+        {options.map(option => (
           <Checkbox
             key={option.value}
             label={option.label}
             checked={formData.permissions.includes(option.value)}
+            disabled={!canGrantPowerfulScopes && isSuperAdminOnlyScope(option.value)}
             onChange={() => handleTogglePermission(option.value)}
           />
         ))}
@@ -130,7 +144,12 @@ function KeyForm({
   );
 }
 
-export default function ApiKeysManager({ initialKeys, canManage, loadError = null }: ApiKeysManagerProps) {
+export default function ApiKeysManager({
+  initialKeys,
+  canManage,
+  canGrantPowerfulScopes = false,
+  loadError = null,
+}: ApiKeysManagerProps) {
   const [keys, setKeys] = useState(initialKeys);
   const [showKey, setShowKey] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -154,8 +173,8 @@ export default function ApiKeysManager({ initialKeys, canManage, loadError = nul
       setShowKey(result.plainKey);
       toast.success('API key created successfully');
       setShowCreateForm(false);
-    } catch {
-      toast.error('Failed to create API key');
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : 'Failed to create API key');
     } finally {
       setIsCreating(false);
     }
@@ -177,8 +196,8 @@ export default function ApiKeysManager({ initialKeys, canManage, loadError = nul
       ));
       toast.success('API key updated');
       setEditingKeyId(null);
-    } catch {
-      toast.error('Failed to update API key');
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : 'Failed to update API key');
     } finally {
       setIsSavingEdit(false);
     }
@@ -267,6 +286,7 @@ export default function ApiKeysManager({ initialKeys, canManage, loadError = nul
               onCancel={() => setShowCreateForm(false)}
               isSaving={isCreating}
               submitLabel="Create API Key"
+              canGrantPowerfulScopes={canGrantPowerfulScopes}
             />
           </CardBody>
         </Card>
@@ -291,6 +311,7 @@ export default function ApiKeysManager({ initialKeys, canManage, loadError = nul
               onCancel={() => setEditingKeyId(null)}
               isSaving={isSavingEdit}
               submitLabel="Save Changes"
+              canGrantPowerfulScopes={canGrantPowerfulScopes}
             />
           </CardBody>
         </Card>

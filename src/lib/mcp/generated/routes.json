@@ -722,7 +722,7 @@
   "methods": [
    "GET"
   ],
-  "auth": "other"
+  "auth": "session"
  },
  {
   "path": "/api/menu-management/recipes",
@@ -797,7 +797,7 @@
   "methods": [
    "GET"
   ],
-  "auth": "session"
+  "auth": "other"
  },
  {
   "path": "/api/parking/payment/retry",

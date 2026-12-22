@@ -100,7 +100,7 @@ function mapApiDish(raw: Record<string, unknown>, fallbackTarget: number): DishL
 }
 
 /** The dishes read the server page passes in: the `listMenuDishes` result, made plain. */
-export interface MenuOverviewInitialDishes {
+interface MenuOverviewInitialDishes {
   data: Record<string, unknown>[] | null
   target_gp_pct: number | null
   error: string | null
@@ -339,7 +339,7 @@ export default function MenuManagementClient({ initialDishes, initialMenus }: Me
   }, [dishes])
 
   const handleToggleDishActive = useCallback(async (dish: DishListItem) => {
-    const result = await toggleDishActive(dish.id)
+    const result = await toggleDishActive(dish.id, !dish.is_active)
     if (result.error) {
       toast.error(result.error)
       return

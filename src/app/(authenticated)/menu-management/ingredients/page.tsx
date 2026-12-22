@@ -13,7 +13,8 @@ import { ConfirmDialog } from '@/ds';
 import { Dropdown, DropdownItem, DropdownLabel } from '@/ds';
 import { toast } from '@/ds';
 import { usePermissions } from '@/contexts/PermissionContext';
-import { SmartImportModal } from '@/components/features/menu/SmartImportModal';
+import dynamic from 'next/dynamic';
+import { useOpenedOnce } from '@/hooks/use-opened-once';
 import { useTablePipeline } from '../_components/useTablePipeline';
 import { MenuTableFilters, type MenuFilterDefinition } from '../_components/MenuTableFilters';
 import { MENU_NAV, MENU_TITLE } from '../_shared/nav';
@@ -33,6 +34,12 @@ import {
   isMenuPurchaseDepartment,
   type MenuPurchaseDepartment,
 } from '@/lib/menu/purchase-departments';
+
+// The smart import dialog only opens on request; load its code then.
+const SmartImportModal = dynamic(
+  () => import('@/components/features/menu/SmartImportModal').then((mod) => mod.SmartImportModal),
+  { ssr: false },
+);
 
 // ---------------------------------------------------------------------------
 // Helpers (shared with expanded row / drawer via re-export in types)
@@ -289,6 +296,7 @@ export default function MenuIngredientsPage(): React.ReactElement {
 
   // Smart import modal
   const [showImportModal, setShowImportModal] = useState(false);
+  const importOpenedOnce = useOpenedOnce(showImportModal);
 
   const canManage = hasPermission('menu_management', 'manage');
 
@@ -556,7 +564,7 @@ export default function MenuIngredientsPage(): React.ReactElement {
               isActive={ingredient.is_active}
               entityName={ingredient.name}
               onToggle={async () => {
-                const result = await toggleIngredientActive(ingredient.id);
+                const result = await toggleIngredientActive(ingredient.id, !ingredient.is_active);
                 if (!result.error && result.data) {
                   updateIngredientLocally(ingredient.id, { is_active: result.data.is_active });
                 }
@@ -764,11 +772,13 @@ export default function MenuIngredientsPage(): React.ReactElement {
       />
 
       {/* Smart import modal */}
-      <SmartImportModal
-        open={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        onImport={handleImport}
-      />
+      {importOpenedOnce && (
+        <SmartImportModal
+          open={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onImport={handleImport}
+        />
+      )}
     </PageLayout>
   );
 }

@@ -12,7 +12,6 @@ vi.mock('@/lib/paypal', () => ({
   getPayPalOrder: vi.fn(),
 }))
 vi.mock('@/lib/twilio', () => ({ sendSMS: vi.fn() }))
-vi.mock('@/lib/parking/sms-safety', () => ({ resolveParkingSmsEligibility: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -35,7 +34,6 @@ vi.mock('@/lib/notifications/notify', () => ({
 
 import { capturePayPalPayment, createSimplePayPalOrder, getPayPalOrder } from '@/lib/paypal'
 import { sendSMS } from '@/lib/twilio'
-import { resolveParkingSmsEligibility } from '@/lib/parking/sms-safety'
 import { sendEmail } from '@/lib/email/emailService'
 import {
   captureParkingPayment,
@@ -125,7 +123,6 @@ function orderFor(amount: number, customId = BOOKING_ID) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(resolveParkingSmsEligibility).mockResolvedValue({ allowed: true } as never)
   vi.mocked(sendSMS).mockResolvedValue({ success: true, sid: 'SM1' } as never)
   vi.mocked(sendEmail).mockResolvedValue({ success: true } as never)
 })

@@ -189,6 +189,9 @@ export interface SigningOverviewRow {
 }
 
 const OVERVIEW_LIMIT = 100
+/** Every column of SigningDocumentRow, which the overview hands on whole. Keep the two in step. */
+const SIGNING_DOCUMENT_ROW_COLUMNS =
+  'id, kind, mode, brand, title, summary, subject_type, subject_id, series_key, version, template_id, template_version, context, status, source_pdf_path, source_sha256, final_pdf_path, final_sha256, supersedes_id, expires_at, sent_at, completed_at, completion_applied_at, copies_sent_at, voided_at, voided_by, void_reason, created_by, created_at, updated_at' as const
 const OverviewFilterSchema = z.enum(['outstanding', 'signed', 'closed'])
 export type SigningOverviewFilter = z.infer<typeof OverviewFilterSchema>
 
@@ -218,7 +221,7 @@ export async function getSigningOverview(filter: SigningOverviewFilter): Promise
     const admin = createAdminClient()
     const { data, error } = await admin
       .from('signing_documents')
-      .select('*')
+      .select(SIGNING_DOCUMENT_ROW_COLUMNS)
       .in('kind', visibleKinds)
       .in('status', OVERVIEW_STATUSES[parsed.data])
       .order('created_at', { ascending: false })

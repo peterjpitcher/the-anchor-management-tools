@@ -21,7 +21,7 @@ import { StatusToggleCell } from '../_components/StatusToggleCell';
 import { RecipeExpandedRow, type RecipeListItem } from './_components/RecipeExpandedRow';
 import { RecipeDrawer } from './_components/RecipeDrawer';
 import type { IngredientOption } from './_components/RecipeIngredientRow';
-import { updateMenuRecipe, listMenuRecipes, deleteMenuRecipe } from '@/app/actions/menu-management';
+import { updateMenuRecipe, listMenuRecipes, deleteMenuRecipe, listMenuIngredients } from '@/app/actions/menu-management';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -178,10 +178,15 @@ export default function MenuRecipesPage(): React.ReactElement {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      // The recipe pickers need only the ingredient fields, not which dishes use each one.
       const [recipeResult, ingredientResponse] = await Promise.all([
         listMenuRecipes({ includeIngredients: true, includeAssignments: true }),
-        fetch('/api/menu-management/ingredients').then((r) => r.json()),
+        listMenuIngredients({ includeUsage: false }),
       ]);
+
+      if (ingredientResponse.error) {
+        toast.error(`Could not load ingredients: ${ingredientResponse.error}`);
+      }
 
       if (recipeResult.error) {
         throw new Error(recipeResult.error);
@@ -190,7 +195,7 @@ export default function MenuRecipesPage(): React.ReactElement {
       const mappedRecipes = ((recipeResult.data ?? []) as Record<string, unknown>[]).map(mapApiRecipe);
       setRecipes(mappedRecipes);
 
-      const mappedIngredients: IngredientSummary[] = ((ingredientResponse.data ?? []) as Record<string, unknown>[]).map(
+      const mappedIngredients: IngredientSummary[] = ((ingredientResponse.data ?? []) as unknown as Record<string, unknown>[]).map(
         (ingredient) => ({
           id: ingredient.id as string,
           name: ingredient.name as string,

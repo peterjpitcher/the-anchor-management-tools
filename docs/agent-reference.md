@@ -127,7 +127,7 @@ Roles are rows in `roles` (`super_admin`, `manager`, `staff`). `checkUserPermiss
 | API | `src/app/api/` | Webhooks, crons, job queue, external and public endpoints | Services, lib |
 | Types | `src/types/` | `database.ts`, `database.generated.ts`, `rbac.ts`, domain types | Nothing |
 
-Data flow: server state via Supabase and the Next.js cache (`unstable_cache`, `revalidatePath`, `revalidateTag`, used in about 34 files); client state via React Context only (`PermissionContext`); no Redux or Zustand. Error handling: actions return `{ error }` for expected failures and throw for unexpected ones; `src/lib/errors.ts` (typed helpers), `src/lib/dbErrorHandler.ts` (normalises Supabase errors), `src/lib/retry.ts` (SMS and email), `src/lib/supabase-retry.ts`; `error.tsx` per route group. Domain logic that does not fit a service lives in `src/lib/<domain>/` (`rota/`, `mileage/`, `private-bookings/`, `invoices/`, `menu/`, `table-bookings/`, `events/`, `short-links/`).
+Data flow: server state via Supabase and the Next.js cache (`unstable_cache`, `revalidatePath`, `revalidateTag`, used in about 34 files); client state via React Context only (`PermissionContext`); no Redux or Zustand. Error handling: actions return `{ error }` for expected failures and throw for unexpected ones; `src/lib/errors.ts` (typed helpers), `src/lib/dbErrorHandler.ts` (normalises Supabase errors), `src/lib/retry.ts` (SMS and email); `error.tsx` per route group. Domain logic that does not fit a service lives in `src/lib/<domain>/` (`rota/`, `mileage/`, `private-bookings/`, `invoices/`, `menu/`, `table-bookings/`, `events/`, `short-links/`).
 
 ## 8. Data conventions
 

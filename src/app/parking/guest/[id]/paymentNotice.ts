@@ -34,6 +34,11 @@ const FAILURE_QUERY_MESSAGES: Record<string, ParkingPaymentNotice> = {
     title: 'Payment window expired',
     message: 'This payment window has expired. Please contact the team and quote your booking reference.',
   },
+  rate_limited: {
+    tone: 'warning',
+    title: 'Too many attempts',
+    message: 'Please wait a few minutes before trying the payment again.',
+  },
   amount_changed: {
     tone: 'warning',
     title: 'The amount has changed',

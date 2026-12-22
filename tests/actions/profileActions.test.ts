@@ -20,7 +20,14 @@ vi.mock('@/app/actions/audit', () => ({
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent } from '@/app/actions/audit'
-import { changePassword, exportProfileData, removeAvatar, updateProfile, uploadAvatar } from '@/app/actions/profile'
+import {
+  changePassword,
+  exportProfileData,
+  removeAvatar,
+  toggleNotification,
+  updateProfile,
+  uploadAvatar,
+} from '@/app/actions/profile'
 
 const mockedCreateClient = createClient as unknown as Mock
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
@@ -499,5 +506,111 @@ describe('Profile action mutation guards', () => {
     const result = await exportProfileData()
 
     expect(result).toEqual({ error: 'Failed to export messages' })
+  })
+
+  it('matches customers on the auth email only, never the editable profile email', async () => {
+    const profileSingle = vi.fn().mockResolvedValue({
+      data: { id: 'user-1', email: 'someone-else@example.com' },
+      error: null,
+    })
+    const profileEq = vi.fn().mockReturnValue({ single: profileSingle })
+    const customersIn = vi.fn().mockResolvedValue({ data: [], error: null })
+
+    const supabaseMock = {
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: 'user-1', email: 'Staff@Example.com' } },
+          error: null,
+        }),
+      },
+      from: vi.fn((table: string) => {
+        if (table === 'profiles') return { select: vi.fn().mockReturnValue({ eq: profileEq }) }
+        if (table === 'customers') return { select: vi.fn().mockReturnValue({ in: customersIn }) }
+        throw new Error(`Unexpected table: ${table}`)
+      }),
+    }
+    mockedCreateClient.mockResolvedValue(supabaseMock)
+    mockedCreateAdminClient.mockReturnValue(supabaseMock)
+
+    const result = await exportProfileData()
+
+    expect(result).toMatchObject({ success: true })
+    expect(customersIn).toHaveBeenCalledWith('email', ['staff@example.com'])
+  })
+
+  it('does not read customers at all when the auth account has no email', async () => {
+    const profileSingle = vi.fn().mockResolvedValue({
+      data: { id: 'user-1', email: 'victim@example.com' },
+      error: null,
+    })
+    const profileEq = vi.fn().mockReturnValue({ single: profileSingle })
+    const from = vi.fn((table: string) => {
+      if (table === 'profiles') return { select: vi.fn().mockReturnValue({ eq: profileEq }) }
+      throw new Error(`Unexpected table: ${table}`)
+    })
+    const supabaseMock = {
+      auth: {
+        getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1', email: null } }, error: null }),
+      },
+      from,
+    }
+    mockedCreateClient.mockResolvedValue(supabaseMock)
+    mockedCreateAdminClient.mockReturnValue(supabaseMock)
+
+    const result = await exportProfileData()
+
+    expect(result).toMatchObject({ success: true })
+    expect(from).not.toHaveBeenCalledWith('customers')
+  })
+
+  it('rejects a notification field outside the allow-list before touching the database', async () => {
+    const from = vi.fn()
+    mockedCreateClient.mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }) },
+      from,
+    })
+
+    const result = await toggleNotification({
+      field: 'email' as unknown as 'sms_notifications',
+      value: true,
+    })
+
+    expect(result).toEqual({ error: 'Invalid notification setting' })
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('rejects a non-boolean notification value', async () => {
+    const from = vi.fn()
+    mockedCreateClient.mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }) },
+      from,
+    })
+
+    const result = await toggleNotification({
+      field: 'sms_notifications',
+      value: 'yes' as unknown as boolean,
+    })
+
+    expect(result).toEqual({ error: 'Invalid notification value' })
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('trims the full name and refuses one that is too long', async () => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { id: 'user-1' }, error: null })
+    const select = vi.fn().mockReturnValue({ maybeSingle })
+    const eq = vi.fn().mockReturnValue({ select })
+    const update = vi.fn().mockReturnValue({ eq })
+    mockedCreateClient.mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }) },
+      from: vi.fn(() => ({ update })),
+    })
+
+    await expect(updateProfile({ fullName: '  Taylor Ops  ' })).resolves.toEqual({ success: true })
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ full_name: 'Taylor Ops' }))
+
+    update.mockClear()
+    const result = await updateProfile({ fullName: 'x'.repeat(101) })
+    expect(result).toEqual({ error: 'Name must be 100 characters or fewer' })
+    expect(update).not.toHaveBeenCalled()
   })
 })

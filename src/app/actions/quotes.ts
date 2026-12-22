@@ -479,32 +479,13 @@ export async function updateQuote(formData: FormData) {
 
     const totals = calculateInvoiceTotals(lineItems, validatedData.quote_discount_percentage)
 
-    const previousQuoteValues = {
-      vendor_id: currentQuote.vendor_id,
-      quote_date: currentQuote.quote_date,
-      valid_until: currentQuote.valid_until,
-      reference: currentQuote.reference,
-      quote_discount_percentage: currentQuote.quote_discount_percentage,
-      subtotal_amount: moneyOrZero(currentQuote.subtotal_amount),
-      discount_amount: moneyOrZero(currentQuote.discount_amount),
-      vat_amount: moneyOrZero(currentQuote.vat_amount),
-      total_amount: moneyOrZero(currentQuote.total_amount),
-      notes: currentQuote.notes,
-      internal_notes: currentQuote.internal_notes,
-    }
-
-    const previousLineItems = Array.isArray(currentQuote.line_items)
-      ? currentQuote.line_items.map((item: any) => ({
-          quote_id: quoteId,
-          catalog_item_id: item.catalog_item_id || null,
-          description: item.description,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          discount_percentage: item.discount_percentage,
-          vat_rate: item.vat_rate
-        }))
-      : []
-
+    // Header update and line-item replacement run in one database transaction
+    // (update_quote_transaction), so a failure part-way leaves the quote exactly
+    // as it was. The function re-checks invoices:edit and the editable state
+    // under the row lock, and returns null if the quote moved on meanwhile.
+    // Keys left undefined (reference, notes, internal_notes) are dropped when the
+    // arguments are serialised, and the function leaves those columns unchanged,
+    // as the previous direct update did.
     const quoteUpdatePayload = {
       vendor_id: validatedData.vendor_id,
       quote_date: validatedData.quote_date,
@@ -517,18 +498,24 @@ export async function updateQuote(formData: FormData) {
       total_amount: totals.totalAmount,
       notes: validatedData.notes,
       internal_notes: validatedData.internal_notes,
-      updated_at: new Date().toISOString()
     }
 
-    // Update quote
-    const { data: updatedQuote, error: updateError } = await supabase
-      .from('quotes')
-      .update(quoteUpdatePayload)
-      .eq('id', quoteId)
-      .in('status', EDITABLE_QUOTE_STATUSES)
-      .is('converted_to_invoice_id', null)
-      .select('id')
-      .maybeSingle()
+    const lineItemsPayload = lineItems.map(item => ({
+      catalog_item_id: item.catalog_item_id || null,
+      description: item.description,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      discount_percentage: item.discount_percentage,
+      vat_rate: item.vat_rate
+      // subtotal_amount, discount_amount, vat_amount and total_amount are GENERATED
+      // columns on quote_line_items and are calculated by the database.
+    }))
+
+    const { data: updatedQuote, error: updateError } = await supabase.rpc('update_quote_transaction', {
+      p_quote_id: quoteId,
+      p_quote_data: quoteUpdatePayload,
+      p_line_items: lineItemsPayload,
+    })
 
     if (updateError) {
       console.error('Error updating quote:', updateError)
@@ -537,82 +524,6 @@ export async function updateQuote(formData: FormData) {
 
     if (!updatedQuote) {
       return { error: 'Quote changed before this update could be applied' }
-    }
-
-    // Delete existing line items
-    const { error: deleteError } = await supabase
-      .from('quote_line_items')
-      .delete()
-      .eq('quote_id', quoteId)
-
-    if (deleteError) {
-      console.error('Error deleting line items:', deleteError)
-      const { data: rolledBackQuote, error: rollbackQuoteError } = await supabase
-        .from('quotes')
-        .update({
-          ...previousQuoteValues,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', quoteId)
-        .in('status', EDITABLE_QUOTE_STATUSES)
-        .is('converted_to_invoice_id', null)
-        .select('id')
-        .maybeSingle()
-
-      if (rollbackQuoteError) {
-        console.error('Failed to roll back quote after line-item delete failure:', rollbackQuoteError)
-      } else if (!rolledBackQuote) {
-        console.error('Failed to roll back quote after line-item delete failure: quote no longer draft')
-      }
-      return { error: 'Failed to update line items' }
-    }
-
-    // Create new line items
-    const lineItemsToInsert = lineItems.map(item => ({
-      quote_id: quoteId,
-      catalog_item_id: item.catalog_item_id || null,
-      description: item.description,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      discount_percentage: item.discount_percentage,
-      vat_rate: item.vat_rate
-      // Note: subtotal_amount, discount_amount, vat_amount, and total_amount are GENERATED columns
-      // and will be automatically calculated by the database
-    }))
-
-    const { error: lineItemsError } = await supabase
-      .from('quote_line_items')
-      .insert(lineItemsToInsert)
-
-    if (lineItemsError) {
-      console.error('Error creating line items:', lineItemsError)
-      const { data: rolledBackQuote, error: rollbackQuoteError } = await supabase
-        .from('quotes')
-        .update({
-          ...previousQuoteValues,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', quoteId)
-        .in('status', EDITABLE_QUOTE_STATUSES)
-        .is('converted_to_invoice_id', null)
-        .select('id')
-        .maybeSingle()
-
-      if (rollbackQuoteError) {
-        console.error('Failed to roll back quote after line-item insert failure:', rollbackQuoteError)
-      } else if (!rolledBackQuote) {
-        console.error('Failed to roll back quote after line-item insert failure: quote no longer draft')
-      }
-
-      if (previousLineItems.length > 0) {
-        const { error: rollbackLineItemsError } = await supabase
-          .from('quote_line_items')
-          .insert(previousLineItems)
-        if (rollbackLineItemsError) {
-          console.error('Failed to restore prior quote line items after insert failure:', rollbackLineItemsError)
-        }
-      }
-      return { error: 'Failed to create quote line items' }
     }
 
     await logAuditEvent({
