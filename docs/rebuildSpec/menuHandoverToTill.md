@@ -97,7 +97,7 @@ The till is in rehearsal (Map section 2). The Map records a launch date of 1 Jan
 - **MN-3** The website reads menus through the management app's public API, never from the till. (already decided by Peter, 22 December 2026)
 - **MN-4** The menu data in the management app is a published copy that no screen, action, script or agent can edit. (recommended default)
 - **MN-5** On the switch day the old menu screens become read only before the first edit on the till, so there are never two live editors, with the single timed exception in MN-8. (recommended default)
-- **MN-6** Peter and Billy are owners with unrestricted access, which on the till means every back office screen. (already decided by Peter, 22 December 2026)
+- **MN-6** Peter and Billy are owners with unrestricted access (already decided by Peter, 22 December 2026), which on the till is taken to mean every back office screen. (recommended default)
 - **MN-7** All menu history is carried across. (already decided by Peter, 22 December 2026)
 - **MN-8** The single timed exception to MN-5: from the day the till goes live, because it must sell at the right price, a price or allergen change made on the till is also entered in the management app the same day and the two lists are compared weekly, and this ends on the switch day when the freeze goes on. (recommended default)
 - **MN-9** The switch does not take place in November or December, when Christmas pre-orders are running. (recommended default)
@@ -225,14 +225,14 @@ Each step can be released on its own and changes nothing for guests until the sw
 | T3 | Website menus, sections, placements, dated availability, specials order, show on website |
 | T4 | Full load from AMS: every ingredient (all departments), recipes, dish lines, history, suppliers. Review list, then load |
 | T5 | Cost history and price history |
-| T6 | Publisher: outbox message, status line, "Send again", alert. Sends to AMS while the website still reads the old tables |
+| T6 | Publisher: outbox message, status line, "Send again", alert. Sends to AMS while the website still reads the old tables; until switch day what it sends is held as a trial copy, used only by the comparison report (overview SW-24) |
 
 ### 7.2 Management app
 
 | Step | Work |
 |---|---|
 | A1 | Published copy tables, `PUT /api/v1/till/menu`, scope, version history, fallback file |
-| A2 | A source switch for the four public routes: old tables or published copy. It starts on old tables |
+| A2 | A source switch for the four public routes: old tables or published copy. It starts on old tables. In the rebuilt app the published copy is filled from the old app's menu data until switch day, and from the till after it, never both (overview SW-24) |
 | A3 | Comparison report: every dish, old against published (name, price, allergens, claims, checked, menus) |
 | A4 | Pre-orders, catering packages, booking sheets and guest pages read by item id behind the same switch |
 | A5 | A freeze switch that refuses every menu write in screens, actions, API, agent bridge and database. It does not rely on roles, because owners have unrestricted access |
@@ -245,6 +245,7 @@ Each step can be released on its own and changes nothing for guests until the sw
 | W1 | Stop matching dishes by name (MN-12). Live for guests at once, so compare the food and roast pages before and after |
 | W2 | Keep the last good copy, read the fallback file, show the menu date, remove the typed roast and Christmas fallbacks |
 | W3 | Delete `content/menu/food.json` and its audit script use |
+| W5 | When the rebuilt app's API is live: read menus from `/api/v1/public/menu`, with prices in whole pence |
 | W4 | After the switch: drinks page reads the published `drinks` menu, then `drinks.json` is retired |
 
 ### 7.4 Switch day

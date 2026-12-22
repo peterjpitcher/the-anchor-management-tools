@@ -62,7 +62,7 @@ The Anchor and Orange Jelly are one company (Orange Jelly Limited) but two busin
 
 ### General and ownership
 
-- **FN-1** Every money record carries a business, The Anchor or Orange Jelly, and every report can be shown for one business or both together. (already decided by Peter, 22 December 2026)
+- **FN-1** Every money record carries a business, The Anchor or Orange Jelly, and every report can be shown for one business or both together. (recommended default, following Peter's decision of 22 December 2026 to keep the two businesses separate in the app)
 - **FN-2** Private hire money, including its invoices, belongs to The Anchor even though Orange Jelly Limited issues the documents, and consultancy money belongs to Orange Jelly. (recommended default)
 - **FN-3** All money is stored as whole pence, and only the Payments module writes payments and refunds. (recommended default)
 - **FN-4** A booking, hire or invoice never stores "paid" or a paid amount of its own, because those states are worked out from the ledger. (recommended default)

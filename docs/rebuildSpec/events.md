@@ -298,7 +298,7 @@ Switch-over day:
 - Events switch in wave 3 with the other guest modules (overview section 9): a quiet weekday morning with no event, old screens read only, a final move, checks, then the switch, with website and till moved to v1 (SW-17).
 - Freeze writes while copying.
 - Carry live holds with the same expiry, live offers, open refund requests and exceptions, and open tasks.
-- Let pending cancellations and queued event messages finish first.
+- Let pending cancellations finish first. Queued event messages due later are moved into the new queue and keep their due time (customers and messaging chapter, section 10).
 - Guest links, rebook links, short links, QR codes and web addresses keep working.
 - PayPal orders in flight are matched by order id by the new Payments module, which has held the one PayPal webhook since wave 1 (SW-19).
 - Carry "already sent" marks so no reminder, chase or review request repeats.
