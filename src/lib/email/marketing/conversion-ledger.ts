@@ -1,3 +1,5 @@
+import type { MarketingCampaignConversions } from '@/types/marketing'
+
 /**
  * Typed conversion ledger for marketing reporting (Email 2027 brief, A05).
  *
@@ -34,7 +36,7 @@ export type ConversionBookingObject = 'table_booking' | 'event_booking' | 'priva
  * The kinds of enquiry. A private-hire enquiry is a `private_bookings` row in draft, so it keys
  * on that id; the other forms produce only an email and key on the conversion row itself.
  */
-export type ConversionEnquiryObject = 'private_booking_enquiry' | 'christmas_enquiry' | 'contact_form'
+type ConversionEnquiryObject = 'private_booking_enquiry' | 'christmas_enquiry' | 'contact_form'
 
 /** `analytics_events.event_type` values that are a booking, and which id column names it. */
 const ANALYTICS_BOOKING_TYPES: Record<string, ConversionBookingObject> = {
@@ -98,7 +100,7 @@ export interface BookingState {
   covers: number | null
 }
 
-export interface BookingFact {
+interface BookingFact {
   kind: 'booking'
   object: ConversionBookingObject
   id: string
@@ -106,14 +108,14 @@ export interface BookingFact {
   value: number | null
 }
 
-export interface EnquiryFact {
+interface EnquiryFact {
   kind: 'enquiry'
   object: ConversionEnquiryObject
   id: string
   at: string | null
 }
 
-export type ConversionFact = BookingFact | EnquiryFact
+type ConversionFact = BookingFact | EnquiryFact
 
 export interface ClassifiedConversions {
   bookings: Map<string, BookingFact>
@@ -264,7 +266,7 @@ export function bookingIdsByObject(classified: ClassifiedConversions): Record<Co
 }
 
 /** Where a figure could not be read. The page shows these as unavailable rather than zero. */
-export type ConversionSource = 'marketing_conversions' | 'booking_states'
+type ConversionSource = 'marketing_conversions' | 'booking_states'
 
 export interface ConversionReport {
   /** Distinct bookings ever credited, including any since cancelled. */
@@ -355,14 +357,7 @@ export const EMPTY_CONVERSION_REPORT: ConversionReport = {
 }
 
 /** The figures a campaign or contact page shows, from a report. */
-export function toCampaignConversions(report: ConversionReport): {
-  bookings: number
-  activeBookings: number | null
-  bookedCovers: number | null
-  enquiries: number | null
-  unclassified: number
-  unavailable: ConversionSource[]
-} {
+export function toCampaignConversions(report: ConversionReport): MarketingCampaignConversions {
   return {
     bookings: report.bookings,
     activeBookings: report.activeBookings,

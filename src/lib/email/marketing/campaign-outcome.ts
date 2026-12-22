@@ -23,7 +23,7 @@ import { MARKETING_SKIP_REASONS } from '@/types/marketing'
  * Pure: it reads counts the statistics already hold, so it is unit-tested without a database.
  */
 
-export type CampaignOutcomeKind =
+type CampaignOutcomeKind =
   | 'not_started'
   | 'in_progress'
   | 'ongoing'
@@ -89,7 +89,7 @@ const LABELS: Record<CampaignOutcomeKind, string> = {
 const KNOWN_REASONS: ReadonlySet<string> = new Set(MARKETING_SKIP_REASONS)
 
 /** A drop below the approved forecast larger than this is flagged for review. */
-export const FORECAST_DROP_REVIEW_SHARE = 0.2
+const FORECAST_DROP_REVIEW_SHARE = 0.2
 
 export function reconcileCampaignCounts(input: CampaignOutcomeInput): CampaignReconciliation {
   const accounted = input.sent + input.skipped + input.failed + input.needsReview + input.pending + input.sendingNow
