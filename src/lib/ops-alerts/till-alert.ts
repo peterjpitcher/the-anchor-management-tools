@@ -18,6 +18,8 @@ export const TILL_ALERT_CHECKS = [
   'voucher_undo_waiting',
   'report_email_failed',
   'online_refund_needed',
+  'day_not_closed',
+  'online_capture_stuck',
 ] as const
 
 export type TillAlertCheck = (typeof TILL_ALERT_CHECKS)[number]
@@ -40,8 +42,12 @@ export const TEXTED_CHECKS: readonly TillAlertCheck[] = ['relay_silent', 'cashup
 
 export const TILL_ALERT_TEMPLATE_KEY = 'till_alert'
 
-/** The two checks that are about one trading date. For the others the date must be null. */
-export const DATED_CHECKS: readonly TillAlertCheck[] = ['cashup_waiting', 'cashup_refused']
+/** The checks that are about one trading date. For the others the date must be null. */
+export const DATED_CHECKS: readonly TillAlertCheck[] = [
+  'cashup_waiting',
+  'cashup_refused',
+  'day_not_closed',
+]
 
 export function isTextedCheck(check: TillAlertCheck): boolean {
   return TEXTED_CHECKS.includes(check)
@@ -100,6 +106,17 @@ const WORDING: Record<TillAlertCheck, Wording> = {
   online_refund_needed: {
     raised: `Till alert: a phone payment was taken but could not go on the bill and is being refunded. ${OWNER_DUTY} First: check the till.`,
     cleared: 'Till alert cleared: the phone payment refunds have gone back to the customers.',
+  },
+  // Raised by the till when a trading day has not been cashed up. Email only.
+  day_not_closed: {
+    raised: `Till alert: the till day for {d} has not been cashed up. ${OWNER_DUTY} First: open Cashing up on the till.`,
+    cleared: 'Till alert cleared: the day has been cashed up.',
+  },
+  // Raised by the till when a phone payment is still not captured after 15 minutes, which stops the
+  // day being cashed up. Email only.
+  online_capture_stuck: {
+    raised: `Till alert: a phone payment has not gone through after 15 minutes, so the day cannot be cashed up. ${OWNER_DUTY} First: open the bill on the till.`,
+    cleared: 'Till alert cleared: the stuck phone payment has been settled.',
   },
 }
 
