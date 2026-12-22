@@ -6,6 +6,7 @@ import { whenLondonClockReaches } from '@/lib/dateUtils'
 import { logger } from '@/lib/logger'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadSeatAllergyBookingIds } from '@/lib/table-bookings/seat-allergies'
+import { depositHeldFromRefunds, loadCompletedDepositRefundsGbp } from '@/lib/table-bookings/deposit-held'
 import { loadDayLoads, type DayLoad } from '@/services/day-load'
 import { loadSeriesOccurrencesInRange } from '@/lib/events/series-data'
 import { describeOccurrenceLine } from '@/lib/events/series'
@@ -446,6 +447,8 @@ export async function GET(request: NextRequest) {
   // Guests whose own seat records an allergy raise the booking's Allergy marker (spec section 3.5).
   // Never rejects: a failed read is logged and only loses that marker.
   const seatAllergyIdsPromise = loadSeatAllergyBookingIds(bookingIds)
+  // Deposit still held after refunds, for the till (deposit_held_gbp). Never rejects.
+  const depositRefundsPromise = loadCompletedDepositRefundsGbp(bookingIds)
 
   // Repeating events that night ("Ladies Darts Night, 7pm to 10pm"), so staff know the room is in
   // use. They hold no tables. A failed read is logged and leaves the line out.
@@ -529,6 +532,7 @@ export async function GET(request: NextRequest) {
   ])
 
   const seatAllergyIds = await seatAllergyIdsPromise
+  const depositRefunds = await depositRefundsPromise
 
   // A marker that cannot be read is left off rather than failing the floor plan.
   const guestPartySizeChangeByBooking = new Map<string, { at: string; from: number | null; to: number | null }>()
@@ -711,6 +715,7 @@ export async function GET(request: NextRequest) {
       payment_method: null,
       deposit_amount: null,
       deposit_amount_locked: null,
+      deposit_held_gbp: null,
       hold_expires_at: group.holdExpiresAt,
       notes,
       seated_at: null,
@@ -772,6 +777,7 @@ export async function GET(request: NextRequest) {
           payment_method: booking.payment_method || null,
           deposit_amount: booking.deposit_amount ?? null,
           deposit_amount_locked: booking.deposit_amount_locked ?? null,
+          deposit_held_gbp: depositHeldFromRefunds(booking, depositRefunds),
           hold_expires_at: booking.hold_expires_at || null,
           notes: combinedNotes || null,
           // The guest's own notes, without the event label, for the Allergy and Note marker and the
@@ -854,6 +860,7 @@ export async function GET(request: NextRequest) {
       payment_method: booking.payment_method || null,
       deposit_amount: booking.deposit_amount ?? null,
       deposit_amount_locked: booking.deposit_amount_locked ?? null,
+      deposit_held_gbp: depositHeldFromRefunds(booking, depositRefunds),
       hold_expires_at: booking.hold_expires_at || null,
       notes:
         booking.event_id && eventNameById.get(booking.event_id)
@@ -947,6 +954,7 @@ export async function GET(request: NextRequest) {
         payment_method: null,
         deposit_amount: null,
         deposit_amount_locked: null,
+        deposit_held_gbp: null,
         hold_expires_at: booking.hold_expires_at || null,
         notes: `Event: ${eventName} · Standing`,
         seated_at: null,
