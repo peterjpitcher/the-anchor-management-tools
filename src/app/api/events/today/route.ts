@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth';
 import { eventToSchema } from '@/lib/api/schema';
+import { EVENT_TODAY_COLUMNS } from '@/lib/api/event-columns';
 import { getTodayIsoDate } from '@/lib/dateUtils';
 
 export async function GET(_request: NextRequest) {
@@ -11,26 +12,23 @@ export async function GET(_request: NextRequest) {
     const supabase = createAdminClient();
     const today = getTodayIsoDate();
 
+    // The category used to be embedded here too, but nothing in the response read it.
     let query = supabase
       .from('events')
-      .select(`
-        *,
-        category:event_categories(
-          id,
-          name,
-          description,
-          color,
-          icon
-        )
-      `)
+      .select(EVENT_TODAY_COLUMNS)
       .eq('date', today)
       .order('time', { ascending: true });
 
-    // Apply filters
+    // Apply filters. A draft is not public yet, so it is never listed, whatever is asked for.
     if (status && status !== 'all') {
-      const statuses = status.split(',').map(s => s.trim());
+      const statuses = status.split(',').map(s => s.trim()).filter(s => s && s !== 'draft');
+      if (statuses.length === 0) {
+        return createApiResponse({ events: [], meta: { date: today, total: 0, lastUpdated: new Date().toISOString() } });
+      }
       query = query.in('event_status', statuses);
-    } else if (!status) {
+    } else if (status === 'all') {
+      query = query.or('event_status.is.null,event_status.neq.draft');
+    } else {
       query = query.eq('event_status', 'scheduled');
     }
 
@@ -63,5 +61,5 @@ export async function GET(_request: NextRequest) {
 }
 
 export async function OPTIONS(request: NextRequest) {
-  return createApiResponse({}, 200);
+  return createCorsPreflightResponse({ request, methods: 'GET, OPTIONS' });
 }

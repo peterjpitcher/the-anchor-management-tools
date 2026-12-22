@@ -2,7 +2,9 @@
 
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
 import { logAuditEvent } from './audit'
+import { checkUserPermission } from './rbac'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
@@ -10,50 +12,64 @@ import { CustomerLabelService } from '@/services/customer-labels'
 
 // Validation schemas
 const CustomerLabelSchema = z.object({
-  name: z.string().min(1, 'Label name is required').max(255),
-  description: z.string().optional(),
+  name: z.string().trim().min(1, 'Label name is required').max(255, 'Label name is too long'),
+  description: z.string().max(1000, 'Description is too long').optional(),
   color: z.string().regex(/^#[0-9A-F]{6}$/i, 'Invalid color format'),
   icon: z.enum(['star', 'tag', 'users', 'heart', 'check', 'sparkles']).optional(),
-  auto_apply_rules: z.any().optional()
+  // The stored rules have no single shape (the seeded labels use {type, minimum_bookings},
+  // the analytics labels {system, ...}, the settings page {}), so only require an object.
+  auto_apply_rules: z.record(z.string(), z.unknown()).nullable().optional()
 })
 
 const AssignLabelSchema = z.object({
-  customer_id: z.string().uuid(),
-  label_id: z.string().uuid(),
-  notes: z.string().optional()
+  customer_id: z.string().uuid('Invalid customer id'),
+  label_id: z.string().uuid('Invalid label id'),
+  notes: z.string().max(1000, 'Notes are too long').optional()
 })
+
+const uuidSchema = z.string().uuid()
 
 type CustomerPermissionAction = 'view' | 'edit' | 'manage'
 
 type CustomerPermissionResult =
-  | { user: SupabaseUser; admin: ReturnType<typeof createAdminClient> }
+  | { user: SupabaseUser }
   | { error: string }
 
-async function requireCustomerPermission(action: CustomerPermissionAction): Promise<CustomerPermissionResult> {
+/**
+ * Passes when the user holds any one of `actions` on the customers module. Assigning and
+ * removing a label accepts edit OR manage, matching the customers UPDATE policy
+ * (20260402050000_fix_customer_rls.sql) and the UI, which shows the label controls to
+ * customers:manage.
+ */
+async function requireCustomerPermission(
+  ...actions: CustomerPermissionAction[]
+): Promise<CustomerPermissionResult> {
   const { user } = await getCurrentUser()
 
   if (!user) {
     return { error: 'Not authenticated' }
   }
 
-  const admin = createAdminClient()
-  const { data, error } = await admin.rpc('user_has_permission', {
-    p_user_id: user.id,
-    p_module_name: 'customers',
-    p_action: action
-  })
-
-  if (error) {
-    console.error('Customer permission check failed:', error)
-    return { error: 'Failed to verify permissions' }
+  for (const action of actions) {
+    if (await checkUserPermission('customers', action, user.id)) {
+      return { user }
+    }
   }
 
-  if (data !== true) {
-    return { error: 'Insufficient permissions' }
-  }
-
-  return { user, admin }
+  return { error: 'Insufficient permissions' }
 }
+
+function firstIssueMessage(error: z.ZodError): string {
+  return error.issues[0]?.message || 'Invalid input'
+}
+
+/*
+ * Client choice: reads go through the request client, under RLS. The customer list already
+ * reads customer_label_assignments joined to customer_labels that way, so SELECT on both is
+ * known to work for staff. The write policies on these two tables are not in the migrations
+ * folder (the tables pre-date the squashed baseline), so the writes stay on the admin client
+ * after the permission check rather than risk a silent RLS refusal.
+ */
 
 export interface CustomerLabel {
   id: string
@@ -61,7 +77,7 @@ export interface CustomerLabel {
   description?: string
   color: string
   icon?: string
-  auto_apply_rules?: any
+  auto_apply_rules?: Record<string, unknown> | null
   created_at: string
   updated_at: string
 }
@@ -84,9 +100,8 @@ export async function getCustomerLabels(): Promise<{ data?: CustomerLabel[], err
       return { error: permission.error }
     }
 
-    const { admin } = permission
-
-    const { data, error } = await admin
+    const supabase = await createClient()
+    const { data, error } = await supabase
       .from('customer_labels')
       .select('*')
       .order('name')
@@ -109,11 +124,15 @@ export async function createCustomerLabel(
       return { error: permission.error }
     }
 
-    const { user, admin } = permission
+    const { user } = permission
 
-    // Validate data
-    const validatedData = CustomerLabelSchema.parse(labelData)
+    const parsed = CustomerLabelSchema.safeParse(labelData)
+    if (!parsed.success) {
+      return { error: firstIssueMessage(parsed.error) }
+    }
+    const validatedData = parsed.data
 
+    const admin = createAdminClient()
     const { data, error } = await admin
       .from('customer_labels')
       .insert(validatedData)
@@ -151,8 +170,19 @@ export async function updateCustomerLabel(
       return { error: permission.error }
     }
 
-    const { user, admin } = permission
+    const { user } = permission
 
+    if (!uuidSchema.safeParse(id).success) {
+      return { error: 'Customer label not found' }
+    }
+
+    const parsed = CustomerLabelSchema.partial().safeParse(labelData)
+    if (!parsed.success) {
+      return { error: firstIssueMessage(parsed.error) }
+    }
+    const validatedData = parsed.data
+
+    const admin = createAdminClient()
     const { data: existing, error: fetchError } = await admin
       .from('customer_labels')
       .select('*')
@@ -167,8 +197,6 @@ export async function updateCustomerLabel(
     if (!existing) {
       return { error: 'Customer label not found' }
     }
-
-    const validatedData = CustomerLabelSchema.partial().parse(labelData)
 
     const { data, error } = await admin
       .from('customer_labels')
@@ -209,8 +237,13 @@ export async function deleteCustomerLabel(id: string): Promise<{ success?: boole
       return { error: permission.error }
     }
 
-    const { user, admin } = permission
+    const { user } = permission
 
+    if (!uuidSchema.safeParse(id).success) {
+      return { error: 'Customer label not found' }
+    }
+
+    const admin = createAdminClient()
     const { data: label, error: fetchError } = await admin
       .from('customer_labels')
       .select('*')
@@ -261,20 +294,25 @@ export async function assignLabelToCustomer(
   data: z.infer<typeof AssignLabelSchema>
 ): Promise<{ success?: boolean, error?: string }> {
   try {
-    const permission = await requireCustomerPermission('edit')
+    const permission = await requireCustomerPermission('edit', 'manage')
     if ('error' in permission) {
       return { error: permission.error }
     }
 
-    const { user, admin } = permission
+    const { user } = permission
 
-    const validatedData = AssignLabelSchema.parse(data)
+    const parsed = AssignLabelSchema.safeParse(data)
+    if (!parsed.success) {
+      return { error: firstIssueMessage(parsed.error) }
+    }
+    const validatedData = parsed.data
 
+    const admin = createAdminClient()
     const { error } = await admin
       .from('customer_label_assignments')
       .insert({
         ...validatedData,
-        assigned_by: user?.id,
+        assigned_by: user.id,
         auto_assigned: false
       })
 
@@ -310,13 +348,18 @@ export async function removeLabelFromCustomer(
   labelId: string
 ): Promise<{ success?: boolean, error?: string }> {
   try {
-    const permission = await requireCustomerPermission('edit')
+    const permission = await requireCustomerPermission('edit', 'manage')
     if ('error' in permission) {
       return { error: permission.error }
     }
 
-    const { user, admin } = permission
+    const { user } = permission
 
+    if (!uuidSchema.safeParse(customerId).success || !uuidSchema.safeParse(labelId).success) {
+      return { error: 'Label assignment not found' }
+    }
+
+    const admin = createAdminClient()
     const { data: removedAssignment, error } = await admin
       .from('customer_label_assignments')
       .delete()
@@ -358,9 +401,12 @@ export async function getCustomerLabelAssignments(
       return { error: permission.error }
     }
 
-    const { admin } = permission
+    if (!uuidSchema.safeParse(customerId).success) {
+      return { error: 'Invalid customer id' }
+    }
 
-    const { data, error } = await admin
+    const supabase = await createClient()
+    const { data, error } = await supabase
       .from('customer_label_assignments')
       .select(`
         *,
@@ -382,6 +428,8 @@ export async function applyLabelsRetroactively(): Promise<{
   data?: { customer_id: string, applied_labels: string[] }[],
   /** "New Customer" labels dropped because the customer is no longer new */
   expiredNewCustomer?: number,
+  /** True when the category stats rebuild failed, so labels were applied against the previous stats */
+  statsRebuildFailed?: boolean,
   error?: string
 }> {
   try {
@@ -395,7 +443,7 @@ export async function applyLabelsRetroactively(): Promise<{
     // The underlying RPC returns void, so the service diffs the assignments
     // table to report what actually changed. The audit entry used to record a
     // hard-coded zero because it read `.length` off that void result.
-    const { applied, expiredNewCustomer } = await CustomerLabelService.applyLabelsRetroactively();
+    const { applied, expiredNewCustomer, statsRebuildFailed } = await CustomerLabelService.applyLabelsRetroactively();
 
     // Log audit event
     await logAuditEvent({
@@ -409,50 +457,15 @@ export async function applyLabelsRetroactively(): Promise<{
         customers_labelled: applied.length,
         labels_applied: applied.reduce((total, entry) => total + entry.applied_labels.length, 0),
         new_customer_labels_expired: expiredNewCustomer,
+        stats_rebuild_failed: statsRebuildFailed,
         timestamp: new Date().toISOString()
       }
     })
 
     revalidatePath('/customers')
-    return { data: applied, expiredNewCustomer }
+    return { data: applied, expiredNewCustomer, statsRebuildFailed }
   } catch (error) {
     console.error('Error applying labels retroactively:', error)
     return { error: 'Failed to apply labels retroactively' }
-  }
-}
-
-async function bulkAssignLabel(
-  labelId: string,
-  customerIds: string[]
-): Promise<{ success?: boolean, error?: string }> {
-  try {
-    const permission = await requireCustomerPermission('edit')
-    if ('error' in permission) {
-      return { error: permission.error }
-    }
-
-    const { user } = permission
-
-    await CustomerLabelService.bulkAssignLabel(labelId, customerIds, user.id);
-
-    // Log audit event
-    await logAuditEvent({
-      user_id: user.id,
-      ...(user.email && { user_email: user.email }),
-      operation_type: 'bulk_assign_label',
-      resource_type: 'customer_labels',
-      resource_id: labelId,
-      operation_status: 'success',
-      additional_info: { 
-        customer_badge: customerIds.length,
-        customer_ids: customerIds
-      }
-    })
-
-    revalidatePath('/customers')
-    return { success: true }
-  } catch (error) {
-    console.error('Error bulk assigning label:', error)
-    return { error: 'Failed to assign label to customers' }
   }
 }

@@ -1515,7 +1515,7 @@
    }
   ],
   "typeRefs": {
-   "AssignLabelSchema": "const AssignLabelSchema = z.object({\n  customer_id: z.string().uuid(),\n  label_id: z.string().uuid(),\n  notes: z.string().optional()\n})"
+   "AssignLabelSchema": "const AssignLabelSchema = z.object({\n  customer_id: z.string().uuid('Invalid customer id'),\n  label_id: z.string().uuid('Invalid label id'),\n  notes: z.string().max(1000, 'Notes are too long').optional()\n})"
   },
   "doc": "",
   "readOnly": false
@@ -1532,7 +1532,7 @@
    }
   ],
   "typeRefs": {
-   "CustomerLabel": "interface CustomerLabel {\n  id: string\n  name: string\n  description?: string\n  color: string\n  icon?: string\n  auto_apply_rules?: any\n  created_at: string\n  updated_at: string\n}"
+   "CustomerLabel": "interface CustomerLabel {\n  id: string\n  name: string\n  description?: string\n  color: string\n  icon?: string\n  auto_apply_rules?: Record<string, unknown> | null\n  created_at: string\n  updated_at: string\n}"
   },
   "doc": "",
   "readOnly": false
@@ -1613,7 +1613,7 @@
    }
   ],
   "typeRefs": {
-   "CustomerLabel": "interface CustomerLabel {\n  id: string\n  name: string\n  description?: string\n  color: string\n  icon?: string\n  auto_apply_rules?: any\n  created_at: string\n  updated_at: string\n}"
+   "CustomerLabel": "interface CustomerLabel {\n  id: string\n  name: string\n  description?: string\n  color: string\n  icon?: string\n  auto_apply_rules?: Record<string, unknown> | null\n  created_at: string\n  updated_at: string\n}"
   },
   "doc": "",
   "readOnly": false
@@ -1710,7 +1710,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Anonymises a customer. Needs `customers:delete`, the same permission merging needs: both\nstrip a record of its personal data for good. customers:manage alone used to be enough.",
   "readOnly": false
  },
  {
@@ -1761,7 +1761,7 @@
   "typeRefs": {
    "WinBackCampaignParams": "interface WinBackCampaignParams {\n  /** Send to customers with no booking in this many months (e.g. 3, 6, 12) */\n  inactiveSinceMonths: number\n  /** SMS message text. Max 160 characters. */\n  message: string\n  /** If true, return the count of eligible customers without sending. */\n  dryRun?: boolean\n}"
   },
-  "doc": "Manual bulk-SMS win-back campaign.\nFinds customers who opted in to SMS and to marketing SMS, are not blocked by\n`sms_status`, have a mobile number, and whose most recent booking (per\n`customer_scores.last_booking_date`) is older than `inactiveSinceMonths`\nmonths ago. Sends the supplied message via the shared\n`sendBulkSms` helper so every send passes through the full safety pipeline\n(opt-in enforcement, quiet hours, rate limits, deduplication).\n\nRequires the `customers.manage` permission.",
+  "doc": "Manual bulk-SMS win-back campaign.\nFinds customers whose most recent booking (per `customer_scores.last_booking_date`) is older\nthan `inactiveSinceMonths` months ago, or who have never booked, and who pass the shared\nmarketing SMS eligibility rule (`getMarketingSmsIneligibleReason` in `lib/sms/bulk.ts`, the\nsame rule `sendBulkSms` applies). A dry run returns the count. A live run queues the send on\nthe bulk SMS job queue in batches of 50, so an audience over the 500-recipient limit of a\nsingle `sendBulkSms` call still goes out and the request does not time out. Every batch's job\nkey is derived from its recipients and the message, so a double-click or a retry does not\ntext anyone twice.\n\nRequires `messages:send_marketing`, the permission the list's bulk SMS needs.",
   "readOnly": false
  },
  {
@@ -1801,7 +1801,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "L3 fix: destructure supabase from context instead of creating a second client with createClient()",
+  "doc": "Saves the staff-only notes on a customer. The audit row records whether notes were there\nbefore and after, and their length, but not the text: notes can hold anything staff write\nabout a guest, and the audit log must not become a second copy of it.",
   "readOnly": false
  },
  {
@@ -8368,6 +8368,11 @@
     "name": "month",
     "type": "number",
     "optional": false
+   },
+   {
+    "name": "payOutsideRota",
+    "type": "boolean",
+    "optional": true
    }
   ],
   "typeRefs": {},

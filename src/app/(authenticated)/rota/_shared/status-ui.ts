@@ -242,6 +242,11 @@ export function payrollFlagBadgeClasses(flag: string): string | undefined {
   if (flag === 'variance') return 'bg-warning-soft text-warning-fg border-warning-border';
   if (flag === 'auto_close') return 'bg-cat-3-soft text-cat-3-fg border-cat-3/20';
   if (flag === 'unscheduled') return 'bg-cat-5-soft text-cat-5-fg border-cat-5/20';
+  // Each of these stops payroll being approved until a manager deals with it.
+  if (flag === 'not_checked' || flag === 'still_clocked_in' || flag === 'no_clock_in') {
+    return 'bg-danger-soft text-danger-fg border-danger-border';
+  }
+  if (flag === 'outside_rota') return 'bg-info-soft text-info-fg border-info-border';
   return undefined;
 }
 

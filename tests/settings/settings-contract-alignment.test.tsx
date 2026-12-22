@@ -74,7 +74,7 @@ describe('settings confirm dialogs use the right colour', () => {
   it('draws deleting a label in red', () => {
     render(<CustomerLabelsClient initialLabels={[label]} canManage />)
 
-    fireEvent.click(screen.getByLabelText('Delete label'))
+    fireEvent.click(screen.getByLabelText('Delete VIP'))
 
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('button', { name: 'Delete' })).toHaveClass('bg-danger')

@@ -55,7 +55,7 @@ const emailSchema = z.string()
   .email('Please enter a valid email address')
   .min(1, 'Email is required');
 
-const optionalEmailSchema = z
+export const optionalEmailSchema = z
   .string()
   .trim()
   .email('Please enter a valid email address')
@@ -77,19 +77,49 @@ const optionalNameField = z
   .transform(v => v?.trim() ?? '');
 
 // Common schemas
+
+/**
+ * The customer form sends a default country code beside the number, so a number typed without
+ * its +code is read as that country's. The phone is checked in superRefine, once both are
+ * known; the shared phoneSchema always assumed the UK, so a valid Irish or Spanish local number
+ * was refused before the service, which does honour the code, ever saw it.
+ */
 export const customerSchema = z
   .object({
     first_name: optionalNameField,
     last_name: optionalNameField,
-    mobile_number: phoneSchema,
+    mobile_number: z
+      .string()
+      .trim()
+      .regex(phoneInputRegex, { message: 'Please enter a valid phone number' })
+      .or(z.literal(''))
+      .or(z.null())
+      .optional(),
     default_country_code: z.string().regex(/^\d{1,4}$/, 'Invalid default country code').optional(),
     email: optionalEmailSchema,
     sms_opt_in: z.boolean().default(false),
   })
-  .refine(
-    data => !!(data.first_name || data.last_name),
-    { message: 'At least one of first name or last name is required', path: ['first_name'] }
-  );
+  .superRefine((data, ctx) => {
+    if (data.mobile_number) {
+      try {
+        normalizePhoneForStorage(data.mobile_number, { defaultCountryCode: data.default_country_code });
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Please enter a valid phone number',
+          path: ['mobile_number'],
+        });
+      }
+    }
+
+    if (!(data.first_name || data.last_name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'At least one of first name or last name is required',
+        path: ['first_name'],
+      });
+    }
+  });
 
 const eventSchema = z.object({
   name: z.string().min(1, 'Event name is required'),
