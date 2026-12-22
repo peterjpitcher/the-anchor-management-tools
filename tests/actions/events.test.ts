@@ -33,7 +33,6 @@ vi.mock('@/services/events', () => ({
     deleteEvent: vi.fn(),
     getEventById: vi.fn(),
     getEvents: vi.fn(),
-    getEventFAQs: vi.fn(),
   },
   eventSchema: {
     safeParse: vi.fn(),

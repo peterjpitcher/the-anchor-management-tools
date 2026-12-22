@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { retiredKeywordTierError } from '@/lib/event-seo/website-parity'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { logAuditEvent } from './audit'
-import type { Event, EventFAQ } from '@/types/database'
+import type { Event } from '@/types/database'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { EventService, eventSchema, CreateEventInput, UpdateEventInput } from '@/services/events'
 import { EventBookingService } from '@/services/event-bookings'
@@ -24,7 +24,7 @@ import {
   recordManualEventRefund,
   updateEventBookingSeatsById,
   type EventManualRefundMethod,
-  type EventRefundResult
+  type EventRefundResult,
 } from '@/lib/events/manage-booking'
 import {
   alertEventRefundRequest,
@@ -32,7 +32,7 @@ import {
   loadOpenEventRefundRequests,
   resolveEventRefundRequestRow,
   type EventRefundRequest,
-  type EventRefundRequestKind
+  type EventRefundRequestKind,
 } from '@/lib/events/refund-requests'
 import { canIssueEventRefund } from '@/lib/events/refund-permissions'
 import { getEventAmountDueForBooking, sendEventBookingSeatUpdateSms } from '@/lib/events/event-payments'
@@ -53,7 +53,7 @@ import { ensureReplyInstruction } from '@/lib/sms/support'
 import { getSmartFirstName } from '@/lib/sms/bulk'
 import { logger } from '@/lib/logger'
 import { buildKeywordsUnion } from '@/lib/keywords'
-import { normalizeEventPricingFields, resolveEventPriceAmount, resolveEventTicketPriceAmount } from '@/lib/events/pricing'
+import { normalizeEventPricingFields, resolveEventTicketPriceAmount } from '@/lib/events/pricing'
 import { resolveEventStartIso, type EventWhenSource } from '@/lib/events/event-when'
 import { buildEventBookingCancelledText, formatEventTextWhen } from '@/lib/events/event-guest-texts'
 import { sendEventMessageEmailFirst, type EventTextAttempt } from '@/lib/events/event-guest-notify'
@@ -64,8 +64,6 @@ import {
   resolveBookingChargeAmount,
   resolveDoorChargeAmount,
   type BookingItemWithBasePrice,
-  type BookingItemWithTypeRow,
-  type TicketSelectionInput,
 } from '@/lib/events/ticket-types'
 import {
   loadBookingItems,
@@ -74,7 +72,6 @@ import {
   getDefaultTicketTypeId,
   bookingItemsAreMultiType,
   bookingSeatsEditableDirectly,
-  decideTicketSelectionHandling,
 } from '@/lib/events/ticket-type-queries'
 import { normalizeAttendeeNames, MAX_ATTENDEE_NAME_LENGTH } from '@/lib/events/attendee-names'
 import {
@@ -82,14 +79,13 @@ import {
   normaliseAttendeePhones,
   staffEventAttendeesInputSchema,
   type BookingQuestion,
-  type StaffEventAttendeeInput
+  type StaffEventAttendeeInput,
 } from '@/lib/events/booking-questions'
 import { prepareStaffEventBooking } from '@/lib/events/staff-booking-guest-details'
 import type { StoredEventAttendee } from '@/lib/events/booking-questions'
 import { jobQueue } from '@/lib/unified-job-queue'
 import { diffEventSnapshots, type EventChangeSnapshot } from '@/lib/events/event-change-guard'
 import { describeEventChangeRefusal } from '@/lib/events/event-change-refusal'
-
 export type EventBookingRow = {
   id: string
   customer_id: string
@@ -681,19 +677,6 @@ export async function deleteEvent(id: string) {
       metadata: { eventId: id },
     })
     return { error: getErrorMessage(error, 'An unexpected error occurred') };
-  }
-}
-
-async function getEventFAQs(eventId: string): Promise<{ data?: EventFAQ[], error?: string }> {
-  try {
-    const data = await EventService.getEventFAQs(eventId);
-    return { data };
-  } catch (error: unknown) {
-    logger.error('Error fetching event FAQs', {
-      error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { eventId },
-    })
-    return { error: getErrorMessage(error, 'Failed to fetch FAQs') };
   }
 }
 
