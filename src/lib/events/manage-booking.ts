@@ -282,12 +282,23 @@ export async function updateEventBookingSeatsById(
         }
       }
     } catch (itemsError) {
-      logger.warn('Failed to check booking items before seat update', {
+      // Fail closed: without the ticket lines we cannot tell a multi-type booking, and resizing
+      // one directly desyncs its lines, charge and door list.
+      logger.warn('Failed to check booking items before seat update; refusing the change', {
         metadata: {
           bookingId: input.bookingId,
           error: itemsError instanceof Error ? itemsError.message : String(itemsError)
         }
       })
+      return {
+        state: 'blocked',
+        reason: 'booking_items_unavailable',
+        booking_id: bookingRow.id,
+        event_id: bookingRow.event_id ?? undefined,
+        old_seats: currentSeats,
+        new_seats: currentSeats,
+        delta: 0
+      }
     }
   }
 

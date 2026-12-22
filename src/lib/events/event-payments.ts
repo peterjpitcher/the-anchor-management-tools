@@ -678,6 +678,17 @@ async function captureEventPayPalOrderFromPreview(
   // PayPal declined this capture and no money moved. The row keeps the capture id, so without this
   // a second call would skip the capture and confirm the booking on the stored id.
   if (payment.status === 'failed') return { state: 'blocked', reason: 'capture_declined' }
+  if (isEventCaptureMismatchPayment(payment)) {
+    // A capture that did not match this booking was recorded earlier: never confirm on it.
+    return {
+      state: 'manual_review',
+      bookingId: preview.bookingId,
+      amount: preview.totalAmount,
+      currency: preview.currency,
+      paymentId: payment.id,
+      reason: 'capture_mismatch_pending_review',
+    }
+  }
   if (isEventCapturePendingPayment(payment)) {
     // Captured earlier but still PENDING at PayPal: never confirm on the stored capture id.
     return {
@@ -733,11 +744,26 @@ async function captureEventPayPalOrderFromPreview(
     captureId = capture.transactionId
     capturedAmount = Number(capture.amount)
     capturedCurrency = (capture.currency || preview.currency).toUpperCase()
-    if (!captureId || !Number.isFinite(capturedAmount) || !amountsMatch(capturedAmount, preview.totalAmount)) {
-      return { state: 'blocked', reason: 'capture_amount_mismatch' }
-    }
-    if (capture.customId && capture.customId !== `event_booking:${preview.bookingId}`) {
-      return { state: 'blocked', reason: 'capture_reference_mismatch' }
+    const mismatchReason =
+      !captureId || !Number.isFinite(capturedAmount) || !amountsMatch(capturedAmount, preview.totalAmount)
+        ? 'capture_amount_mismatch'
+        : capture.customId && capture.customId !== `event_booking:${preview.bookingId}`
+          ? 'capture_reference_mismatch'
+          : null
+    if (mismatchReason) {
+      // PayPal has (most likely) taken money but it does not match this booking. Never confirm on
+      // it and never let it pass unseen: log it, keep the capture id, and send it to manual review.
+      return recordMismatchedEventCapture(supabase, {
+        preview,
+        paymentId: payment.id,
+        paymentMetadata: payment.metadata,
+        orderId: input.orderId,
+        captureId,
+        capturedAmount,
+        capturedCurrency,
+        captureCustomId: capture.customId ?? null,
+        reason: mismatchReason,
+      })
     }
     const outcome = payPalCaptureOutcome(capture.captureStatus)
     if (outcome !== 'completed') {
@@ -807,6 +833,84 @@ async function captureEventPayPalOrderFromPreview(
   return {
     state: 'blocked',
     reason: typeof confirm.reason === 'string' ? confirm.reason : 'confirmation_blocked',
+  }
+}
+
+/** The marker a payment row carries when its capture did not match the booking. */
+const EVENT_CAPTURE_MISMATCH_STATUS = 'MISMATCH'
+
+function isEventCaptureMismatchPayment(payment: { metadata?: unknown } | null | undefined): boolean {
+  const metadata = (payment?.metadata ?? {}) as Record<string, unknown>
+  return metadata.capture_status === EVENT_CAPTURE_MISMATCH_STATUS
+}
+
+/**
+ * A capture whose amount or reference does not match the booking. The payment row keeps the
+ * capture id and a MISMATCH marker (status stays as it is) so a retry cannot confirm the booking
+ * on the stored id, and the result is manual_review so the caller alerts a manager.
+ */
+async function recordMismatchedEventCapture(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: {
+    preview: Extract<EventPaymentPreviewResult, { state: 'ready' }>
+    paymentId: string
+    paymentMetadata: unknown
+    orderId: string
+    captureId: string | null
+    capturedAmount: number
+    capturedCurrency: string
+    captureCustomId: string | null
+    reason: 'capture_amount_mismatch' | 'capture_reference_mismatch'
+  }
+): Promise<EventPayPalCaptureResult> {
+  const nowIso = new Date().toISOString()
+  const metadata = {
+    ...((input.paymentMetadata ?? {}) as Record<string, unknown>),
+    capture_status: EVENT_CAPTURE_MISMATCH_STATUS,
+    capture_status_reason: input.reason,
+    capture_status_at: nowIso,
+    captured_amount: Number.isFinite(input.capturedAmount) ? input.capturedAmount : null,
+    captured_currency: input.capturedCurrency,
+    capture_custom_id: input.captureCustomId,
+  }
+
+  const { error } = await supabase
+    .from('payments')
+    .update({
+      ...(input.captureId ? { paypal_capture_id: input.captureId } : {}),
+      metadata,
+      updated_at: nowIso,
+    })
+    .eq('id', input.paymentId)
+    .eq('status', 'pending')
+
+  if (error) {
+    logger.error('Failed to record a mismatched PayPal capture on an event payment', {
+      error: new Error(error.message),
+      metadata: { bookingId: input.preview.bookingId, orderId: input.orderId, captureId: input.captureId },
+    })
+  }
+
+  logger.error('Event PayPal capture did not match the booking; the booking was not confirmed', {
+    error: new Error(input.reason),
+    metadata: {
+      bookingId: input.preview.bookingId,
+      orderId: input.orderId,
+      captureId: input.captureId,
+      expectedAmount: input.preview.totalAmount,
+      capturedAmount: input.capturedAmount,
+      capturedCurrency: input.capturedCurrency,
+      captureCustomId: input.captureCustomId,
+    },
+  })
+
+  return {
+    state: 'manual_review',
+    bookingId: input.preview.bookingId,
+    amount: input.preview.totalAmount,
+    currency: input.preview.currency,
+    paymentId: input.paymentId,
+    reason: input.reason,
   }
 }
 
