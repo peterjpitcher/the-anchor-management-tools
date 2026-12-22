@@ -65,14 +65,8 @@ type SaveEntry = {
 export type PlValueChange = {
   metric: string;
   timeframe: PLTimeframe;
-  /** Undefined when the old value could not be read. */
-  old: number | null | undefined;
+  old: number | null;
   new: number | null;
-};
-
-type DeletionPair = {
-  metric: string;
-  timeframe: PLTimeframe;
 };
 
 type ReceiptExpenseRow = {
@@ -215,79 +209,37 @@ function createDefaultTargetMap(): TargetMap {
   return map;
 }
 
-function dedupeDeletionPairs(entries: SaveEntry[]): DeletionPair[] {
-  const seen = new Set<string>();
-  const pairs: DeletionPair[] = [];
-
-  for (const entry of entries) {
-    const key = `${entry.metric}::${entry.timeframe}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    pairs.push({ metric: entry.metric, timeframe: entry.timeframe });
-  }
-
-  return pairs;
-}
-
-async function deleteFinancialRowsByPair(
-  supabase: ReturnType<typeof createAdminClient>,
-  table: 'pl_targets' | 'pl_manual_actuals',
-  pairs: DeletionPair[],
-  fallbackErrorMessage: string
-) {
-  const results = await Promise.all(
-    pairs.map((pair) =>
-      supabase
-        .from(table)
-        .delete()
-        .eq('metric_key', pair.metric)
-        .eq('timeframe', pair.timeframe)
-    )
-  );
-
-  const firstError = results.find((r) => r.error);
-  if (firstError?.error) {
-    throw new Error(firstError.error.message || fallbackErrorMessage);
-  }
-}
-
 /**
- * The values held now for the entries about to be saved, for the audit trail. A failed read is
- * logged and leaves the old values unknown: it does not stop the save.
+ * Saves P&L targets or manual actuals through `save_pl_values`, which upserts the values and
+ * clears the empty ones in one transaction, so a failure part-way leaves nothing half-saved.
+ * It returns each value that changed with the value it replaced, for the audit trail.
  */
-async function readCurrentPlValues(
-  supabase: ReturnType<typeof createAdminClient>,
+async function savePlValues(
   table: 'pl_targets' | 'pl_manual_actuals',
-  entries: SaveEntry[]
-): Promise<Map<string, number | null> | null> {
-  if (!entries.length) return new Map();
-  const metricKeys = Array.from(new Set(entries.map((entry) => entry.metric)));
-  try {
-    const { data, error } = table === 'pl_targets'
-      ? await supabase.from('pl_targets').select('metric_key, timeframe, target_value').in('metric_key', metricKeys)
-      : await supabase.from('pl_manual_actuals').select('metric_key, timeframe, value').in('metric_key', metricKeys);
-    if (error) throw new Error(error.message);
-    const current = new Map<string, number | null>();
-    for (const row of (data ?? []) as unknown as Array<Record<string, unknown>>) {
-      const value = table === 'pl_targets' ? row.target_value : row.value;
-      current.set(`${row.metric_key}::${row.timeframe}`, typeof value === 'number' ? value : value == null ? null : Number(value));
-    }
-    return current;
-  } catch (error) {
-    console.error(`Failed to read current ${table} values for the audit trail:`, error);
-    return null;
-  }
-}
+  entries: SaveEntry[],
+  fallbackErrorMessage: string
+): Promise<PlValueChange[]> {
+  if (!entries.length) return [];
+  const supabase = createAdminClient();
+  const payload = entries.map((entry) => ({
+    metric: entry.metric,
+    timeframe: entry.timeframe,
+    value: entry.value === null || Number.isNaN(entry.value) ? null : entry.value,
+  }));
 
-function describePlChanges(entries: SaveEntry[], current: Map<string, number | null> | null): PlValueChange[] {
-  const changes: PlValueChange[] = [];
-  for (const entry of entries) {
-    const next = entry.value === null || Number.isNaN(entry.value) ? null : entry.value;
-    const old = current ? current.get(`${entry.metric}::${entry.timeframe}`) ?? null : undefined;
-    if (current && old === next) continue;
-    changes.push({ metric: entry.metric, timeframe: entry.timeframe, old, new: next });
+  const { data, error } = await supabase.rpc('save_pl_values', { p_table: table, p_entries: payload });
+  if (error) {
+    throw new Error(error.message || fallbackErrorMessage);
   }
-  return changes;
+
+  return ((data ?? []) as Array<{ metric_key: string; timeframe: string; old_value: number | null; new_value: number | null }>)
+    .filter((row) => isValidTimeframe(row.timeframe))
+    .map((row) => ({
+      metric: row.metric_key,
+      timeframe: row.timeframe as PLTimeframe,
+      old: row.old_value === null ? null : Number(row.old_value),
+      new: row.new_value === null ? null : Number(row.new_value),
+    }));
 }
 
 // TODO(tech-debt): Parallelise page fetches with Promise.all for better performance — tracked in technical debt report PF-1
@@ -790,85 +742,13 @@ export class FinancialService {
   }
 
   static async savePlTargets(entries: SaveEntry[]): Promise<PlValueChange[]> {
-    const supabase = createAdminClient();
-    const now = new Date().toISOString();
     entries.forEach((entry) => assertValidSaveEntry(entry, false));
-    const changes = describePlChanges(entries, await readCurrentPlValues(supabase, 'pl_targets', entries));
-
-    const upserts = entries
-      .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
-      .map((entry) => ({
-        metric_key: entry.metric,
-        timeframe: entry.timeframe,
-        target_value: entry.value,
-        updated_at: now,
-      }));
-
-    const deletions = entries.filter((entry) => entry.value === null || Number.isNaN(entry.value));
-
-    if (upserts.length) {
-      const { error } = await supabase
-        .from('pl_targets')
-        .upsert(upserts, { onConflict: 'metric_key,timeframe' });
-
-      if (error) {
-        throw new Error(error.message || 'Failed to save P&L targets');
-      }
-    }
-
-    if (deletions.length) {
-      await deleteFinancialRowsByPair(
-        supabase,
-        'pl_targets',
-        dedupeDeletionPairs(deletions),
-        'Failed to clear P&L targets'
-      );
-    }
-
-    return changes;
+    return savePlValues('pl_targets', entries, 'Failed to save P&L targets');
   }
 
   static async savePlManualActuals(entries: SaveEntry[]): Promise<PlValueChange[]> {
-    const supabase = createAdminClient();
-    const now = new Date().toISOString();
     entries.forEach((entry) => assertValidSaveEntry(entry, true));
-
     const filteredEntries = entries.filter((entry) => MANUAL_METRIC_KEYS.includes(entry.metric));
-    const changes = describePlChanges(
-      filteredEntries,
-      await readCurrentPlValues(supabase, 'pl_manual_actuals', filteredEntries)
-    );
-
-    const upserts = filteredEntries
-      .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
-      .map((entry) => ({
-        metric_key: entry.metric,
-        timeframe: entry.timeframe,
-        value: entry.value,
-        updated_at: now,
-      }));
-
-    const deletions = filteredEntries.filter((entry) => entry.value === null || Number.isNaN(entry.value));
-
-    if (upserts.length) {
-      const { error } = await supabase
-        .from('pl_manual_actuals')
-        .upsert(upserts, { onConflict: 'metric_key,timeframe' });
-
-      if (error) {
-        throw new Error(error.message || 'Failed to save manual P&L inputs');
-      }
-    }
-
-    if (deletions.length) {
-      await deleteFinancialRowsByPair(
-        supabase,
-        'pl_manual_actuals',
-        dedupeDeletionPairs(deletions),
-        'Failed to clear manual P&L inputs'
-      );
-    }
-
-    return changes;
+    return savePlValues('pl_manual_actuals', filteredEntries, 'Failed to save manual P&L inputs');
   }
 }

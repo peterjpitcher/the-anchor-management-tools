@@ -61,12 +61,11 @@ export async function savePlTargetsAction(formData: FormData) {
       operation_type: 'update',
       resource_type: 'pl_targets',
       operation_status: 'success',
-      old_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.old ?? null])),
+      old_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.old])),
       new_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.new])),
       additional_info: {
         entries_submitted: entries.length,
         values_changed: changes.length,
-        old_values_unknown: changes.some((change) => change.old === undefined),
       },
     })
     return { success: true }
@@ -87,12 +86,11 @@ export async function savePlManualActualsAction(formData: FormData) {
       operation_type: 'update',
       resource_type: 'pl_manual_actuals',
       operation_status: 'success',
-      old_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.old ?? null])),
+      old_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.old])),
       new_values: Object.fromEntries(changes.map((change) => [`${change.metric}:${change.timeframe}`, change.new])),
       additional_info: {
         entries_submitted: entries.length,
         values_changed: changes.length,
-        old_values_unknown: changes.some((change) => change.old === undefined),
       },
     })
     return { success: true }

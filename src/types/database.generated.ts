@@ -25077,6 +25077,12 @@ export type Database = {
         }[]
       }
       get_receipt_ai_usage: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_receipt_card_settlement_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          transaction_id: string
+        }[]
+      }
       get_receipt_detail_groups: {
         Args: {
           include_statuses?: string[]
@@ -26349,6 +26355,15 @@ export type Database = {
           p_token: string
         }
         Returns: Json
+      }
+      save_pl_values: {
+        Args: { p_entries: Json; p_table: string }
+        Returns: {
+          metric_key: string
+          new_value: number
+          old_value: number
+          timeframe: string
+        }[]
       }
       save_private_booking_charge_batch: {
         Args: {
