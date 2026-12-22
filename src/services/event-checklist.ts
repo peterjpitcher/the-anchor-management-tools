@@ -1,5 +1,11 @@
 import { createAdminClient } from '@/lib/supabase/admin';
-import { buildEventChecklist, getOutstandingTodos, EVENT_CHECKLIST_DEFINITIONS } from '@/lib/event-checklist';
+import {
+  buildEventChecklist,
+  getOutstandingTodos,
+  isEventChecklistEnabled,
+  EVENT_CHECKLIST_DEFINITIONS,
+  EVENT_CHECKLIST_EVENT_SELECT,
+} from '@/lib/event-checklist';
 import { getTodayIsoDate } from '@/lib/dateUtils';
 import type { EventChecklistItem } from '@/lib/event-checklist';
 import type { Event, EventChecklistStatus } from '@/types/database';
@@ -11,6 +17,8 @@ interface ChecklistResponse {
   error?: string;
   items?: EventChecklistItem[];
   event?: Pick<Event, 'id' | 'name' | 'date'>;
+  /** False when the marketing checklist is switched off for this event. */
+  enabled?: boolean;
 }
 
 export class EventChecklistService {
@@ -19,7 +27,7 @@ export class EventChecklistService {
 
     const { data: event, error: eventError } = await supabase
       .from('events')
-      .select('id, name, date')
+      .select(EVENT_CHECKLIST_EVENT_SELECT)
       .eq('id', eventId)
       .single();
 
@@ -44,7 +52,8 @@ export class EventChecklistService {
     return {
       success: true,
       items,
-      event
+      event: { id: event.id, name: event.name, date: event.date },
+      enabled: isEventChecklistEnabled(event)
     };
   }
 
@@ -99,7 +108,7 @@ export class EventChecklistService {
 
     const { data: events, error: eventsError } = await supabase
       .from('events')
-      .select('id, name, date')
+      .select(EVENT_CHECKLIST_EVENT_SELECT)
       .gte('date', todayIso)
       .order('date', { ascending: true });
 
