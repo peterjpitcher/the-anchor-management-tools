@@ -176,6 +176,14 @@ describe('the pending-payment rule', () => {
     // The paid row is never touched.
     expect(paymentsOf(db).find((row) => row.id === 'pay-first')?.status).toBe('paid')
   })
+
+  it('never expires a row PayPal is holding money against, even when the amount has changed', async () => {
+    const held = pendingTopUp({ transaction_id: 'CAPTURE-HELD', metadata: { capture_status: 'PENDING', purpose: 'top_up' } })
+    const db = seed({ booking: booking({ calculated_price: 90 }), payments: [paidRow(), held] })
+    const result = await enforcePendingPaymentRule(db.client as never, booking({ calculated_price: 90 }))
+    expect(result.expired).toEqual([])
+    expect(paymentsOf(db).find((row) => row.id === 'pay-topup')?.status).toBe('pending')
+  })
 })
 
 describe('createParkingPaymentOrder', () => {
@@ -194,6 +202,22 @@ describe('createParkingPaymentOrder', () => {
     })
     expect(result.approveUrl).toBe('https://paypal.test/approve/topup')
     expect(createSimplePayPalOrder).not.toHaveBeenCalled()
+  })
+
+  it('refuses to replace a pending order PayPal is holding money against', async () => {
+    const held = pendingTopUp({ transaction_id: 'CAPTURE-HELD', metadata: { capture_status: 'PENDING', purpose: 'top_up' } })
+    const db = seed({ payments: [paidRow(), held] })
+    await expect(
+      createParkingPaymentOrder(booking({ calculated_price: 90 }), {
+        returnUrl: 'r',
+        cancelUrl: 'c',
+        client: db.client as never,
+        amount: 15,
+        purpose: 'top_up',
+      })
+    ).rejects.toThrow(/holding this guest's payment/)
+    expect(createSimplePayPalOrder).not.toHaveBeenCalled()
+    expect(paymentsOf(db).find((row) => row.id === 'pay-topup')?.status).toBe('pending')
   })
 
   it('retires a pending order for an old amount and makes one for the new amount', async () => {

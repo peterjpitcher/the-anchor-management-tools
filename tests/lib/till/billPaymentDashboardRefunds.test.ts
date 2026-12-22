@@ -74,4 +74,24 @@ describe('syncTillBillPaymentRefundsFromStripe', () => {
     await expect(syncTillBillPaymentRefundsFromStripe(db.client as never, 'pi_other', { data: [] })).resolves.toBe(false)
     expect(db.writes).toEqual([])
   })
+
+  it('takes a later failure of a refund the till made, so it stops counting and the payment is completed again', async () => {
+    const db = seed([
+      { id: 'r-1', bill_payment_id: 'bp-1', request_id: 'req-1', amount_pence: 2000, stripe_refund_id: 're_app', status: 'pending' },
+    ])
+    await syncTillBillPaymentRefundsFromStripe(db.client as never, 'pi_1', { data: [{ id: 're_app', status: 'succeeded', amount: 2000, metadata: { till_online_payment_id: HOLD } }] })
+    expect(db.rows('till_bill_payments')[0]).toMatchObject({ state: 'refunded', refunded_pence: 2000 })
+
+    await syncTillBillPaymentRefundsFromStripe(db.client as never, 'pi_1', { data: [{ id: 're_app', status: 'failed', amount: 2000, metadata: { till_online_payment_id: HOLD } }] })
+    expect(db.rows('till_bill_payment_refunds')[0]).toMatchObject({ status: 'failed' })
+    expect(db.rows('till_bill_payments')[0]).toMatchObject({ state: 'completed', refunded_pence: 0 })
+  })
+
+  it('takes a cancelled dashboard refund off the payment', async () => {
+    const db = seed()
+    await syncTillBillPaymentRefundsFromStripe(db.client as never, 'pi_1', { data: [{ id: 're_dash', status: 'pending', amount: 2000, metadata: {} }] })
+    expect(db.rows('till_bill_payments')[0]).toMatchObject({ state: 'refunded' })
+    await syncTillBillPaymentRefundsFromStripe(db.client as never, 'pi_1', { data: [{ id: 're_dash', status: 'canceled', amount: 2000, metadata: {} }] })
+    expect(db.rows('till_bill_payments')[0]).toMatchObject({ state: 'completed', refunded_pence: 0 })
+  })
 })

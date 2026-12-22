@@ -21,7 +21,13 @@ import {
   buildPaymentRequestSms,
   buildTopUpReceivedSms,
 } from '@/lib/parking/notifications'
-import { enforcePendingPaymentRule, isTopUpBooking } from '@/lib/parking/payment-due'
+import {
+  enforcePendingPaymentRule,
+  isTopUpBooking,
+  PARKING_CAPTURE_HELD_STATUS,
+  PARKING_HELD_CAPTURE_REFUSAL,
+  parkingPaymentCaptureWasHeld,
+} from '@/lib/parking/payment-due'
 import {
   customerMessagePayload,
   firstChoiceChannel,
@@ -111,6 +117,11 @@ export async function createParkingPaymentOrder(
   // expired first: the unique index allows one pending row per booking, and a link texted for an
   // old amount must stop working (the pending-payment rule, spec section 5).
   const existingPending = await getPendingParkingPayment(booking.id, supabase)
+  if (existingPending && parkingPaymentCaptureWasHeld(existingPending.metadata)) {
+    // PayPal is holding money against this row. Replacing it would leave that money unrecorded
+    // when PayPal releases it, and the new link could charge the guest twice.
+    throw new Error(PARKING_HELD_CAPTURE_REFUSAL)
+  }
   if (existingPending) {
     if (payPalMoneyMatches(Number(existingPending.amount), amount)) {
       logger.info('Reusing existing pending parking payment', {
@@ -343,18 +354,8 @@ export class ParkingCaptureDeclinedError extends Error {
   }
 }
 
-/** The metadata marker for a capture PayPal is holding. Read by the webhook and the expiry cron. */
-export const PARKING_CAPTURE_HELD_STATUS = 'PENDING'
-
-/** True when a payment row's stored capture was one PayPal held for review (PENDING). */
-export function parkingPaymentCaptureWasHeld(metadata: unknown): boolean {
-  if (!metadata || typeof metadata !== 'object') return false
-  const record = metadata as Record<string, unknown>
-  // capture_status is written since the hold fix; captureStatus is what older rows carry, because
-  // they spread the whole capture result into metadata.
-  const status = record.capture_status ?? record.captureStatus
-  return typeof status === 'string' && status.trim().toUpperCase() === PARKING_CAPTURE_HELD_STATUS
-}
+// The held-capture marker lives beside the pending-payment rule, which must never expire a held row.
+export { PARKING_CAPTURE_HELD_STATUS, PARKING_HELD_CAPTURE_REFUSAL, parkingPaymentCaptureWasHeld } from '@/lib/parking/payment-due'
 
 async function alertParkingMoney(
   supabase: SupabaseClient<any, 'public', any>,
