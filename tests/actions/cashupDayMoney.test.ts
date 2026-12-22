@@ -53,6 +53,19 @@ beforeEach(() => {
 })
 
 describe('money paid outside the till for a cash-up day', () => {
+  it('leaves a voucher redeemed after midnight with the day before when its hours ran past midnight', async () => {
+    const fake = state.db as Record<string, unknown>
+    // 9 October closes at 01:00 on 10 October; 10 October closes at 22:00.
+    fake.rpc = vi.fn(async (_name: string, args: { p_date: string }) => ({
+      data: [args.p_date === '2026-10-09'
+        ? { opens: '12:00:00', closes: '01:00:00', is_closed: false }
+        : { opens: '12:00:00', closes: '22:00:00', is_closed: false }],
+      error: null,
+    }))
+    const result = await getCashupDayMoneyAction('2026-10-10')
+    expect(result.success && result.data.vouchersRedeemed).toEqual({ count: 1, amount: 25 })
+  })
+
   it('adds up deposits, tickets, private-hire money and vouchers for the London day', async () => {
     const result = await getCashupDayMoneyAction('2026-10-10')
 

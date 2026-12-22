@@ -16,6 +16,8 @@ import {
 import type { PLManualActual, PLTarget, PLTimeframe, ReceiptExpenseCategory } from '@/types/database';
 import type { CashupSalesCategory, CashupStatus } from '@/types/cashing-up';
 import { sumOnlineBookingIncomeSince } from '@/lib/finance/online-income';
+import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils';
+import { findCardSettlementIds } from '@/lib/receipts/card-settlement';
 
 const INCLUDED_STATUSES = ['pending', 'completed', 'auto_completed', 'no_receipt_required', 'cant_find'] as const;
 const RECEIPT_PAGE_SIZE = 1000;
@@ -60,15 +62,21 @@ type SaveEntry = {
   value: number | null;
 };
 
-type DeletionPair = {
+export type PlValueChange = {
   metric: string;
   timeframe: PLTimeframe;
+  old: number | null;
+  new: number | null;
 };
 
 type ReceiptExpenseRow = {
+  id: string;
   transaction_date: string | null;
   expense_category: ReceiptExpenseCategory | null;
+  amount_in: number | null;
   amount_out: number | null;
+  source_type: string | null;
+  details: string | null;
 };
 
 type CashupSalesBreakdownRow = {
@@ -92,13 +100,12 @@ type ImportedSalesRow = {
   total_sales: number | null;
 };
 
+// London's today, not UTC's: between midnight and 1am in summer the UTC date is still yesterday.
 function timeframeStartDate(timeframe: PnlTimeframeKey): string {
+  const today = getTodayIsoDate();
   const config = PNL_TIMEFRAMES.find((item) => item.key === timeframe);
-  if (!config) return new Date().toISOString().slice(0, 10);
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-  start.setUTCDate(start.getUTCDate() - (config.days - 1));
-  return start.toISOString().slice(0, 10);
+  if (!config) return today;
+  return shiftIsoDate(today, -(config.days - 1)) ?? today;
 }
 
 function roundCurrency(value: number): number {
@@ -146,9 +153,17 @@ function createEmptyCashupSummary(): CashupSalesSummary {
   };
 }
 
-function isExpenseOutgoingAmount(value: number | null): value is number {
-  if (typeof value !== 'number') return false;
-  return Number.isFinite(value);
+function toFiniteAmount(value: number | null): number {
+  const numeric = Number(value ?? 0);
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+/**
+ * What a categorised payment adds to its expense line: money out less money in, so a refund
+ * credited back to the same category reduces the line rather than being ignored.
+ */
+function netExpenseAmount(row: Pick<ReceiptExpenseRow, 'amount_in' | 'amount_out'>): number {
+  return toFiniteAmount(row.amount_out) - toFiniteAmount(row.amount_in);
 }
 
 function isValidTimeframe(value: string): value is PLTimeframe {
@@ -194,40 +209,37 @@ function createDefaultTargetMap(): TargetMap {
   return map;
 }
 
-function dedupeDeletionPairs(entries: SaveEntry[]): DeletionPair[] {
-  const seen = new Set<string>();
-  const pairs: DeletionPair[] = [];
-
-  for (const entry of entries) {
-    const key = `${entry.metric}::${entry.timeframe}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    pairs.push({ metric: entry.metric, timeframe: entry.timeframe });
-  }
-
-  return pairs;
-}
-
-async function deleteFinancialRowsByPair(
-  supabase: ReturnType<typeof createAdminClient>,
+/**
+ * Saves P&L targets or manual actuals through `save_pl_values`, which upserts the values and
+ * clears the empty ones in one transaction, so a failure part-way leaves nothing half-saved.
+ * It returns each value that changed with the value it replaced, for the audit trail.
+ */
+async function savePlValues(
   table: 'pl_targets' | 'pl_manual_actuals',
-  pairs: DeletionPair[],
+  entries: SaveEntry[],
   fallbackErrorMessage: string
-) {
-  const results = await Promise.all(
-    pairs.map((pair) =>
-      supabase
-        .from(table)
-        .delete()
-        .eq('metric_key', pair.metric)
-        .eq('timeframe', pair.timeframe)
-    )
-  );
+): Promise<PlValueChange[]> {
+  if (!entries.length) return [];
+  const supabase = createAdminClient();
+  const payload = entries.map((entry) => ({
+    metric: entry.metric,
+    timeframe: entry.timeframe,
+    value: entry.value === null || Number.isNaN(entry.value) ? null : entry.value,
+  }));
 
-  const firstError = results.find((r) => r.error);
-  if (firstError?.error) {
-    throw new Error(firstError.error.message || fallbackErrorMessage);
+  const { data, error } = await supabase.rpc('save_pl_values', { p_table: table, p_entries: payload });
+  if (error) {
+    throw new Error(error.message || fallbackErrorMessage);
   }
+
+  return ((data ?? []) as Array<{ metric_key: string; timeframe: string; old_value: number | null; new_value: number | null }>)
+    .filter((row) => isValidTimeframe(row.timeframe))
+    .map((row) => ({
+      metric: row.metric_key,
+      timeframe: row.timeframe as PLTimeframe,
+      old: row.old_value === null ? null : Number(row.old_value),
+      new: row.new_value === null ? null : Number(row.new_value),
+    }));
 }
 
 // TODO(tech-debt): Parallelise page fetches with Promise.all for better performance — tracked in technical debt report PF-1
@@ -242,7 +254,7 @@ async function fetchReceiptExpenseRows(
   for (let from = 0; ; from += RECEIPT_PAGE_SIZE) {
     const to = from + RECEIPT_PAGE_SIZE - 1;
     const { data, error } = await supabase.from('receipt_transactions')
-      .select('id, transaction_date, expense_category, amount_out')
+      .select('id, transaction_date, expense_category, amount_in, amount_out, source_type, details')
       .gte('transaction_date', startDate)
       .in('status', INCLUDED_STATUSES)
       .order('transaction_date', { ascending: false })
@@ -638,17 +650,21 @@ export class FinancialService {
 
     try {
       const rows = await fetchReceiptExpenseRows(supabase, oldestStartDate);
+      // Paying off the Amex card is not spend: the Amex lines already hold it. A categorised bank
+      // payment to Amex would otherwise count the same spend twice.
+      const settlementIds = findCardSettlementIds(rows);
 
       rows.forEach((row) => {
         const transactionDate = row.transaction_date;
         const category = row.expense_category;
         if (!transactionDate || !category) return;
+        if (settlementIds.has(row.id)) return;
 
         const key = expenseMetricMap.get(category);
         if (!key) return;
 
-        if (!isExpenseOutgoingAmount(row.amount_out)) return;
-        const amount = row.amount_out;
+        const amount = netExpenseAmount(row);
+        if (amount === 0) return;
 
         PNL_TIMEFRAMES.forEach((timeframe) => {
           if (transactionDate >= timeframeStartMap[timeframe.key]) {
@@ -725,77 +741,14 @@ export class FinancialService {
     };
   }
 
-  static async savePlTargets(entries: SaveEntry[]) {
-    const supabase = createAdminClient();
-    const now = new Date().toISOString();
+  static async savePlTargets(entries: SaveEntry[]): Promise<PlValueChange[]> {
     entries.forEach((entry) => assertValidSaveEntry(entry, false));
-
-    const upserts = entries
-      .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
-      .map((entry) => ({
-        metric_key: entry.metric,
-        timeframe: entry.timeframe,
-        target_value: entry.value,
-        updated_at: now,
-      }));
-
-    const deletions = entries.filter((entry) => entry.value === null || Number.isNaN(entry.value));
-
-    if (upserts.length) {
-      const { error } = await supabase
-        .from('pl_targets')
-        .upsert(upserts, { onConflict: 'metric_key,timeframe' });
-
-      if (error) {
-        throw new Error(error.message || 'Failed to save P&L targets');
-      }
-    }
-
-    if (deletions.length) {
-      await deleteFinancialRowsByPair(
-        supabase,
-        'pl_targets',
-        dedupeDeletionPairs(deletions),
-        'Failed to clear P&L targets'
-      );
-    }
+    return savePlValues('pl_targets', entries, 'Failed to save P&L targets');
   }
 
-  static async savePlManualActuals(entries: SaveEntry[]) {
-    const supabase = createAdminClient();
-    const now = new Date().toISOString();
+  static async savePlManualActuals(entries: SaveEntry[]): Promise<PlValueChange[]> {
     entries.forEach((entry) => assertValidSaveEntry(entry, true));
-
     const filteredEntries = entries.filter((entry) => MANUAL_METRIC_KEYS.includes(entry.metric));
-
-    const upserts = filteredEntries
-      .filter((entry) => entry.value !== null && !Number.isNaN(entry.value))
-      .map((entry) => ({
-        metric_key: entry.metric,
-        timeframe: entry.timeframe,
-        value: entry.value,
-        updated_at: now,
-      }));
-
-    const deletions = filteredEntries.filter((entry) => entry.value === null || Number.isNaN(entry.value));
-
-    if (upserts.length) {
-      const { error } = await supabase
-        .from('pl_manual_actuals')
-        .upsert(upserts, { onConflict: 'metric_key,timeframe' });
-
-      if (error) {
-        throw new Error(error.message || 'Failed to save manual P&L inputs');
-      }
-    }
-
-    if (deletions.length) {
-      await deleteFinancialRowsByPair(
-        supabase,
-        'pl_manual_actuals',
-        dedupeDeletionPairs(deletions),
-        'Failed to clear manual P&L inputs'
-      );
-    }
+    return savePlValues('pl_manual_actuals', filteredEntries, 'Failed to save manual P&L inputs');
   }
 }

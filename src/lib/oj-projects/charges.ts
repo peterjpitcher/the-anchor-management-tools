@@ -65,3 +65,26 @@ export function getRecurringCharge(instance: any): Charge {
   const vatRate = Number(instance.vat_rate_snapshot || 0)
   return { exVat, vatRate, incVat: moneyIncVat(exVat, vatRate) }
 }
+
+/**
+ * The quantity and unit price for a single-rate mileage line, so the line bills
+ * exactly what the entries are worth (`totalExVat`, the sum of getEntryCharge
+ * for each entry, which is also what the cap counted).
+ *
+ * Invoice unit prices are held to 2 decimal places, but mileage rates can have
+ * 3 (£0.555 a mile). Quantity x a rounded rate then bills a different sum from
+ * the one the description states and the cap reserved. When the two differ,
+ * the line is billed as one unit of the exact total instead; the description
+ * still states the miles and the rate.
+ */
+export function mileageLineAmounts(
+  totalMiles: number,
+  rate: number,
+  totalExVat: number
+): { quantity: number; unit_price: number } {
+  const quantity = roundMoney(totalMiles)
+  const unitPrice = roundMoney(rate)
+  const exact = roundMoney(totalExVat)
+  if (roundMoney(quantity * unitPrice) === exact) return { quantity, unit_price: unitPrice }
+  return { quantity: 1, unit_price: exact }
+}

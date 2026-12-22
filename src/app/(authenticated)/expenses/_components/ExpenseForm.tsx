@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, type FormEvent, type DragEvent } from 'react'
 import { formatDateInLondon } from '@/lib/dateUtils'
-import { Alert, Checkbox, ConfirmDialog, Field, Fieldset, FileButton, IconButton, Input, Textarea, Icon } from '@/ds'
+import { Alert, Checkbox, ConfirmDialog, Field, Fieldset, FileButton, IconButton, Input, Textarea, Icon, toast } from '@/ds'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -31,10 +31,17 @@ interface ExpenseFormProps {
   initialData?: ExpenseFormData
   /** Existing files when editing */
   existingFiles?: ExistingFile[]
-  /** Called when the form is submitted with field values. Returns createdId for new expenses. */
-  onSubmit: (data: ExpenseFormData) => Promise<{ success?: boolean; error?: string; createdId?: string }>
-  /** Called when files are selected for upload. Optional expenseId for newly created expenses. */
-  onUploadFiles?: (files: File[], expenseId?: string) => Promise<{ success?: boolean; error?: string }>
+  /** True while the existing files are still loading. */
+  filesLoading?: boolean
+  /** Saves the field values. Returns the id of the expense that was created or updated. */
+  onSubmit: (data: ExpenseFormData) => Promise<{ success?: boolean; error?: string; expenseId?: string }>
+  /** Uploads one receipt to the saved expense. Called once per file. */
+  onUploadFile?: (file: File, expenseId: string) => Promise<{ success?: boolean; error?: string }>
+  /**
+   * Called once the expense is saved and every pending receipt has been tried. `complete` is false
+   * when a receipt failed to upload; the form then stays open showing the error and the failed files.
+   */
+  onSaved?: (result: { expenseId: string; complete: boolean }) => void
   /** Called when an existing file should be deleted */
   onDeleteFile?: (fileId: string) => Promise<{ success?: boolean; error?: string }>
   /**
@@ -48,7 +55,9 @@ interface ExpenseFormProps {
 
 const ACCEPTED_TYPES = '.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf'
 const ACCEPTED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'])
-const MAX_FILE_SIZE_MB = 20
+// Each receipt goes to the server in its own request, and a request is capped at 20MB
+// (`serverActions.bodySizeLimit` in next.config.mjs), so a file must leave room for the rest of it.
+const MAX_FILE_SIZE_MB = 19
 const MAX_FILES_PER_EXPENSE = 10
 
 // ---------------------------------------------------------------------------
@@ -58,8 +67,10 @@ const MAX_FILES_PER_EXPENSE = 10
 export function ExpenseForm({
   initialData,
   existingFiles = [],
+  filesLoading = false,
   onSubmit,
-  onUploadFiles,
+  onUploadFile,
+  onSaved,
   onDeleteFile,
   formId,
   onBusyChange,
@@ -189,23 +200,48 @@ export function ExpenseForm({
       }
 
       const result = await onSubmit(data)
-      if (result.error) {
-        setError(result.error)
+      if (result.error || !result.expenseId) {
+        setError(result.error ?? 'Failed to save expense')
         return
       }
+      const expenseId = result.expenseId
 
-      // Upload pending files if any: pass createdId directly to avoid stale closure
-      if (pendingFiles.length > 0 && onUploadFiles) {
+      // Upload pending receipts one at a time. The expense is already saved, so a failed upload
+      // keeps the form open with that file still pending; saving again updates the same expense
+      // and retries only the files that failed.
+      if (pendingFiles.length > 0 && onUploadFile) {
         setUploading(true)
-        const uploadResult = await onUploadFiles(pendingFiles, result.createdId)
-        if (uploadResult.error) {
-          setFileError(uploadResult.error)
-          // Don't return: the expense was already saved
+        const failedFiles: File[] = []
+        const errors: string[] = []
+        try {
+          for (const file of pendingFiles) {
+            try {
+              const uploadResult = await onUploadFile(file, expenseId)
+              if (!uploadResult.success) {
+                failedFiles.push(file)
+                errors.push(uploadResult.error ?? `Failed to upload "${file.name}"`)
+              }
+            } catch {
+              failedFiles.push(file)
+              errors.push(`Failed to upload "${file.name}"`)
+            }
+          }
+        } finally {
+          setUploading(false)
         }
-        setUploading(false)
+        setPendingFiles(failedFiles)
+        if (errors.length > 0) {
+          setFileError(errors.join('; '))
+          toast.error('Expense saved, but some receipts did not upload')
+          onSaved?.({ expenseId, complete: false })
+          return
+        }
+        setFileError(null)
       }
 
-      // Success: the parent handles closing
+      onSaved?.({ expenseId, complete: true })
+    } catch {
+      setError('Failed to save expense. Check your connection and try again.')
     } finally {
       setSubmitting(false)
     }
@@ -312,6 +348,10 @@ export function ExpenseForm({
       {/* Receipt upload */}
       <Fieldset legend="Receipt Images">
         <div className="space-y-3">
+          {filesLoading && (
+            <p className="text-sm text-text-muted" role="status">Loading receipts...</p>
+          )}
+
           {/* Existing files (edit mode) */}
           {existingFiles.length > 0 && (
             <div className="flex flex-wrap gap-2">

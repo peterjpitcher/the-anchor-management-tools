@@ -17,6 +17,7 @@ import { calculateInvoiceTotals, type InvoiceTotalsResult } from '@/lib/invoiceC
 import { roundMoney } from '@/lib/oj-projects/utils'
 import { DEFAULT_HOURLY_RATE_EX_VAT, resolveRate } from '@/lib/oj-projects/rates'
 import { getEntryCharge } from '@/lib/oj-projects/charges'
+import { OJ_NOT_OWED_INVOICE_STATUS_FILTER, sumOwedInvoiceBalance } from '@/lib/oj-projects/outstanding-balance'
 
 export type StatementCapLineItem = {
   catalog_item_id?: string | null
@@ -121,11 +122,11 @@ export async function computeStatementCapTargetIncVat(input: {
       .limit(10000),
     input.client
       .from('invoices')
-      .select('id, total_amount, paid_amount')
+      .select('id, status, total_amount, paid_amount')
       .eq('vendor_id', input.vendorId)
       .is('deleted_at', null)
       .ilike('reference', 'OJ Projects %')
-      .not('status', 'in', '(paid,void,written_off,draft)')
+      .not('status', 'in', OJ_NOT_OWED_INVOICE_STATUS_FILTER)
       .lte('invoice_date', input.invoiceDate)
       .neq('id', input.invoiceId)
       .limit(10000),
@@ -142,13 +143,7 @@ export async function computeStatementCapTargetIncVat(input: {
         .reduce((acc: number, instance: any) => acc + recurringIncVat(instance), 0)
   )
 
-  const earlierOutstanding = roundMoney(
-    (earlierInvoices.data || []).reduce(
-      (acc: number, invoice: any) =>
-        acc + Math.max(Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0), 0),
-      0
-    )
-  )
+  const earlierOutstanding = sumOwedInvoiceBalance(earlierInvoices.data)
 
   return roundMoney(Math.min(cap, roundMoney(linkedTotal + unbilledTotal + earlierOutstanding)))
 }

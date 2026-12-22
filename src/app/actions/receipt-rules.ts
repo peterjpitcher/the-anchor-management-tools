@@ -47,7 +47,6 @@ function revalidateRulePaths(): void {
   revalidatePath('/receipts/bulk')
   revalidatePath('/receipts/vendors')
   revalidatePath('/receipts/monthly')
-  revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
   revalidateTag('dashboard', { expire: 0 })
 }

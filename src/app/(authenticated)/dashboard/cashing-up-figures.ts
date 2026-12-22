@@ -1,6 +1,7 @@
 import { getISOWeek } from 'date-fns'
 import { getIsoWeekday, shiftIsoDate } from '@/lib/dateUtils'
 import type { createAdminClient } from '@/lib/supabase/admin'
+import { getDefaultSite } from '@/lib/cashing-up/default-site'
 
 /**
  * The dashboard's cashing-up card: this week's takings so far, last week's, the same ISO week last
@@ -87,7 +88,7 @@ export function cashingUpRanges(todayIso: string): {
 
 /** Null when there is no site, as before: the card then shows its zero figures. */
 export async function loadCashingUpFigures(supabase: AdminClient, todayIso: string): Promise<CashingUpFigures | null> {
-  const { data: site } = await supabase.from('sites').select('id').limit(1).single()
+  const site = await getDefaultSite(supabase)
   if (!site) return null
 
   const { weekStart, lastWeekStart, lastWeekEnd, lastYearStart, lastYearEnd, fourteenDaysAgo } = cashingUpRanges(todayIso)

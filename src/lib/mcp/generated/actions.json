@@ -718,9 +718,9 @@
    }
   ],
   "typeRefs": {
-   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Z Report Cash' or 'Expected Cash'\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
+   "ImportRow": "interface ImportRow {\n  date: string;\n  siteName?: string;\n  cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'\n  cashExpected?: number; // Mapped from 'Expected Cash' (or the older 'Z Report Cash' header)\n  card: number;\n  stripe: number;\n  notes?: string;\n  cashCounts?: Record<number, number>; // Optional: Denomination value -> total amount\n}"
   },
-  "doc": "",
+  "doc": "Import past cash-ups from a spreadsheet (the import screen sends up to 100 rows a call). Needs\n`cashing_up` create. Rows are imported as approved only when the caller also has approve;\notherwise as submitted, for an approver to check. A date that already has a cash-up is refused,\nnever overwritten. Dates are YYYY-MM-DD or the UK DD/MM/YYYY; anything else is refused.",
   "readOnly": false
  },
  {
@@ -955,7 +955,7 @@
   "export": "upsertAndSubmitSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -970,7 +970,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save and submit a cash-up for approval. Needs `cashing_up` create or edit, and submit. Changing a\nday that is already approved also needs approve (it goes back to submitted); a locked or voided\nday cannot be changed.",
   "readOnly": false
  },
  {
@@ -979,7 +979,7 @@
   "export": "upsertSessionAction",
   "params": [
    {
-    "name": "data",
+    "name": "input",
     "type": "UpsertCashupSessionDTO",
     "optional": false
    },
@@ -994,7 +994,7 @@
    "CashupStatus": "type CashupStatus = 'draft' | 'submitted' | 'approved' | 'locked';",
    "CashupSalesCategory": "type CashupSalesCategory = 'drinks_sales' | 'food_sales' | 'other_sales';"
   },
-  "doc": "",
+  "doc": "Save a cash-up from the daily screen without submitting it. The status the screen sends is\nignored: a new day is saved as a draft, an existing draft or submitted day goes back to draft,\nand an approved day stays approved, which only someone with `cashing_up` approve may do. A\nlocked or voided day cannot be saved. Needs `cashing_up` create (new day) or edit (existing).",
   "readOnly": false
  },
  {
@@ -4630,24 +4630,6 @@
   "readOnly": false
  },
  {
-  "name": "invoicePayPalActions.describeUnpayable",
-  "module": "invoicePayPalActions",
-  "export": "describeUnpayable",
-  "params": [
-   {
-    "name": "invoice",
-    "type": "PayableInvoice | null",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "PayableInvoice": "type PayableInvoice = InvoiceBalanceInput & {\n  id: string\n  invoice_number: string\n  status: string\n  total_amount: number\n  paid_amount: number\n  due_date: string\n  vendor_id: string\n  paypal_order_id: string | null\n  sent_at: string | null\n  updated_at: string | null\n  vendor: {\n    name: string | null\n    email: string | null\n    paypal_payments_enabled?: boolean | null\n  } | null\n}",
-   "InvoiceBalanceInput": "interface InvoiceBalanceInput {\n  total_amount?: number | string | null\n  paid_amount?: number | string | null\n  credits?: Array<{ status: string; amount_inc_vat: number | string }> | null\n}"
-  },
-  "doc": "Why this invoice cannot be paid online, or null when it can.",
-  "readOnly": true
- },
- {
   "name": "invoicePayPalActions.getInvoicePortalLink",
   "module": "invoicePayPalActions",
   "export": "getInvoicePortalLink",
@@ -4993,10 +4975,15 @@
     "name": "reason",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{ force?: boolean }",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Voids an invoice. The one void path: the invoice page (through updateInvoiceStatus) and agents\nboth come here, so the same rules apply to both.\n\n- Needs invoices delete, and a reason, which is kept in the internal notes and the audit log.\n- Refused once any payment has been recorded (paid_amount or an invoice_payments row): issue a\n  credit note instead.\n- Refused from a status that cannot move to void (paid, written off, already void).\n- An invoice with linked OJ Projects items also needs oj_projects manage, and is refused with\n  code OJ_LINKED_ITEMS until the caller confirms with `force: true`; those items then go back\n  to unbilled.\n- The update only applies if the status is still the one checked, so a payment or another\n  change that lands in between is not overwritten.",
   "readOnly": false
  },
  {
@@ -7021,7 +7008,7 @@
   "typeRefs": {
    "MileageGranularity": "type MileageGranularity = 'monthly' | 'quarterly' | 'annually' | 'all'"
   },
-  "doc": "---------------------------------------------------------------------------\nINSIGHTS\n---------------------------------------------------------------------------\nFetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination.",
+  "doc": "Fetch mileage trip data aggregated by period for insights charts,\nplus a breakdown by destination. The result also carries the bars for every granularity.",
   "readOnly": true
  },
  {
@@ -7198,6 +7185,21 @@
   "readOnly": true
  },
  {
+  "name": "oj-projects/client-statement.getStatementRecipients",
+  "module": "oj-projects/client-statement",
+  "export": "getStatementRecipients",
+  "params": [
+   {
+    "name": "vendorId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Who an emailed statement would go to (To and copies), read-only. The Email\nStatement button shows this in its confirmation before anything is sent.",
+  "readOnly": true
+ },
+ {
   "name": "oj-projects/client-statement.sendStatementEmail",
   "module": "oj-projects/client-statement",
   "export": "sendStatementEmail",
@@ -7342,7 +7344,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Deletes an entry. Deleting an entry on a sent invoice voids and replaces that\ninvoice, so it needs `confirm_invoice_replacement=true` (otherwise code\nINVOICE_REPLACEMENT_CONFIRMATION_REQUIRED is returned).",
   "readOnly": false
  },
  {
@@ -7402,7 +7404,7 @@
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Edits an entry. Rates and VAT stay as logged unless `reprice=true` (or the\nclient or type changes, allowed only while unbilled). An invoiced entry\nrevises its invoice; if that invoice was sent, the call returns\ncode INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED until resent with\n`confirm_invoice_replacement=true`, because the sent invoice is voided and\nreplaced by a draft.",
   "readOnly": false
  },
  {
@@ -7434,6 +7436,36 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.addProjectContact",
+  "module": "oj-projects/project-contacts",
+  "export": "addProjectContact",
+  "params": [
+   {
+    "name": "formData",
+    "type": "FormData",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Tags one of the client's contacts on a project. The contact must belong to the project's client.",
+  "readOnly": false
+ },
+ {
+  "name": "oj-projects/project-contacts.getAvailableProjectContacts",
+  "module": "oj-projects/project-contacts",
+  "export": "getAvailableProjectContacts",
+  "params": [
+   {
+    "name": "projectId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The client's contacts that are not yet tagged on this project, for the Add\ncontact picker on the project page.",
+  "readOnly": true
  },
  {
   "name": "oj-projects/project-contacts.getProjectContacts",
@@ -7532,12 +7564,12 @@
   "params": [
    {
     "name": "options",
-    "type": "{ vendorId?: string; status?: string }",
+    "type": "{\n  vendorId?: string\n  status?: string\n  includeArchived?: boolean\n  withDetails?: boolean\n}",
     "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Projects with their usage figures.\n\n- `status`: one status, or 'all'. With no status, only active and paused\n  projects are returned.\n- 'all' leaves out archived projects unless `includeArchived` is set: they\n  are the bulk of a long-running client's history and no list needs them by\n  default.\n- `withDetails` adds the brief and internal notes, for the project edit form.",
   "readOnly": true
  },
  {
@@ -10293,7 +10325,7 @@
   "typeRefs": {
    "QuoteStatus": "type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired'"
   },
-  "doc": "The Quotes page in one read: the list (optionally one stored status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the stored status, as getQuotes does: \"sent\" still\nincludes lapsed sent quotes (shown as expired) and \"expired\" only quotes stored as expired.",
+  "doc": "The Quotes page in one read: the list (optionally one status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the status the list shows: a sent quote past its\nvalid-until date counts as expired, not sent. The Quotes page loads every quote once and\nfilters and pages in the browser, so changing the filter costs no round trip.",
   "readOnly": true
  },
  {
@@ -14875,6 +14907,15 @@
   ],
   "typeRefs": {},
   "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "vendor-contacts.getVendorPrimaryContacts",
+  "module": "vendor-contacts",
+  "export": "getVendorPrimaryContacts",
+  "params": [],
+  "typeRefs": {},
+  "doc": "The primary contact of every vendor, keyed by vendor id, for the Vendors list. One query for\nthe whole list instead of one per row from the browser. The contact table is readable by\nsuper admins only, so it is read with the admin client after the invoices view check.",
   "readOnly": true
  },
  {

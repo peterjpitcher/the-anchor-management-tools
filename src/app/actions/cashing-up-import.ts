@@ -1,16 +1,25 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server';
+import { getErrorMessage } from '@/lib/errors';
 import { CashingUpService } from '@/services/cashing-up.service';
 import { PermissionService } from '@/services/permission';
 import { UpsertCashupSessionDTO } from '@/types/cashing-up';
 import { z } from 'zod';
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { logAuditEvent } from '@/app/actions/audit';
+import { parseImportDate } from '@/lib/cashing-up/import-parse';
+
+/** Most rows one call takes; the import screen sends them in batches of 50. */
+const MAX_IMPORT_ROWS_PER_CALL = 100;
+/** Far above any real day's takings: a bigger figure is a typing slip. */
+const MAX_IMPORT_AMOUNT = 10_000_000;
 
 export interface ImportRow {
   date: string;
   siteName?: string;
   cashCounted?: number; // Mapped from 'Cash' or 'Actual Cash'
-  cashExpected?: number; // Mapped from 'Z Report Cash' or 'Expected Cash'
+  cashExpected?: number; // Mapped from 'Expected Cash' (or the older 'Z Report Cash' header)
   card: number;
   stripe: number;
   notes?: string;
@@ -27,17 +36,30 @@ export interface ImportResult {
   errors: string[];
 }
 
+const importAmount = (label: string) =>
+  z.number({ invalid_type_error: `${label} must be a number` })
+    .finite(`${label} must be a number`)
+    .min(0, `${label} must be 0 or more`)
+    .max(MAX_IMPORT_AMOUNT, `${label} is too large`)
+    .transform((value) => Math.round(value * 100) / 100);
+
 const importRowSchema = z.object({
   date: z.string().min(1, 'Date is required'),
-  siteName: z.string().optional(),
-  cashCounted: z.number().min(0, 'Cash counted must be 0 or more').optional(),
-  cashExpected: z.number().min(0, 'Cash expected must be 0 or more').optional(),
-  card: z.number().min(0, 'Card must be 0 or more'),
-  stripe: z.number().min(0, 'Stripe must be 0 or more'),
-  notes: z.string().optional(),
-  cashCounts: z.record(z.string(), z.number().min(0, 'Denomination totals must be 0 or more')).optional(),
+  siteName: z.string().max(200).optional(),
+  cashCounted: importAmount('Cash counted').optional(),
+  cashExpected: importAmount('Cash expected').optional(),
+  card: importAmount('Card'),
+  stripe: importAmount('Stripe'),
+  notes: z.string().max(10_000).optional(),
+  cashCounts: z.record(z.string(), importAmount('Denomination totals')).optional(),
 });
 
+/**
+ * Import past cash-ups from a spreadsheet (the import screen sends up to 100 rows a call). Needs
+ * `cashing_up` create. Rows are imported as approved only when the caller also has approve;
+ * otherwise as submitted, for an approver to check. A date that already has a cash-up is refused,
+ * never overwritten. Dates are YYYY-MM-DD or the UK DD/MM/YYYY; anything else is refused.
+ */
 export async function importCashupHistoryAction(rows: ImportRow[]): Promise<ImportResult> {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -51,8 +73,23 @@ export async function importCashupHistoryAction(rows: ImportRow[]): Promise<Impo
     return { success: false, summary: { total: 0, succeeded: 0, failed: 0 }, errors: ['Forbidden'] };
   }
 
-  // Fetch all sites for mapping
-  const { data: sites, error: sitesError } = await supabase.from('sites').select('id, name');
+  if (!Array.isArray(rows) || rows.length > MAX_IMPORT_ROWS_PER_CALL) {
+    return {
+      success: false,
+      summary: { total: 0, succeeded: 0, failed: 0 },
+      errors: [`Send at most ${MAX_IMPORT_ROWS_PER_CALL} rows at a time`],
+    };
+  }
+
+  // Approved only for someone who could approve the days by hand; otherwise an approver checks them.
+  const canApprove = await PermissionService.checkUserPermission('cashing_up', 'approve', user.id);
+  const importStatus = canApprove ? 'approved' : 'submitted';
+
+  // Fetch all sites for mapping; the oldest is the default, as on every cashing-up screen.
+  const { data: sites, error: sitesError } = await supabase
+    .from('sites')
+    .select('id, name')
+    .order('created_at', { ascending: true });
   if (sitesError || !sites || sites.length === 0) {
     return { success: false, summary: { total: 0, succeeded: 0, failed: 0 }, errors: ['Failed to fetch sites or no sites defined'] };
   }
@@ -88,24 +125,11 @@ export async function importCashupHistoryAction(rows: ImportRow[]): Promise<Impo
          }
       }
 
-      // 2. Validate Date
-      // Avoid new Date('YYYY-MM-DD') which parses as UTC midnight and shifts the day
-      // backwards by one in timezones behind UTC (e.g. Europe/London in winter).
-      const isoDate = (() => {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(row.date)) {
-          // Already YYYY-MM-DD — validate by parsing with noon local time to avoid UTC boundary
-          const d = new Date(row.date + 'T12:00:00');
-          if (isNaN(d.getTime())) throw new Error(`Invalid date: "${row.date}"`);
-          return row.date;
-        }
-        // Other formats: parse and reformat using local date parts
-        const d = new Date(row.date);
-        if (isNaN(d.getTime())) throw new Error(`Invalid date: "${row.date}"`);
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-      })();
+      // 2. Validate Date: YYYY-MM-DD or UK DD/MM/YYYY only, never new Date()'s month-first guess.
+      const isoDate = parseImportDate(row.date);
+      if (!isoDate) {
+        throw new Error(`Invalid date: "${row.date}". Use YYYY-MM-DD or DD/MM/YYYY.`);
+      }
 
       // 3. Prepare DTO
       // Process denomination totals if available.
@@ -138,14 +162,14 @@ export async function importCashupHistoryAction(rows: ImportRow[]): Promise<Impo
         finalCashCounted = calculatedCashTotal;
       }
 
-      // Determine Cash Expected (Z Report)
+      // Determine Cash Expected (the till's cashing up figure)
       // If not provided, assume 0 variance (equal to counted)
       const finalCashExpected = row.cashExpected !== undefined ? row.cashExpected : finalCashCounted;
 
       const dto: UpsertCashupSessionDTO = {
         siteId: site.id,
         sessionDate: isoDate,
-        status: 'approved', // Import as approved since it's historic
+        status: importStatus,
         notes: row.notes || 'Historic Import',
         paymentBreakdowns: [
           {
@@ -174,11 +198,22 @@ export async function importCashupHistoryAction(rows: ImportRow[]): Promise<Impo
       await CashingUpService.upsertSession(supabase, dto, user.id);
       results.succeeded++;
 
-    } catch (err: any) {
+    } catch (err: unknown) {
       results.failed++;
-      errors.push(`Row ${i + 1} (${row.date}): ${err.message}`);
+      errors.push(`Row ${i + 1} (${row.date}): ${err instanceof Error ? err.message : getErrorMessage(err)}`);
     }
   }
+
+  if (results.succeeded > 0) {
+    revalidatePath('/cashing-up');
+    revalidateTag('dashboard', { expire: 0 });
+  }
+  void logAuditEvent({
+    operation_type: 'import',
+    resource_type: 'cashup_session',
+    operation_status: results.failed === 0 ? 'success' : 'failure',
+    additional_info: { ...results, status: importStatus },
+  });
 
   return {
     success: true,
