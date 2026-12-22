@@ -1,7 +1,7 @@
 -- Receipts finance review (December 2026).
 --
 -- 1. Monthly insights counted Amex spend twice. Amex purchases are held line by line from the
---    Amex statement; paying the card off then shows again as a "PAYMENT RECEIVED" / "CREDIT FOR"
+--    Amex statement; paying the card off then shows again as a "PAYMENT RECEIVED"
 --    line on the Amex statement (money in) and as a payment out to American Express on the bank
 --    statement. get_receipt_monthly_summary, get_receipt_monthly_category_breakdown and
 --    get_receipt_monthly_income_breakdown summed every row. They now leave out both sides of
@@ -40,10 +40,8 @@ BEGIN
     SELECT rt.id
     FROM public.receipt_transactions rt
     WHERE rt.source_type::text = 'amex'
-      AND (
-        UPPER(BTRIM(COALESCE(rt.details, ''))) LIKE 'PAYMENT RECEIVED%'
-        OR UPPER(BTRIM(COALESCE(rt.details, ''))) LIKE 'CREDIT FOR%'
-      );
+      -- CREDIT FOR lines are refunds of a charge, not the card being paid off.
+      AND UPPER(BTRIM(COALESCE(rt.details, ''))) LIKE 'PAYMENT RECEIVED%';
 
   -- Each bank payment to Amex that an unused Amex payment line of the same amount matches.
   FOR v_bank IN
@@ -59,10 +57,8 @@ BEGIN
     INTO v_match
     FROM public.receipt_transactions a
     WHERE a.source_type::text = 'amex'
-      AND (
-        UPPER(BTRIM(COALESCE(a.details, ''))) LIKE 'PAYMENT RECEIVED%'
-        OR UPPER(BTRIM(COALESCE(a.details, ''))) LIKE 'CREDIT FOR%'
-      )
+      -- CREDIT FOR lines are refunds of a charge, not the card being paid off.
+      AND UPPER(BTRIM(COALESCE(a.details, ''))) LIKE 'PAYMENT RECEIVED%'
       AND a.transaction_date IS NOT NULL
       AND COALESCE(a.amount_in, 0) > 0
       AND ROUND(a.amount_in * 100) = v_bank.pence
