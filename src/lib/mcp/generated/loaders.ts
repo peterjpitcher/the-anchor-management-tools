@@ -321,6 +321,7 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/till/cashups/[session_date]/route': () => import('@/app/api/till/cashups/[session_date]/route'),
   'api/till/foh/availability/route': () => import('@/app/api/till/foh/availability/route'),
   'api/till/foh/awaiting-confirmation/route': () => import('@/app/api/till/foh/awaiting-confirmation/route'),
+  'api/till/foh/booking-lookup/route': () => import('@/app/api/till/foh/booking-lookup/route'),
   'api/till/foh/booking-status/route': () => import('@/app/api/till/foh/booking-status/route'),
   'api/till/foh/bookings/route': () => import('@/app/api/till/foh/bookings/route'),
   'api/till/foh/bookings/[id]/cancel/route': () => import('@/app/api/till/foh/bookings/[id]/cancel/route'),

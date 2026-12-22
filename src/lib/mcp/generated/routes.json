@@ -1324,6 +1324,14 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/booking-lookup",
+  "module": "api/till/foh/booking-lookup/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/booking-status",
   "module": "api/till/foh/booking-status/route",
   "methods": [
