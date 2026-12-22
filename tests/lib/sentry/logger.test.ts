@@ -68,7 +68,8 @@ describe('logger and Sentry', () => {
   it('keeps a refused row, a job payload and health fields out of Sentry', () => {
     const row = 'Failing row contains (b-1, 4, severe nut allergy, wheelchair access)'
     logger.error('Failed to update booking', {
-      error: { code: '23514', message: `violates check constraint "x" ${row}`, details: row, hint: 'nut allergy' },
+      // supabase-js hands back a plain object, not an Error, so the cast matches what really arrives.
+      error: { code: '23514', message: `violates check constraint "x" ${row}`, details: row, hint: 'nut allergy' } as unknown as Error,
       metadata: {
         payload: { to: '+447700900123', message: 'Your table, nut allergy noted' },
         allergies: 'nuts',
