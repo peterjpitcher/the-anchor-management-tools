@@ -28,16 +28,13 @@ export async function listConsentEvents(
   after: number,
   now: Date = new Date(),
 ): Promise<{ events: ConsentEvent[]; cursor: number; hasMore: boolean }> {
-  // The table arrives with the hand-over migration, so it is not in the generated types yet.
+  // The function arrives with the hand-over migration, so it is not in the generated types yet.
   const db = createAdminClient() as unknown as import('@supabase/supabase-js').SupabaseClient
-  const { data, error } = await db
-    .from('handover_consent_events')
-    .select('seq, channel, address, scope, kind, reason, occurred_at')
-    .eq('origin', 'here')
-    .gt('seq', after)
-    .lt('created_at', new Date(now.getTime() - SETTLE_MS).toISOString())
-    .order('seq', { ascending: true })
-    .limit(PAGE_SIZE)
+  const { data, error } = await db.rpc('handover_consent_events_after', {
+    p_after: after,
+    p_before: new Date(now.getTime() - SETTLE_MS).toISOString(),
+    p_limit: PAGE_SIZE,
+  })
   if (error) throw new Error(error.message)
 
   const rows = (data ?? []) as EventRow[]

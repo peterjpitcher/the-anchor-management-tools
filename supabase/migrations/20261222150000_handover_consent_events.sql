@@ -193,6 +193,19 @@ BEGIN
   RETURN 'applied';
 END $$;
 
+-- The feed the new app reads: only what happened here, oldest first.
+CREATE FUNCTION public.handover_consent_events_after(p_after bigint, p_before timestamptz, p_limit integer)
+RETURNS SETOF public.handover_consent_events
+LANGUAGE sql STABLE SET search_path TO 'public', 'pg_catalog'
+AS $$
+  SELECT * FROM public.handover_consent_events
+  WHERE origin = 'here' AND seq > p_after AND created_at < p_before
+  ORDER BY seq
+  LIMIT p_limit
+$$;
+REVOKE ALL ON FUNCTION public.handover_consent_events_after(bigint, timestamptz, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.handover_consent_events_after(bigint, timestamptz, integer) TO service_role;
+
 REVOKE ALL ON FUNCTION public.handover_note_consent(text, text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.handover_customer_consent_changed() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.handover_email_suppression_changed() FROM PUBLIC, anon, authenticated;

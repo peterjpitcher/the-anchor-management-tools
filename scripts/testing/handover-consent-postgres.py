@@ -115,6 +115,8 @@ def main() -> None:
             check("select count(*) from public.handover_consent_events where channel = 'whatsapp';", '1', 'a WhatsApp stop is recorded')
 
             sql("insert into public.invoices (invoice_number) values ('OLD-1');")
+            check("select string_agg(origin, ',') from public.handover_consent_events_after(0, clock_timestamp(), 2);",
+                  'here,here', 'the feed reads only what happened here, a page at a time')
             check("select (public.handover_create_private_booking_invoice('INV-NEW1', gen_random_uuid(), current_date, current_date, 'r', 'held_separately', '[]', '{}', gen_random_uuid())->'invoice'->>'invoice_number');",
                   'INV-NEW1', 'a new invoice takes the number it is given')
             check("select string_agg(invoice_number, ',' order by invoice_number) from public.invoices;", 'INV-NEW1,OLD-1',
