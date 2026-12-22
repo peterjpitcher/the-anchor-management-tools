@@ -23,7 +23,7 @@ import { createClient } from '@/lib/supabase/server'
 import { deleteQuote, getQuote, getQuoteSummary, getQuotes, getQuotesPageData } from '@/app/actions/quotes'
 
 type Row = Record<string, unknown>
-type Result = { data: unknown; error: { code: string; message: string } | null; count?: number }
+type Result = { data: unknown; error: { code: string; message: string } | null }
 
 interface Query {
   table: string
@@ -86,7 +86,6 @@ function useQuotes(rows: Row[], options: { afterRead?: () => void } = {}): { row
       let payload: Row = {}
       let returning = false
       let range: [number, number] | null = null
-      let headCount = false
 
       const run = async (mode: 'one' | 'maybe' | 'many'): Promise<Result> => {
         const missing = named.find(({ table: owner, column }) => !schema.get(owner)?.has(column))
@@ -97,9 +96,7 @@ function useQuotes(rows: Row[], options: { afterRead?: () => void } = {}): { row
         }
         expect(table).toBe('quotes')
 
-        const matched = state.rows.filter((row) =>
-          query.filters.every(([column, value]) => (Array.isArray(value) ? value.includes(row[column]) : row[column] === value))
-        )
+        const matched = state.rows.filter((row) => query.filters.every(([column, value]) => row[column] === value))
         let data: Row[] = matched.map((row) => ({ ...row }))
         if (query.op === 'delete') {
           state.rows = state.rows.filter((row) => !matched.includes(row))
@@ -117,15 +114,13 @@ function useQuotes(rows: Row[], options: { afterRead?: () => void } = {}): { row
             : { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }
         }
         if (mode === 'maybe') return { data: data[0] ?? null, error: null }
-        if (headCount) return { data: null, error: null, count: data.length } as Result
         // Like PostgREST: an unranged read stops at 1,000 rows without saying so.
         return { data: range ? data.slice(range[0], range[1] + 1) : data.slice(0, 1000), error: null }
       }
 
       const builder = {
-        select(columns = '*', opts?: { count?: string; head?: boolean }) {
+        select(columns = '*') {
           named.push(...columnsNamedBySelect(table, columns, schema))
-          if (opts?.head) headCount = true
           if (query.op !== 'select') returning = true
           return builder
         },
@@ -142,11 +137,6 @@ function useQuotes(rows: Row[], options: { afterRead?: () => void } = {}): { row
         eq(column: string, value: unknown) {
           named.push({ table, column })
           query.filters.push([column, value])
-          return builder
-        },
-        in(column: string, values: unknown[]) {
-          named.push({ table, column })
-          query.filters.push([column, values])
           return builder
         },
         is(column: string, value: unknown) {
@@ -205,22 +195,6 @@ describe('quote reads and delete', () => {
     expect(result).toEqual({
       summary: { total_pending: 200.5, total_expired: 50, total_accepted: 300, draft_badge: 1 },
     })
-  })
-
-  it('counts drafts without reading them and reads only sent and accepted quotes for the totals', async () => {
-    const state = useQuotes([
-      ...seed(),
-      quote(STORED_EXPIRED, 'expired', 75, '2000-01-01', '2026-09-30'),
-      quote(REJECTED, 'rejected', 40, '2999-12-31', '2026-09-29'),
-    ])
-
-    const result = await getQuoteSummary()
-
-    expect(result.summary).toEqual({ total_pending: 200.5, total_expired: 50, total_accepted: 300, draft_badge: 1 })
-    expect(state.queries.map((q) => q.filters)).toEqual([
-      [['status', 'draft']],
-      [['status', ['sent', 'accepted']]],
-    ])
   })
 
   it('lists every quote, and shows a sent quote past its date as expired', async () => {

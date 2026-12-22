@@ -415,8 +415,7 @@ export function ProjectsOverview({
                   return (
                     <TableRow
                       key={project.id}
-                      className="cursor-pointer"
-                      onClick={() => router.push(`/oj-projects/projects/${project.id}`)}
+                      href={`/oj-projects/projects/${project.id}`}
                     >
                       <TableCell className="font-medium">{project.project_name}</TableCell>
                       <TableCell>{project.vendor?.name || 'Unknown'}</TableCell>
