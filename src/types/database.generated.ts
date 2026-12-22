@@ -4795,6 +4795,7 @@ export type Database = {
         Row: {
           address: string | null
           auth_user_id: string | null
+          calendar_token_version: number
           created_at: string
           date_of_birth: string | null
           email_address: string
@@ -4826,6 +4827,7 @@ export type Database = {
         Insert: {
           address?: string | null
           auth_user_id?: string | null
+          calendar_token_version?: number
           created_at?: string
           date_of_birth?: string | null
           email_address: string
@@ -4856,6 +4858,7 @@ export type Database = {
         Update: {
           address?: string | null
           auth_user_id?: string | null
+          calendar_token_version?: number
           created_at?: string
           date_of_birth?: string | null
           email_address?: string
@@ -4971,6 +4974,7 @@ export type Database = {
           default_image_url: string | null
           default_is_free: boolean | null
           default_last_entry_time: string | null
+          default_marketing_checklist_enabled: boolean
           default_payment_mode: string
           default_performer_name: string | null
           default_performer_type: string | null
@@ -5021,6 +5025,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -5070,6 +5075,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -6246,6 +6252,7 @@ export type Database = {
           last_entry_time: string | null
           local_seo_keywords: Json | null
           long_description: string | null
+          marketing_checklist_enabled: boolean | null
           meta_description: string | null
           meta_title: string | null
           name: string
@@ -6319,6 +6326,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name: string
@@ -6391,6 +6399,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name?: string
@@ -11940,6 +11949,7 @@ export type Database = {
           id: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since: string | null
           year: number
         }
         ComputedFields: never
@@ -11951,6 +11961,7 @@ export type Database = {
           id?: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since?: string | null
           year: number
         }
         Update: {
@@ -11961,6 +11972,7 @@ export type Database = {
           id?: string
           month?: number
           snapshot?: NonNullable<Json>
+          stale_since?: string | null
           year?: number
         }
         Relationships: [
@@ -13665,6 +13677,7 @@ export type Database = {
           full_name: string | null
           id: string
           last_name: string | null
+          rota_feed_token_version: number
           sms_notifications: boolean | null
           updated_at: string
         }
@@ -13678,6 +13691,7 @@ export type Database = {
           full_name?: string | null
           id: string
           last_name?: string | null
+          rota_feed_token_version?: number
           sms_notifications?: boolean | null
           updated_at?: string
         }
@@ -13690,6 +13704,7 @@ export type Database = {
           full_name?: string | null
           id?: string
           last_name?: string | null
+          rota_feed_token_version?: number
           sms_notifications?: boolean | null
           updated_at?: string
         }
@@ -24391,6 +24406,11 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      current_user_has_permission: {
+        Args: { p_actions: string[]; p_module: string }
+        Returns: boolean
+      }
+      current_user_has_role: { Args: { p_role: string }; Returns: boolean }
       customer_contact_hash: {
         Args: { p_kind: string; p_value: string }
         Returns: string

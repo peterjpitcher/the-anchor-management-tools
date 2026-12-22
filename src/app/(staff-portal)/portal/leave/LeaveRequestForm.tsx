@@ -71,7 +71,7 @@ export default function LeaveRequestForm({ employeeId }: LeaveRequestFormProps) 
 
       {days > 0 && (
         <Alert tone="info" role="status" size="sm">
-          <strong>{days} day{days !== 1 ? 's' : ''}</strong> requested
+          <strong>{days} calendar day{days !== 1 ? 's' : ''}</strong> requested, counting every day from the first to the last
         </Alert>
       )}
 

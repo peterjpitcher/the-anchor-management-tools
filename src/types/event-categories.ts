@@ -39,6 +39,7 @@ export interface EventCategory {
   default_booking_mode: 'table' | 'general' | 'mixed' | 'communal'
   default_payment_mode: 'free' | 'cash_only' | 'prepaid'
   default_promo_sms_enabled: boolean
+  default_marketing_checklist_enabled?: boolean
   default_bookings_enabled: boolean
   faqs?: Array<{
     question: string
@@ -130,6 +131,7 @@ export interface CategoryFormData {
   default_booking_mode?: 'table' | 'general' | 'mixed' | 'communal'
   default_payment_mode?: 'free' | 'cash_only' | 'prepaid'
   default_promo_sms_enabled?: boolean
+  default_marketing_checklist_enabled?: boolean
   default_bookings_enabled?: boolean
   faqs?: Array<{
     question: string

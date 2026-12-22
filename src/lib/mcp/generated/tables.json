@@ -4724,6 +4724,10 @@
     "type": "string | null"
    },
    {
+    "name": "calendar_token_version",
+    "type": "number"
+   },
+   {
     "name": "created_at",
     "type": "string"
    },
@@ -4946,6 +4950,10 @@
    {
     "name": "default_last_entry_time",
     "type": "string | null"
+   },
+   {
+    "name": "default_marketing_checklist_enabled",
+    "type": "boolean"
    },
    {
     "name": "default_payment_mode",
@@ -6118,6 +6126,10 @@
    {
     "name": "long_description",
     "type": "string | null"
+   },
+   {
+    "name": "marketing_checklist_enabled",
+    "type": "boolean | null"
    },
    {
     "name": "meta_description",
@@ -11666,6 +11678,10 @@
     "type": "NonNullable<Json>"
    },
    {
+    "name": "stale_since",
+    "type": "string | null"
+   },
+   {
     "name": "year",
     "type": "number"
    }
@@ -13438,6 +13454,10 @@
    {
     "name": "last_name",
     "type": "string | null"
+   },
+   {
+    "name": "rota_feed_token_version",
+    "type": "number"
    },
    {
     "name": "sms_notifications",

@@ -396,6 +396,13 @@ async function prepareEventDataFromFormData(formData: FormData, _existingEventId
     gallery_image_urls: parseJsonFormField(rawData.gallery_image_urls, stringArrayFormFieldSchema, categoryDefaults.gallery_image_urls || [], 'gallery_image_urls'),
     promo_sms_enabled: rawData.promo_sms_enabled === 'true' ? true : rawData.promo_sms_enabled === 'false' ? false : categoryDefaults.promo_sms_enabled ?? true,
     bookings_enabled: rawData.bookings_enabled === 'true' ? true : rawData.bookings_enabled === 'false' ? false : categoryDefaults.bookings_enabled ?? true,
+    // Only when the form sends it: '' follows the category, so an older caller changes nothing.
+    ...(typeof rawData.marketing_checklist_enabled === 'string'
+      ? {
+          marketing_checklist_enabled:
+            rawData.marketing_checklist_enabled === 'true' ? true : rawData.marketing_checklist_enabled === 'false' ? false : null
+        }
+      : {}),
     // London wall-time (from the datetime-local input) → UTC ISO instant, or null when blank.
     booking_cutoff_at: londonLocalInputToUtcIso(typeof rawData.booking_cutoff_at === 'string' ? rawData.booking_cutoff_at : '')
   };
@@ -748,20 +755,56 @@ export async function getEventBookings(eventId: string): Promise<{ data?: EventB
       return { data: bookings }
     }
 
-    const { data: paymentRows, error: paymentsError } = await supabase
-      .from('payments')
-      .select('event_booking_id, amount, status, charge_type, payment_method, payment_provider')
-      .in('event_booking_id', bookingIds)
+    // The four reads below are independent, so they run together. Payments and check-ins must
+    // load; the ticket lines and refund requests are display-only and never block the list.
+    const loadItems = async () => {
+      try {
+        const itemsByBooking = await loadBookingItemsWithTypes(supabase, bookingIds)
+        const defaultTypeId = itemsByBooking.size > 0 ? await getDefaultTicketTypeId(supabase, eventId) : null
+        return { itemsByBooking, defaultTypeId }
+      } catch (breakdownError) {
+        logger.warn('Failed to load ticket-type breakdown for event bookings', {
+          metadata: {
+            eventId,
+            error: breakdownError instanceof Error ? breakdownError.message : String(breakdownError),
+          },
+        })
+        return null
+      }
+    }
 
+    // Refunds waiting for a manager (D7). A failed read shows none rather than blocking the list;
+    // the manager inbox was told about each one when it was raised.
+    const loadRefundRequests = async (): Promise<Map<string, EventRefundRequest[]>> => {
+      try {
+        return await loadOpenEventRefundRequests(supabase, bookingIds)
+      } catch (refundRequestsError) {
+        logger.error('Failed to load open refund requests for event bookings', {
+          error: refundRequestsError instanceof Error ? refundRequestsError : new Error(String(refundRequestsError)),
+          metadata: { eventId },
+        })
+        return new Map<string, EventRefundRequest[]>()
+      }
+    }
+
+    const [paymentsResult, checkInsResult, itemsResult, refundRequestsByBooking] = await Promise.all([
+      supabase
+        .from('payments')
+        .select('event_booking_id, amount, status, charge_type, payment_method, payment_provider')
+        .in('event_booking_id', bookingIds),
+      // Who came (BK-130): a check-in from the door kiosk or ticked from the staff list. One per
+      // guest per event; older rows without a booking are matched to the guest's bookings.
+      supabase
+        .from('event_check_ins')
+        .select('id, booking_id, customer_id, check_in_method')
+        .eq('event_id', eventId),
+      loadItems(),
+      loadRefundRequests(),
+    ])
+
+    const { data: paymentRows, error: paymentsError } = paymentsResult
     if (paymentsError) throw paymentsError
-
-    // Who came (BK-130): a check-in from the door kiosk or ticked from the staff list. One per guest
-    // per event; older rows without a booking are matched to the guest's bookings.
-    const { data: checkInRows, error: checkInsError } = await supabase
-      .from('event_check_ins')
-      .select('id, booking_id, customer_id, check_in_method')
-      .eq('event_id', eventId)
-
+    const { data: checkInRows, error: checkInsError } = checkInsResult
     if (checkInsError) throw checkInsError
 
     const checkInByBooking = new Map<string, { id: string; check_in_method: string | null }>()
@@ -790,44 +833,20 @@ export async function getEventBookings(eventId: string): Promise<{ data?: EventB
     }
 
     // Per-type breakdown (display-only) for genuinely multi-type bookings, plus
-    // each booking's line-item charge total (feeds the revenue stat). One batched
-    // query for all bookings — never blocks the listing on failure.
+    // each booking's line-item charge total (feeds the revenue stat).
     const breakdownByBooking = new Map<string, string>()
     const chargeTotalByBooking = new Map<string, number>()
     // How many ticket lines each booking has: two or more cannot be resized with Edit (BK-143).
     const lineCountByBooking = new Map<string, number>()
-    try {
-      const itemsByBooking = await loadBookingItemsWithTypes(supabase, bookingIds)
-      if (itemsByBooking.size > 0) {
-        const defaultTypeId = await getDefaultTicketTypeId(supabase, eventId)
-        const ticketTypesOn = eventTicketTypesEnabled()
-        for (const [bookingId, items] of itemsByBooking) {
-          chargeTotalByBooking.set(bookingId, resolveBookingChargeAmount(items))
-          lineCountByBooking.set(bookingId, items.length)
-          if (!ticketTypesOn) continue
-          if (!bookingItemsAreMultiType(items, defaultTypeId)) continue
-          breakdownByBooking.set(bookingId, formatTicketBreakdownCompact(buildTicketBreakdownLines(items)))
-        }
+    if (itemsResult && itemsResult.itemsByBooking.size > 0) {
+      const ticketTypesOn = eventTicketTypesEnabled()
+      for (const [bookingId, items] of itemsResult.itemsByBooking) {
+        chargeTotalByBooking.set(bookingId, resolveBookingChargeAmount(items))
+        lineCountByBooking.set(bookingId, items.length)
+        if (!ticketTypesOn) continue
+        if (!bookingItemsAreMultiType(items, itemsResult.defaultTypeId)) continue
+        breakdownByBooking.set(bookingId, formatTicketBreakdownCompact(buildTicketBreakdownLines(items)))
       }
-    } catch (breakdownError) {
-      logger.warn('Failed to load ticket-type breakdown for event bookings', {
-        metadata: {
-          eventId,
-          error: breakdownError instanceof Error ? breakdownError.message : String(breakdownError),
-        },
-      })
-    }
-
-    // Refunds waiting for a manager (D7). A failed read shows none rather than blocking the list;
-    // the manager inbox was told about each one when it was raised.
-    let refundRequestsByBooking = new Map<string, EventRefundRequest[]>()
-    try {
-      refundRequestsByBooking = await loadOpenEventRefundRequests(supabase, bookingIds)
-    } catch (refundRequestsError) {
-      logger.error('Failed to load open refund requests for event bookings', {
-        error: refundRequestsError instanceof Error ? refundRequestsError : new Error(String(refundRequestsError)),
-        metadata: { eventId },
-      })
     }
 
     const paidStatuses = new Set(['succeeded', 'paid', 'partially_refunded', 'refunded'])
@@ -993,18 +1012,9 @@ export async function createEventManualBooking(input: {
     }
 
     const supabase = createAdminClient()
-    const customerResolution = await ensureCustomerForPhone(supabase, normalizedPhone, {
-      firstName: parsed.data.firstName,
-      lastName: parsed.data.lastName,
-      email: parsed.data.email
-    }, { trustedEntry: true })
 
-    if (!customerResolution.customerId) {
-      return { error: 'Could not create or find customer for this phone number.' }
-    }
-
-    const customerId = customerResolution.customerId
-
+    // The event first: a missing event or a Sunday-lunch-only night must not create or update a
+    // customer record on the way to refusing the booking.
     const { data: eventRow, error: eventError } = await supabase
       .from('events')
       .select('id, name, date, start_datetime, booking_mode')
@@ -1026,6 +1036,18 @@ export async function createEventManualBooking(input: {
     ) {
       return { error: SUNDAY_LUNCH_ONLY_EVENT_MESSAGE }
     }
+
+    const customerResolution = await ensureCustomerForPhone(supabase, normalizedPhone, {
+      firstName: parsed.data.firstName,
+      lastName: parsed.data.lastName,
+      email: parsed.data.email
+    }, { trustedEntry: true })
+
+    if (!customerResolution.customerId) {
+      return { error: 'Could not create or find customer for this phone number.' }
+    }
+
+    const customerId = customerResolution.customerId
 
     const bookingMode = EventBookingService.normalizeBookingMode(eventRow.booking_mode)
 
@@ -1325,12 +1347,14 @@ export async function updateEventManualBookingSeats(input: {
         }
       }
     } catch (itemsError) {
-      logger.warn('Failed to check booking items before staff seat update', {
+      // Fail closed: without the ticket lines a multi-type booking cannot be told apart.
+      logger.warn('Failed to check booking items before staff seat update; refusing the change', {
         metadata: {
           bookingId: parsed.data.bookingId,
           error: itemsError instanceof Error ? itemsError.message : String(itemsError),
         },
       })
+      return { error: 'The ticket lines for this booking could not be checked, so the seat count was not changed. Please try again.' }
     }
 
     const updateResult = await updateEventBookingSeatsById(supabase, {
@@ -1747,6 +1771,10 @@ export async function cancelEventManualBooking(input: {
         updated_at: nowIso
       })
       .eq('id', bookingRow.id)
+      // Only from the status the refund decision above was made on: a second click, a guest
+      // cancelling, the hold job, or a payment landing in between must not be overwritten (and
+      // must not send the cancellation messages twice).
+      .eq('status', bookingStatus ?? 'confirmed')
       .select('id')
       .maybeSingle()
 
@@ -1755,7 +1783,28 @@ export async function cancelEventManualBooking(input: {
     }
 
     if (!cancelledBooking) {
-      return { error: 'Booking not found.' }
+      const { data: currentRow } = await supabase.from('bookings')
+        .select('id, status')
+        .eq('id', bookingRow.id)
+        .maybeSingle()
+      const currentStatus = typeof currentRow?.status === 'string' ? currentRow.status : null
+      if (!currentRow) {
+        return { error: 'Booking not found.' }
+      }
+      if (currentStatus === 'cancelled' || currentStatus === 'expired') {
+        return {
+          success: true,
+          data: {
+            state: 'already_cancelled',
+            reason: currentStatus,
+            booking_id: bookingRow.id,
+            sms_sent: false,
+            refund_status: 'none',
+            refund_amount: 0
+          }
+        }
+      }
+      return { error: 'This booking changed while it was being cancelled. Refresh the page and try again.' }
     }
 
     const [holdReleaseResult, tableBookingCancelResult] = await Promise.all([
@@ -2371,6 +2420,7 @@ export async function refundEventBookingManual(input: {
       revalidatePath(`/events/${bookingRow.event_id}`)
     }
     revalidatePath('/events')
+    revalidatePath('/table-bookings/foh')
     revalidateTag('dashboard', { expire: 0 })
 
     return {
@@ -2926,35 +2976,44 @@ export async function transferEventBooking(input: {
       })
     }
 
-    let smsSent = false
+    // Email first, a text only when no email goes (BK-167, owner decision D14), as cancel and
+    // mark-paid do. It used to send both every time.
     let smsMeta: SmsSafetyMeta = null
-    if (parsed.data.sendSms !== false && bookingRow.customer_id) {
-      const transferSmsMeta = await sendEventTransferSms({
-        supabase,
+    const transferCustomerId = bookingRow.customer_id
+    const transferOutcome = await sendEventMessageEmailFirst({
+      templateKey: 'event_ticket_transferred',
+      bookingId: newBookingId,
+      eventId: parsed.data.targetEventId,
+      customerId: transferCustomerId ?? null,
+      email: () => sendEventTicketTransferredEmail(supabase, {
         bookingId: newBookingId,
-        customerId: bookingRow.customer_id,
         fromEventName: fromEvent?.name || 'your original event',
         toEventName: targetEvent?.name || 'your new event',
+        // Two months of the same recurring night share a name, so the old date is what makes the
+        // email readable: without it a move between two Quiz Nights said "from Quiz Night to
+        // Quiz Night".
+        fromEventStartIso: resolveEventStartIso(fromEvent as EventWhenSource | null),
         eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
         appBaseUrl: getAppUrl(),
         overpayment
-      })
-      smsMeta = transferSmsMeta
-      smsSent = transferSmsMeta.success === true || transferSmsMeta.logFailure === true
-    }
-
-    await sendEventTicketTransferredEmail(supabase, {
-      bookingId: newBookingId,
-      fromEventName: fromEvent?.name || 'your original event',
-      toEventName: targetEvent?.name || 'your new event',
-      // Two months of the same recurring night share a name, so the old date is what makes the
-      // email readable: without it a move between two Quiz Nights said "from Quiz Night to
-      // Quiz Night".
-      fromEventStartIso: resolveEventStartIso(fromEvent as EventWhenSource | null),
-      eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
-      appBaseUrl: getAppUrl(),
-      overpayment
+      }),
+      text: parsed.data.sendSms !== false && transferCustomerId
+        ? async () => {
+            smsMeta = await sendEventTransferSms({
+              supabase,
+              bookingId: newBookingId,
+              customerId: transferCustomerId,
+              fromEventName: fromEvent?.name || 'your original event',
+              toEventName: targetEvent?.name || 'your new event',
+              eventStartIso: resolveEventStartIso(targetEvent as EventWhenSource | null),
+              appBaseUrl: getAppUrl(),
+              overpayment
+            })
+            return smsMeta
+          }
+        : null,
     })
+    const smsSent = transferOutcome.texted
 
     await logAuditEvent({
       user_id: user.id,
@@ -3680,7 +3739,15 @@ export async function decideNoEventRefund(input: {
       operation_status: 'success',
       additional_info: { refund_request_id: parsed.data.requestId, note: parsed.data.note },
     })
+    const { data: decidedBooking } = await supabase.from('bookings')
+      .select('event_id')
+      .eq('id', parsed.data.bookingId)
+      .maybeSingle()
+    if (typeof decidedBooking?.event_id === 'string') {
+      revalidatePath(`/events/${decidedBooking.event_id}`)
+    }
     revalidatePath('/events')
+    revalidatePath('/table-bookings/foh')
     return { success: true }
   } catch (error) {
     logger.error('Unexpected decideNoEventRefund error', {

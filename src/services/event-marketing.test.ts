@@ -11,7 +11,7 @@ vi.mock('qrcode', () => ({
 }))
 
 import { createAdminClient } from '@/lib/supabase/admin'
-import { EventMarketingService } from './event-marketing'
+import { EventMarketingLinksPartialError, EventMarketingService } from './event-marketing'
 import { EVENT_MARKETING_CHANNELS, isEventMarketingQrChannel, shouldAutoGenerateEventMarketingChannel } from '@/lib/event-marketing-links'
 
 const mockEvent = {
@@ -134,6 +134,42 @@ describe('EventMarketingService.generateLinks', () => {
     expect(insertMock).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ channel: 'meta_ads' }) })
     )
+  })
+})
+
+describe('EventMarketingService.generateLinks when a channel fails', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('writes the other channels and then reports the failed one, so the save can warn', async () => {
+    const generatedKeys = EVENT_MARKETING_CHANNELS.filter(shouldAutoGenerateEventMarketingChannel).map(c => c.key)
+    const failing = generatedKeys[0]
+    const insertMock = vi.fn().mockImplementation((row: any) => ({
+      select: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue(
+        row?.metadata?.channel === failing
+          ? { data: null, error: { code: '42501', message: 'permission denied' } }
+          : { data: { id: 'sl-x', short_code: 'xx', destination_url: 'https://x', metadata: { channel: row?.metadata?.channel, utm: {} }, updated_at: null }, error: null },
+      ),
+    }))
+    const supabaseMock = {
+      from: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: mockEvent, error: null }),
+      contains: vi.fn().mockResolvedValue({ data: [], error: null }),
+      insert: insertMock,
+      update: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    }
+    vi.mocked(createAdminClient).mockReturnValue(supabaseMock as any)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const error = await EventMarketingService.generateLinks(mockEvent.id).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(EventMarketingLinksPartialError)
+    expect((error as EventMarketingLinksPartialError).failedChannels).toEqual([failing])
+    expect(insertMock).toHaveBeenCalledTimes(generatedKeys.length)
+    consoleError.mockRestore()
   })
 })
 

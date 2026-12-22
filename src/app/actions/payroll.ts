@@ -17,10 +17,19 @@ import { updateTimeclockSession, createTimeclockSession, deleteTimeclockSession 
 import { buildPayrollWorkbook, getPayrollFilename, type PayrollRow } from '@/lib/rota/excel-export';
 import { buildPayrollEmailHtml, buildEarningsAlertEmailHtml, type PayrollEmployeeSummary, type LeavingEmployee } from '@/lib/rota/email-templates';
 import { sendEmail } from '@/lib/email/emailService';
-import { differenceInYears, parseISO } from 'date-fns';
 import { toZonedTime, fromZonedTime } from 'date-fns-tz';
+import { groupRateRows, resolveHourlyRateOn } from '@/lib/rota/pay-rate-resolver';
+import {
+  clearOrMarkStalePayrollApproval,
+  clearPayrollApprovalsForDate,
+  PAYROLL_SENT_LOCK_MESSAGE,
+  payrollApprovalNotClearedWarning,
+  sentPayrollLockForDate,
+} from '@/lib/rota/payroll-approval-invalidation';
+import { earningsOverThreshold, EARNINGS_ALERT_THRESHOLD } from '@/lib/rota/payroll-earnings-alert';
+import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { logAuditEvent } from '@/app/actions/audit';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import {
   PAYROLL_COULDNT_WORK_FLAG,
   PAYROLL_NO_CLOCK_IN_FLAG,
@@ -29,7 +38,13 @@ import {
   PAYROLL_OUTSIDE_ROTA_FLAG,
 } from '@/lib/rota/payroll-flags';
 import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
-import { hasPayrollVariance, payrollApprovalBlockers, planAdjacentPayrollPeriodEdges, validatePayrollPeriodRange } from '@/lib/rota/payroll-guards';
+import {
+  hasPayrollVariance,
+  isValidPayrollMonth,
+  payrollApprovalBlockers,
+  planAdjacentPayrollPeriodEdges,
+  validatePayrollPeriodRange,
+} from '@/lib/rota/payroll-guards';
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import {
@@ -73,23 +88,45 @@ function toLocalHHMM(isoUtc: string | null | undefined): string | null {
 
 /**
  * Clears the month's payroll approval after an edit, so the approved snapshot cannot
- * outlive the figures it was taken from. Returns false when the delete failed (already
- * reported by settleWrite): the edit itself has saved by then, so the caller must say
- * so and tell the user the approval is now out of date.
+ * outlive the figures it was taken from. A month already emailed keeps its approval and is
+ * marked as changed instead (the payroll screen's own edits are refused before this for a
+ * sent month, so that only happens in a race). Returns false when a write failed (already
+ * reported): the edit itself has saved by then, so the caller must say so and tell the user
+ * the approval is now out of date.
  */
 async function invalidatePayrollApproval(
   supabase: ReturnType<typeof createAdminClient>,
   year: number,
   month: number,
 ): Promise<boolean> {
-  return settleWrite(
-    supabase
-      .from('payroll_month_approvals')
-      .delete()
-      .eq('year', year)
-      .eq('month', month),
-    { table: 'payroll_month_approvals', what: 'Clearing the payroll approval', ids: { year, month } },
-  );
+  return clearOrMarkStalePayrollApproval(supabase, year, month);
+}
+
+/**
+ * PAYROLL_SENT_LOCK_MESSAGE when the month's payroll has been emailed to the accountant, so a
+ * manager edit from the payroll screen is refused until someone reopens the month. A failed
+ * read refuses too: an edit must never slip past the lock because the check could not run.
+ */
+async function payrollMonthLock(
+  supabase: ReturnType<typeof createAdminClient>,
+  year: number,
+  month: number,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('payroll_month_approvals')
+    .select('email_sent_at')
+    .eq('year', year)
+    .eq('month', month)
+    .maybeSingle();
+  if (error) {
+    console.error('[payroll] Failed to check whether the month was sent:', { year, month, code: error.code, message: error.message });
+    return 'Could not check whether this month has been sent to the accountant. Please try again.';
+  }
+  return data?.email_sent_at ? PAYROLL_SENT_LOCK_MESSAGE : null;
+}
+
+function payrollMonthKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`;
 }
 
 /**
@@ -133,11 +170,27 @@ export async function updatePayrollPeriod(
 ): Promise<{ success: true; data: PayrollPeriod } | { success: false; error: string }> {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
 
   const validationError = validatePayrollPeriodRange(periodStart, periodEnd);
   if (validationError) return { success: false, error: validationError };
 
+  const sessionClient = await createClient();
+  const { data: { user } } = await sessionClient.auth.getUser();
+  if (!user) return { success: false, error: 'Unauthorized' };
+
   const supabase = createAdminClient();
+
+  const lock = await payrollMonthLock(supabase, year, month);
+  if (lock) return { success: false, error: lock };
+
+  const { data: before, error: beforeError } = await supabase
+    .from('payroll_periods')
+    .select('period_start, period_end')
+    .eq('year', year)
+    .eq('month', month)
+    .maybeSingle();
+  if (beforeError) return { success: false, error: 'The pay period could not be loaded. Please try again.' };
 
   // Keep the periods joined up. A day between two periods disappears from the staff
   // portal and from both months' pay (December 2026: 18 to 24 Dec went missing).
@@ -231,6 +284,22 @@ export async function updatePayrollPeriod(
     }
   }
 
+  void logAuditEvent({
+    user_id: user.id,
+    ...(user.email && { user_email: user.email }),
+    operation_type: 'update',
+    resource_type: 'payroll_period',
+    resource_id: payrollMonthKey(year, month),
+    operation_status: neighbourFailures.length > 0 ? 'failure' : 'success',
+    old_values: before ? { period_start: before.period_start, period_end: before.period_end } : undefined,
+    new_values: { period_start: periodStart, period_end: periodEnd },
+    additional_info: {
+      neighbour_moves: neighbourMoves.map(move => ({ month: payrollMonthKey(move.period.year, move.period.month), ...move.patch })),
+      neighbour_failures: neighbourFailures,
+      approvals_not_cleared: approvalsNotCleared.map(m => payrollMonthKey(m.year, m.month)),
+    },
+  });
+
   revalidatePath('/rota/payroll');
   revalidatePath('/portal/shifts');
   if (neighbourFailures.length > 0) {
@@ -255,29 +324,54 @@ export type PayrollMonthApproval = {
   snapshot: unknown;
   email_sent_at: string | null;
   email_sent_by: string | null;
+  /** Set when pay changed after the email was sent (a kiosk clock event, the auto-close, a rota edit). */
+  stale_since: string | null;
 };
+
+const APPROVAL_COLUMNS = 'id, year, month, approved_at, approved_by, snapshot, email_sent_at, email_sent_by, stale_since';
 
 // ---------------------------------------------------------------------------
 // Get payroll review data for a month
 // Returns planned vs actual per hourly employee
 // ---------------------------------------------------------------------------
 
-export async function getPayrollMonthData(year: number, month: number): Promise<
+export async function getPayrollMonthData(year: number, month: number, knownPeriod?: PayrollPeriod): Promise<
   { success: true; data: PayrollRow[]; employees: PayrollEmployeeSummary[] } | { success: false; error: string }
 > {
   const canView = await checkUserPermission('payroll', 'view');
   if (!canView) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
 
   const supabase = await createClient();
 
-  const period = await getOrCreatePayrollPeriodRecord(year, month);
+  // The page has already loaded the period, so it passes it in rather than read it twice. Only
+  // a period for this same month with valid dates is used; anything else is read afresh.
+  const period =
+    knownPeriod &&
+    knownPeriod.year === year &&
+    knownPeriod.month === month &&
+    validatePayrollPeriodRange(knownPeriod.period_start, knownPeriod.period_end) === null
+      ? knownPeriod
+      : await getOrCreatePayrollPeriodRecord(year, month);
   const monthStart = period.period_start;
   const monthEnd = period.period_end;
   const todayIso = getTodayIsoDate();
 
-  // Fetch everything needed in parallel — shifts, sessions, and all rate-lookup tables.
-  // Rate data is fetched once here and computed in-memory below, replacing the previous
-  // pattern of calling getHourlyRate() per shift (which did 5 DB round-trips each).
+  // Fetch everything needed in parallel: shifts, sessions, and all rate-lookup tables.
+  // Rate data is fetched once here and computed in-memory below. Shifts and sessions are paged,
+  // because Supabase stops at 1,000 rows without saying so.
+  const readAll = async <T,>(
+    label: string,
+    runPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  ): Promise<{ data: T[] | null; error: string | null }> => {
+    try {
+      return { data: await fetchAllRows(runPage, { label }), error: null };
+    } catch (thrown) {
+      console.error(`[payroll] ${label} failed:`, thrown instanceof Error ? thrown.message : String(thrown));
+      return { data: null, error: label };
+    }
+  };
+
   const [
     { data: shifts, error: shiftsError },
     { data: sessions, error: sessionsError },
@@ -286,46 +380,50 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     { data: ageBands, error: ageBandsError },
     { data: bandRates, error: bandRatesError },
   ] = await Promise.all([
-    supabase
-      .from('rota_shifts')
-      .select(`
-        *,
-        employees!rota_shifts_employee_id_fkey(employee_id, first_name, last_name, date_of_birth)
-      `)
-      .gte('shift_date', monthStart)
-      .lte('shift_date', monthEnd)
-      .neq('status', 'cancelled')
-      .order('employee_id')
-      .order('shift_date')
-      .order('start_time'),
-    supabase
-      .from('timeclock_sessions')
-      .select(`
-        *,
-        employees!timeclock_sessions_employee_id_fkey(employee_id, first_name, last_name, date_of_birth)
-      `)
-      .gte('work_date', monthStart)
-      .lte('work_date', monthEnd)
-      .order('work_date')
-      .order('clock_in_at'),
+    readAll('shifts', (from, to) =>
+      supabase
+        .from('rota_shifts')
+        .select(`
+          id, employee_id, shift_date, start_time, end_time, unpaid_break_minutes, is_overnight, status,
+          department, sick_reason, rate_multiplier, rate_override, premium_reason, premium_start_time, premium_end_time,
+          employees!rota_shifts_employee_id_fkey(employee_id, first_name, last_name, date_of_birth)
+        `)
+        .gte('shift_date', monthStart)
+        .lte('shift_date', monthEnd)
+        .neq('status', 'cancelled')
+        .order('employee_id')
+        .order('shift_date')
+        .order('start_time')
+        .order('id')
+        .range(from, to)),
+    readAll('sessions', (from, to) =>
+      supabase
+        .from('timeclock_sessions')
+        .select(`
+          id, employee_id, work_date, clock_in_at, clock_out_at, linked_shift_id, is_auto_close, is_unscheduled,
+          is_reviewed, notes, manager_note, pay_outside_rota, rate_multiplier, rate_override, premium_reason,
+          premium_start_at, premium_end_at,
+          employees!timeclock_sessions_employee_id_fkey(employee_id, first_name, last_name, date_of_birth)
+        `)
+        .gte('work_date', monthStart)
+        .lte('work_date', monthEnd)
+        .order('work_date')
+        .order('clock_in_at')
+        .order('id')
+        .range(from, to)),
     supabase
       .from('employee_pay_settings')
       .select('employee_id, pay_type'),
-    // Load all overrides — sorted DESC so first match per employee is the most recent
     supabase
       .from('employee_rate_overrides')
-      .select('employee_id, hourly_rate, effective_from')
-      .order('employee_id')
-      .order('effective_from', { ascending: false }),
+      .select('employee_id, hourly_rate, effective_from'),
     supabase
       .from('pay_age_bands')
       .select('id, min_age, max_age')
       .eq('is_active', true),
     supabase
       .from('pay_band_rates')
-      .select('band_id, hourly_rate, effective_from')
-      .order('band_id')
-      .order('effective_from', { ascending: false }),
+      .select('band_id, hourly_rate, effective_from'),
   ]);
 
   if (shiftsError || sessionsError || paySettingsError || rateOverridesError || ageBandsError || bandRatesError) {
@@ -357,35 +455,24 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     if (emp?.date_of_birth && !dobMap.has(emp.employee_id)) dobMap.set(emp.employee_id, emp.date_of_birth);
   }
 
-  // In-memory rate calculator — no DB calls, uses pre-fetched data above
+  const overridesByEmployee = groupRateRows(rateOverrides ?? [], row => row.employee_id);
+  const bandRatesByBand = groupRateRows(bandRates ?? [], row => row.band_id);
+
+  // In-memory rate lookup through the shared rule (the higher of personal and age-band rate).
   function getHourlyRateSync(
     employeeId: string,
     shiftDate: string,
   ): { rate: number; source: 'override' | 'age_band' } | null {
     if (salaryEmployeeIds.has(employeeId)) return null;
-
-    // Most-recent override on or before shiftDate (already sorted DESC)
-    const override = (rateOverrides ?? []).find(
-      o => o.employee_id === employeeId && o.effective_from <= shiftDate,
+    return resolveHourlyRateOn(
+      {
+        overrides: overridesByEmployee.get(employeeId) ?? [],
+        dateOfBirth: dobMap.get(employeeId) ?? null,
+        bands: ageBands ?? [],
+        bandRates: bandRatesByBand,
+      },
+      shiftDate,
     );
-    if (override) return { rate: Number(override.hourly_rate), source: 'override' };
-
-    const dob = dobMap.get(employeeId);
-    if (!dob) return null;
-
-    const ageOnShiftDate = differenceInYears(parseISO(shiftDate), parseISO(dob));
-    const matchingBand = (ageBands ?? []).find(
-      b => ageOnShiftDate >= b.min_age && (b.max_age === null || ageOnShiftDate <= b.max_age),
-    );
-    if (!matchingBand) return null;
-
-    // Most-recent band rate on or before shiftDate (already sorted DESC)
-    const bandRate = (bandRates ?? []).find(
-      r => r.band_id === matchingBand.id && r.effective_from <= shiftDate,
-    );
-    if (!bandRate) return null;
-
-    return { rate: Number(bandRate.hourly_rate), source: 'age_band' };
   }
 
   // Postgres `numeric` columns come back over the wire as STRINGS (e.g. "1.50"),
@@ -399,7 +486,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
   }
 
   // Read the five session premium columns off a raw timeclock_sessions row.
-  // These arrive via `select('*')`; NULL multiplier + NULL override = no premium.
+  // These arrive in the session select above; NULL multiplier + NULL override = no premium.
   function sessionPremiumFromRow(session: Record<string, unknown>): SessionPremium {
     return {
       rateMultiplier: toNumericOrNull(session.rate_multiplier),
@@ -784,23 +871,27 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     });
   }
 
-  // Fetch reconciliation notes for all shifts in this period
-  const shiftIds = rows.map(r => r.shiftId).filter(Boolean) as string[];
-  if (shiftIds.length > 0) {
-    const { data: notes } = await supabase
+  // Reconciliation notes for every shift in the period. A failed read is an error, never "no
+  // notes": the approval check relies on them to clear a missed shift that has been explained.
+  // Read in chunks so a long id list never overflows the request URL.
+  const shiftIds = [...new Set(rows.map(r => r.shiftId).filter(Boolean) as string[])];
+  const noteByShift = new Map<string, string>();
+  const NOTE_ID_CHUNK = 150;
+  for (let i = 0; i < shiftIds.length; i += NOTE_ID_CHUNK) {
+    const { data: notes, error: notesError } = await supabase
       .from('reconciliation_notes')
       .select('entity_id, note')
       .eq('entity_type', 'shift')
-      .in('entity_id', shiftIds);
-
-    if (notes?.length) {
-      // Use most-recent note per shift (table is ordered by created_at desc by default — use last inserted)
-      const noteByShift = new Map<string, string>();
-      for (const n of notes) noteByShift.set(n.entity_id, n.note);
-      for (const row of rows) {
-        if (row.shiftId) row.note = noteByShift.get(row.shiftId) ?? null;
-      }
+      .in('entity_id', shiftIds.slice(i, i + NOTE_ID_CHUNK));
+    if (notesError) {
+      console.error('[payroll] Failed to load shift notes:', { code: notesError.code, message: notesError.message });
+      return { success: false, error: 'Failed to load payroll data: shift notes' };
     }
+    // One note per shift (unique on entity_type, entity_id).
+    for (const n of notes ?? []) noteByShift.set(n.entity_id, n.note);
+  }
+  for (const row of rows) {
+    if (row.shiftId) row.note = noteByShift.get(row.shiftId) ?? null;
   }
 
   // Aggregate per-employee summaries for email body. Hours split into standard
@@ -818,6 +909,10 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
       existing.standardHours = (existing.standardHours ?? 0) + rowStandardHours;
       existing.premiumHours = (existing.premiumHours ?? 0) + rowPremiumHours;
       existing.totalPay = (existing.totalPay ?? 0) + (row.totalPay ?? 0);
+      if (row.hourlyRate != null && !(existing.hourlyRates ?? []).includes(row.hourlyRate)) {
+        existing.hourlyRates = [...(existing.hourlyRates ?? []), row.hourlyRate];
+      }
+      if (existing.hourlyRate == null) existing.hourlyRate = row.hourlyRate;
     } else {
       byEmployee.set(row.employeeId, {
         name: row.employeeName,
@@ -826,6 +921,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
         standardHours: rowStandardHours,
         premiumHours: rowPremiumHours,
         hourlyRate: row.hourlyRate,
+        hourlyRates: row.hourlyRate != null ? [row.hourlyRate] : [],
         totalPay: row.totalPay,
       });
     }
@@ -839,6 +935,7 @@ export async function getPayrollMonthData(year: number, month: number): Promise<
     if (summary.standardHours != null) summary.standardHours = Math.round(summary.standardHours * 100) / 100;
     if (summary.premiumHours != null) summary.premiumHours = Math.round(summary.premiumHours * 100) / 100;
     if (summary.totalPay != null) summary.totalPay = Math.round(summary.totalPay * 100) / 100;
+    summary.hourlyRates?.sort((x, y) => x - y);
   }
 
   return { success: true, data: rows, employees: Array.from(byEmployee.values()) };
@@ -853,10 +950,16 @@ export async function approvePayrollMonth(year: number, month: number): Promise<
 > {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { success: false, error: 'Unauthorized' };
+
+  // A sent month keeps its approval as the record of what the accountant got. Approving again
+  // would overwrite that snapshot, so it has to be reopened first.
+  const lock = await payrollMonthLock(createAdminClient(), year, month);
+  if (lock) return { success: false, error: lock };
 
   // Build snapshot at approval time
   const reviewData = await getPayrollMonthData(year, month);
@@ -876,8 +979,8 @@ export async function approvePayrollMonth(year: number, month: number): Promise<
 
   const { data, error } = await supabase
     .from('payroll_month_approvals')
-    .upsert({ year, month, approved_by: user.id, snapshot }, { onConflict: 'year,month' })
-    .select('id, year, month, approved_at, approved_by, snapshot, email_sent_at, email_sent_by')
+    .upsert({ year, month, approved_by: user.id, snapshot, stale_since: null }, { onConflict: 'year,month' })
+    .select(APPROVAL_COLUMNS)
     .single();
 
   if (error) return { success: false, error: error.message };
@@ -886,13 +989,76 @@ export async function approvePayrollMonth(year: number, month: number): Promise<
     user_id: user.id,
     operation_type: 'approve',
     resource_type: 'payroll_month',
-    resource_id: `${year}-${String(month).padStart(2, '0')}`,
+    resource_id: payrollMonthKey(year, month),
     operation_status: 'success',
     new_values: { year, month },
   });
 
   revalidatePath('/rota/payroll');
   return { success: true, data: data as PayrollMonthApproval };
+}
+
+// ---------------------------------------------------------------------------
+// Reopen a payroll month that has been approved (and perhaps sent)
+// ---------------------------------------------------------------------------
+
+/**
+ * Clears a month's payroll approval, including one already emailed to the accountant, so its
+ * figures can be corrected, approved again and resent. Needs payroll approve permission. The
+ * old approval (when it was approved and sent, and whether pay had changed since) is kept in
+ * the audit log.
+ */
+export async function reopenPayrollMonth(year: number, month: number): Promise<
+  { success: true } | { success: false; error: string }
+> {
+  const canApprove = await checkUserPermission('payroll', 'approve');
+  if (!canApprove) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
+
+  const sessionClient = await createClient();
+  const { data: { user } } = await sessionClient.auth.getUser();
+  if (!user) return { success: false, error: 'Unauthorized' };
+
+  const supabase = createAdminClient();
+  const { data: approval, error: loadError } = await supabase
+    .from('payroll_month_approvals')
+    .select('id, approved_at, approved_by, email_sent_at, email_sent_by, stale_since')
+    .eq('year', year)
+    .eq('month', month)
+    .maybeSingle();
+  if (loadError) return { success: false, error: 'The approval could not be loaded. Please try again.' };
+  if (!approval) return { success: false, error: 'This month is not approved, so there is nothing to reopen.' };
+
+  const { error: deleteError } = await supabase
+    .from('payroll_month_approvals')
+    .delete()
+    .eq('id', approval.id);
+
+  await logAuditEvent({
+    user_id: user.id,
+    ...(user.email && { user_email: user.email }),
+    operation_type: 'reopen',
+    resource_type: 'payroll_month',
+    resource_id: payrollMonthKey(year, month),
+    operation_status: deleteError ? 'failure' : 'success',
+    ...(deleteError && { error_message: deleteError.message }),
+    old_values: {
+      approved_at: approval.approved_at,
+      approved_by: approval.approved_by,
+      email_sent_at: approval.email_sent_at,
+      email_sent_by: approval.email_sent_by,
+      stale_since: approval.stale_since,
+    },
+    new_values: { approval: null },
+  }).catch(() => {});
+
+  if (deleteError) {
+    console.error('[payroll] Failed to reopen the month:', { year, month, code: deleteError.code, message: deleteError.message });
+    return { success: false, error: 'The month could not be reopened. Please try again.' };
+  }
+
+  revalidatePath('/rota/payroll');
+  return { success: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -904,75 +1070,120 @@ export async function sendPayrollEmail(year: number, month: number): Promise<
 > {
   const canSend = await checkUserPermission('payroll', 'send');
   if (!canSend) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
 
-  const { accountantEmail: ACCOUNTANT_EMAIL, managerEmail: MANAGER_EMAIL } = await getRotaSettings();
+  const { accountantEmail: ACCOUNTANT_EMAIL, managerEmail: MANAGER_EMAIL } = await loadRotaSettings();
   if (!ACCOUNTANT_EMAIL) return { success: false, error: 'Accountant email is not configured — set it in Settings → Rota Settings' };
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { success: false, error: 'Unauthorized' };
 
+  const admin = createAdminClient();
+
   // Load approved snapshot
-  const { data: approval } = await supabase
+  const { data: approval, error: approvalError } = await admin
     .from('payroll_month_approvals')
-    .select('id, year, month, approved_at, approved_by, snapshot, email_sent_at, email_sent_by')
+    .select(APPROVAL_COLUMNS)
     .eq('year', year)
     .eq('month', month)
     .maybeSingle();
 
+  if (approvalError) return { success: false, error: 'The approval could not be loaded. Please try again.' };
   if (!approval) return { success: false, error: 'Month has not been approved yet' };
+  if (approval.email_sent_at) return { success: false, error: 'This month has already been sent to the accountant.' };
 
-  const snapshot = approval.snapshot as { rows: PayrollRow[]; employees: PayrollEmployeeSummary[] };
-
-  // Load the payroll period to get the period_end date
-  const period = await getOrCreatePayrollPeriodRecord(year, month);
-
-  // Find employees leaving or already separated with employment_end_date within this payroll period
-  const { data: leavingRaw } = await supabase
-    .from('employees')
-    .select('first_name, last_name, employment_end_date')
-    .in('status', ['Started Separation', 'Former'])
-    .not('employment_end_date', 'is', null)
-    .gte('employment_end_date', period.period_start)
-    .lte('employment_end_date', period.period_end);
-
-  const leavingEmployees: LeavingEmployee[] = (leavingRaw ?? [])
-    .filter(e => e.employment_end_date)
-    .map(e => ({
-      name: [e.first_name, e.last_name].filter(Boolean).join(' ') || 'Unknown',
-      employmentEndDate: e.employment_end_date!,
-    }));
-
-  // Build Excel
-  const xlsxBuffer = await buildPayrollWorkbook(year, month, snapshot.rows);
-  const filename = getPayrollFilename(year, month);
-
-  // Build email body
-  const monthLabel = payrollMonthLabel(year, month);
-  const htmlBody = buildPayrollEmailHtml(year, month, snapshot.employees, leavingEmployees);
-
-  // Get sender's email for CC
-  const { data: senderProfile } = await supabase
-    .from('profiles')
-    .select('email')
-    .eq('id', user.id)
+  // Claim the send before anything goes out: only one click (or tab) can set email_sent_at
+  // from empty, so a double click can no longer email the accountant twice. Released below if
+  // the send fails, so it can be tried again.
+  const claimedAt = new Date().toISOString();
+  const { data: claimed, error: claimError } = await admin
+    .from('payroll_month_approvals')
+    .update({ email_sent_at: claimedAt, email_sent_by: user.id })
+    .eq('id', approval.id)
+    .is('email_sent_at', null)
+    .select('id')
     .maybeSingle();
+  if (claimError) return { success: false, error: 'The payroll email could not be started. Please try again.' };
+  if (!claimed) return { success: false, error: 'This month is already being sent, or has been sent, to the accountant.' };
 
-  const ccEmails = senderProfile?.email ? [senderProfile.email] : [];
-
-  const result = await sendEmail({
-    to: ACCOUNTANT_EMAIL,
-    cc: ccEmails,
-    subject: `Payroll: ${monthLabel}`,
-    html: htmlBody,
-    attachments: [
+  const releaseClaim = async (why: string) => {
+    await settleWrite(
+      admin
+        .from('payroll_month_approvals')
+        .update({ email_sent_at: null, email_sent_by: null })
+        .eq('id', approval.id)
+        .eq('email_sent_at', claimedAt),
       {
-        name: filename,
-        content: xlsxBuffer,
-        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        table: 'payroll_month_approvals',
+        what: 'Releasing the payroll email claim',
+        ids: { year, month },
+        note: `${why}; the month will show as sent although it was not`,
       },
-    ],
-  });
+    );
+  };
+
+  let result: Awaited<ReturnType<typeof sendEmail>>;
+  let monthLabel: string;
+  let ccEmails: string[];
+  let snapshot: { rows: PayrollRow[]; employees: PayrollEmployeeSummary[] };
+  try {
+    snapshot = approval.snapshot as { rows: PayrollRow[]; employees: PayrollEmployeeSummary[] };
+
+    // Load the payroll period to get the period_end date
+    const period = await getOrCreatePayrollPeriodRecord(year, month);
+
+    // Find employees leaving or already separated with employment_end_date within this payroll period
+    const { data: leavingRaw } = await supabase
+      .from('employees')
+      .select('first_name, last_name, employment_end_date')
+      .in('status', ['Started Separation', 'Former'])
+      .not('employment_end_date', 'is', null)
+      .gte('employment_end_date', period.period_start)
+      .lte('employment_end_date', period.period_end);
+
+    const leavingEmployees: LeavingEmployee[] = (leavingRaw ?? [])
+      .filter(e => e.employment_end_date)
+      .map(e => ({
+        name: [e.first_name, e.last_name].filter(Boolean).join(' ') || 'Unknown',
+        employmentEndDate: e.employment_end_date!,
+      }));
+
+    // Build Excel
+    const xlsxBuffer = await buildPayrollWorkbook(year, month, snapshot.rows);
+    const filename = getPayrollFilename(year, month);
+
+    // Build email body
+    monthLabel = payrollMonthLabel(year, month);
+    const htmlBody = buildPayrollEmailHtml(year, month, snapshot.employees, leavingEmployees);
+
+    // Get sender's email for CC
+    const { data: senderProfile } = await supabase
+      .from('profiles')
+      .select('email')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    ccEmails = senderProfile?.email ? [senderProfile.email] : [];
+
+    result = await sendEmail({
+      to: ACCOUNTANT_EMAIL,
+      cc: ccEmails,
+      subject: `Payroll: ${monthLabel}`,
+      html: htmlBody,
+      attachments: [
+        {
+          name: filename,
+          content: xlsxBuffer,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      ],
+    });
+  } catch (thrown) {
+    console.error('[sendPayrollEmail] Building or sending the payroll email threw:', thrown instanceof Error ? thrown.message : String(thrown));
+    await releaseClaim('the payroll email threw before it was sent');
+    return { success: false, error: 'Email send failed' };
+  }
 
   const logStatus = result.success ? 'sent' : 'failed';
 
@@ -992,39 +1203,37 @@ export async function sendPayrollEmail(year: number, month: number): Promise<
     { type: 'payroll_export', entityId: approval.id },
   );
 
-  if (!result.success) return { success: false, error: 'Email send failed' };
-
-  // Record email sent timestamp on approval — non-fatal if it fails
-  const { error: timestampError } = await supabase
-    .from('payroll_month_approvals')
-    .update({ email_sent_at: new Date().toISOString(), email_sent_by: user.id })
-    .eq('id', approval.id);
-  if (timestampError) {
-    console.error('[sendPayrollEmail] Failed to update email_sent_at:', timestampError.message);
+  if (!result.success) {
+    await releaseClaim('the payroll email failed');
+    return { success: false, error: 'Email send failed' };
   }
 
   void logAuditEvent({
     user_id: user.id,
     operation_type: 'send',
     resource_type: 'payroll_month',
-    resource_id: `${year}-${String(month).padStart(2, '0')}`,
+    resource_id: payrollMonthKey(year, month),
     operation_status: 'success',
     additional_info: { to: ACCOUNTANT_EMAIL, month_label: monthLabel },
   });
 
-  // Send earnings alert to manager if any employee earned over £833 this month
-  const EARNINGS_THRESHOLD = 833;
-  const overThreshold = snapshot.employees
-    .filter(e => (e.totalPay ?? 0) > EARNINGS_THRESHOLD)
-    .map(e => ({ name: e.name, totalPay: e.totalPay! }));
+  // Alert the manager when anyone's pay this month, holiday pay included, is over the threshold.
+  const overThreshold = earningsOverThreshold(snapshot.employees);
 
   if (overThreshold.length > 0 && MANAGER_EMAIL) {
     const alertHtml = buildEarningsAlertEmailHtml(year, month, overThreshold);
-    await sendEmail({
+    const alertResult = await sendEmail({
       to: MANAGER_EMAIL,
-      subject: `URGENT: Earnings alert (${overThreshold.length === 1 ? overThreshold[0].name : `${overThreshold.length} employees`} over £${EARNINGS_THRESHOLD} in ${monthLabel})`,
+      subject: `URGENT: Earnings alert (${overThreshold.length === 1 ? overThreshold[0].name : `${overThreshold.length} employees`} over £${EARNINGS_ALERT_THRESHOLD} in ${monthLabel})`,
       html: alertHtml,
     });
+    // rota_email_log's email types have no earnings alert, so the result is logged here: a failed
+    // alert used to vanish without trace.
+    if (!alertResult.success) {
+      console.error('[sendPayrollEmail] The earnings alert email failed:', { year, month, error: alertResult.error ?? null });
+    } else {
+      console.warn('[sendPayrollEmail] Earnings alert sent:', { year, month, employees: overThreshold.length, messageId: alertResult.messageId ?? null });
+    }
   }
 
   revalidatePath('/rota/payroll');
@@ -1048,12 +1257,38 @@ export async function upsertShiftNote(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { success: false, error: 'Unauthorized' };
 
-  if (note.trim()) {
+  const admin = createAdminClient();
+
+  // The note clears a missed shift for approval, so it is pay-affecting: refused for a sent
+  // month, and it clears the approval of the month the shift is actually in.
+  const { data: shift, error: shiftError } = await admin
+    .from('rota_shifts')
+    .select('id, shift_date')
+    .eq('id', shiftId)
+    .maybeSingle();
+  if (shiftError) return { success: false, error: 'The shift could not be loaded. Please try again.' };
+  if (!shift) return { success: false, error: 'Shift not found' };
+
+  const lock = typeof year === 'number' && typeof month === 'number'
+    ? (await payrollMonthLock(admin, year, month)) ?? (await sentPayrollLockForDate(admin, shift.shift_date))
+    : await sentPayrollLockForDate(admin, shift.shift_date);
+  if (lock) return { success: false, error: lock };
+
+  const { data: previous, error: previousError } = await supabase
+    .from('reconciliation_notes')
+    .select('note')
+    .eq('entity_type', 'shift')
+    .eq('entity_id', shiftId)
+    .maybeSingle();
+  if (previousError) return { success: false, error: 'The existing note could not be loaded. Please try again.' };
+
+  const trimmed = note.trim();
+  if (trimmed) {
     // Atomic upsert — unique constraint on (entity_type, entity_id) ensures one note per entity
     const { error: upsertError } = await supabase
       .from('reconciliation_notes')
       .upsert(
-        { entity_type: 'shift', entity_id: shiftId, note: note.trim(), created_by: user.id, updated_at: new Date().toISOString() },
+        { entity_type: 'shift', entity_id: shiftId, note: trimmed, created_by: user.id, updated_at: new Date().toISOString() },
         { onConflict: 'entity_type,entity_id' },
       );
     if (upsertError) return { success: false, error: upsertError.message };
@@ -1067,15 +1302,31 @@ export async function upsertShiftNote(
     if (deleteError) return { success: false, error: deleteError.message };
   }
 
-  if (typeof year === 'number' && typeof month === 'number') {
-    const approvalCleared = await invalidatePayrollApproval(createAdminClient(), year, month);
-    if (!approvalCleared) {
-      revalidatePath('/rota/payroll');
-      return { success: false, error: approvalNotClearedError(year, month, 'The note change was saved') };
-    }
-  }
+  void logAuditEvent({
+    user_id: user.id,
+    ...(user.email && { user_email: user.email }),
+    operation_type: trimmed ? (previous ? 'update' : 'create') : 'delete',
+    resource_type: 'payroll_shift_note',
+    resource_id: shiftId,
+    operation_status: 'success',
+    old_values: { note: previous?.note ?? null },
+    new_values: { note: trimmed || null },
+    additional_info: { shift_date: shift.shift_date },
+  });
 
+  // Clear the approval of the month the shift is in, and of the month on screen when given.
+  const screenMonth = typeof year === 'number' && typeof month === 'number' ? { year, month } : null;
+  const [dateCleared, monthCleared] = await Promise.all([
+    clearPayrollApprovalsForDate(admin, shift.shift_date, { shiftId }),
+    screenMonth ? invalidatePayrollApproval(admin, screenMonth.year, screenMonth.month) : Promise.resolve(true),
+  ]);
   revalidatePath('/rota/payroll');
+  if (!monthCleared && screenMonth) {
+    return { success: false, error: approvalNotClearedError(screenMonth.year, screenMonth.month, 'The note change was saved') };
+  }
+  if (!dateCleared) {
+    return { success: false, error: payrollApprovalNotClearedWarning('The note change was saved', shift.shift_date) };
+  }
   return { success: true };
 }
 
@@ -1095,6 +1346,11 @@ export async function updatePayrollRowTimes(
 ): Promise<{ success: true } | { success: false; error: string }> {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
+
+  const supabase = createAdminClient();
+  const lock = (await payrollMonthLock(supabase, year, month)) ?? (await sentPayrollLockForDate(supabase, workDate));
+  if (lock) return { success: false, error: lock };
 
   // The payroll screen edits times only — it never supplies a premium here.
   //  - UPDATE branch: omitting `premium` makes updateTimeclockSession PRESERVE the
@@ -1107,13 +1363,26 @@ export async function updatePayrollRowTimes(
   //    Such a create is unlinked (no linked_shift_id), so under the linked-only rule
   //    it pays base unless it later gains its own explicit override — matching the
   //    portal. If the payroll screen ever edits premium, forward it via `premium`.
+  // An existing session keeps its own work date. A clock-in just after midnight can be linked to
+  // the previous evening's shift, and its payroll row then carries the shift's date; reading the
+  // times on that date would move the session back a whole day.
+  let sessionWorkDate = workDate;
+  if (sessionId) {
+    const { data: existing, error: existingError } = await supabase
+      .from('timeclock_sessions')
+      .select('work_date')
+      .eq('id', sessionId)
+      .maybeSingle();
+    if (existingError) return { success: false, error: 'Could not load the clock-in to update. Please try again.' };
+    if (!existing) return { success: false, error: 'Session not found' };
+    sessionWorkDate = existing.work_date as string;
+  }
+
   const result = sessionId
-    ? await updateTimeclockSession(sessionId, workDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true })
+    ? await updateTimeclockSession(sessionId, sessionWorkDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true })
     : await createTimeclockSession(employeeId, workDate, clockInTime, clockOutTime, undefined, { allowPayrollApprove: true });
 
   if (!result.success) return result;
-
-  const supabase = createAdminClient();
 
   // Saving times on the payroll screen is a manager checking them, so the clock-in counts
   // as checked. The "pay time outside rota" choice is only written when the form sends it.
@@ -1152,35 +1421,88 @@ export async function deletePayrollRow(
 ): Promise<{ success: true } | { success: false; error: string }> {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
+  if (!isValidPayrollMonth(year, month)) return { success: false, error: 'Invalid payroll month' };
   const sessionClient = await createClient();
   const { data: { user } } = await sessionClient.auth.getUser();
   if (!user) return { success: false, error: 'Unauthorized' };
 
+  const supabase = createAdminClient();
+  const monthLock = await payrollMonthLock(supabase, year, month);
+  if (monthLock) return { success: false, error: monthLock };
+
+  let affectedDate: string | null = null;
+  let oldValues: Record<string, unknown> | undefined;
+
   if (sessionId) {
+    const { data: session, error: sessionError } = await supabase
+      .from('timeclock_sessions')
+      .select('id, employee_id, work_date, clock_in_at, clock_out_at, linked_shift_id')
+      .eq('id', sessionId)
+      .maybeSingle();
+    if (sessionError) return { success: false, error: 'The clock-in could not be loaded. Please try again.' };
+    if (!session) return { success: false, error: 'Clock-in not found' };
+    const dateLock = await sentPayrollLockForDate(supabase, session.work_date);
+    if (dateLock) return { success: false, error: dateLock };
+    affectedDate = session.work_date;
+    oldValues = session;
+
+    // deleteTimeclockSession clears the approval covering the session's own date.
     const result = await deleteTimeclockSession(sessionId, { allowPayrollApprove: true });
     if (!result.success) return result;
   } else if (shiftId) {
-    const supabase = createAdminClient();
-    const { error } = await supabase
+    // A row with no clock-in is a rota shift nobody clocked for. Deleting it cancels the shift,
+    // so it must be a real, still-running shift inside this pay period.
+    const [{ data: shift, error: shiftError }, period] = await Promise.all([
+      supabase
+        .from('rota_shifts')
+        .select('id, employee_id, shift_date, start_time, end_time, status')
+        .eq('id', shiftId)
+        .maybeSingle(),
+      getOrCreatePayrollPeriodRecord(year, month),
+    ]);
+    if (shiftError) return { success: false, error: 'The shift could not be loaded. Please try again.' };
+    if (!shift) return { success: false, error: 'Shift not found' };
+    if (shift.status === 'cancelled') return { success: false, error: 'This shift is already cancelled.' };
+    if (shift.shift_date < period.period_start || shift.shift_date > period.period_end) {
+      return { success: false, error: 'This shift is not in this pay period, so it cannot be removed from here.' };
+    }
+    const dateLock = await sentPayrollLockForDate(supabase, shift.shift_date);
+    if (dateLock) return { success: false, error: dateLock };
+
+    // The rota's own updateShift needs rota edit permission, which a payroll approver may not
+    // have, so the cancel is written here, guarded on the status read above.
+    const { data: cancelled, error } = await supabase
       .from('rota_shifts')
       .update({ status: 'cancelled' })
-      .eq('id', shiftId);
+      .eq('id', shiftId)
+      .eq('status', shift.status)
+      .select('id')
+      .maybeSingle();
     if (error) return { success: false, error: error.message };
+    if (!cancelled) return { success: false, error: 'The shift changed while you were looking at it. Refresh and try again.' };
+    affectedDate = shift.shift_date;
+    oldValues = shift;
   } else {
     return { success: false, error: 'Nothing to delete' };
   }
 
-  const supabase = createAdminClient();
-  const approvalCleared = await invalidatePayrollApproval(supabase, year, month);
+  // Clear the approval of the month that holds the changed date (and this screen's month).
+  const [dateCleared, monthCleared] = await Promise.all([
+    affectedDate ? clearPayrollApprovalsForDate(supabase, affectedDate, { sessionId, shiftId }) : Promise.resolve(true),
+    invalidatePayrollApproval(supabase, year, month),
+  ]);
+  const approvalCleared = dateCleared && monthCleared;
 
   // The delete has happened whatever became of the approval, so it is audited either way.
   await logAuditEvent({
     user_id: user.id,
     ...(user.email && { user_email: user.email }),
-    operation_type: 'delete',
+    operation_type: sessionId ? 'delete' : 'cancel',
     resource_type: sessionId ? 'timeclock_session' : 'rota_shift',
     resource_id: sessionId ?? shiftId ?? undefined,
     operation_status: 'success',
+    old_values: oldValues,
+    new_values: sessionId ? undefined : { status: 'cancelled' },
     additional_info: {
       source: 'payroll_row_delete',
       payroll_year: year,
