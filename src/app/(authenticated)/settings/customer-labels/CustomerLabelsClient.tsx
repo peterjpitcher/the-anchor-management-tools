@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   getCustomerLabels,
   createCustomerLabel,
@@ -26,7 +26,6 @@ import {
   toast,
   type IconName,
 } from '@/ds';
-import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { CUSTOMER_LABELS_LAYOUT } from '../_shared/layouts';
 
@@ -64,9 +63,11 @@ interface CustomerLabelsClientProps {
 }
 
 export default function CustomerLabelsClient({ initialLabels, canManage }: CustomerLabelsClientProps) {
-  const router = useRouter();
   const [labels, setLabels] = useState<CustomerLabel[]>(initialLabels);
-  const [loading, setLoading] = useState(initialLabels.length === 0);
+  // The server page has already read the labels (an empty list is a real answer, and a failed
+  // read renders its own error), so nothing is fetched on mount: only after a change.
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingLabel, setEditingLabel] = useState<CustomerLabel | null>(null);
   const [applyingRetroactively, setApplyingRetroactively] = useState(false);
@@ -82,12 +83,6 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
     icon: 'star',
     auto_apply_rules: {} as Record<string, unknown>,
   });
-
-  useEffect(() => {
-    if (initialLabels.length === 0) {
-      void loadLabels();
-    }
-  }, [initialLabels.length]);
 
   const loadLabels = async () => {
     setLoading(true);
@@ -125,7 +120,10 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
       toast.error('You do not have permission to manage customer labels.');
       return;
     }
+    // A second press while the first save is still running would create the label twice.
+    if (saving) return;
 
+    setSaving(true);
     try {
       if (editingLabel) {
         const result = await updateCustomerLabel(editingLabel.id, formData);
@@ -148,6 +146,8 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
       }
     } catch {
       toast.error('Failed to save label');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -253,7 +253,8 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
         </Alert>
       )}
 
-      {loading ? (
+      {/* A reload after a change keeps the cards on screen; only a reload with nothing to show yet spins. */}
+      {loading && labels.length === 0 ? (
         <PageLoading inline label="Loading customer labels" />
       ) : loadError && labels.length === 0 ? (
         <Alert tone="danger" title="Could not load customer labels">{loadError}</Alert>
@@ -299,19 +300,17 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
                     <IconButton
                       variant="secondary"
                       size="sm"
-                      aria-label="Edit label"
+                      icon={<Icon name="edit" size={16} />}
+                      label={`Edit ${label.name}`}
                       onClick={() => openEditForm(label)}
-                    >
-                      <Icon name="edit" size={16} />
-                    </IconButton>
+                    />
                     <IconButton
-                      variant="secondary"
+                      variant="danger"
                       size="sm"
-                      aria-label="Delete label"
+                      icon={<Icon name="trash" size={16} />}
+                      label={`Delete ${label.name}`}
                       onClick={() => setDeleteConfirm(label)}
-                    >
-                      <Icon name="trash" size={16} />
-                    </IconButton>
+                    />
                   </div>
                 )}
               </div>
@@ -323,14 +322,22 @@ export default function CustomerLabelsClient({ initialLabels, canManage }: Custo
       {showForm && (
         <Modal
           open={showForm}
-          onClose={resetForm}
+          onClose={() => {
+            if (!saving) resetForm();
+          }}
           title={editingLabel ? 'Edit Label' : 'New Label'}
           footer={
             <>
-              <Button type="button" variant="secondary" onClick={resetForm}>
+              <Button type="button" variant="secondary" onClick={resetForm} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" form="customer-label-form" variant="primary" disabled={!canManageUI}>
+              <Button
+                type="submit"
+                form="customer-label-form"
+                variant="primary"
+                disabled={!canManageUI}
+                loading={saving}
+              >
                 {editingLabel ? 'Save Changes' : 'Create Label'}
               </Button>
             </>

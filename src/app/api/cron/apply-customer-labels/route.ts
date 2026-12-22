@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminClient } from '@/lib/supabase/admin'
+import { CustomerLabelService } from '@/services/customer-labels'
 import { logAuditEvent } from '@/app/actions/audit'
 import { authorizeCronRequest } from '@/lib/cron-auth'
 import { logger } from '@/lib/logger'
@@ -35,56 +35,57 @@ export async function GET(request: NextRequest) {
     }
 
     logger.info('[Cron] Starting customer label application')
-    
-    const supabase = createAdminClient()
-    
-    // First, rebuild customer category stats to ensure they're up to date
-    logger.info('[Cron] Rebuilding customer category stats')
-    const { data: backfillData, error: backfillError } = await supabase.rpc('rebuild_customer_category_stats')
-    
-    if (backfillError) {
-      console.error('[Cron] Error rebuilding customer stats:', backfillError)
-      // Continue anyway - partial data is better than none
-    } else {
-      logger.info('[Cron] Rebuilt customer category stats', {
-        metadata: { count: backfillData || 0 }
-      })
-    }
-    
-    // Call the database function to apply labels retroactively
-    logger.info('[Cron] Applying customer labels retroactively')
-    const { data, error } = await supabase.rpc('apply_customer_labels_retroactively')
-    
-    if (error) {
-      console.error('[Cron] Error applying customer labels:', error)
-      return NextResponse.json(
-        { error: 'Failed to apply customer labels' },
-        { status: 500 }
-      )
-    }
-    
-    // Log the cron execution
+
+    // The same path as the "apply labels" button: rebuild the category stats, apply the
+    // automatic labels, then expire "New Customer" for anyone past the 30-day window. The cron
+    // used to copy the first two steps and never ran the expiry, so the label stayed on forever.
+    const { applied, expiredNewCustomer, statsRebuildFailed } =
+      await CustomerLabelService.applyLabelsRetroactively()
+
+    const labelsApplied = applied.reduce((total, entry) => total + entry.applied_labels.length, 0)
+
     await logAuditEvent({
       operation_type: 'cron_apply_labels',
       resource_type: 'customer_labels',
       operation_status: 'success',
       additional_info: {
         source: 'cron',
+        customers_labelled: applied.length,
+        labels_applied: labelsApplied,
+        new_customer_labels_expired: expiredNewCustomer,
+        stats_rebuild_failed: statsRebuildFailed,
         timestamp: new Date().toISOString()
       }
     })
-    
-    logger.info('[Cron] Customer labels applied successfully')
-    
+
+    const summary = {
+      customersLabelled: applied.length,
+      labelsApplied,
+      newCustomerLabelsExpired: expiredNewCustomer,
+      statsRebuildFailed,
+    }
+
+    if (statsRebuildFailed) {
+      logger.warn('[Cron] Customer labels applied, but the category stats rebuild failed', { metadata: summary })
+    } else {
+      logger.info('[Cron] Customer labels applied successfully', { metadata: summary })
+    }
+
     return NextResponse.json({
       success: true,
-      message: 'Customer labels applied successfully',
+      message: statsRebuildFailed
+        ? 'Customer labels applied, but the category stats rebuild failed, so labels used the previous stats'
+        : 'Customer labels applied successfully',
+      applied: labelsApplied,
+      customers_labelled: applied.length,
+      expired: expiredNewCustomer,
+      stats_rebuild_failed: statsRebuildFailed,
       timestamp: new Date().toISOString()
     })
   } catch (error) {
-    console.error('[Cron] Unexpected error:', error)
+    console.error('[Cron] Failed to apply customer labels:', error)
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: 'Failed to apply customer labels' },
       { status: 500 }
     )
   }
