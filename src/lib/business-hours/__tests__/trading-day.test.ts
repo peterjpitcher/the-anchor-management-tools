@@ -3,6 +3,7 @@ import {
   loadTradingHours,
   resolveTradingDayNow,
   serviceInstantFor,
+  tradingDayBounds,
   tradingDayInForce,
 } from '@/lib/business-hours/trading-day'
 import type { TradingHours } from '@/lib/business-hours/open-now'
@@ -214,5 +215,29 @@ describe('resolveTradingDayNow', () => {
       until: '2027-01-01T00:35:00.000Z',
       unreadable: true,
     })
+  })
+})
+
+describe('tradingDayBounds', () => {
+  it('is midnight to midnight on an ordinary day', () => {
+    const b = tradingDayBounds('2026-12-30', { day: WEDNESDAY_30_DEC, previous: TO_10PM })
+    expect({ start: iso(b?.start ?? null), end: iso(b?.end ?? null) }).toEqual({
+      start: '2026-12-30T00:00:00.000Z',
+      end: '2026-12-31T00:00:00.000Z',
+    })
+  })
+
+  it('runs on to the after-midnight close of the date itself', () => {
+    const b = tradingDayBounds('2026-12-31', { day: NEW_YEARS_EVE, previous: WEDNESDAY_30_DEC })
+    expect(iso(b?.end ?? null)).toBe('2027-01-01T01:00:00.000Z')
+  })
+
+  it('starts after the previous date\'s after-midnight close', () => {
+    const b = tradingDayBounds('2027-01-01', { day: NEW_YEARS_DAY, previous: NEW_YEARS_EVE })
+    expect(iso(b?.start ?? null)).toBe('2027-01-01T01:00:00.000Z')
+  })
+
+  it('is null for an impossible date', () => {
+    expect(tradingDayBounds('2026-02-30', { day: null, previous: null })).toBeNull()
   })
 })

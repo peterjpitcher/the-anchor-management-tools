@@ -9,7 +9,7 @@ import {
 import { rotaLeaveStatusLabel, rotaLeaveStatusTone } from '@/lib/rota/status-ui';
 import { bookApprovedHoliday, type LeaveRequest } from '@/app/actions/leave';
 import type { EmployeePaySettings } from '@/app/actions/pay-bands';
-import type { RotaSettings } from '@/lib/rota/rota-settings';
+import type { RotaSettings } from '@/lib/rota/settings-loader';
 import {
   countAllowanceDays,
   countRequestDays,

@@ -3,6 +3,9 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { getWorkRecord } from '@/app/actions/oj-projects/work-record'
 import { generateWorkRecordPDF } from '@/lib/oj-work-record'
 
+export const runtime = 'nodejs'
+export const maxDuration = 60
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const hasPermission = await checkUserPermission('oj_projects', 'view')
   if (!hasPermission) {

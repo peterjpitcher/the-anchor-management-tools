@@ -32,6 +32,8 @@ import {
   quickAddCustomerForVoucher,
 } from '@/app/actions/vouchers'
 import { createClient } from '@/lib/supabase/server'
+import { getTodayIsoDate, shiftIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
+import { resultsWindowStart } from '@/lib/vouchers/results'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -397,36 +399,51 @@ describe('getVoucherSummary (spec 5.4)', () => {
     }
   }
 
-  const DEFAULT_BATCHES = [
-    { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null },
-    { id: 'b-pending', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Sam', note: 'New', total_count: 5, pdf_status: 'pending', render_error: null },
-  ]
+  const londonDate = (iso: string | null) => (iso ? toLocalIsoDate(new Date(iso)) : null)
+  const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
 
-  /** Honours the `or` filter the summary's row read sends: `column.op."value"` parts, eq or gte. */
-  function matchesOr(row: Record<string, unknown>, filter: string): boolean {
-    return filter.split(',').some((part) => {
-      const [column, op, ...rest] = part.split('.')
-      const value = rest.join('.').replace(/^"|"$/g, '')
-      const cell = row[column]
-      if (cell == null) return false
-      if (op === 'eq') return String(cell) === value
-      if (op === 'gte') return new Date(String(cell)).getTime() >= new Date(value).getTime()
-      throw new Error(`Unexpected or operator ${op}`)
-    })
+  /** What voucher_summary_groups returns for `rows`: the same counts, grouped by type, batch and status. */
+  function groupLikeSql(rows: Record<string, unknown>[], args: { p_today: string; p_results_from: string }) {
+    const today = args.p_today
+    const monthStart = `${today.slice(0, 7)}-01`
+    const horizon = shiftIsoDate(today, 14)!
+    const groups = new Map<string, Record<string, unknown> & { [key: string]: number | string }>()
+    for (const row of rows) {
+      const key = `${row.type_id}|${row.batch_id}|${row.status}`
+      const group = groups.get(key) ?? {
+        type_id: row.type_id as string, batch_id: row.batch_id as string, status: row.status as string,
+        voucher_count: 0, value_pence: 0, age_0_30: 0, age_31_90: 0, age_91_180: 0, age_181_plus: 0,
+        expiring_soon: 0, redeemed_this_month: 0, results_handed_out: 0, results_past_due: 0,
+      }
+      const add = (column: string, when: boolean) => { if (when) group[column] = (group[column] as number) + 1 }
+      add('voucher_count', true)
+      group.value_pence = (group.value_pence as number) + ((row.value_pence as number | null) ?? 0)
+      const issuedOn = londonDate(row.issued_at as string | null)
+      const age = issuedOn ? daysBetween(issuedOn, today) : null
+      add('age_0_30', age !== null && age <= 30)
+      add('age_31_90', age !== null && age >= 31 && age <= 90)
+      add('age_91_180', age !== null && age >= 91 && age <= 180)
+      add('age_181_plus', age !== null && age > 180)
+      const expiry = row.expiry_date as string | null
+      add('expiring_soon', expiry !== null && expiry >= today && expiry <= horizon)
+      const redeemedOn = londonDate(row.redeemed_at as string | null)
+      add('redeemed_this_month', redeemedOn !== null && redeemedOn >= monthStart && redeemedOn <= today)
+      const inWindow = issuedOn !== null && issuedOn >= args.p_results_from && issuedOn <= today
+      add('results_handed_out', inWindow)
+      add('results_past_due', inWindow && expiry !== null && expiry < today)
+      groups.set(key, group)
+    }
+    return [...groups.values()]
   }
 
-  /**
-   * Answers each table's read. A head count on vouchers is answered from `rows` with its eq and
-   * batch filters; the row read is served in pages from `rows`, honouring the or filter and range.
-   */
-  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { failPage?: number; failCount?: boolean; batches?: Record<string, unknown>[] } = {}) {
+  /** Answers each table's read, and voucher_summary_groups from `rows` as the database would. */
+  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { rpcError?: boolean; batches?: Record<string, unknown>[] } = {}) {
     const queries: Array<{ table: string; calls: Call[] }> = []
-    const batches = opts.batches ?? DEFAULT_BATCHES
     const from = vi.fn((table: string) => {
       const calls: Call[] = []
       queries.push({ table, calls })
       const builder: Record<string, unknown> = {}
-      for (const method of ['select', 'order', 'range', 'eq', 'not', 'or']) {
+      for (const method of ['select', 'order', 'range', 'eq']) {
         builder[method] = (...args: unknown[]) => {
           calls.push({ method, args })
           return builder
@@ -443,26 +460,13 @@ describe('getVoucherSummary (spec 5.4)', () => {
             error: null,
           }
         } else if (table === 'voucher_batches') {
-          result = { data: batches, error: null }
-        } else if (table === 'vouchers' && (calls[0]?.args[1] as { head?: boolean } | undefined)?.head) {
-          const eqs = calls.filter((call) => call.method === 'eq').map((call) => call.args as [string, unknown])
-          const nots = calls.filter((call) => call.method === 'not').map((call) => call.args as [string, string, unknown])
-          const count = rows.filter((row) => {
-            const batch = batches.find((b) => b.id === row.batch_id) as Record<string, unknown> | undefined
-            const cell = (column: string) => (column.startsWith('batch.') ? batch?.[column.slice(6)] : row[column])
-            if (eqs.some(([column, value]) => cell(column) !== value)) return false
-            if (nots.some(([column, op, value]) => op === 'is' && cell(column) === value)) return false
-            return true
-          }).length
-          result = opts.failCount ? { data: null, count: null, error: { message: 'timeout' } } : { data: null, count, error: null }
-        } else if (table === 'vouchers') {
-          const range = calls.find((call) => call.method === 'range')?.args as [number, number]
-          const orFilter = calls.find((call) => call.method === 'or')?.args[0] as string
-          const matching = rows.filter((row) => matchesOr(row, orFilter))
-          const page = Math.floor(range[0] / 1000)
-          result = opts.failPage === page
-            ? { data: null, error: { message: 'timeout' } }
-            : { data: matching.slice(range[0], range[1] + 1), error: null }
+          result = {
+            data: opts.batches ?? [
+              { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null },
+              { id: 'b-pending', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Sam', note: 'New', total_count: 5, pdf_status: 'pending', render_error: null },
+            ],
+            error: null,
+          }
         } else {
           throw new Error(`Unexpected table ${table}`)
         }
@@ -470,12 +474,23 @@ describe('getVoucherSummary (spec 5.4)', () => {
       }
       return builder
     })
-    mockedAdmin.mockReturnValue({ from })
-    return { queries }
+    // The action reads the groups in pages: rpc(...).order(...).order(...).order(...).range(from, to).
+    const summaryRpc = vi.fn((name: string, args: { p_today: string; p_results_from: string }) => {
+      if (name !== 'voucher_summary_groups') throw new Error(`Unexpected rpc ${name}`)
+      const chain: Record<string, unknown> = {}
+      chain.order = () => chain
+      chain.range = async (fromRow: number, toRow: number) =>
+        opts.rpcError
+          ? { data: null, error: { message: 'timeout' } }
+          : { data: groupLikeSql(rows, args).slice(fromRow, toRow + 1), error: null }
+      return chain
+    })
+    mockedAdmin.mockReturnValue({ from, rpc: summaryRpc })
+    return { queries, rpc: summaryRpc }
   }
 
-  it('reads vouchers in id order, page by page, and counts every row once', async () => {
-    // 2,300 vouchers: 1,000 issued in stock type t-1, then a mix, across three pages.
+  it('counts every voucher once from the grouped database read, never reading voucher rows', async () => {
+    // 2,300 vouchers: 1,000 issued in stock type t-1, then a mix.
     const rows = [
       ...Array.from({ length: 1000 }, (_, i) => voucher(i)),
       ...Array.from({ length: 800 }, (_, i) => voucher(1000 + i, { status: 'generated' })),
@@ -484,20 +499,13 @@ describe('getVoucherSummary (spec 5.4)', () => {
       ...Array.from({ length: 30 }, (_, i) => voucher(2250 + i, { status: 'cancelled', type_id: 't-2' })),
       ...Array.from({ length: 20 }, (_, i) => voucher(2280 + i, { status: 'expired', type_id: 't-2' })),
     ]
-    const { queries } = setSummaryAdmin(rows)
+    const { queries, rpc: summaryRpc } = setSummaryAdmin(rows)
 
     const result = await getVoucherSummary()
 
-    // The row reads; the head counts behind the stock table are checked in their own test.
-    const voucherReads = queries.filter((query) => query.table === 'vouchers' && query.calls.some((call) => call.method === 'range'))
-    expect(voucherReads.map((query) => query.calls.find((call) => call.method === 'range')?.args)).toEqual([
-      [0, 999],
-      [1000, 1999],
-      [2000, 2999],
-    ])
-    for (const read of voucherReads) {
-      expect(read.calls.filter((call) => call.method === 'order').map((call) => call.args)).toEqual([['id', { ascending: true }]])
-    }
+    expect(queries.filter((query) => query.table === 'vouchers')).toEqual([])
+    const today = getTodayIsoDate()
+    expect(summaryRpc).toHaveBeenCalledWith('voucher_summary_groups', { p_today: today, p_results_from: resultsWindowStart(today) })
 
     expect(result.error).toBeUndefined()
     const data = result.data!
@@ -510,8 +518,13 @@ describe('getVoucherSummary (spec 5.4)', () => {
     expect(data.notPrintable).toEqual([
       { batchId: 'b-pending', createdAt: '2026-08-02T00:00:00Z', createdByName: 'Sam', note: 'New', totalCount: 5, pdfStatus: 'pending', renderError: null },
     ])
-    // Ages run from the real clock, so check that every issued voucher lands in exactly one bucket.
-    expect(data.ageBuckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(1000)
+    // Issued 10 August, seven London days before today (17 August): all in the first bucket.
+    expect(data.ageBuckets).toEqual([
+      { bucket: '0-30', count: 1000 },
+      { bucket: '31-90', count: 0 },
+      { bucket: '91-180', count: 0 },
+      { bucket: '181+', count: 0 },
+    ])
   })
 
   it('selects only the type and batch fields the overview uses', async () => {
@@ -575,39 +588,8 @@ describe('getVoucherSummary (spec 5.4)', () => {
     expect(results.total.handedOut).toBe(5)
   })
 
-  it('counts the stock table and reads only the rows the other figures need', async () => {
-    // Printed stock and old history are counted, never read: only vouchers still out, handed out
-    // in the last 12 months or redeemed this month come back as rows.
-    const rows = [
-      ...Array.from({ length: 1200 }, (_, i) => voucher(i, { status: 'generated', issued_at: null })),
-      voucher(2000, { status: 'issued', issued_at: '2024-01-01T10:00:00.000Z' }),
-      voucher(2001, { status: 'redeemed', issued_at: '2024-01-01T10:00:00.000Z', redeemed_at: '2024-02-01T10:00:00.000Z' }),
-      voucher(2002, { status: 'redeemed', issued_at: '2024-01-01T10:00:00.000Z', redeemed_at: '2026-08-03T10:00:00.000Z' }),
-    ]
-    const { queries } = setSummaryAdmin(rows)
-
-    const result = await getVoucherSummary()
-
-    const counts = queries.filter((query) => query.table === 'vouchers' && (query.calls[0]?.args[1] as { head?: boolean } | undefined)?.head)
-    // Two types, five figures each.
-    expect(counts).toHaveLength(10)
-    const rowReads = queries.filter((query) => query.table === 'vouchers' && !counts.includes(query))
-    expect(rowReads).toHaveLength(1)
-
-    const data = result.data!
-    expect(data.totals).toEqual({ inStock: 1200, issued: 1, redeemed: 2, expired: 0, cancelled: 0 })
-    expect(data.tiles).toMatchObject({ totalInStock: 1200, totalOutstanding: 1, redeemedThisMonth: 1, outstandingValuePence: 1000 })
-    expect(data.ageBuckets.find((bucket) => bucket.bucket === '181+')?.count).toBe(1)
-  })
-
-  it('returns an error rather than partial totals when a count cannot be read', async () => {
-    setSummaryAdmin([voucher(1)], { failCount: true })
-
-    expect(await getVoucherSummary()).toEqual({ error: 'Could not load vouchers.' })
-  })
-
-  it('returns an error rather than partial totals when a page cannot be read', async () => {
-    setSummaryAdmin(Array.from({ length: 1500 }, (_, i) => voucher(i)), { failPage: 1 })
+  it('returns an error rather than partial totals when the counts cannot be read', async () => {
+    setSummaryAdmin(Array.from({ length: 1500 }, (_, i) => voucher(i)), { rpcError: true })
 
     const result = await getVoucherSummary()
 

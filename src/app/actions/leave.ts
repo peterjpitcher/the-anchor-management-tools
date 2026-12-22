@@ -21,8 +21,8 @@ import {
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { logAuditEvent } from '@/app/actions/audit';
 import { displayName } from '@/lib/employees/display-name';
-import { isCurrentStaff } from '@/lib/employees/current-staff';
-import { readRotaSettings } from '@/lib/rota/rota-settings';
+import { getPortalWorker } from '@/lib/portal/worker';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import {
   recordHolidayAuditOnly,
   recordHolidayReliabilityEvents,
@@ -37,6 +37,17 @@ import {
   DEFAULT_LEAVE_TYPE,
   getAllowanceConsumingTypes,
 } from '@/lib/leave/leave-types';
+import {
+  allowanceDaysByRequestYear,
+  overAllowanceWarning,
+  summariseHolidayUsage,
+  type UsageDayRow,
+} from '@/lib/leave/holiday-usage';
+import { fetchAllRows } from '@/lib/supabase/paged-read';
+
+/** Every leave_requests column the screens use, so a read never pulls more than it shows. */
+const LEAVE_REQUEST_COLUMNS =
+  'id, employee_id, start_date, end_date, note, status, manager_note, reviewed_by, reviewed_at, holiday_year, created_at, updated_at, leave_type, leave_origin';
 
 export type LeaveRequest = {
   id: string;
@@ -69,11 +80,16 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // ---------------------------------------------------------------------------
 
 const SubmitLeaveSchema = z.object({
-  employeeId: z.string().uuid(),
+  // Required for a manager filing for someone else (leave create). Anyone else files for
+  // themselves: their employee comes from the session and this may be left out.
+  employeeId: z.string().uuid().optional(),
   startDate: z.string().regex(ISO_DATE_PATTERN),
   endDate: z.string().regex(ISO_DATE_PATTERN),
   note: z.string().max(500).nullable().optional(),
 });
+
+// A manager booking approved holiday always names the employee.
+const BookApprovedHolidaySchema = SubmitLeaveSchema.extend({ employeeId: z.string().uuid() });
 
 const UpdateLeaveDatesSchema = z.object({
   requestId: z.string().uuid(),
@@ -104,23 +120,31 @@ type EmployeeLeaveSettings = {
   holiday_allowance_days?: number | null;
 };
 
-// Returns true if the current session user IS the employee identified by employeeId
+// The employee record of the signed-in user, while they can use the portal; null otherwise.
+async function currentUserEmployeeId(): Promise<string | null> {
+  try {
+    const worker = await getPortalWorker();
+    return worker?.employeeId ?? null;
+  } catch (error) {
+    console.error('[leave] Failed to load the employee record for self-service:', error);
+    return null;
+  }
+}
+
+// Returns true if the current session user IS the employee identified by employeeId. Resolved by
+// the shared portal resolver (src/lib/portal/worker.ts), so self-service admits exactly who the
+// portal admits: new starters included, and someone on notice whose last working day has passed
+// refused.
 async function isOwnEmployeeRecord(employeeId: string): Promise<boolean> {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
-  if (!user) return false;
-  const { data, error } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('employee_id', employeeId)
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-  // A failed read already refuses (no record, no access); log it so a refusal caused by the
-  // database is visible on our side rather than looking like a permissions problem.
-  if (error) console.error('[leave] Failed to check the employee record for self-service:', error);
-  // Someone on notice whose last working day has passed has left, so self-service ends with it.
-  return data !== null && isCurrentStaff(data);
+  try {
+    const worker = await getPortalWorker();
+    return worker !== null && worker.employeeId === employeeId;
+  } catch (error) {
+    // A failed read already refuses (no record, no access); log it so a refusal caused by the
+    // database is visible on our side rather than looking like a permissions problem.
+    console.error('[leave] Failed to check the employee record for self-service:', error);
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -244,12 +268,25 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
   const parsed = SubmitLeaveSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: leaveInputError(parsed.error) };
 
-  const { startDate, endDate, employeeId, note } = parsed.data;
+  const { startDate, endDate, note } = parsed.data;
 
-  const canRequest = await checkUserPermission('leave', 'request');
+  // Only leave create may file for someone else. Everyone else (leave request holders and staff
+  // self-service) files for the employee their own login belongs to; an employeeId sent for anyone
+  // else is refused rather than trusted.
   const canCreate = await checkUserPermission('leave', 'create');
-  const selfService = !canRequest && !canCreate ? await isOwnEmployeeRecord(employeeId) : false;
-  if (!canRequest && !canCreate && !selfService) return { success: false, error: 'Permission denied' };
+  let employeeId: string;
+  if (canCreate && parsed.data.employeeId) {
+    employeeId = parsed.data.employeeId;
+  } else {
+    const ownEmployeeId = await currentUserEmployeeId();
+    if (!ownEmployeeId) {
+      return { success: false, error: canCreate ? 'Choose an employee' : 'Permission denied' };
+    }
+    if (parsed.data.employeeId && parsed.data.employeeId !== ownEmployeeId) {
+      return { success: false, error: 'Permission denied' };
+    }
+    employeeId = ownEmployeeId;
+  }
 
   if (new Date(endDate) < new Date(startDate)) {
     return { success: false, error: 'End date must be on or after start date' };
@@ -274,7 +311,7 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
       .neq('status', 'declined')
       .lte('start_date', endDate)
       .gte('end_date', startDate),
-    readRotaSettings(),
+    loadRotaSettings(),
   ]);
 
   const { data: overlapping, error: overlappingError } = overlappingRes;
@@ -353,8 +390,10 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
       ),
     });
 
+    // Service role: a member of staff filing their own request holds no permission that lets them
+    // write the email log (rota_email_log RLS, migration 20261222092827).
     await settleRotaEmailLogWrite(
-      supabase.from('rota_email_log').insert({
+      createAdminClient().from('rota_email_log').insert({
         email_type: 'holiday_submitted',
         entity_type: 'leave_request',
         entity_id: request.id,
@@ -399,7 +438,7 @@ export async function reviewLeaveRequest(
   requestId: string,
   decision: 'approved' | 'declined',
   managerNote?: string,
-): Promise<{ success: true } | { success: false; error: string; conflicts?: LeaveShiftConflict[] }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string; conflicts?: LeaveShiftConflict[] }> {
   const canApprove = await checkUserPermission('leave', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
 
@@ -408,7 +447,7 @@ export async function reviewLeaveRequest(
 
   const { data: request, error: fetchError } = await supabase
     .from('leave_requests')
-    .select('id, status, start_date, end_date, employee_id, note, created_at, leave_type, leave_origin, employees(email_address, first_name, preferred_name)')
+    .select('id, status, start_date, end_date, employee_id, note, created_at, holiday_year, leave_type, leave_origin, employees(email_address, first_name, preferred_name)')
     .eq('id', requestId)
     .single();
 
@@ -579,11 +618,20 @@ export async function reviewLeaveRequest(
     });
   }
 
+  // Approving past the allowance is allowed (a manager may agree it), but they are told.
+  let warning: string | undefined;
+  if (decision === 'approved' && typeof request.holiday_year === 'number') {
+    const usage = await getHolidayUsage(request.employee_id, request.holiday_year);
+    if (usage.success) {
+      warning = overAllowanceWarning(displayName(employee ?? { first_name: null, preferred_name: null }, 'This employee'), usage.count, usage.allowance) ?? undefined;
+    }
+  }
+
   revalidatePath('/rota');
   revalidatePath('/rota/leave');
   revalidatePath('/portal/leave');
   revalidatePath(`/employees/${request.employee_id}`);
-  return { success: true };
+  return { success: true, ...(warning ? { warning } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -599,7 +647,7 @@ export async function bookApprovedHoliday(input: {
   { success: true; leaveDays: { employee_id: string; leave_date: string; request_id: string; status: 'approved' }[] } |
   { success: false; error: string; conflicts?: LeaveShiftConflict[] }
 > {
-  const parsed = SubmitLeaveSchema.safeParse(input);
+  const parsed = BookApprovedHolidaySchema.safeParse(input);
   if (!parsed.success) return { success: false, error: leaveInputError(parsed.error) };
 
   const canCreate = await checkUserPermission('leave', 'create');
@@ -616,7 +664,7 @@ export async function bookApprovedHoliday(input: {
 
   const supabase = await createClient();
 
-  const { holidayYearStartMonth, holidayYearStartDay } = await readRotaSettings();
+  const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
   const holidayYear = getHolidayYear(startDate, holidayYearStartMonth, holidayYearStartDay);
   const { data: { user } } = await supabase.auth.getUser();
   const bookedAt = new Date().toISOString();
@@ -720,6 +768,8 @@ export async function getLeaveRequests(filters?: {
   status?: 'pending' | 'approved' | 'declined';
   employeeId?: string;
   holidayYear?: number;
+  /** Read every holiday year. Without this or another filter, the list is pending requests plus the current holiday year on. */
+  allHistory?: boolean;
 }): Promise<{ success: true; data: LeaveRequest[] } | { success: false; error: string }> {
   const canView = await checkUserPermission('leave', 'view');
   if (!canView) {
@@ -731,12 +781,22 @@ export async function getLeaveRequests(filters?: {
   const supabase = await createClient();
   let query = supabase
     .from('leave_requests')
-    .select('*')
+    .select(LEAVE_REQUEST_COLUMNS)
     .order('created_at', { ascending: false });
 
   if (filters?.status) query = query.eq('status', filters.status);
   if (filters?.employeeId) query = query.eq('employee_id', filters.employeeId);
   if (filters?.holidayYear) query = query.eq('holiday_year', filters.holidayYear);
+
+  // The manager list (no filter) shows what needs a decision and this holiday year: every
+  // pending request, whatever its year, and everything from the current holiday year on.
+  // It used to read every request ever made, and grows each year.
+  const unfiltered = !filters?.status && !filters?.employeeId && !filters?.holidayYear && !filters?.allHistory;
+  if (unfiltered) {
+    const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
+    const currentYear = getHolidayYear(getTodayIsoDate(), holidayYearStartMonth, holidayYearStartDay);
+    query = query.or(`status.eq.pending,holiday_year.gte.${currentYear}`);
+  }
 
   const { data, error } = await query;
   if (error) {
@@ -746,6 +806,106 @@ export async function getLeaveRequests(filters?: {
     return { success: false, error: 'The holiday requests could not be loaded. Refresh the page to try again.' };
   }
   return { success: true, data: (data ?? []) as LeaveRequest[] };
+}
+
+// ---------------------------------------------------------------------------
+// Holiday usage for many employees at once (the manager leave list)
+// ---------------------------------------------------------------------------
+
+/**
+ * Approved and pending allowance days, and the allowance, for each employee and holiday year
+ * asked for (keyed `${employeeId}:${holidayYear}`), plus what each request costs in its year
+ * (keyed `${requestId}:${holidayYear}`). One read of the settings, one of the allowances and one
+ * paged read of the leave days, instead of three reads per employee.
+ */
+export async function getHolidayUsageForEmployees(pairs: Array<{ employeeId: string; holidayYear: number }>): Promise<
+  | {
+    success: true;
+    usage: Record<string, { count: number; pendingCount: number; allowance: number }>;
+    requestDays: Record<string, number>;
+  }
+  | { success: false; error: string }
+> {
+  const canView = await checkUserPermission('leave', 'view');
+  if (!canView) return { success: false, error: 'Permission denied' };
+  if (pairs.length === 0) return { success: true, usage: {}, requestDays: {} };
+
+  const supabase = await createClient();
+  const [rotaSettings, allowanceConsuming] = await Promise.all([
+    loadRotaSettings(),
+    getAllowanceConsumingTypes(supabase),
+  ]);
+  const { defaultHolidayDays, holidayYearStartMonth, holidayYearStartDay } = rotaSettings;
+
+  const employeeIds = [...new Set(pairs.map(pair => pair.employeeId))];
+  const years = pairs.map(pair => pair.holidayYear);
+  const rangeStart = getHolidayYearBounds(Math.min(...years), holidayYearStartMonth, holidayYearStartDay).startDate;
+  const rangeEnd = getHolidayYearBounds(Math.max(...years), holidayYearStartMonth, holidayYearStartDay).endDate;
+
+  type RawDayRow = {
+    employee_id: string;
+    leave_date: string;
+    request_id: string;
+    leave_requests: { status: string; leave_type: string | null } | { status: string; leave_type: string | null }[] | null;
+  };
+
+  let allowances: Array<{ employee_id: string; holiday_allowance_days: number | null }>;
+  let dayRows: RawDayRow[];
+  try {
+    const [allowanceRes, days] = await Promise.all([
+      supabase
+        .from('employee_pay_settings')
+        .select('employee_id, holiday_allowance_days')
+        .in('employee_id', employeeIds),
+      fetchAllRows<RawDayRow>(
+        (from, to) =>
+          supabase
+            .from('leave_days')
+            .select('employee_id, leave_date, request_id, leave_requests!inner(status, leave_type)')
+            .in('employee_id', employeeIds)
+            .gte('leave_date', rangeStart)
+            .lte('leave_date', rangeEnd)
+            .order('leave_date')
+            .order('id')
+            .range(from, to) as unknown as PromiseLike<{ data: RawDayRow[] | null; error: { message: string } | null }>,
+        { label: 'leave usage read' },
+      ),
+    ]);
+    if (allowanceRes.error) throw new Error(allowanceRes.error.message);
+    allowances = (allowanceRes.data ?? []) as typeof allowances;
+    dayRows = days;
+  } catch (thrown) {
+    console.error('[leave] Failed to load holiday usage:', thrown instanceof Error ? thrown.message : String(thrown));
+    return { success: false, error: 'The holiday totals could not be loaded. Refresh the page to try again.' };
+  }
+
+  const rows: UsageDayRow[] = dayRows.flatMap(row => {
+    const request = Array.isArray(row.leave_requests) ? row.leave_requests[0] : row.leave_requests;
+    if (!request) return [];
+    return [{
+      employee_id: row.employee_id,
+      leave_date: String(row.leave_date),
+      request_id: row.request_id,
+      status: request.status,
+      leave_type: request.leave_type,
+    }];
+  });
+
+  const allowanceByEmployee = new Map(allowances.map(a => [a.employee_id, a.holiday_allowance_days]));
+  const usage: Record<string, { count: number; pendingCount: number; allowance: number }> = {};
+  for (const { employeeId, holidayYear } of pairs) {
+    const bounds = getHolidayYearBounds(holidayYear, holidayYearStartMonth, holidayYearStartDay);
+    usage[`${employeeId}:${holidayYear}`] = {
+      ...summariseHolidayUsage(rows, employeeId, bounds, allowanceConsuming),
+      allowance: allowanceByEmployee.get(employeeId) ?? defaultHolidayDays,
+    };
+  }
+
+  return {
+    success: true,
+    usage,
+    requestDays: allowanceDaysByRequestYear(rows, allowanceConsuming, { month: holidayYearStartMonth, day: holidayYearStartDay }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -768,7 +928,7 @@ export async function getHolidayUsage(employeeId: string, holidayYear: number): 
       .select('holiday_allowance_days')
       .eq('employee_id', employeeId)
       .maybeSingle(),
-    readRotaSettings(),
+    loadRotaSettings(),
     getAllowanceConsumingTypes(supabase),
   ]);
 
@@ -914,29 +1074,25 @@ export async function cancelOwnLeaveRequest(
   const parsedRequestId = z.string().uuid().safeParse(requestId);
   if (!parsedRequestId.success) return { success: false, error: 'Only pending holiday requests can be cancelled' };
 
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { user } = await getCurrentUser();
   if (!user) return { success: false, error: 'You must be signed in to cancel a holiday request' };
 
-  const { data: employee, error: employeeError } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-
-  if (employeeError) {
-    console.error('[leave] Failed to load the employee for a cancellation:', {
-      code: employeeError.code,
-      message: employeeError.message,
-    });
+  let worker: Awaited<ReturnType<typeof getPortalWorker>>;
+  try {
+    worker = await getPortalWorker();
+  } catch (employeeError) {
+    console.error('[leave] Failed to load the employee for a cancellation:', employeeError);
     return { success: false, error: 'Could not cancel this holiday request. Please try again.' };
   }
-  if (!employee?.employee_id || !isCurrentStaff(employee)) {
+  if (!worker) {
     return { success: false, error: 'Your account is not linked to an active employee profile' };
   }
+  const employee = { employee_id: worker.employeeId };
 
-  const { data: deletedRequest, error } = await supabase
+  // The service role, filtered to the signed-in worker's own pending request: the worker comes
+  // from the session, never from the browser.
+  const admin = createAdminClient();
+  const { data: deletedRequest, error } = await admin
     .from('leave_requests')
     .delete()
     .eq('id', parsedRequestId.data)
@@ -1054,7 +1210,7 @@ export async function updateLeaveRequestDates(
   // does that check itself, under the employee leave lock and in the same transaction
   // as the write (D8), and returns the clashing shifts with a 'rota_conflict' code.
 
-  const { holidayYearStartMonth, holidayYearStartDay } = await readRotaSettings();
+  const { holidayYearStartMonth, holidayYearStartDay } = await loadRotaSettings();
   const holidayYear = getHolidayYear(parsedStartDate, holidayYearStartMonth, holidayYearStartDay);
   const admin = createAdminClient();
 

@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import RecordPaymentPage from '@/app/(authenticated)/invoices/[id]/payment/page'
+import { useEffect, useState } from 'react'
+import RecordPaymentClient, { type ReceiptEmailContext } from '@/app/(authenticated)/invoices/[id]/payment/RecordPaymentClient'
 import { toast } from '@/ds'
 import type { InvoiceWithDetails } from '@/types/invoices'
 
@@ -34,6 +35,24 @@ vi.mock('@/app/actions/invoices', () => ({
   getReceiptEmailContext: (...args: unknown[]) => mocks.getReceiptEmailContext(...args),
   recordPayment: (...args: unknown[]) => mocks.recordPayment(...args),
 }))
+
+// The page loads the invoice and the receipt recipient on the server and hands both to the
+// client form. This stand-in does the same from the mocked actions.
+function RecordPaymentPage() {
+  const [loaded, setLoaded] = useState<{ invoice: InvoiceWithDetails; context: ReceiptEmailContext | null } | null>(null)
+  useEffect(() => {
+    void Promise.all([
+      mocks.getInvoice('invoice-1'),
+      Promise.resolve()
+        .then(() => mocks.getReceiptEmailContext('invoice-1'))
+        .catch(() => null),
+    ]).then(([invoiceResult, receiptResult]) => {
+      setLoaded({ invoice: invoiceResult.invoice, context: receiptResult?.context ?? null })
+    })
+  }, [])
+  if (!loaded) return null
+  return <RecordPaymentClient invoice={loaded.invoice} receiptContext={loaded.context} />
+}
 
 const invoice: InvoiceWithDetails = {
   id: 'invoice-1',

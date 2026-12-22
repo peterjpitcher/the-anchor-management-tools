@@ -106,7 +106,7 @@ async function loadTargets(
   const targets = new Map<string, { pence: number; source: TargetSource } | null>()
 
   // The same site row the cashing-up screens read.
-  const siteResult = await db.from('sites').select('id').limit(1).maybeSingle()
+  const siteResult = await db.from('sites').select('id').order('created_at', { ascending: true }).limit(1).maybeSingle()
   if (siteResult.error) throw new ReadError('sites', siteResult.error)
   const siteId = (siteResult.data as { id: string } | null)?.id
   if (!siteId) {

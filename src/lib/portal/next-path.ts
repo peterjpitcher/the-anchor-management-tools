@@ -97,39 +97,27 @@ export function safePortalNextPath(raw: unknown): string | null {
 }
 
 /**
- * The decoded form of an already-safe path: refused if a browser would read it as another site.
- * Whitespace is allowed here (`/search?q=a%20b` decodes to a space); control characters, any
- * backslash and anything that normalises to `//host` are not.
- */
-function decodedStaysOnThisSite(decoded: string): boolean {
-  if (!staysOnThisSite(decoded) || decoded.includes(BACKSLASH)) return false
-  for (let index = 0; index < decoded.length; index++) {
-    const code = decoded.charCodeAt(index)
-    if (code < 32 || code === 127) return false
-  }
-  try {
-    const url = new URL(decoded, RESOLVE_ORIGIN)
-    return url.origin === RESOLVE_ORIGIN && !url.pathname.startsWith('//')
-  } catch {
-    return false
-  }
-}
-
-/**
- * A same-site path to redirect to, or `fallback`. The one check for every redirect target that
- * comes from the browser (the proxy's post-login cookie, `/auth/callback?next=`,
- * `/auth/confirm?next=`). On top of `safeRelativePath`, the value is checked again once
- * percent-decoded, so an encoded slash or backslash (`/%2F%2Fevil.example`,
- * `/%5Cevil.example`) cannot become a link to another site if something decodes it later.
+ * A `next` address on an auth link as a same-site path, or `fallback`. On top of
+ * `safeRelativePath`: surrounding whitespace is refused, and the value must still be a path on
+ * this site after one round of percent-decoding, so `/%2F%2Fevil.example` and `/%5Cevil.example`
+ * cannot turn into another site later. An encoded space in the query or hash (`?q=john%20smith`)
+ * is ordinary and allowed. The value returned comes from the undecoded one.
  */
 export function safeRedirectPath(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string' || raw !== raw.trim()) return fallback
   const path = safeRelativePath(raw)
   if (!path) return fallback
+
   let decoded: string
   try {
-    decoded = decodeURIComponent(path)
+    decoded = decodeURIComponent(raw)
   } catch {
     return fallback
   }
-  return decodedStaysOnThisSite(decoded) ? path : fallback
+  const suffixStart = decoded.search(/[?#]/)
+  const checkable =
+    suffixStart === -1
+      ? decoded
+      : decoded.slice(0, suffixStart) + decoded.slice(suffixStart).replace(/ /g, '+')
+  return checkable === checkable.trim() && safeRelativePath(checkable) ? path : fallback
 }

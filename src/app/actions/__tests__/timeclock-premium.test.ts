@@ -50,7 +50,7 @@ function createAdminMock(existingResult: SingleResult) {
   let singleCall = 0;
 
   const chain: Record<string, ReturnType<typeof vi.fn>> = {};
-  for (const method of ['select', 'eq', 'is', 'lte', 'gte', 'delete']) {
+  for (const method of ['select', 'eq', 'neq', 'is', 'or', 'lt', 'lte', 'gte', 'order', 'limit', 'delete']) {
     chain[method] = vi.fn().mockReturnValue(chain);
   }
   chain.update = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
@@ -388,6 +388,8 @@ function createClockInMock(shift: Record<string, unknown> | null) {
       const chain: Record<string, unknown> = {};
       chain.select = vi.fn().mockReturnValue(chain);
       chain.eq = vi.fn().mockReturnValue(chain);
+      chain.gte = vi.fn().mockReturnValue(chain);
+      chain.lte = vi.fn().mockReturnValue(chain);
       (chain as { then: unknown }).then = (resolve: (v: { data: unknown; error: unknown }) => void) =>
         resolve({ data: shift ? [shift] : [], error: null });
       return chain;

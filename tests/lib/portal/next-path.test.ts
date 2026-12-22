@@ -86,31 +86,35 @@ describe('safePortalNextPath', () => {
 })
 
 describe('safeRedirectPath', () => {
-  const BACKSLASH = String.fromCharCode(92)
-
   it.each([
-    ['a protocol-relative link', '//evil.example'],
-    ['encoded slashes', '/%2F%2Fevil.example'],
-    ['lower-case encoded slashes', '/%2f%2fevil.example'],
-    ['an encoded backslash', '/%5Cevil.example'],
-    ['a backslash', `/${BACKSLASH}evil.example`],
-    ['dot segments that collapse to a protocol-relative link', '/.//evil.example'],
-    ['an absolute link', 'https://evil.example'],
-    ['a javascript link', 'javascript:alert(1)'],
-    ['an encoded control character', '/%0A/evil.example'],
-    ['bad percent-encoding', '/%E0%A4%A'],
-    ['nothing', ''],
-    ['null', null],
-  ])('falls back for %s', (_label, value) => {
-    expect(safeRedirectPath(value, '/fallback')).toBe('/fallback')
+    '/events',
+    '/customers/123?tab=notes#x',
+    '/auth/reset',
+    '/customers?search=john%20smith',
+  ])('keeps %s', (path) => {
+    expect(safeRedirectPath(path, '/fallback')).toBe(path)
   })
 
   it.each([
-    ['/auth/reset', '/auth/reset'],
-    ['/events?tab=today', '/events?tab=today'],
-    ['/search?q=a%20b', '/search?q=a%20b'],
-    ['/employees/123#notes', '/employees/123#notes'],
-  ])('keeps the same-site path %s', (value, expected) => {
-    expect(safeRedirectPath(value, '/fallback')).toBe(expected)
+    ['a protocol-relative link', '//evil.example'],
+    ['a slash then backslash', `/${BS}evil.example`],
+    ['two backslashes', `${BS}${BS}evil.example`],
+    ['a full link', 'https://evil.example'],
+    ['an encoded second slash', '/%2Fevil.example'],
+    ['two encoded slashes', '%2F%2Fevil.example'],
+    ['an encoded backslash', '/%5Cevil.example'],
+    ['an encoded tab', '/%09/evil.example'],
+    ['an encoded space in the path', '/%20/evil.example'],
+    ['an encoded trailing space', '/events%20'],
+    ['a space', '/ /evil.example'],
+    ['a tab', '/\t/evil.example'],
+    ['surrounding space', ' /events'],
+    ['a dot segment before a double slash', '/.//evil.example'],
+    ['a broken escape', '/events%'],
+    ['an empty string', ''],
+    ['null', null],
+    ['nothing', undefined],
+  ])('falls back for %s', (_label, raw) => {
+    expect(safeRedirectPath(raw, '/fallback')).toBe('/fallback')
   })
 })

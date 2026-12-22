@@ -16,7 +16,7 @@ import {
   FormFooter,
   toast,
 } from '@/ds'
-import { formatDateInLondon } from '@/lib/dateUtils'
+
 import { quotePageTitle } from '@/app/(authenticated)/invoices/_shared/nav'
 
 function formatCurrency(value: number | null | undefined): string {
@@ -24,18 +24,23 @@ function formatCurrency(value: number | null | undefined): string {
   return `£${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`
 }
 
-/** The convert step for one accepted, unconverted quote. The server page has checked both. */
+/**
+ * The convert screen. The page checks the create permission and loads the quote on the server,
+ * and only renders this for an accepted quote that has not been converted yet.
+ */
 export default function ConvertQuoteClient({ quote }: { quote: QuoteWithDetails }) {
   const router = useRouter()
+  const quoteId = quote.id
   const [error, setError] = useState<string | null>(null)
   const [converting, setConverting] = useState(false)
+  const paymentTerms = quote.vendor?.payment_terms ?? 30
 
   async function handleConvert() {
     setConverting(true)
     setError(null)
 
     try {
-      const result = await convertQuoteToInvoice(quote.id)
+      const result = await convertQuoteToInvoice(quoteId)
       if (result.error) {
         throw new Error(result.error)
       }
@@ -51,16 +56,17 @@ export default function ConvertQuoteClient({ quote }: { quote: QuoteWithDetails 
     }
   }
 
-  const backHref = `/quotes/${quote.id}`
+  const backHref = `/quotes/${quoteId}`
+  const layoutProps = {
+    title: 'Convert to Invoice',
+    subtitle: 'Review the quote details before converting',
+    // Back to the quote page, named as that page is titled ("Quote Q-001").
+    backButton: { label: `Back to ${quotePageTitle(quote.quote_number)}`, href: backHref },
+    containerSize: 'md' as const,
+  }
 
   return (
-    <PageLayout
-      title="Convert to Invoice"
-      subtitle="Review the quote details before converting"
-      // Back to the quote page, named as that page is titled ("Quote Q-001").
-      backButton={{ label: `Back to ${quotePageTitle(quote.quote_number)}`, href: backHref }}
-      containerSize="md"
-    >
+    <PageLayout {...layoutProps}>
       {error && (
         <Alert tone="danger" title="Error">{error}</Alert>
       )}
@@ -75,12 +81,12 @@ export default function ConvertQuoteClient({ quote }: { quote: QuoteWithDetails 
               {
                 key: 'quote_date',
                 label: 'Quote Date',
-                value: <span className="font-medium">{formatDateInLondon(quote.quote_date)}</span>,
+                value: <span className="font-medium">{new Date(quote.quote_date).toLocaleDateString('en-GB')}</span>,
               },
               {
                 key: 'valid_until',
                 label: 'Valid Until',
-                value: <span className="font-medium">{formatDateInLondon(quote.valid_until)}</span>,
+                value: <span className="font-medium">{new Date(quote.valid_until).toLocaleDateString('en-GB')}</span>,
               },
               {
                 key: 'total',
@@ -93,14 +99,18 @@ export default function ConvertQuoteClient({ quote }: { quote: QuoteWithDetails 
       </Card>
 
       <Alert tone="info" title="What happens next?" role="status">
-        {"A new invoice will be created with the same details as this quote. The invoice will have status 'Draft' and can be edited if needed. The invoice date will be today's date with payment due in 30 days. This quote will be marked as converted."}
+        {`A new invoice will be created with the same details as this quote. The invoice will have status 'Draft' and can be edited if needed. The invoice date will be today's date with payment due in ${paymentTerms} days (the vendor's payment terms). This quote will be marked as converted.`}
       </Alert>
 
       <FormFooter>
         <LinkButton href={backHref} variant="secondary" disabled={converting}>
           Cancel
         </LinkButton>
-        <Button variant="primary" onClick={handleConvert} loading={converting} disabled={converting}>
+        <Button variant="primary"
+          onClick={handleConvert}
+          loading={converting}
+          disabled={converting}
+        >
           Convert to Invoice
         </Button>
       </FormFooter>

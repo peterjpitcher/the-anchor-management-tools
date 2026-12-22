@@ -3,16 +3,20 @@ import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
- * The rota settings reader for server code: rota, leave, payroll, the staff portal and crons.
- * No permission check: callers decide who may see what. The browser-callable
- * `getRotaSettings` action in `src/app/actions/rota-settings.ts` wraps this with a settings
- * permission check, because the result carries the manager and accountant email addresses.
+ * Rota settings, read without a permission check.
+ *
+ * Server-only: staff portal pages, leave and payroll actions and the rota pages
+ * need the holiday year and wage target whatever the caller's permissions, so
+ * they read through here. The exported server action `getRotaSettings`
+ * (`src/app/actions/rota-settings.ts`) wraps this with a settings permission
+ * check, because it is callable from any browser and the result carries the
+ * manager and accountant email addresses.
  */
 
 /**
- * The key the shared resolver in `src/lib/rota/manager-email.ts` reads. The settings screen
- * writes it, every rota notification path reads it through that resolver, so the two must
- * never drift apart.
+ * The key the shared resolver in `src/lib/rota/manager-email.ts` reads. The
+ * settings screen writes it, every rota notification path reads it through that
+ * resolver, so the two must never drift apart.
  */
 export const MANAGER_EMAIL_SETTING_KEY = 'rota_manager_email';
 
@@ -25,7 +29,7 @@ export type RotaSettings = {
   wageTargetPercent: number;
 };
 
-const ROTA_SETTINGS_DEFAULTS: RotaSettings = {
+const DEFAULTS: RotaSettings = {
   // Deliberately 1 January, not the UK statutory 6 April: the owner's decision is
   // that the holiday year runs with the financial year. The live setting already
   // says 1 January, so this only matters when the setting is missing. Please do not
@@ -50,7 +54,7 @@ async function readSetting(
   return data ? (data.value as { value: unknown }) : null;
 }
 
-export async function readRotaSettings(): Promise<RotaSettings> {
+export async function loadRotaSettings(): Promise<RotaSettings> {
   const supabase = createAdminClient();
 
   const [month, day, days, manager, accountant, wageTarget] = await Promise.all([
@@ -63,12 +67,12 @@ export async function readRotaSettings(): Promise<RotaSettings> {
   ]);
 
   return {
-    holidayYearStartMonth: (month?.value as number) ?? ROTA_SETTINGS_DEFAULTS.holidayYearStartMonth,
-    holidayYearStartDay:   (day?.value as number)   ?? ROTA_SETTINGS_DEFAULTS.holidayYearStartDay,
-    defaultHolidayDays:    (days?.value as number)  ?? ROTA_SETTINGS_DEFAULTS.defaultHolidayDays,
+    holidayYearStartMonth: (month?.value as number) ?? DEFAULTS.holidayYearStartMonth,
+    holidayYearStartDay:   (day?.value as number)   ?? DEFAULTS.holidayYearStartDay,
+    defaultHolidayDays:    (days?.value as number)  ?? DEFAULTS.defaultHolidayDays,
     // DB value takes precedence; fall back to env vars
-    managerEmail:    ((manager?.value as string) || ROTA_SETTINGS_DEFAULTS.managerEmail),
-    accountantEmail: ((accountant?.value as string) || ROTA_SETTINGS_DEFAULTS.accountantEmail),
-    wageTargetPercent: Number(wageTarget?.value ?? ROTA_SETTINGS_DEFAULTS.wageTargetPercent),
+    managerEmail:    ((manager?.value as string) || DEFAULTS.managerEmail),
+    accountantEmail: ((accountant?.value as string) || DEFAULTS.accountantEmail),
+    wageTargetPercent: Number(wageTarget?.value ?? DEFAULTS.wageTargetPercent),
   };
 }

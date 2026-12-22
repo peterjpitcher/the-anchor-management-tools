@@ -20,7 +20,19 @@ function isWaiting(item: PortalSigningItem): boolean {
 }
 
 export default async function MyDocumentsPage(): Promise<React.JSX.Element> {
-  const worker = await getPortalWorker()
+  let worker: Awaited<ReturnType<typeof getPortalWorker>>
+  try {
+    worker = await getPortalWorker()
+  } catch {
+    // A database fault is never shown as "not linked": that would send them to their manager
+    // for the wrong reason.
+    return (
+      <>
+        <StandalonePageHeader title="My Documents" subtitle="Documents to read and sign" />
+        <Alert tone="danger">Your documents could not be loaded. Please try again in a moment.</Alert>
+      </>
+    )
+  }
   if (!worker) {
     return (
       <>

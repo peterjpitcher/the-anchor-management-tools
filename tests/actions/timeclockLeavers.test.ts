@@ -20,16 +20,13 @@ import { createClient as createServerClient } from '@/lib/supabase/server'
 import { clockIn, clockOut } from '@/app/actions/timeclock'
 import { hashTimeclockPin } from '@/lib/timeclock/pin'
 
-/** The kiosk accepts only a set PIN (the phone last-four fallback is gone). */
-const PIN_HASH = hashTimeclockPin('1234')
-
 const LAST_DAY = '2026-11-07'
 
 const LEAVER = {
   employee_id: 'emp-1',
   status: 'Started Separation',
   employment_end_date: LAST_DAY,
-  timeclock_pin_hash: PIN_HASH,
+  timeclock_pin_hash: hashTimeclockPin('1234'),
 }
 
 function setLondonNow(iso: string): void {

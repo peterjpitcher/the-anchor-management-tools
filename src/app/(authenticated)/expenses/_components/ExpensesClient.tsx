@@ -19,7 +19,7 @@ import {
   Modal,
   IconButton,
   RowActions,
-  TablePagination,
+  toast,
   type Column,
 } from '@/ds'
 import { formatDateInLondon } from '@/lib/dateUtils'
@@ -54,18 +54,40 @@ const formatCurrency = (value: number): string =>
 // Module level so DataTable gets the same function on every render.
 const expenseRowKey = (expense: Expense): string => expense.id
 
+/** How long the company search waits after the last keystroke before it reads the list. */
+const COMPANY_SEARCH_DEBOUNCE_MS = 300
+
+/**
+ * Keeps the list filters in the address (from, to, company) without a navigation, so a reload or a
+ * shared link shows the same list. The page reads the same three parameters on the server.
+ */
+function writeFiltersToAddress(filters: ExpenseFilters): void {
+  if (typeof window === 'undefined') return
+  const params = new URLSearchParams(window.location.search)
+  const entries: Array<[string, string | undefined]> = [
+    ['from', filters.dateFrom],
+    ['to', filters.dateTo],
+    ['company', filters.companySearch?.trim() || undefined],
+  ]
+  for (const [name, value] of entries) {
+    if (value) params.set(name, value)
+    else params.delete(name)
+  }
+  const query = params.toString()
+  window.history.replaceState(window.history.state, '', query ? `${window.location.pathname}?${query}` : window.location.pathname)
+}
+
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 
 interface ExpensesClientProps {
   initialExpenses: Expense[]
-  /** How many expenses match the initial filters (initialExpenses is the first page of them). */
-  initialTotal?: number
-  initialPageSize?: number
   initialStats: ExpenseStats
-  /** The dates the server already applied to initialExpenses (from the page address). */
+  /** The filters the server already applied to initialExpenses (from the page address). */
   initialFilters?: ExpenseFilters
+  /** Whether the user may add, change and delete expenses. View-only users see the list and receipts. */
+  canManage?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -74,33 +96,35 @@ interface ExpensesClientProps {
 
 export function ExpensesClient({
   initialExpenses,
-  initialTotal,
-  initialPageSize,
   initialStats,
   initialFilters,
+  canManage = false,
 }: ExpensesClientProps): React.JSX.Element {
   const [expenses, setExpenses] = useState<Expense[]>(initialExpenses)
-  const [total, setTotal] = useState<number>(initialTotal ?? initialExpenses.length)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState<number>(initialPageSize ?? Math.max(initialExpenses.length, 1))
-  // Only the newest request may set the list, so a slow early answer cannot replace a later one.
-  const requestSeq = useRef(0)
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (searchTimer.current) clearTimeout(searchTimer.current)
-  }, [])
   const [stats, setStats] = useState<ExpenseStats>(initialStats)
   // The server has already applied these filters to initialExpenses, so nothing is refetched on mount.
   const [filters, setFilters] = useState<ExpenseFilters>(() => ({
     dateFrom: initialFilters?.dateFrom,
     dateTo: initialFilters?.dateTo,
+    companySearch: initialFilters?.companySearch,
   }))
+  // What is typed in the company box; the filter follows it after a pause.
+  const [companyInput, setCompanyInput] = useState(initialFilters?.companySearch ?? '')
   const [isPending, startTransition] = useTransition()
+  // Each list read takes a number; a reply that is not the latest is ignored, so a slow early
+  // reply can never overwrite a later one.
+  const listRequestRef = useRef(0)
 
   // Modal state
   const [showForm, setShowForm] = useState(false)
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [editingFiles, setEditingFiles] = useState<ExistingFile[]>([])
+  const [editingFilesLoading, setEditingFilesLoading] = useState(false)
+  // Which expense the open form's receipts are being loaded for, so a late reply for an
+  // expense that is no longer open is dropped.
+  const filesRequestRef = useRef<string | null>(null)
+  // Set once the form has created its expense. From then on the form saves to that expense, so a
+  // second click (say, to retry a failed upload) updates it instead of creating a duplicate.
   const [createdExpenseId, setCreatedExpenseId] = useState<string | null>(null)
   // The form saves and uploads itself; the Modal footer's buttons show that it is busy.
   const [formBusy, setFormBusy] = useState(false)
@@ -110,126 +134,166 @@ export function ExpensesClient({
   const [viewerOpen, setViewerOpen] = useState(false)
   const [viewerIndex, setViewerIndex] = useState(0)
 
-  // One page of the list, read on the server with the filters applied there.
-  const loadPage = useCallback((nextFilters: ExpenseFilters, nextPage: number) => {
-    const seq = ++requestSeq.current
+  /** Reads the list for these filters; a reply that has been overtaken by a later read is dropped. */
+  const loadExpenses = useCallback((nextFilters: ExpenseFilters) => {
+    const requestId = ++listRequestRef.current
     startTransition(async () => {
-      const result = await getExpenses({ ...nextFilters, page: nextPage })
-      if (seq !== requestSeq.current) return
-      if (result.success && result.data) {
-        // A delete can leave the current page past the end: go back to the last page that exists.
-        const matched = result.total ?? result.data.length
-        const size = result.pageSize ?? pageSize
-        const lastPage = Math.max(1, Math.ceil(matched / Math.max(size, 1)))
-        if (result.data.length === 0 && nextPage > lastPage) {
-          loadPage(nextFilters, lastPage)
-          return
-        }
-        setExpenses(result.data)
-        setTotal(result.total ?? result.data.length)
-        if (result.pageSize) setPageSize(result.pageSize)
-        setPage(result.page ?? nextPage)
+      try {
+        const result = await getExpenses(nextFilters)
+        if (requestId !== listRequestRef.current) return
+        if (result.success && result.data) setExpenses(result.data)
+        else toast.error(result.error ?? 'Failed to load expenses')
+      } catch {
+        if (requestId === listRequestRef.current) toast.error('Failed to load expenses')
       }
     })
   }, [])
 
   // Data refresh
   const refreshData = useCallback(() => {
-    loadPage(filters, page)
-    startTransition(async () => {
-      const statsResult = await getExpenseStats()
-      if (statsResult.success && statsResult.data) setStats(statsResult.data)
-    })
-  }, [filters, page, loadPage])
+    loadExpenses(filters)
+    void getExpenseStats()
+      .then((statsResult) => {
+        if (statsResult.success && statsResult.data) setStats(statsResult.data)
+        else toast.error(statsResult.error ?? 'Failed to load expense totals')
+      })
+      .catch(() => toast.error('Failed to load expense totals'))
+  }, [filters, loadExpenses])
 
-  // Filter handlers. A new filter goes back to page 1; typing in the company box waits for a
-  // pause so each keystroke is not its own request.
+  // Filter handlers
   const handleFilterChange = useCallback(
     (newFilters: Partial<ExpenseFilters>) => {
       const merged = { ...filters, ...newFilters }
       setFilters(merged)
-      setPage(1)
-      if (searchTimer.current) clearTimeout(searchTimer.current)
-      if ('companySearch' in newFilters) {
-        searchTimer.current = setTimeout(() => loadPage(merged, 1), 300)
-      } else {
-        loadPage(merged, 1)
-      }
+      writeFiltersToAddress(merged)
+      loadExpenses(merged)
     },
-    [filters, loadPage]
+    [filters, loadExpenses]
   )
 
-  const handlePageChange = useCallback(
-    (nextPage: number) => {
-      setPage(nextPage)
-      loadPage(filters, nextPage)
-    },
-    [filters, loadPage]
-  )
+  // The company box filters after a pause in typing, not on every keystroke.
+  useEffect(() => {
+    const term = companyInput.trim() || undefined
+    if (term === (filters.companySearch?.trim() || undefined)) return
+    const timer = setTimeout(() => handleFilterChange({ companySearch: term }), COMPANY_SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [companyInput, filters.companySearch, handleFilterChange])
 
   // CRUD handlers
-  const handleCreate = useCallback(async () => {
+  /** Loads the receipts shown in the open form, dropping the reply if another expense was opened since. */
+  const loadEditingFiles = useCallback(async (expenseId: string): Promise<void> => {
+    filesRequestRef.current = expenseId
+    setEditingFilesLoading(true)
+    try {
+      const result = await getExpenseFiles(expenseId)
+      if (filesRequestRef.current !== expenseId) return
+      if (result.success && result.data) {
+        setEditingFiles(result.data.map((f) => ({
+          id: f.id, file_name: f.file_name, mime_type: f.mime_type, signed_url: f.signed_url,
+        })))
+      } else {
+        toast.error(result.error ?? 'Failed to load receipts')
+      }
+    } catch {
+      if (filesRequestRef.current === expenseId) toast.error('Failed to load receipts')
+    } finally {
+      if (filesRequestRef.current === expenseId) setEditingFilesLoading(false)
+    }
+  }, [])
+
+  const closeForm = useCallback(() => {
+    filesRequestRef.current = null
+    setEditingFilesLoading(false)
+    setShowForm(false)
+  }, [])
+
+  const handleCreate = useCallback(() => {
+    filesRequestRef.current = null
     setEditingExpense(null)
     setEditingFiles([])
+    setEditingFilesLoading(false)
     setCreatedExpenseId(null)
     setShowForm(true)
   }, [])
 
-  const handleEdit = useCallback(async (expense: Expense) => {
+  // The form opens straight away; its receipts load inside it.
+  const handleEdit = useCallback((expense: Expense) => {
     setEditingExpense(expense)
     setCreatedExpenseId(null)
-    const result = await getExpenseFiles(expense.id)
-    if (result.success && result.data) {
-      setEditingFiles(result.data.map((f) => ({
-        id: f.id, file_name: f.file_name, mime_type: f.mime_type, signed_url: f.signed_url,
-      })))
-    } else {
-      setEditingFiles([])
-    }
+    setEditingFiles([])
     setShowForm(true)
-  }, [])
+    void loadEditingFiles(expense.id)
+  }, [loadEditingFiles])
 
+  // Saves the fields. Once an expense exists (being edited, or created by an earlier click of this
+  // form) it is updated, never created again. The modal stays open until the form says it is done.
   const handleSubmit = useCallback(
-    async (data: ExpenseFormData): Promise<{ success?: boolean; error?: string; createdId?: string }> => {
-      if (editingExpense) {
-        const result = await updateExpense({ ...data, id: editingExpense.id })
-        if (result.success) { refreshData(); setShowForm(false) }
-        return result
-      } else {
+    async (data: ExpenseFormData): Promise<{ success?: boolean; error?: string; expenseId?: string }> => {
+      const existingId = editingExpense?.id ?? createdExpenseId
+      try {
+        if (existingId) {
+          const result = await updateExpense({ ...data, id: existingId })
+          if (!result.success) return { error: result.error ?? 'Failed to update expense' }
+          return { success: true, expenseId: existingId }
+        }
         const result = await createExpense(data)
         if (result.success && result.data) {
           setCreatedExpenseId(result.data.id)
-          refreshData()
-          return { success: true, createdId: result.data.id }
+          return { success: true, expenseId: result.data.id }
         }
-        return { success: result.success, error: result.error }
+        return { error: result.error ?? 'Failed to create expense' }
+      } catch {
+        return { error: 'Failed to save expense. Check your connection and try again.' }
       }
     },
-    [editingExpense, refreshData]
+    [editingExpense, createdExpenseId]
   )
 
-  const handleUploadFiles = useCallback(
-    async (files: File[], expenseId?: string): Promise<{ success?: boolean; error?: string }> => {
-      const targetId = expenseId ?? editingExpense?.id ?? createdExpenseId
-      if (!targetId) return { error: 'No expense to attach files to' }
+  // One file per call: the server accepts a request of up to 20MB, so several receipts in one
+  // request could go over it even when each one is within the limit.
+  const handleUploadFile = useCallback(
+    async (file: File, expenseId: string): Promise<{ success?: boolean; error?: string }> => {
       const formData = new FormData()
-      formData.set('expense_id', targetId)
-      for (const file of files) formData.append('file', file)
-      const result = await uploadExpenseFile(formData)
-      if (result.success) { refreshData(); setShowForm(false) }
-      return { success: result.success, error: result.error }
+      formData.set('expense_id', expenseId)
+      formData.append('file', file)
+      try {
+        const result = await uploadExpenseFile(formData)
+        return { success: result.success, error: result.error }
+      } catch {
+        return { error: `Failed to upload "${file.name}". It may be too large.` }
+      }
     },
-    [editingExpense, createdExpenseId, refreshData]
+    []
+  )
+
+  // Called by the form after it has saved and uploaded. `complete` is false when a receipt failed:
+  // the expense is saved, so the list is refreshed, but the form stays open to show the error.
+  const handleSaved = useCallback(
+    ({ expenseId, complete }: { expenseId: string; complete: boolean }) => {
+      refreshData()
+      if (complete) {
+        toast.success(editingExpense ? 'Expense updated' : 'Expense saved')
+        closeForm()
+      } else {
+        void loadEditingFiles(expenseId)
+      }
+    },
+    [editingExpense, refreshData, closeForm, loadEditingFiles]
   )
 
   const handleDeleteFile = useCallback(
     async (fileId: string): Promise<{ success?: boolean; error?: string }> => {
-      const result = await deleteExpenseFile(fileId)
-      if (result.success) {
-        setEditingFiles((prev) => prev.filter((f) => f.id !== fileId))
-        refreshData()
+      try {
+        const result = await deleteExpenseFile(fileId)
+        if (result.success) {
+          setEditingFiles((prev) => prev.filter((f) => f.id !== fileId))
+          toast.success('Receipt deleted')
+          refreshData()
+        }
+        return result
+      } catch {
+        return { error: 'Failed to delete receipt' }
       }
-      return result
     },
     [refreshData]
   )
@@ -238,31 +302,55 @@ export function ExpensesClient({
 
   const handleDeleteExpense = useCallback(
     async (id: string) => {
-      const result = await deleteExpense(id)
-      if (result.success) refreshData()
+      try {
+        const result = await deleteExpense(id)
+        if (result.success) {
+          toast.success('Expense deleted')
+          refreshData()
+        } else {
+          toast.error(result.error ?? 'Failed to delete expense')
+        }
+      } catch {
+        toast.error('Failed to delete expense')
+      }
     },
     [refreshData]
   )
 
   // File viewer
   const handleViewFiles = useCallback(async (expenseId: string) => {
-    const result = await getExpenseFiles(expenseId)
-    if (result.success && result.data && result.data.length > 0) {
+    try {
+      const result = await getExpenseFiles(expenseId)
+      if (!result.success) {
+        toast.error(result.error ?? 'Failed to load receipts')
+        return
+      }
+      if (!result.data || result.data.length === 0) {
+        toast.error('No receipts found for this expense')
+        return
+      }
       setViewerFiles(result.data)
       setViewerIndex(0)
       setViewerOpen(true)
+    } catch {
+      toast.error('Failed to load receipts')
     }
   }, [])
 
   const handleViewerDelete = useCallback(
     async (fileId: string): Promise<{ error?: string }> => {
-      const result = await deleteExpenseFile(fileId)
-      if (result.success) {
-        setViewerFiles((prev) => prev.filter((f) => f.id !== fileId))
-        refreshData()
-        return {}
+      try {
+        const result = await deleteExpenseFile(fileId)
+        if (result.success) {
+          setViewerFiles((prev) => prev.filter((f) => f.id !== fileId))
+          toast.success('Receipt deleted')
+          refreshData()
+          return {}
+        }
+        return { error: result.error ?? 'Failed to delete receipt' }
+      } catch {
+        return { error: 'Failed to delete receipt' }
       }
-      return { error: result.error }
     },
     [refreshData]
   )
@@ -270,7 +358,8 @@ export function ExpensesClient({
   const hasActiveFilters = Boolean(filters.dateFrom || filters.dateTo || filters.companySearch)
   const highestSupplierSpend = Math.max(...stats.supplierSpend.map((row) => row.amount), 0)
 
-  // Each page opens newest first, as the list always has. A header click sorts the current page.
+  // The list opens newest first, as it always has. DataTable sorts from there when a header is
+  // clicked (it used to be the compat SortableHeader with the useSort hook).
   const expensesByDate = useMemo(
     () => [...expenses].sort((a, b) => b.expense_date.localeCompare(a.expense_date)),
     [expenses],
@@ -347,7 +436,9 @@ export function ExpensesClient({
           </span>
         ),
     },
-    {
+  ]
+  if (canManage) {
+    expenseColumns.push({
       key: 'actions',
       header: 'Actions',
       align: 'right',
@@ -364,16 +455,18 @@ export function ExpensesClient({
           ]}
         />
       ),
-    },
-  ]
+    })
+  }
 
   return (
     <PageLayout
       {...EXPENSES_LIST_LAYOUT}
       headerActions={
-        <Button variant="primary" size="sm" onClick={handleCreate}>
-          New Expense
-        </Button>
+        canManage ? (
+          <Button variant="primary" size="sm" onClick={handleCreate}>
+            New Expense
+          </Button>
+        ) : undefined
       }
     >
       {/* Stats row */}
@@ -412,8 +505,8 @@ export function ExpensesClient({
               label="Company"
               type="text"
               placeholder="Search..."
-              value={filters.companySearch ?? ''}
-              onChange={(e) => handleFilterChange({ companySearch: e.target.value || undefined })}
+              value={companyInput}
+              onChange={(e) => setCompanyInput(e.target.value)}
             />
           </div>
 
@@ -428,7 +521,7 @@ export function ExpensesClient({
                   description={
                     hasActiveFilters
                       ? 'Change or clear the filters to see more expenses.'
-                      : 'Use New Expense to add one.'
+                      : canManage ? 'Use New Expense to add one.' : 'No expenses have been recorded.'
                   }
                 />
               )
@@ -437,18 +530,9 @@ export function ExpensesClient({
                 data={expensesByDate}
                 columns={expenseColumns}
                 getRowKey={expenseRowKey}
-                onRowClick={(expense) => { void handleEdit(expense) }}
-                clickableRows
+                onRowClick={canManage ? handleEdit : undefined}
+                clickableRows={canManage}
                 bordered={false}
-              />
-            )}
-            {total > pageSize && (
-              <TablePagination
-                page={page}
-                totalPages={Math.max(1, Math.ceil(total / pageSize))}
-                onPageChange={handlePageChange}
-                pageSize={pageSize}
-                totalItems={total}
               />
             )}
           </Card>
@@ -485,19 +569,19 @@ export function ExpensesClient({
       </div>
 
       {/* Form modal: the DS Modal gives a mobile bottom-sheet, focus trap and Escape-to-close */}
-      {showForm && (
+      {showForm && canManage && (
         <Modal
           open
-          onClose={() => setShowForm(false)}
-          title={editingExpense ? 'Edit Expense' : 'New Expense'}
+          onClose={closeForm}
+          title={editingExpense || createdExpenseId ? 'Edit Expense' : 'New Expense'}
           width="lg"
           footer={
             <>
-              <Button type="button" variant="secondary" onClick={() => setShowForm(false)} disabled={formBusy}>
+              <Button type="button" variant="secondary" onClick={closeForm} disabled={formBusy}>
                 Cancel
               </Button>
               <Button type="submit" form={EXPENSE_FORM_ID} variant="primary" loading={formBusy}>
-                {editingExpense ? 'Save Changes' : 'Create Expense'}
+                {editingExpense || createdExpenseId ? 'Save Changes' : 'Create Expense'}
               </Button>
             </>
           }
@@ -518,8 +602,10 @@ export function ExpensesClient({
                 : undefined
             }
             existingFiles={editingFiles}
+            filesLoading={editingFilesLoading}
             onSubmit={handleSubmit}
-            onUploadFiles={handleUploadFiles}
+            onUploadFile={handleUploadFile}
+            onSaved={handleSaved}
             onDeleteFile={handleDeleteFile}
             formId={EXPENSE_FORM_ID}
             onBusyChange={setFormBusy}
@@ -535,7 +621,7 @@ export function ExpensesClient({
           }))}
           initialIndex={viewerIndex}
           onClose={() => setViewerOpen(false)}
-          onDelete={handleViewerDelete}
+          onDelete={canManage ? handleViewerDelete : undefined}
         />
       )}
 

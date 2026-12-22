@@ -21,20 +21,18 @@ import {
   Select,
   Input,
   Empty,
-  ConfirmDialog,
   RowActions,
   toast,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { usePermissions } from '@/contexts/PermissionContext'
-import { getEntries, updateEntry, deleteEntry, createTimeEntry, createMileageEntry, createOneOffCharge } from '@/app/actions/oj-projects/entries'
+import { getEntries } from '@/app/actions/oj-projects/entries'
+import { EntryDeleteDialog, EntryFormModal, isEntryEditable } from '../../_components/EntryFormModal'
 import type { OJClientSummary } from '@/app/actions/oj-projects/clients'
-import { formatDateDdMmmmYyyy, getTodayIsoDate } from '@/lib/dateUtils'
-import { isProjectSelectableForEntryDate } from '@/lib/oj-projects/retainers'
-import { DEFAULT_HOURLY_RATE_EX_VAT, DEFAULT_MILEAGE_RATE, resolveRate } from '@/lib/oj-projects/rates'
+import { formatDateDdMmmmYyyy } from '@/lib/dateUtils'
+import { DEFAULT_MILEAGE_RATE, resolveRate } from '@/lib/oj-projects/rates'
 import { ojProjectsLayout } from '../../_shared/nav'
 import { ojBillable, ojEntryStatus, ojEntryType } from '../../_shared/status-ui'
-import { EntryFormModal, createBlankEditEntryForm, createBlankEntryForm, hoursInputToMinutes, minutesToHoursInput } from '../../_components/EntryFormModal'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
 const LAYOUT = ojProjectsLayout('entries')
@@ -42,8 +40,6 @@ const LAYOUT = ojProjectsLayout('entries')
 function formatCurrency(value: number): string {
   return `£${value.toFixed(2)}`
 }
-
-
 
 function isEntryBillable(entry: any): boolean {
   return entry.billable !== false
@@ -60,7 +56,6 @@ interface EntriesClientProps {
   /** Set when a load failed, so the page says so rather than showing an empty list. */
   loadError?: string
 }
-
 
 export function EntriesClient({
   initialEntries,
@@ -92,19 +87,12 @@ export function EntriesClient({
   const hasMountedFilters = useRef(false)
   const requestSequence = useRef(0)
 
-  // Create modal state
-  const [createOpen, setCreateOpen] = useState(false)
-  const [createType, setCreateType] = useState<'time' | 'mileage' | 'one_off'>('time')
+  // One form for new and edited entries; the key reseeds it per opening.
+  const [formEntry, setFormEntry] = useState<any | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
+  const [formKey, setFormKey] = useState(0)
   const [lastCreateVendorId, setLastCreateVendorId] = useState('')
-  const [createForm, setCreateForm] = useState(createBlankEntryForm)
-
-  // Edit modal state
-  const [editOpen, setEditOpen] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [editForm, setEditForm] = useState(createBlankEditEntryForm)
-
-  // Delete confirm state
-  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null)
 
   const reload = useCallback(async (page: number) => {
     const requestId = ++requestSequence.current
@@ -158,88 +146,9 @@ export function EntriesClient({
       toast.error('Only unbilled or unpaid invoiced entries can be edited')
       return
     }
-    setEditForm({
-      id: entry.id,
-      entry_type: entry.entry_type,
-      vendor_id: entry.vendor_id,
-      project_id: entry.project && !isProjectSelectableForEntryDate(entry.project, entry.entry_date) ? '' : entry.project_id,
-      entry_date: entry.entry_date,
-      duration_hours: minutesToHoursInput(entry.duration_minutes_raw ?? entry.duration_minutes_rounded),
-      miles: entry.miles != null ? String(entry.miles) : '',
-      amount_ex_vat: entry.amount_ex_vat_snapshot != null ? String(entry.amount_ex_vat_snapshot) : '',
-      work_type_id: entry.work_type_id || '',
-      description: entry.description || '',
-      internal_notes: entry.internal_notes || '',
-      billable: entry.billable ?? true,
-      linked_invoice_id: entry.invoice?.id || '',
-      linked_invoice_number: entry.invoice?.invoice_number || '',
-      linked_invoice_status: entry.invoice?.status || '',
-    })
-    setEditOpen(true)
-  }
-
-  async function handleEditSubmit(e: React.FormEvent): Promise<void> {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      const fd = new FormData()
-      fd.append('id', editForm.id)
-      fd.append('entry_type', editForm.entry_type)
-      fd.append('vendor_id', editForm.vendor_id)
-      fd.append('project_id', editForm.project_id)
-      fd.append('entry_date', editForm.entry_date)
-      fd.append('description', editForm.description)
-      fd.append('internal_notes', editForm.internal_notes)
-      fd.append('billable', String(editForm.billable))
-      if (editForm.entry_type === 'time') {
-        fd.append('duration_minutes', hoursInputToMinutes(editForm.duration_hours))
-        fd.append('work_type_id', editForm.work_type_id)
-      } else if (editForm.entry_type === 'mileage') {
-        fd.append('miles', editForm.miles)
-      } else {
-        fd.append('amount_ex_vat', editForm.amount_ex_vat)
-      }
-      const res = await updateEntry(fd)
-      if ('error' in res && res.error) throw new Error(res.error)
-      const invoiceRevision = 'invoiceRevision' in res ? res.invoiceRevision : undefined
-      toast.success(
-        invoiceRevision
-          ? invoiceRevision.mode === 'replacement'
-            ? `Entry updated; ${invoiceRevision.voided_invoice_number} voided and draft ${invoiceRevision.invoice_number} created`
-            : `Entry updated; ${invoiceRevision.invoice_number} recalculated`
-          : 'Entry updated'
-      )
-      setEditOpen(false)
-      await reload(entryPage)
-      router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update entry')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function handleDelete(): Promise<void> {
-    if (!deleteId) return
-    try {
-      const fd = new FormData()
-      fd.append('id', deleteId)
-      const res = await deleteEntry(fd)
-      if (res.error) throw new Error(res.error)
-      const invoiceRevision = 'invoiceRevision' in res ? res.invoiceRevision : undefined
-      toast.success(
-        invoiceRevision
-          ? invoiceRevision.mode === 'replacement'
-            ? `Entry deleted; ${invoiceRevision.voided_invoice_number} voided and draft ${invoiceRevision.invoice_number} created`
-            : `Entry deleted; ${invoiceRevision.invoice_number} recalculated`
-          : 'Entry deleted'
-      )
-      setDeleteId(null)
-      await reload(entryPage)
-      router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to delete entry')
-    }
+    setFormEntry(entry)
+    setFormKey((key) => key + 1)
+    setFormOpen(true)
   }
 
   const vendors = useMemo(() => {
@@ -271,58 +180,31 @@ export function EntriesClient({
       .sort((a: any, b: any) => String(a.project_name || '').localeCompare(String(b.project_name || '')))
   }, [clientFilter, entries, projects])
 
-  const addableProjects = useMemo(
-    () => projects.filter((p: any) => p.status !== 'completed' && p.status !== 'archived'),
-    [projects],
-  )
-
   function openCreate(): void {
-    const filterVendorId = clientFilter === 'all' ? '' : clientFilter
-    setCreateForm(createBlankEntryForm(filterVendorId || lastCreateVendorId))
-    setCreateType('time')
-    setCreateOpen(true)
+    setFormEntry(null)
+    setFormKey((key) => key + 1)
+    setFormOpen(true)
   }
 
-  async function handleCreateSubmit(e: React.FormEvent): Promise<void> {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      const fd = new FormData()
-      fd.append('vendor_id', createForm.vendor_id)
-      fd.append('project_id', createForm.project_id)
-      fd.append('entry_date', createForm.entry_date)
-      fd.append('description', createForm.description)
-      fd.append('internal_notes', createForm.internal_notes)
-      fd.append('billable', String(createForm.billable))
-
-      let res: any
-      if (createType === 'time') {
-        fd.append('duration_minutes', hoursInputToMinutes(createForm.duration_hours))
-        if (createForm.work_type_id) fd.append('work_type_id', createForm.work_type_id)
-        res = await createTimeEntry(fd)
-      } else if (createType === 'mileage') {
-        fd.append('miles', createForm.miles)
-        res = await createMileageEntry(fd)
-      } else {
-        fd.append('amount_ex_vat', createForm.amount_ex_vat)
-        res = await createOneOffCharge(fd)
-      }
-
-      if (res.error) throw new Error(res.error)
-      const submittedVendorId = createForm.vendor_id
-      toast.success('Entry created')
-      setClientFilter(submittedVendorId)
+  async function handleSaved(result: { vendorId: string; message: string }): Promise<void> {
+    toast.success(result.message)
+    setFormOpen(false)
+    if (formEntry) {
+      await reload(entryPage)
+    } else {
+      setClientFilter(result.vendorId)
       setProjectFilter('all')
-      setLastCreateVendorId(submittedVendorId)
-      setCreateForm(createBlankEntryForm(submittedVendorId))
-      setCreateOpen(false)
+      setLastCreateVendorId(result.vendorId)
       await reload(1)
-      router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create entry')
-    } finally {
-      setSaving(false)
     }
+    router.refresh()
+  }
+
+  async function handleDeleted(message: string): Promise<void> {
+    toast.success(message)
+    setDeleteTarget(null)
+    await reload(entryPage)
+    router.refresh()
   }
 
   function entryAmount(entry: any): number {
@@ -332,15 +214,6 @@ export function EntriesClient({
       return Number(entry.miles || 0) * resolveRate(entry.mileage_rate_snapshot, DEFAULT_MILEAGE_RATE)
     }
     return Number(entry.amount_ex_vat_snapshot || 0)
-  }
-
-  function isEntryEditable(entry: any): boolean {
-    if (entry.status === 'unbilled') return true
-    if (!['billed', 'billing_pending'].includes(String(entry.status))) return false
-    if (!entry.invoice_id || !entry.invoice) return false
-    const invoiceStatus = String(entry.invoice.status || '')
-    if (['paid', 'partially_paid', 'void', 'written_off'].includes(invoiceStatus)) return false
-    return true
   }
 
   const statusOptions = [
@@ -364,7 +237,6 @@ export function EntriesClient({
     { label: 'Non-billable', value: 'non_billable' },
   ]
 
-  const deleteEntryTarget = deleteId ? entries.find((entry) => entry.id === deleteId) : null
   const totalPages = Math.max(1, Math.ceil(entriesTotal / pageSize))
 
   if (loadError) {
@@ -524,7 +396,7 @@ export function EntriesClient({
                               label: entry.status === 'unbilled' ? 'Delete' : 'Delete and revise invoice',
                               icon: <Icon name="trash" size={16} />,
                               tone: 'danger',
-                              onSelect: () => setDeleteId(entry.id),
+                              onSelect: () => setDeleteTarget(entry),
                             },
                           ]}
                         />
@@ -613,7 +485,7 @@ export function EntriesClient({
                                   label: entry.status === 'unbilled' ? 'Delete' : 'Delete and revise invoice',
                                   icon: <Icon name="trash" size={16} />,
                                   tone: 'danger',
-                                  onSelect: () => setDeleteId(entry.id),
+                                  onSelect: () => setDeleteTarget(entry),
                                 },
                               ]}
                             />
@@ -641,50 +513,20 @@ export function EntriesClient({
       </Card>
 
       <EntryFormModal
-        mode="create"
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        formId="oj-entry-create-form"
-        saving={saving}
+        key={formKey}
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        entry={formEntry}
+        defaultVendorId={(clientFilter === 'all' ? '' : clientFilter) || lastCreateVendorId}
         vendors={vendors}
+        projects={projects}
         workTypes={workTypes}
-        addableProjects={addableProjects}
-        onSubmit={handleCreateSubmit}
-        form={createForm}
-        setForm={setCreateForm}
-        entryType={createType}
-        setEntryType={setCreateType}
+        formId={formEntry ? 'oj-entry-edit-form' : 'oj-entry-create-form'}
         onVendorChange={setLastCreateVendorId}
+        onSaved={handleSaved}
       />
 
-      <EntryFormModal
-        mode="edit"
-        open={editOpen}
-        onClose={() => setEditOpen(false)}
-        formId="oj-entry-edit-form"
-        saving={saving}
-        vendors={vendors}
-        workTypes={workTypes}
-        addableProjects={addableProjects}
-        onSubmit={handleEditSubmit}
-        form={editForm}
-        setForm={setEditForm}
-      />
-
-      {/* Delete Confirmation */}
-      <ConfirmDialog
-        open={!!deleteId}
-        onClose={() => setDeleteId(null)}
-        onConfirm={handleDelete}
-        title="Delete Entry"
-        message={
-          deleteEntryTarget?.invoice?.invoice_number
-            ? `Delete this entry and revise linked invoice ${deleteEntryTarget.invoice.invoice_number}? This cannot be undone.`
-            : 'Delete this entry? This cannot be undone.'
-        }
-        confirmLabel="Delete"
-        tone="danger"
-      />
+      <EntryDeleteDialog entry={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={handleDeleted} />
     </PageLayout>
   )
 }

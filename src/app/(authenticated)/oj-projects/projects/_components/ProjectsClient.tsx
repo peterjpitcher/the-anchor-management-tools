@@ -121,10 +121,18 @@ export function ProjectsClient({ initialProjects, clients, loadError }: Projects
     return list
   }, [projects, search, statusFilter])
 
+  // Archived projects are not loaded until someone asks to see them.
+  const includeArchived = statusFilter === 'archived' || statusFilter === 'all'
+
   const reload = useCallback(async () => {
-    const res = await getProjects({ status: 'all' })
+    const res = await getProjects({ status: 'all', withDetails: true, includeArchived })
+    if (res.error) toast.error(res.error)
     if (res.projects) setProjects(res.projects)
-  }, [])
+  }, [includeArchived])
+
+  useEffect(() => {
+    if (includeArchived) void reload()
+  }, [includeArchived, reload])
 
   useEffect(() => {
     const editId = searchParams.get('edit')

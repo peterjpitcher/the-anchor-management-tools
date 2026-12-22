@@ -1,14 +1,14 @@
 'use server'
 
+import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { fromZonedTime } from 'date-fns-tz'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
-import { addMonthsToIsoDate, getTodayIsoDate, parseLondonDateTimeLocal, toLocalIsoDate } from '@/lib/dateUtils'
+import { getTodayIsoDate } from '@/lib/dateUtils'
 import { generatePhoneVariants } from '@/lib/utils'
 import { displayName } from '@/lib/employees/display-name'
 import {
@@ -20,7 +20,7 @@ import {
 } from '@/lib/vouchers/constants'
 import { normaliseVoucherNumberInput, isFullVoucherNumber } from '@/lib/vouchers/numbering'
 import { quickAddVoucherCustomer, QuickAddCustomerError } from '@/lib/vouchers/customer-quick-add'
-import { completedLondonDaysSince, ageBucket, humaniseAge } from '@/lib/vouchers/age'
+import { completedLondonDaysSince, humaniseAge } from '@/lib/vouchers/age'
 import { MAX_DISCOUNT_GIVEN_PENCE } from '@/lib/vouchers/discount'
 import {
   TILL_PRODUCT_LIST_UNREADABLE,
@@ -31,8 +31,7 @@ import {
   type RuleNames,
 } from '@/lib/vouchers/till-rules'
 import { getTillCatalogue } from '@/lib/till/catalogue'
-import { computeVoucherResults, RESULTS_WINDOW_MONTHS, type VoucherResults } from '@/lib/vouchers/results'
-import { countVoucherStatusesByType } from '@/lib/vouchers/status-counts'
+import { computeVoucherResultsFromGroups, resultsWindowStart, type ResultsGroupRow, type VoucherResults } from '@/lib/vouchers/results'
 import {
   mapVoucherRow,
   mapVoucherBatchRow,
@@ -1064,14 +1063,21 @@ export async function getTermsVersions(): Promise<{ success?: boolean; error?: s
   return { success: true, data: ((data ?? []) as TermsVersionRow[]).map(mapTermsVersionRow) }
 }
 
-interface SummaryVoucherRow {
-  status: VoucherStatus
+/** One row of voucher_summary_groups: the vouchers of one type, batch and status, counted. */
+interface SummaryGroupRow {
   type_id: string
-  value_pence: number | null
-  issued_at: string | null
-  expiry_date: string | null
-  redeemed_at: string | null
   batch_id: string
+  status: VoucherStatus
+  voucher_count: number
+  value_pence: number
+  age_0_30: number
+  age_31_90: number
+  age_91_180: number
+  age_181_plus: number
+  expiring_soon: number
+  redeemed_this_month: number
+  results_handed_out: number
+  results_past_due: number
 }
 
 /** The voucher type fields the overview reads; the copy, artwork and terms stay in the database. */
@@ -1127,57 +1133,47 @@ export async function getVoucherSummary(): Promise<{
   }))
   // A slip batch is made ready on the spot and holds vouchers that are never in stock, so it is
   // never counted as stock and never listed as "not yet printable".
+  const readyBatchIds = new Set(batches.filter((b) => b.pdfStatus === 'ready' && !b.slip).map((b) => b.id))
   const batchInfo = new Map(batches.map((b) => [b.id, { slip: b.slip, digital: b.digital }]))
 
   const todayIso = getTodayIsoDate()
   const monthStartIso = `${todayIso.slice(0, 7)}-01`
-  const expiryHorizon = addDaysIso(todayIso, 14)
-  const resultsWindowStartIso = addMonthsToIsoDate(todayIso, -RESULTS_WINDOW_MONTHS)
-  const londonMidnight = (isoDate: string) =>
-    (parseLondonDateTimeLocal(`${isoDate}T00:00:00`) ?? new Date(`${isoDate}T00:00:00Z`)).toISOString()
 
-  // The stock table is counts, one query per type and status, so the printed stock (most of the
-  // table) is never read row by row. Only the rows the other figures need are read: every voucher
-  // still out (value, age, expiry), every one handed out inside the results window, and every one
-  // redeemed this month. Ordered by id so each page is distinct.
-  let statusCounts: Awaited<ReturnType<typeof countVoucherStatusesByType>>
-  let vouchers: SummaryVoucherRow[]
+  // The counts come grouped by type, batch and status from the database (V1), instead of every
+  // voucher row being read in pages on each load. London dates throughout, today as the app sees it.
+  // Read in pages in a fixed order: the response cap applies to the grouped rows too, and many
+  // batches times a few statuses can pass it.
+  let groups: SummaryGroupRow[]
   try {
-    ;[statusCounts, vouchers] = await Promise.all([
-      countVoucherStatusesByType(admin, types.map((type) => type.id)),
-      fetchAllRows<SummaryVoucherRow>(
-        (from, to) =>
-          admin
-            .from('vouchers')
-            .select('status, type_id, value_pence, issued_at, expiry_date, redeemed_at, batch_id')
-            .or(
-              [
-                'status.eq.issued',
-                `issued_at.gte."${londonMidnight(resultsWindowStartIso)}"`,
-                `redeemed_at.gte."${londonMidnight(monthStartIso)}"`,
-              ].join(',')
-            )
-            .order('id', { ascending: true })
-            .range(from, to),
-        { maxRows: 50_000, label: 'voucher summary' }
-      ),
-    ])
-  } catch {
+    groups = await fetchAllRows<SummaryGroupRow>(
+      (from, to) =>
+        admin
+          .rpc('voucher_summary_groups', {
+            p_today: todayIso,
+            p_results_from: resultsWindowStart(todayIso),
+          })
+          .order('type_id', { ascending: true })
+          .order('batch_id', { ascending: true, nullsFirst: true })
+          .order('status', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: SummaryGroupRow[] | null; error: { message: string } | null }>,
+      { label: 'voucher summary groups' },
+    )
+  } catch (error) {
+    console.error('[vouchers] Could not load the voucher summary groups:', error)
     return { error: 'Could not load vouchers.' }
   }
 
   const stockByType = new Map<string, VoucherStockRow>()
   for (const type of types) {
-    const counts = statusCounts.get(type.id)
     stockByType.set(type.id, {
       typeId: type.id,
       displayTitle: type.displayTitle,
       valuePence: type.valuePence,
-      inStock: counts?.inStock ?? 0,
-      issued: counts?.issued ?? 0,
-      redeemed: counts?.redeemed ?? 0,
-      expired: counts?.expired ?? 0,
-      cancelled: counts?.cancelled ?? 0,
+      inStock: 0,
+      issued: 0,
+      redeemed: 0,
+      expired: 0,
+      cancelled: 0,
       lowStock: false,
       digitalOnly: type.digitalOnly,
     })
@@ -1192,22 +1188,37 @@ export async function getVoucherSummary(): Promise<{
   let redeemedThisMonth = 0
   let outstandingValuePence = 0
   let expiringSoon = 0
+  const resultGroups: ResultsGroupRow[] = []
 
-  for (const row of vouchers) {
-    if (row.status === 'issued') {
-      outstandingValuePence += row.value_pence ?? 0
-      if (row.issued_at) {
-        bucketCounts[ageBucket(completedLondonDaysSince(row.issued_at))] += 1
-      }
-      if (row.expiry_date && row.expiry_date >= todayIso && row.expiry_date <= expiryHorizon) {
-        expiringSoon += 1
-      }
+  for (const group of groups) {
+    const count = Number(group.voucher_count) || 0
+    const stock = stockByType.get(group.type_id)
+    if (stock) {
+      if (group.status === 'generated' && readyBatchIds.has(group.batch_id)) stock.inStock += count
+      if (group.status === 'issued') stock.issued += count
+      if (group.status === 'redeemed') stock.redeemed += count
+      if (group.status === 'expired') stock.expired += count
+      if (group.status === 'cancelled') stock.cancelled += count
     }
 
-    if (row.status === 'redeemed' && row.redeemed_at) {
-      const redeemedLondon = toLocalIsoDate(new Date(row.redeemed_at))
-      if (redeemedLondon >= monthStartIso && redeemedLondon <= todayIso) redeemedThisMonth += 1
+    if (group.status === 'issued') {
+      outstandingValuePence += Number(group.value_pence) || 0
+      bucketCounts['0-30'] += Number(group.age_0_30) || 0
+      bucketCounts['31-90'] += Number(group.age_31_90) || 0
+      bucketCounts['91-180'] += Number(group.age_91_180) || 0
+      bucketCounts['181+'] += Number(group.age_181_plus) || 0
+      expiringSoon += Number(group.expiring_soon) || 0
     }
+
+    if (group.status === 'redeemed') redeemedThisMonth += Number(group.redeemed_this_month) || 0
+
+    resultGroups.push({
+      status: group.status,
+      type_id: group.type_id,
+      batch_id: group.batch_id,
+      handedOut: Number(group.results_handed_out) || 0,
+      pastDue: Number(group.results_past_due) || 0,
+    })
   }
 
   const stock = Array.from(stockByType.values()).map((row) => ({
@@ -1256,33 +1267,8 @@ export async function getVoucherSummary(): Promise<{
       todayIso,
       monthStartIso,
       notPrintable,
-      results: computeVoucherResults(vouchers, batchInfo, types, todayIso),
+      results: computeVoucherResultsFromGroups(resultGroups, batchInfo, types, todayIso),
     },
-  }
-}
-
-/**
- * Printed cards in stock for each voucher type, keyed by type id: the one figure the Generate tab
- * shows. Count queries only (no voucher rows), so it stays quick however many vouchers exist.
- * Read-only; needs vouchers:manage.
- */
-export async function getVoucherInStockByType(
-  typeIds: string[]
-): Promise<{ success?: boolean; error?: string; data?: Record<string, number> }> {
-  const ctx = await requireVouchersManage()
-  if (!ctx) return { error: 'You do not have permission to view vouchers.' }
-
-  const ids = z.array(z.string().uuid()).max(100).safeParse(typeIds)
-  if (!ids.success) return { error: 'Invalid voucher types.' }
-
-  try {
-    const counts = await countVoucherStatusesByType(createAdminClient(), ids.data, ['inStock'])
-    return {
-      success: true,
-      data: Object.fromEntries(Array.from(counts.entries()).map(([typeId, row]) => [typeId, row.inStock])),
-    }
-  } catch {
-    return { error: 'Could not count voucher stock.' }
   }
 }
 

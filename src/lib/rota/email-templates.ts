@@ -23,12 +23,28 @@ export type PayrollEmployeeSummary = {
   plannedHours: number;
   actualHours: number;
   hourlyRate: number | null;
+  /**
+   * Every base rate the employee was paid at this month, lowest first. More than one (a birthday,
+   * a rate change mid-month) means hours times one rate would not give their pay, so the email
+   * says so. Absent on snapshots frozen before this was added.
+   */
+  hourlyRates?: number[];
   totalPay: number | null; // null for salaried; premium-inclusive when set
   // Premium-rate breakdown (optional for backward compatibility with snapshots
   // frozen before the premium feature — treated as no premium when absent).
   standardHours?: number; // hours paid at the base rate
   premiumHours?: number;  // hours paid at the premium (effective) rate
 };
+
+/**
+ * The rate shown for an employee in the accountant email: one rate, or "Varies" with each rate
+ * when they were paid at more than one this month.
+ */
+export function payrollRateLabel(e: Pick<PayrollEmployeeSummary, 'hourlyRate' | 'hourlyRates'>): string {
+  const rates = e.hourlyRates ?? [];
+  if (rates.length > 1) return `Varies (${rates.map(r => `£${r.toFixed(2)}`).join(', ')})`;
+  return `£${(rates[0] ?? e.hourlyRate ?? 0).toFixed(2)}`;
+}
 
 export type LeavingEmployee = {
   name: string;
@@ -486,7 +502,7 @@ export function buildEarningsAlertEmailHtml(
           <thead>
             <tr style="background:${STAFF.dangerBorder}">
               <th style="padding:10px 14px;text-align:left;color:${STAFF.dangerFg}">Employee</th>
-              <th style="padding:10px 14px;text-align:right;color:${STAFF.dangerFg}">Total Earned</th>
+              <th style="padding:10px 14px;text-align:right;color:${STAFF.dangerFg}">Total Earned (incl. 12.07% holiday pay)</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
@@ -527,7 +543,7 @@ export function buildPayrollEmailHtml(
         <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border}">${e.name}</td>
         <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border};text-align:right">${standardHours.toFixed(2)}</td>
         <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border};text-align:right">${premiumHours.toFixed(2)}</td>
-        <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border};text-align:right">£${(e.hourlyRate ?? 0).toFixed(2)}</td>
+        <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border};text-align:right">${payrollRateLabel(e)}</td>
         <td style="padding:8px 12px;border-bottom:1px solid ${STAFF.border};text-align:right"><strong>£${(e.totalPay ?? 0).toFixed(2)}</strong></td>
       </tr>
     `;

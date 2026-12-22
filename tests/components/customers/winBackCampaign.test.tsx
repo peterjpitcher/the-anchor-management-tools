@@ -34,7 +34,7 @@ describe('win-back campaign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('42 customers')).toBeInTheDocument()
-    // The count and the button come from the same preview answer but can render a tick apart.
+    // The count shows a render before Send enables, so wait for Send itself (it failed CI under load).
     await waitFor(() => expect(send).toBeEnabled())
     expect(send).toHaveClass('bg-danger')
 

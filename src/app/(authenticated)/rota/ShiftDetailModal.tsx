@@ -242,6 +242,9 @@ export default function ShiftDetailModal({
         premium_reason: premiumFields.values.premiumReason,
         premium_start_time: premiumFields.values.premiumStartTime,
         premium_end_time: premiumFields.values.premiumEndTime,
+      }, {
+        // Refused if another manager has saved this shift since it was loaded.
+        expectedUpdatedAt: shift.updated_at ?? null,
       });
       if (!result.success) { toast.error(result.error); return; }
       toast.success('Shift updated');

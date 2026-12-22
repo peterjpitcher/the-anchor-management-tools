@@ -90,14 +90,31 @@ export interface ExpenseInsightsData {
 // Validation schemas
 // ---------------------------------------------------------------------------
 
+/** The largest value a numeric(10,2) column holds. */
+const MAX_MONEY = 99_999_999.99
+
+/** True when the number has no more than two decimal places (allowing for float noise). */
+function hasAtMostTwoDecimals(value: number): boolean {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
+}
+
+const moneySchema = (label: string) =>
+  z
+    .number({ invalid_type_error: `${label} must be a number` })
+    .finite(`${label} must be a number`)
+    .max(MAX_MONEY, `${label} is too large`)
+    .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimal places`)
+
+const expenseIdSchema = z.string().uuid('Invalid expense ID')
+
 const expenseSchema = z
   .object({
     expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format'),
     company_ref: z.string().min(1, 'Company/ref is required').max(200, 'Max 200 characters'),
     justification: z.string().min(1, 'Justification is required').max(500, 'Max 500 characters'),
-    amount: z.number().positive('Amount must be greater than 0'),
+    amount: moneySchema('Amount').refine((value) => value > 0, 'Amount must be greater than 0'),
     vat_applicable: z.boolean(),
-    vat_amount: z.number().min(0, 'VAT amount must be >= 0'),
+    vat_amount: moneySchema('VAT amount').refine((value) => value >= 0, 'VAT amount must be >= 0'),
     notes: z.string().max(2000, 'Max 2000 characters').nullable().optional(),
   })
   .superRefine((value, ctx) => {
@@ -142,6 +159,15 @@ async function requireExpensePermission(action: 'view' | 'manage'): Promise<{
   return { userId: user.id, userEmail: user.email ?? '' }
 }
 
+/** The columns the expense list maps, plus the file ids it counts. */
+const EXPENSE_LIST_COLUMNS =
+  'id, expense_date, company_ref, justification, amount, vat_applicable, vat_amount, notes, created_by, created_at, updated_at, expense_files(id)'
+
+/** Make a search term match literally inside an ILIKE pattern. */
+function escapeLikePattern(term: string): string {
+  return term.replace(/[\\%_]/g, (char) => `\\${char}`)
+}
+
 function revalidateExpensePaths(): void {
   revalidatePath('/expenses')
 }
@@ -150,84 +176,51 @@ function revalidateExpensePaths(): void {
 // QUERIES
 // ---------------------------------------------------------------------------
 
-const EXPENSES_PAGE_SIZE = 50
-const MAX_EXPENSES_PAGE_SIZE = 200
-
-/** The columns the expense list draws, plus the receipt count. */
-const EXPENSE_LIST_COLUMNS =
-  'id, expense_date, company_ref, justification, amount, vat_applicable, vat_amount, notes, created_by, created_at, updated_at, expense_files(count)'
-
-export interface ExpenseListQuery extends ExpenseFilters {
-  /** 1-based page number. */
-  page?: number
-  pageSize?: number
-}
-
-export interface ExpensePage {
-  expenses: Expense[]
-  total: number
-  page: number
-  pageSize: number
-}
-
-/** A PostgREST `expense_files(count)` embed comes back as `[{ count: n }]`. */
-function embeddedFileCount(value: unknown): number {
-  if (Array.isArray(value)) {
-    const first = value[0] as { count?: unknown } | undefined
-    if (first && typeof first.count === 'number') return first.count
-    return value.length
-  }
-  return 0
-}
-
-/** Escape the LIKE wildcards in a search so "50%" matches the text, not everything. */
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (match) => `\\${match}`)
-}
-
 /**
- * One page of expenses, newest first, filtered on the server by date range and company.
- * Each expense carries file_count, counted by the database. `total` is the number of expenses
- * matching the filters, for the pager. The quarter figures come from getExpenseStats.
+ * Fetch expenses with optional date range and company search filters.
+ * Includes a file_count for each expense.
  */
 export async function getExpenses(
-  query: ExpenseListQuery = {}
-): Promise<{ success: boolean; data?: Expense[]; total?: number; page?: number; pageSize?: number; error?: string }> {
+  filters: ExpenseFilters = {}
+): Promise<{ success: boolean; data?: Expense[]; error?: string }> {
   try {
     await requireExpensePermission('view')
     const supabase = await createClient()
 
-    const pageSize = Math.min(Math.max(Math.floor(query.pageSize ?? EXPENSES_PAGE_SIZE), 1), MAX_EXPENSES_PAGE_SIZE)
-    const page = Math.max(Math.floor(query.page ?? 1), 1)
-    const from = (page - 1) * pageSize
+    // Supabase stops at 1,000 rows without saying so, so every page is read. The order ends on
+    // `id` so the page boundaries neither overlap nor skip when several expenses share a date.
+    // The query is rebuilt for each page because a Supabase builder runs only once.
+    let data: Record<string, unknown>[]
+    try {
+      data = await fetchAllRows<Record<string, unknown>>(
+        (from, to) => {
+          let query = supabase
+            .from('expenses')
+            .select(EXPENSE_LIST_COLUMNS)
+            .order('expense_date', { ascending: false })
+            .order('id', { ascending: false })
 
-    // The order ends on `id` so pages neither overlap nor skip when several expenses share a date.
-    let builder = supabase
-      .from('expenses')
-      .select(EXPENSE_LIST_COLUMNS, { count: 'exact' })
-      .order('expense_date', { ascending: false })
-      .order('id', { ascending: false })
+          if (filters.dateFrom) {
+            query = query.gte('expense_date', filters.dateFrom)
+          }
+          if (filters.dateTo) {
+            query = query.lte('expense_date', filters.dateTo)
+          }
+          const companySearch = filters.companySearch?.trim()
+          if (companySearch) {
+            query = query.ilike('company_ref', `%${escapeLikePattern(companySearch)}%`)
+          }
 
-    if (query.dateFrom) {
-      builder = builder.gte('expense_date', query.dateFrom)
-    }
-    if (query.dateTo) {
-      builder = builder.lte('expense_date', query.dateTo)
-    }
-    const search = query.companySearch?.trim()
-    if (search) {
-      builder = builder.ilike('company_ref', `%${escapeLikePattern(search)}%`)
-    }
-
-    const { data, error, count } = await builder.range(from, from + pageSize - 1)
-
-    if (error) {
-      logger.error('Failed to fetch expenses', { error: new Error(error.message) })
+          return query.range(from, to)
+        },
+        { label: 'expenses' }
+      )
+    } catch (error) {
+      logger.error('Failed to fetch expenses', { error: error instanceof Error ? error : new Error(String(error)) })
       return { success: false, error: 'Failed to fetch expenses' }
     }
 
-    const rows = (data ?? []) as unknown as Record<string, unknown>[]
-    const expenses: Expense[] = rows.map((row) => ({
+    const expenses: Expense[] = data.map((row: Record<string, unknown>) => ({
       id: row.id as string,
       expense_date: row.expense_date as string,
       company_ref: row.company_ref as string,
@@ -239,10 +232,10 @@ export async function getExpenses(
       created_by: (row.created_by as string | null) ?? null,
       created_at: row.created_at as string,
       updated_at: row.updated_at as string,
-      file_count: embeddedFileCount(row.expense_files),
+      file_count: Array.isArray(row.expense_files) ? row.expense_files.length : 0,
     }))
 
-    return { success: true, data: expenses, total: count ?? expenses.length, page, pageSize }
+    return { success: true, data: expenses }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch expenses'
     return { success: false, error: message }
@@ -277,25 +270,18 @@ export async function getExpenseStats(): Promise<{
     const qEndStr = `${year}-${String(quarterMonth + 3).padStart(2, '0')}-${String(qEndDate.getDate()).padStart(2, '0')}`
 
     // Fetch all expenses for this quarter with file info
-    // Paged so a busy quarter is never cut off at 1,000 rows; receipts are counted, not read.
-    let rows: Array<{ amount: unknown; vat_applicable: unknown; vat_amount: unknown; company_ref: unknown; expense_files: unknown }>
-    try {
-      rows = await fetchAllRows(
-        (from, to) =>
-          supabase
-            .from('expenses')
-            .select('id, amount, vat_applicable, vat_amount, company_ref, expense_files(count)')
-            .gte('expense_date', qStartStr)
-            .lte('expense_date', qEndStr)
-            .order('id', { ascending: true })
-            .range(from, to),
-        { label: 'expense stats' }
-      )
-    } catch (error) {
-      logger.error('Failed to fetch expense stats', { error: error instanceof Error ? error : new Error(String(error)) })
+    const { data, error } = await supabase
+      .from('expenses')
+      .select('id, amount, vat_applicable, vat_amount, company_ref, expense_files(id)')
+      .gte('expense_date', qStartStr)
+      .lte('expense_date', qEndStr)
+
+    if (error) {
+      logger.error('Failed to fetch expense stats', { error: error as unknown as Error })
       return { success: false, error: 'Failed to fetch expense stats' }
     }
 
+    const rows = data ?? []
     let quarterTotal = 0
     let vatReclaimable = 0
     let missingReceipts = 0
@@ -309,7 +295,8 @@ export async function getExpenseStats(): Promise<{
       }
       const supplier = String(row.company_ref ?? '').trim() || 'Unknown supplier'
       supplierTotals.set(supplier, (supplierTotals.get(supplier) ?? 0) + amount)
-      if (embeddedFileCount(row.expense_files) === 0) {
+      const fileCount = Array.isArray(row.expense_files) ? row.expense_files.length : 0
+      if (fileCount === 0) {
         missingReceipts++
       }
     }
@@ -412,6 +399,7 @@ export async function updateExpense(formData: {
 
     const { id, ...rest } = formData
     if (!id) return { error: 'Expense ID is required' }
+    if (!expenseIdSchema.safeParse(id).success) return { error: 'Invalid expense ID' }
 
     const parsed = expenseSchema.safeParse(rest)
     if (!parsed.success) {
@@ -419,7 +407,7 @@ export async function updateExpense(formData: {
     }
 
     const supabase = await createClient()
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from('expenses')
       .update({
         expense_date: parsed.data.expense_date,
@@ -431,10 +419,16 @@ export async function updateExpense(formData: {
         notes: parsed.data.notes ?? null,
       })
       .eq('id', id)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       logger.error('Failed to update expense', { error: error as unknown as Error })
       return { error: 'Failed to update expense' }
+    }
+    // No row matched: the expense was deleted (or never existed), so nothing was saved.
+    if (!updated) {
+      return { error: 'Expense not found' }
     }
 
     await logAuditEvent({
@@ -464,6 +458,7 @@ export async function deleteExpense(
   try {
     const { userId } = await requireExpensePermission('manage')
     if (!id) return { error: 'Expense ID is required' }
+    if (!expenseIdSchema.safeParse(id).success) return { error: 'Invalid expense ID' }
 
     const supabase = await createClient()
 
@@ -529,6 +524,7 @@ export async function uploadExpenseFile(
 
     const expenseId = formData.get('expense_id') as string | null
     if (!expenseId) return { error: 'Expense ID is required' }
+    if (!expenseIdSchema.safeParse(expenseId).success) return { error: 'Invalid expense ID' }
 
     const supabase = await createClient()
 
@@ -627,6 +623,26 @@ export async function uploadExpenseFile(
           throw new Error(`Failed to record metadata for "${file.name}"`)
         }
 
+        // The count check above can race another upload to the same expense, so the limit is
+        // checked again now this file is recorded. Over the limit, this file is taken back out.
+        const { count: countAfter, error: countAfterError } = await supabase
+          .from('expense_files')
+          .select('id', { count: 'exact', head: true })
+          .eq('expense_id', expenseId)
+
+        if (!countAfterError && (countAfter ?? 0) > MAX_FILES_PER_EXPENSE) {
+          const { error: rollbackError } = await supabase.from('expense_files').delete().eq('id', record.id)
+          if (rollbackError) {
+            logger.error('Failed to take back an expense file over the limit', {
+              error: rollbackError as unknown as Error,
+              metadata: { expense_id: expenseId, file_id: record.id },
+            })
+          } else {
+            await supabase.storage.from(EXPENSE_RECEIPTS_BUCKET).remove([storagePath])
+          }
+          throw new Error(`Maximum ${MAX_FILES_PER_EXPENSE} files per expense: "${file.name}" was not added`)
+        }
+
         return record as ExpenseFile
       })
     )
@@ -688,6 +704,7 @@ export async function deleteExpenseFile(
   try {
     const { userId } = await requireExpensePermission('manage')
     if (!fileId) return { error: 'File ID is required' }
+    if (!z.string().uuid().safeParse(fileId).success) return { error: 'Invalid file ID' }
 
     const supabase = await createClient()
 
@@ -702,20 +719,8 @@ export async function deleteExpenseFile(
       return { error: 'File not found' }
     }
 
-    // Delete from storage
-    const { error: storageError } = await supabase.storage
-      .from(EXPENSE_RECEIPTS_BUCKET)
-      .remove([file.storage_path])
-
-    if (storageError) {
-      logger.error('Failed to delete expense file from storage', {
-        error: storageError as unknown as Error,
-        metadata: { file_id: fileId, path: file.storage_path },
-      })
-      // Continue to delete DB record even if storage fails
-    }
-
-    // Delete DB record
+    // Delete the DB record first. If that fails the file is still listed and still opens; deleting
+    // the stored file first would leave a listed receipt that no longer opens.
     const { error: deleteError } = await supabase
       .from('expense_files')
       .delete()
@@ -726,6 +731,18 @@ export async function deleteExpenseFile(
         error: deleteError as unknown as Error,
       })
       return { error: 'Failed to delete file record' }
+    }
+
+    // Then the stored file. A failure here only leaves an unlisted object behind.
+    const { error: storageError } = await supabase.storage
+      .from(EXPENSE_RECEIPTS_BUCKET)
+      .remove([file.storage_path])
+
+    if (storageError) {
+      logger.error('Failed to delete expense file from storage', {
+        error: storageError as unknown as Error,
+        metadata: { file_id: fileId, path: file.storage_path },
+      })
     }
 
     await logAuditEvent({
@@ -756,6 +773,7 @@ export async function getExpenseFiles(
   try {
     await requireExpensePermission('view')
     if (!expenseId) return { success: false, error: 'Expense ID is required' }
+    if (!expenseIdSchema.safeParse(expenseId).success) return { success: false, error: 'Invalid expense ID' }
 
     const supabase = await createClient()
 
@@ -817,8 +835,15 @@ export async function getExpenseInsights(
     await requireExpensePermission('view')
     const supabase = await createClient()
 
-    // Every expense, not the first 1,000 Supabase hands over, so the totals are complete.
-    let data: Array<{ expense_date: string; amount: unknown; vat_applicable: unknown; vat_amount: unknown; company_ref: unknown }>
+    // Every expense, read in pages: an unpaged select stops silently at 1,000 rows. `id` breaks
+    // ties between expenses on the same date so pages neither overlap nor skip.
+    let data: Array<{
+      expense_date: string
+      amount: number | string
+      vat_applicable: boolean
+      vat_amount: number | string
+      company_ref: string
+    }>
     try {
       data = await fetchAllRows(
         (from, to) =>
@@ -831,7 +856,9 @@ export async function getExpenseInsights(
         { label: 'expense insights' }
       )
     } catch (error) {
-      logger.error('Failed to fetch expense insights', { error: error instanceof Error ? error : new Error(String(error)) })
+      logger.error('Failed to fetch expense insights', {
+        error: error instanceof Error ? error : new Error(String(error)),
+      })
       return { success: false, error: 'Failed to fetch expense insights' }
     }
 

@@ -439,12 +439,17 @@ function makeAdmin(options: {
       return {
         delete: vi.fn().mockReturnValue({
           eq: vi.fn().mockImplementation((_yearCol: string, year: number) => ({
-            eq: vi.fn().mockImplementation((_monthCol: string, month: number) => {
-              approvalDeletes.push({ year, month })
-              return Promise.resolve({ error: options.approvalDeleteError ? DB_REFUSAL : null })
-            }),
+            eq: vi.fn().mockImplementation((_monthCol: string, month: number) => ({
+              // Only an approval not yet emailed is deleted.
+              is: vi.fn().mockImplementation(() => {
+                approvalDeletes.push({ year, month })
+                return Promise.resolve({ error: options.approvalDeleteError ? DB_REFUSAL : null })
+              }),
+            })),
           })),
         }),
+        // No sent approval is left, so nothing is marked stale.
+        select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) }) }) }),
       }
     }
     return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis() }

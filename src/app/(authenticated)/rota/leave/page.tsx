@@ -2,8 +2,8 @@ import { checkUserPermission } from '@/app/actions/rbac';
 import { redirect } from 'next/navigation';
 import { Alert, Card, Empty, PageLayout, Section } from '@/ds';
 import { createClient } from '@/lib/supabase/server';
-import { getLeaveRequests, getHolidayUsage } from '@/app/actions/leave';
-import { readRotaSettings } from '@/lib/rota/rota-settings';
+import { getLeaveRequests, getHolidayUsageForEmployees } from '@/app/actions/leave';
+import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import LeaveManagerClient from './LeaveManagerClient';
 import { getRotaNavItems } from '../_shared/nav';
 import { displayName } from '@/lib/employees/display-name';
@@ -30,7 +30,7 @@ export default async function LeaveManagementPage() {
       .select('employee_id, first_name, last_name, preferred_name')
       .order('first_name'),
     getRotaNavItems(),
-    readRotaSettings(),
+    loadRotaSettings(),
   ]);
 
   // A failed load shows the error, never an empty list.
@@ -42,20 +42,13 @@ export default async function LeaveManagementPage() {
     employeeMap[e.employee_id] = displayName(e, 'Unknown');
   });
 
-  // Fetch holiday usage for each unique employee+year combination in requests
+  // Holiday usage for every employee and year in the list, in one batched read.
   const uniquePairs = [
-    ...new Map(requests.map(r => [`${r.employee_id}:${r.holiday_year}`, { employeeId: r.employee_id, year: r.holiday_year }])).values(),
+    ...new Map(requests.map(r => [`${r.employee_id}:${r.holiday_year}`, { employeeId: r.employee_id, holidayYear: r.holiday_year }])).values(),
   ];
-  const usageResults = await Promise.all(
-    uniquePairs.map(({ employeeId, year }) => getHolidayUsage(employeeId, year)),
-  );
-  const usageMap: Record<string, { count: number; allowance: number }> = {};
-  uniquePairs.forEach(({ employeeId, year }, i) => {
-    const result = usageResults[i];
-    if (result?.success) {
-      usageMap[`${employeeId}:${year}`] = { count: result.count, allowance: result.allowance };
-    }
-  });
+  const usageResult = await getHolidayUsageForEmployees(uniquePairs);
+  const usageMap = usageResult.success ? usageResult.usage : {};
+  const requestDays = usageResult.success ? usageResult.requestDays : {};
 
   const pendingCount = requests.filter(r => r.status === 'pending').length;
 
@@ -69,9 +62,13 @@ export default async function LeaveManagementPage() {
         missing={requestsResult.success && employeesError ? ['staff names'] : []}
         consequence="requests may show as Unknown employee"
       />
+      <PartialLoadAlert
+        missing={requestsResult.success && !usageResult.success ? ['holiday totals'] : []}
+        consequence="allowance used is not shown, so check it on the employee's Holidays tab before approving"
+      />
       <Section
         title="Holiday Requests"
-        description="Review and approve employee holiday requests. Approved leave appears as an overlay on the weekly rota."
+        description="Review and approve employee holiday requests. Shows every pending request and everything from this holiday year; older years are on each employee's Holidays tab. Approved leave appears as an overlay on the weekly rota."
       >
         {!requestsResult.success ? (
           <Alert tone="danger" title="Could not load leave requests">
@@ -88,6 +85,7 @@ export default async function LeaveManagementPage() {
             canApprove={canApprove}
             canEdit={canEdit}
             usageMap={usageMap}
+            requestDays={requestDays}
             holidayYearStart={{
               holidayYearStartMonth: rotaSettings.holidayYearStartMonth,
               holidayYearStartDay: rotaSettings.holidayYearStartDay,

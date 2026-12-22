@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { getQuote, updateQuoteStatus, convertQuoteToInvoice, deleteQuote } from '@/app/actions/quotes'
+import { getQuote, updateQuoteStatus, deleteQuote } from '@/app/actions/quotes'
+import { calculateInvoiceTotals } from '@/lib/invoiceCalculations'
 import { EmailQuoteModal } from '@/components/modals/EmailQuoteModal'
 import type { QuoteWithDetails, QuoteStatus } from '@/types/invoices'
 import {
@@ -94,39 +95,6 @@ export default function QuoteDetailClient({ initialQuote, emailConfigured }: Quo
     }
   }
 
-  async function handleConvertToInvoice() {
-    if (!quote) return
-    if (!canCreate) {
-      toast.error('You do not have permission to convert quotes')
-      return
-    }
-
-    if (quote.status !== 'accepted') {
-      setError('Only accepted quotes can be converted to invoices')
-      return
-    }
-
-    setProcessing(true)
-    setError(null)
-
-    try {
-      const result = await convertQuoteToInvoice(quote.id)
-      if (result.error) {
-        throw new Error(result.error)
-      }
-
-      if (result.invoice) {
-        toast.success('Quote converted to invoice successfully')
-        router.push(`/invoices/${result.invoice.id}`)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to convert to invoice')
-      toast.error('Failed to convert quote to invoice')
-    } finally {
-      setProcessing(false)
-    }
-  }
-
   async function handleDelete() {
     if (!quote || processing) return
     if (!canDelete) {
@@ -161,23 +129,24 @@ export default function QuoteDetailClient({ initialQuote, emailConfigured }: Quo
   const isExpired = quote.status === 'expired' || 
     (quote.status === 'sent' && new Date(quote.valid_until) < new Date())
 
-  // Calculate totals for display
-  const subtotal = quote.line_items?.reduce((acc, item) => {
-    const lineSubtotal = item.quantity * item.unit_price
-    const lineDiscount = lineSubtotal * (item.discount_percentage / 100)
-    return acc + (lineSubtotal - lineDiscount)
-  }, 0) || 0
-
-  const quoteDiscount = subtotal * (quote.quote_discount_percentage / 100)
-
-  const vat = quote.line_items?.reduce((acc, item) => {
-    const itemSubtotal = item.quantity * item.unit_price
-    const itemDiscount = itemSubtotal * (item.discount_percentage / 100)
-    const itemAfterDiscount = itemSubtotal - itemDiscount
-    const itemShare = subtotal > 0 ? itemAfterDiscount / subtotal : 0
-    const itemAfterQuoteDiscount = itemAfterDiscount - (quoteDiscount * itemShare)
-    return acc + (itemAfterQuoteDiscount * (item.vat_rate / 100))
-  }, 0) || 0
+  // Totals from the shared calculation, so the page shows exactly what the PDF and the saved
+  // figures use (VAT rounded per line, then summed).
+  const quoteTotals = calculateInvoiceTotals(
+    (quote.line_items || []).map((item) => ({
+      quantity: Number(item.quantity),
+      unit_price: Number(item.unit_price),
+      discount_percentage: Number(item.discount_percentage || 0),
+      vat_rate: Number(item.vat_rate),
+    })),
+    Number(quote.quote_discount_percentage || 0)
+  )
+  const subtotal = quoteTotals.subtotalBeforeInvoiceDiscount
+  const quoteDiscount = quoteTotals.invoiceDiscountAmount
+  const vat = quoteTotals.vatAmount
+  const lineTotalById = new Map<string, number>()
+  ;(quote.line_items || []).forEach((item, index) => {
+    lineTotalById.set(item.id, quoteTotals.lineBreakdown[index]?.total ?? 0)
+  })
 
   // Page-level actions in priority order: the first ones show, the rest go in the "More" menu
   // (DetailHeaderActions). Edit and the next step come first, the destructive delete after the
@@ -250,22 +219,15 @@ export default function QuoteDetailClient({ initialQuote, emailConfigured }: Quo
         label: 'Convert to Invoice',
         icon: 'fileText' as const,
         tone: 'primary' as const,
-        onSelect: () => void handleConvertToInvoice(),
+        // The convert page shows what will be invoiced and asks before creating it.
+        href: `/quotes/${quote.id}/convert`,
         disabled: processing || !canCreate,
         title: !canCreate ? 'You need invoice create permission to convert quotes.' : undefined,
       }]
       : []),
   ]
 
-  const lineTotal = (it: { quantity: number; unit_price: number; discount_percentage: number; vat_rate: number }) => {
-    const lineSubtotal = it.quantity * it.unit_price
-    const lineDiscount = lineSubtotal * (it.discount_percentage / 100)
-    const lineAfterDiscount = lineSubtotal - lineDiscount
-    const itemShare = subtotal > 0 ? lineAfterDiscount / subtotal : 0
-    const lineAfterQuoteDiscount = lineAfterDiscount - (quoteDiscount * itemShare)
-    const lineVat = lineAfterQuoteDiscount * (it.vat_rate / 100)
-    return lineAfterQuoteDiscount + lineVat
-  }
+  const lineTotal = (it: { id: string }) => lineTotalById.get(it.id) ?? 0
 
   return (
     <PageLayout

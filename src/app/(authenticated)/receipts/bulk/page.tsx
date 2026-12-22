@@ -39,6 +39,15 @@ export default async function ReceiptsBulkPage({ searchParams }: PageProps) {
   const onlyUnclassified = resolvedParams?.all === '1' ? false : true
   const useFuzzyGrouping = resolvedParams?.fuzzy === '1'
 
+  // The suggestions do not depend on the groups, so both are read at once. The suggestions action
+  // never throws: it returns an error the card shows, and the rest of the page still works.
+  const proposalsPromise = getReceiptCategoryProposals().catch((error: unknown) => {
+    console.error('Failed to load suggested categories for bulk review', error)
+    return { groups: undefined, error: 'The suggested categories could not be loaded.' } as Awaited<
+      ReturnType<typeof getReceiptCategoryProposals>
+    >
+  })
+
   let data
   let loadError: string | null = null
 
@@ -77,9 +86,7 @@ export default async function ReceiptsBulkPage({ searchParams }: PageProps) {
     )
   }
 
-  // Read apart from the groups below: if the suggestions cannot be loaded the page says so and
-  // the rest of it still works.
-  const proposals = await getReceiptCategoryProposals()
+  const proposals = await proposalsPromise
 
   const filters = {
     limit: data.config.limit,

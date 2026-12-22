@@ -7,15 +7,15 @@ vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/current-user', () => ({ getCurrentUser: vi.fn() }))
-vi.mock('@/lib/rota/rota-settings', () => ({
+vi.mock('@/lib/rota/settings-loader', () => ({
   MANAGER_EMAIL_SETTING_KEY: 'rota_manager_email',
-  readRotaSettings: vi.fn(),
+  loadRotaSettings: vi.fn(),
 }))
 
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/supabase/current-user'
-import { readRotaSettings } from '@/lib/rota/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { getRotaSettings } from '@/app/actions/rota-settings'
 import { getSiteSettings } from '@/app/actions/site-settings'
 
@@ -29,12 +29,12 @@ describe('settings reads', () => {
   it('getRotaSettings refuses someone without a settings permission', async () => {
     mockedPermission.mockResolvedValue(false)
     await expect(getRotaSettings()).rejects.toThrow('Insufficient permissions')
-    expect(readRotaSettings).not.toHaveBeenCalled()
+    expect(loadRotaSettings).not.toHaveBeenCalled()
   })
 
-  it('getRotaSettings answers someone with settings view', async () => {
-    mockedPermission.mockImplementation(async (_module: string, action: string) => action === 'view')
-    ;(readRotaSettings as Mock).mockResolvedValue({ managerEmail: 'm@example.com' })
+  it('getRotaSettings answers someone with settings manage', async () => {
+    mockedPermission.mockImplementation(async (_module: string, action: string) => action === 'manage')
+    ;(loadRotaSettings as Mock).mockResolvedValue({ managerEmail: 'm@example.com' })
     await expect(getRotaSettings()).resolves.toEqual({ managerEmail: 'm@example.com' })
   })
 

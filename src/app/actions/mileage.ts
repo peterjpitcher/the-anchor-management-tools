@@ -286,7 +286,13 @@ interface MileageDestinationBreakdown {
 }
 
 export interface MileageInsightsData {
+  /** Bars for the granularity asked for. */
   bars: MileageInsightBar[]
+  /**
+   * Bars for every granularity, worked out from the same single read, so the insights page can
+   * switch period without reading every trip again.
+   */
+  barsByGranularity: Record<MileageGranularity, MileageInsightBar[]>
   totals: { totalMiles: number; totalAmountDue: number; tripCount: number }
   byDestination: MileageDestinationBreakdown[]
 }
@@ -1200,6 +1206,10 @@ export async function deleteDestination(
 ): Promise<{ success?: boolean; error?: string }> {
   try {
     const { userId } = await requireMileagePermission('manage')
+    // The id goes into a PostgREST `.or()` filter string below, so it must be a plain UUID.
+    if (!z.string().uuid().safeParse(id).success) {
+      return { error: 'Invalid destination ID' }
+    }
     const db = createAdminClient()
 
     // Check if destination is home base
@@ -1515,9 +1525,45 @@ async function cacheDistances(
 // INSIGHTS
 // ---------------------------------------------------------------------------
 
+/** Groups trips into chart bars by calendar month, quarter or year ('all' shows months). */
+function bucketMileageTrips(trips: InsightTripRow[], granularity: MileageGranularity): MileageInsightBar[] {
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const buckets = new Map<string, MileageInsightBar>()
+
+  for (const trip of trips) {
+    const [y, m] = String(trip.trip_date).split('-').map(Number)
+    let key: string
+    let label: string
+    let periodStart: string
+
+    if (granularity === 'annually') {
+      key = `${y}`
+      label = `${y}`
+      periodStart = `${y}-01-01`
+    } else if (granularity === 'quarterly') {
+      const q = Math.ceil(m / 3)
+      const qStart = (q - 1) * 3 + 1
+      key = `${y}-Q${q}`
+      label = `Q${q} ${y}`
+      periodStart = `${y}-${String(qStart).padStart(2, '0')}-01`
+    } else {
+      key = `${y}-${String(m).padStart(2, '0')}`
+      label = `${monthNames[m - 1]} ${y}`
+      periodStart = `${y}-${String(m).padStart(2, '0')}-01`
+    }
+
+    const bucket = buckets.get(key) ?? { label, periodStart, totalMiles: 0, amountDue: 0 }
+    bucket.totalMiles += Number(trip.total_miles)
+    bucket.amountDue += Number(trip.amount_due)
+    buckets.set(key, bucket)
+  }
+
+  return Array.from(buckets.values()).sort((a, b) => a.periodStart.localeCompare(b.periodStart))
+}
+
 /**
  * Fetch mileage trip data aggregated by period for insights charts,
- * plus a breakdown by destination.
+ * plus a breakdown by destination. The result also carries the bars for every granularity.
  */
 export async function getMileageInsights(
   granularity: MileageGranularity = 'monthly'
@@ -1546,53 +1592,20 @@ export async function getMileageInsights(
           bars: [],
           totals: { totalMiles: 0, totalAmountDue: 0, tripCount: 0 },
           byDestination: [],
+          barsByGranularity: { monthly: [], quarterly: [], annually: [], all: [] },
         },
       }
     }
 
-    // Group trips into period buckets
-    const buckets = new Map<string, { label: string; periodStart: string; totalMiles: number; amountDue: number }>()
-
-    for (const trip of trips) {
-      const dateStr = trip.trip_date as string
-      const [y, m] = dateStr.split('-').map(Number)
-      let key: string
-      let label: string
-      let periodStart: string
-
-      if (granularity === 'annually') {
-        key = `${y}`
-        label = `${y}`
-        periodStart = `${y}-01-01`
-      } else if (granularity === 'quarterly') {
-        const q = Math.ceil(m / 3)
-        const qStart = (q - 1) * 3 + 1
-        key = `${y}-Q${q}`
-        label = `Q${q} ${y}`
-        periodStart = `${y}-${String(qStart).padStart(2, '0')}-01`
-      } else {
-        // monthly (default) and 'all' both show monthly bars
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        key = `${y}-${String(m).padStart(2, '0')}`
-        label = `${monthNames[m - 1]} ${y}`
-        periodStart = `${y}-${String(m).padStart(2, '0')}-01`
-      }
-
-      const miles = Number(trip.total_miles)
-      const amt = Number(trip.amount_due)
-
-      const existing = buckets.get(key)
-      if (existing) {
-        existing.totalMiles += miles
-        existing.amountDue += amt
-      } else {
-        buckets.set(key, { label, periodStart, totalMiles: miles, amountDue: amt })
-      }
+    const monthlyBars = bucketMileageTrips(trips, 'monthly')
+    const barsByGranularity: Record<MileageGranularity, MileageInsightBar[]> = {
+      monthly: monthlyBars,
+      quarterly: bucketMileageTrips(trips, 'quarterly'),
+      annually: bucketMileageTrips(trips, 'annually'),
+      // 'all' shows monthly bars, so it is the same list.
+      all: monthlyBars,
     }
-
-    const bars: MileageInsightBar[] = Array.from(buckets.values()).sort(
-      (a, b) => a.periodStart.localeCompare(b.periodStart)
-    )
+    const bars = barsByGranularity[granularity] ?? monthlyBars
 
     // Every leg with its destination name, read in pages. The old `.in('trip_id', ids)`
     // filter was redundant (every leg belongs to a trip) and its list grew with every trip.
@@ -1656,7 +1669,7 @@ export async function getMileageInsights(
       tripCount: trips.length,
     }
 
-    return { success: true, data: { bars, totals, byDestination } }
+    return { success: true, data: { bars, totals, byDestination, barsByGranularity } }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch mileage insights'
     return { success: false, error: message }

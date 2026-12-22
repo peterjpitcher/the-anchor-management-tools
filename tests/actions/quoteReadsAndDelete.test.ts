@@ -273,16 +273,20 @@ describe('quote reads and delete', () => {
     ])
   })
 
-  it('filters the page list on the stored status, as getQuotes does, and keeps the summary for every quote', async () => {
+  it('filters the page list on the status it shows, and keeps the summary for every quote', async () => {
     const rows = [...seed(), quote(STORED_EXPIRED, 'expired', 75, '2000-01-01', '2026-09-30')]
+    const expected: Record<string, string[]> = {
+      draft: [DRAFT],
+      sent: [SENT],
+      expired: [LAPSED, STORED_EXPIRED],
+    }
 
     for (const status of ['draft', 'sent', 'expired'] as const) {
       useQuotes(rows.map((row) => ({ ...row })))
-      const old = await getQuotes(status)
-      useQuotes(rows.map((row) => ({ ...row })))
       const page = await getQuotesPageData(status)
 
-      expect(page.quotes?.map((row) => [row.id, row.status])).toEqual(old.quotes?.map((row) => [row.id, row.status]))
+      expect(page.quotes?.map((row) => row.id)).toEqual(expected[status])
+      expect(page.quotes?.every((row) => row.status === status)).toBe(true)
       expect(page.summary).toEqual({ total_pending: 200.5, total_expired: 50, total_accepted: 300, draft_badge: 1 })
     }
   })

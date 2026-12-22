@@ -6,7 +6,9 @@ import { checkUserPermission } from '@/app/actions/rbac';
 import { revalidatePath } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { isValidEmailAddress } from '@/lib/notifications/channel';
-import { MANAGER_EMAIL_SETTING_KEY, readRotaSettings, type RotaSettings } from '@/lib/rota/rota-settings';
+import { loadRotaSettings, MANAGER_EMAIL_SETTING_KEY, type RotaSettings } from '@/lib/rota/settings-loader';
+
+export type { RotaSettings } from '@/lib/rota/settings-loader';
 
 /**
  * A blank address is allowed: it clears the setting so the resolver falls back to
@@ -20,19 +22,15 @@ function emailError(label: string, value: string): string | null {
 }
 
 /**
- * The rota settings for the settings screen. Needs settings view or manage, because the result
- * carries the manager and accountant email addresses. Server code that needs the settings
- * (rota, leave, payroll, the staff portal) reads them through `readRotaSettings` instead.
+ * Rota settings for the settings screen (and agents). Checked: the result carries
+ * the manager and accountant email addresses. Server code that only needs the
+ * holiday year or wage target reads `loadRotaSettings` from
+ * `@/lib/rota/settings-loader` instead.
  */
 export async function getRotaSettings(): Promise<RotaSettings> {
-  const [canView, canManage] = await Promise.all([
-    checkUserPermission('settings', 'view'),
-    checkUserPermission('settings', 'manage'),
-  ]);
-  if (!canView && !canManage) {
-    throw new Error('Insufficient permissions');
-  }
-  return readRotaSettings();
+  const canManage = await checkUserPermission('settings', 'manage');
+  if (!canManage) throw new Error('Insufficient permissions');
+  return loadRotaSettings();
 }
 
 export async function updateRotaSettings(

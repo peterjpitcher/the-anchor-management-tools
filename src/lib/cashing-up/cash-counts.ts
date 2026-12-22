@@ -1,3 +1,5 @@
+import { formatCashupMoney } from '@/lib/cashing-up/format';
+
 export interface CashCountValueInput {
   denomination: number;
   totalAmount: number;
@@ -25,24 +27,20 @@ function toPence(amount: number, label: string): number {
   return pence;
 }
 
-function formatCurrency(amount: number): string {
-  return `£${amount.toFixed(2)}`;
-}
-
 export function normalizeCashCountInput(input: CashCountValueInput): NormalizedCashCount {
   const denominationPence = toPence(input.denomination, 'Cash denomination');
   if (denominationPence <= 0) {
     throw new Error('Cash denomination must be greater than zero');
   }
 
-  const totalPence = toPence(input.totalAmount, `Total amount for ${formatCurrency(input.denomination)}`);
+  const totalPence = toPence(input.totalAmount, `Total amount for ${formatCashupMoney(input.denomination)}`);
   if (totalPence < 0) {
-    throw new Error(`Total amount for ${formatCurrency(input.denomination)} cannot be negative`);
+    throw new Error(`Total amount for ${formatCashupMoney(input.denomination)} cannot be negative`);
   }
 
   if (totalPence % denominationPence !== 0) {
     throw new Error(
-      `Total amount ${formatCurrency(totalPence / PENCE_PER_POUND)} is not valid for ${formatCurrency(input.denomination)}; it must be a multiple of ${formatCurrency(input.denomination)}.`
+      `Total amount ${formatCashupMoney(totalPence / PENCE_PER_POUND)} is not valid for ${formatCashupMoney(input.denomination)}; it must be a multiple of ${formatCashupMoney(input.denomination)}.`
     );
   }
 

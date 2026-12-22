@@ -41,17 +41,36 @@ function revalidateOjEntryPaths(projectId?: string | null): void {
   revalidateTag('dashboard', { expire: 0 })
 }
 
+/** One entry is one day's work at most. */
+const MAX_ENTRY_DURATION_MINUTES = 24 * 60
+/** A guard against a mistyped figure (an extra nought), not a business limit. */
+const MAX_ONE_OFF_AMOUNT_EX_VAT = 100_000
+const MAX_MILES_PER_ENTRY = 2_000
+
+const DurationMinutesSchema = z.coerce
+  .number()
+  .finite('Duration must be a valid number')
+  .min(1, 'Duration must be at least 1 minute')
+  .max(MAX_ENTRY_DURATION_MINUTES, 'Duration cannot be more than 24 hours for one entry')
+
+const OneOffAmountSchema = z.coerce
+  .number()
+  .finite('Amount must be a valid number')
+  .positive('Amount must be greater than 0')
+  .max(MAX_ONE_OFF_AMOUNT_EX_VAT, 'Amount cannot be more than £100,000 for one entry')
+
 const MileageMilesSchema = z.coerce
   .number()
   .finite('Miles must be a valid number')
   .min(0.1, 'Miles must be at least 0.1')
+  .max(MAX_MILES_PER_ENTRY, 'Miles cannot be more than 2,000 for one entry')
   .refine(hasAtMostOneDecimalPlace, 'Miles must be rounded to 1 decimal place')
 
 const TimeEntrySchema = z.object({
   vendor_id: z.string().uuid('Invalid vendor ID'),
   project_id: z.string().uuid('Invalid project ID').optional().or(z.literal('')).optional(),
   entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  duration_minutes: z.coerce.number().min(1, 'Duration must be at least 1 minute'),
+  duration_minutes: DurationMinutesSchema,
   work_type_id: z.string().uuid('Invalid work type').optional().or(z.literal('')).optional(),
   description: z.string().max(5000).optional(),
   internal_notes: z.string().max(10000).optional(),
@@ -72,7 +91,7 @@ const OneOffChargeSchema = z.object({
   vendor_id: z.string().uuid('Invalid vendor ID'),
   project_id: z.string().uuid('Invalid project ID').optional().or(z.literal('')).optional(),
   entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  amount_ex_vat: z.coerce.number().positive('Amount must be greater than 0'),
+  amount_ex_vat: OneOffAmountSchema,
   description: z.string().max(5000).optional(),
   internal_notes: z.string().max(10000).optional(),
   billable: formBooleanSchema,
@@ -84,51 +103,52 @@ const UpdateEntrySchema = z.object({
   vendor_id: z.string().uuid('Invalid vendor ID'),
   project_id: z.string().uuid('Invalid project ID').optional().or(z.literal('')).optional(),
   entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  duration_minutes: z.coerce.number().min(1).optional(),
+  duration_minutes: DurationMinutesSchema.optional(),
   miles: MileageMilesSchema.optional(),
-  amount_ex_vat: z.coerce.number().positive().optional(),
+  amount_ex_vat: OneOffAmountSchema.optional(),
   work_type_id: z.string().uuid().optional().or(z.literal('')).optional(),
   description: z.string().max(5000).optional(),
   internal_notes: z.string().max(10000).optional(),
   billable: formBooleanSchema,
+  /** Re-snapshot rates and VAT from the client's current settings. Off unless asked for. */
+  reprice: formBooleanSchema,
+  /** The user has confirmed that a sent invoice may be voided and replaced. */
+  confirm_invoice_replacement: formBooleanSchema,
 })
 
-type VendorBillingSettings = {
-  hourly_rate_ex_vat: number
-  vat_rate: number
-  mileage_rate: number
-  retainer_included_hours_per_month: number | null
+/** Returned when a save or delete would void a sent invoice and the user has not confirmed it. */
+export type InvoiceReplacementConfirmation = {
+  error: string
+  code: 'INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED'
+  invoiceNumber: string
 }
 
-const VENDOR_SETTINGS_READ_ERROR = 'Could not read this client\'s billing rates, so the entry was not saved. Please try again.'
+function invoiceReplacementConfirmation(
+  invoice: RevisableLinkedInvoice,
+  verb: 'Saving' | 'Deleting'
+): InvoiceReplacementConfirmation {
+  return {
+    error: `${verb} this entry will void sent invoice ${invoice.invoice_number} and create a replacement draft. Confirm to continue.`,
+    code: 'INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED',
+    invoiceNumber: invoice.invoice_number,
+  }
+}
 
-/**
- * The client's billing rates, or the standard rates (£75/h, 20% VAT, 55p a mile) when the client
- * genuinely has no settings row. A failed read is an error: falling back to the standard rates
- * then would snapshot the wrong rates onto the entry without anyone knowing.
- */
-async function getVendorSettingsOrDefault(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  vendorId: string
-): Promise<{ settings: VendorBillingSettings; error?: undefined } | { settings?: undefined; error: string }> {
-  const { data, error } = await supabase
+const ENTRY_CHANGED_MESSAGE =
+  'This entry changed while you were editing it (it may just have been billed). Reload the page and try again.'
+
+async function getVendorSettingsOrDefault(supabase: Awaited<ReturnType<typeof createClient>>, vendorId: string) {
+  const { data } = await supabase
     .from('oj_vendor_billing_settings')
     .select('hourly_rate_ex_vat, vat_rate, mileage_rate, retainer_included_hours_per_month')
     .eq('vendor_id', vendorId)
     .maybeSingle()
 
-  if (error) {
-    console.error('Failed to read OJ vendor billing settings', { vendorId, error })
-    return { error: VENDOR_SETTINGS_READ_ERROR }
-  }
-
   return {
-    settings: {
-      hourly_rate_ex_vat: typeof data?.hourly_rate_ex_vat === 'number' ? data.hourly_rate_ex_vat : 75,
-      vat_rate: typeof data?.vat_rate === 'number' ? data.vat_rate : 20,
-      mileage_rate: typeof data?.mileage_rate === 'number' ? data.mileage_rate : 0.55,
-      retainer_included_hours_per_month: typeof data?.retainer_included_hours_per_month === 'number' ? data.retainer_included_hours_per_month : null,
-    },
+    hourly_rate_ex_vat: typeof data?.hourly_rate_ex_vat === 'number' ? data.hourly_rate_ex_vat : 75,
+    vat_rate: typeof data?.vat_rate === 'number' ? data.vat_rate : 20,
+    mileage_rate: typeof data?.mileage_rate === 'number' ? data.mileage_rate : 0.55,
+    retainer_included_hours_per_month: typeof data?.retainer_included_hours_per_month === 'number' ? data.retainer_included_hours_per_month : null,
   }
 }
 
@@ -159,10 +179,6 @@ async function ensureProjectMatchesVendor(
   }
   return { success: true as const }
 }
-
-/** Shown when an entry's status moved (usually the billing run) between our read and the write. */
-const ENTRY_CHANGED_MESSAGE =
-  'This entry changed while you were working on it (it may have just been billed). Refresh the page and try again.'
 
 const GENERAL_PROJECT_NAME = 'General Work'
 const GENERAL_PROJECT_NOTES = 'Auto-created by OJ Projects for client-level entries without a specific project.'
@@ -252,9 +268,7 @@ async function resolveProjectForEntry(
     return { projectId: input.projectId }
   }
 
-  const settingsResult = await getVendorSettingsOrDefault(supabase, input.vendorId)
-  if (settingsResult.error !== undefined) return { error: settingsResult.error }
-  const settings = settingsResult.settings
+  const settings = await getVendorSettingsOrDefault(supabase, input.vendorId)
   const includedHours = Number(settings.retainer_included_hours_per_month || 0)
   if (Number.isFinite(includedHours) && includedHours > 0) {
     return resolveRetainerProjectForEntry(supabase, input.vendorId, input.entryDate, includedHours)
@@ -591,53 +605,34 @@ async function recalculateLinkedOjInvoice(input: {
     }
   }
 
-  const { data: updatedInvoice, error: updateError } = await admin
-    .from('invoices')
-    .update({
+  // Totals, line items and the detach of non-billable entries in one
+  // transaction, so a failure part-way cannot leave a draft whose total
+  // disagrees with its lines. Until that function is deployed the old
+  // step-by-step writes run instead.
+  const { data: revisedDraft, error: reviseError } = await (admin as any).rpc('revise_oj_draft_invoice_transaction', {
+    p_invoice_id: input.invoiceId,
+    p_invoice_data: {
       subtotal_amount: revision.totals.subtotalBeforeInvoiceDiscount,
       discount_amount: revision.totals.invoiceDiscountAmount,
       vat_amount: revision.totals.vatAmount,
       total_amount: revision.totals.totalAmount,
       notes: revision.notes,
       internal_notes: revision.internalNotes,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', input.invoiceId)
-    .not('status', 'in', '(paid,partially_paid,void,written_off)')
-    .is('deleted_at', null)
-    .select('id, invoice_number, total_amount')
-    .maybeSingle()
+    },
+    p_line_items: revision.lineItems,
+  })
 
-  if (updateError) return { error: updateError.message }
-  if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
-
-  const { error: deleteLineItemsError } = await admin
-    .from('invoice_line_items')
-    .delete()
-    .eq('invoice_id', input.invoiceId)
-
-  if (deleteLineItemsError) return { error: deleteLineItemsError.message }
-
-  const { error: insertLineItemsError } = await admin
-    .from('invoice_line_items')
-    .insert(serializeInvoiceLineItems(input.invoiceId, revision.lineItems))
-
-  if (insertLineItemsError) return { error: insertLineItemsError.message }
-
-  const { error: detachNonBillableEntriesError } = await admin
-    .from('oj_entries')
-    .update({
-      invoice_id: null,
-      billing_run_id: null,
-      status: 'unbilled',
-      billed_at: null,
-      paid_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('invoice_id', input.invoiceId)
-    .eq('billable', false)
-
-  if (detachNonBillableEntriesError) return { error: detachNonBillableEntriesError.message }
+  let updatedInvoice: { invoice_number?: unknown; total_amount?: unknown } | null = null
+  if (reviseError?.code === 'PGRST202') {
+    const legacy = await reviseDraftInvoiceStepByStep(admin, input.invoiceId, revision)
+    if ('error' in legacy) return { error: legacy.error }
+    updatedInvoice = legacy.invoice
+  } else if (reviseError) {
+    return { error: reviseError.message || 'Failed to revise the draft invoice' }
+  } else {
+    updatedInvoice = (revisedDraft as { invoice_number?: unknown; total_amount?: unknown } | null) ?? null
+    if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
+  }
 
   await logAuditEvent({
     user_id: input.user?.id || undefined,
@@ -670,6 +665,67 @@ async function recalculateLinkedOjInvoice(input: {
       mode: 'updated',
     },
   }
+}
+
+/**
+ * The draft revision as it ran before revise_oj_draft_invoice_transaction:
+ * four separate writes. Kept only for the window between this code shipping
+ * and the migration being applied; delete it once the function is live.
+ */
+async function reviseDraftInvoiceStepByStep(
+  admin: ReturnType<typeof createAdminClient>,
+  invoiceId: string,
+  revision: ReturnType<typeof buildOjInvoiceRevision>
+): Promise<{ invoice: { invoice_number: unknown; total_amount: unknown } } | { error: string }> {
+  const { data: updatedInvoice, error: updateError } = await admin
+    .from('invoices')
+    .update({
+      subtotal_amount: revision.totals.subtotalBeforeInvoiceDiscount,
+      discount_amount: revision.totals.invoiceDiscountAmount,
+      vat_amount: revision.totals.vatAmount,
+      total_amount: revision.totals.totalAmount,
+      notes: revision.notes,
+      internal_notes: revision.internalNotes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', invoiceId)
+    .not('status', 'in', '(paid,partially_paid,void,written_off)')
+    .is('deleted_at', null)
+    .select('id, invoice_number, total_amount')
+    .maybeSingle()
+
+  if (updateError) return { error: updateError.message }
+  if (!updatedInvoice) return { error: 'Invoice could not be revised because it is no longer unpaid' }
+
+  const { error: deleteLineItemsError } = await admin
+    .from('invoice_line_items')
+    .delete()
+    .eq('invoice_id', invoiceId)
+
+  if (deleteLineItemsError) return { error: deleteLineItemsError.message }
+
+  const { error: insertLineItemsError } = await admin
+    .from('invoice_line_items')
+    .insert(serializeInvoiceLineItems(invoiceId, revision.lineItems))
+
+  if (insertLineItemsError) return { error: insertLineItemsError.message }
+
+  const { error: detachNonBillableEntriesError } = await admin
+    .from('oj_entries')
+    .update({
+      invoice_id: null,
+      billing_run_id: null,
+      status: 'unbilled',
+      billed_at: null,
+      paid_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('invoice_id', invoiceId)
+    .eq('billable', false)
+
+  if (detachNonBillableEntriesError) return { error: detachNonBillableEntriesError.message }
+
+  return { invoice: updatedInvoice }
 }
 
 async function buildUpdateEntryResult(input: {
@@ -733,6 +789,16 @@ async function buildDeleteEntryResult(input: {
  */
 const UNPAGED_ENTRY_LIMIT = 5000
 
+/**
+ * The most projects, clients or invoices one search term may match. Their ids
+ * go into the entries query's URL, so a short term ("a") that matched a
+ * thousand invoices used to build a request PostgREST could refuse. Past this a
+ * term is too broad to be useful; the most recent matches are kept.
+ */
+const SEARCH_MATCH_LIMIT = 50
+/** Only OJ Projects invoices ever carry OJ entries (the billing run and reissues set this reference). */
+const OJ_INVOICE_REFERENCE_PATTERN = 'OJ Projects %'
+
 export async function getEntries(options?: {
   vendorId?: string
   projectId?: string
@@ -773,9 +839,21 @@ export async function getEntries(options?: {
         .from('oj_projects')
         .select('id')
         .or(`project_name.ilike.${quotedPattern},project_code.ilike.${quotedPattern}`)
-        .limit(1000),
-      supabase.from('invoice_vendors').select('id').ilike('name', pattern).limit(1000),
-      supabase.from('invoices').select('id').ilike('invoice_number', pattern).limit(1000),
+        .order('created_at', { ascending: false })
+        .limit(SEARCH_MATCH_LIMIT),
+      supabase
+        .from('invoice_vendors')
+        .select('id')
+        .ilike('name', pattern)
+        .order('name', { ascending: true })
+        .limit(SEARCH_MATCH_LIMIT),
+      supabase
+        .from('invoices')
+        .select('id')
+        .ilike('invoice_number', pattern)
+        .ilike('reference', OJ_INVOICE_REFERENCE_PATTERN)
+        .order('created_at', { ascending: false })
+        .limit(SEARCH_MATCH_LIMIT),
     ])
 
     const searchError = projectsResult.error || vendorsResult.error || invoicesResult.error
@@ -793,7 +871,9 @@ export async function getEntries(options?: {
       .from('invoices')
       .select('id')
       .ilike('invoice_number', `%${invoiceSearch}%`)
-      .limit(1000)
+      .ilike('reference', OJ_INVOICE_REFERENCE_PATTERN)
+      .order('created_at', { ascending: false })
+      .limit(SEARCH_MATCH_LIMIT)
 
     if (invoiceError) return { error: invoiceError.message }
     matchingInvoiceIds = (invoices || []).map((row) => row.id)
@@ -973,12 +1053,10 @@ export async function createTimeEntry(formData: FormData) {
   if ('error' in projectResolution) return { error: projectResolution.error }
 
   const workTypeId = parsed.data.work_type_id ? String(parsed.data.work_type_id) : null
-  const [settingsResult, workTypeName] = await Promise.all([
+  const [settings, workTypeName] = await Promise.all([
     getVendorSettingsOrDefault(supabase, parsed.data.vendor_id),
     getWorkTypeName(supabase, workTypeId),
   ])
-  if (settingsResult.error !== undefined) return { error: settingsResult.error }
-  const settings = settingsResult.settings
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1052,9 +1130,7 @@ export async function createMileageEntry(formData: FormData) {
   })
   if ('error' in projectResolution) return { error: projectResolution.error }
 
-  const settingsResult = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
-  if (settingsResult.error !== undefined) return { error: settingsResult.error }
-  const settings = settingsResult.settings
+  const settings = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1123,9 +1199,7 @@ export async function createOneOffCharge(formData: FormData) {
   })
   if ('error' in projectResolution) return { error: projectResolution.error }
 
-  const settingsResult = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
-  if (settingsResult.error !== undefined) return { error: settingsResult.error }
-  const settings = settingsResult.settings
+  const settings = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1170,6 +1244,14 @@ export async function createOneOffCharge(formData: FormData) {
   return { entry: data, success: true as const }
 }
 
+/**
+ * Edits an entry. Rates and VAT stay as logged unless `reprice=true` (or the
+ * client or type changes, allowed only while unbilled). An invoiced entry
+ * revises its invoice; if that invoice was sent, the call returns
+ * code INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED until resent with
+ * `confirm_invoice_replacement=true`, because the sent invoice is voided and
+ * replaced by a draft.
+ */
 export async function updateEntry(formData: FormData) {
   const hasPermission = await checkUserPermission('oj_projects', 'edit')
   if (!hasPermission) return { error: 'You do not have permission to edit entries' }
@@ -1187,6 +1269,8 @@ export async function updateEntry(formData: FormData) {
     description: formData.get('description') || undefined,
     internal_notes: formData.get('internal_notes') || undefined,
     billable: formData.get('billable') ?? undefined,
+    reprice: formData.get('reprice') ?? undefined,
+    confirm_invoice_replacement: formData.get('confirm_invoice_replacement') ?? undefined,
   })
   if (!parsed.success) return { error: parsed.error.errors[0].message }
 
@@ -1195,7 +1279,7 @@ export async function updateEntry(formData: FormData) {
 
   const { data: existing, error: fetchError } = await supabase
     .from('oj_entries')
-    .select('id, status, start_at, end_at, entry_type, entry_date, invoice_id, vendor_id')
+    .select('id, status, start_at, end_at, entry_type, entry_date, invoice_id, vendor_id, updated_at, hourly_rate_ex_vat_snapshot, vat_rate_snapshot, mileage_rate_snapshot')
     .eq('id', parsed.data.id)
     .single()
 
@@ -1206,12 +1290,25 @@ export async function updateEntry(formData: FormData) {
       return { error: 'Only unbilled or unpaid invoiced entries can be edited' }
     }
 
+    // An invoiced entry belongs to its invoice's client and line type. Moving
+    // it would leave the invoice charging one client for another's work.
+    if (parsed.data.vendor_id !== existing.vendor_id) {
+      return { error: 'An invoiced entry cannot be moved to another client. Delete it and log it again against the right client.' }
+    }
+    if (parsed.data.entry_type !== existing.entry_type) {
+      return { error: 'An invoiced entry cannot change type.' }
+    }
+
     const invoiceCheck = await getLinkedInvoiceForRevision({
       invoiceId: existing.invoice_id,
       vendorId: existing.vendor_id,
     })
     if ('error' in invoiceCheck) return { error: invoiceCheck.error }
     revisableInvoice = invoiceCheck.invoice
+
+    if (revisableInvoice.status !== 'draft' && !parsed.data.confirm_invoice_replacement) {
+      return invoiceReplacementConfirmation(revisableInvoice, 'Saving')
+    }
   }
 
   const projectResolution = await resolveProjectForEntry(supabase, {
@@ -1224,12 +1321,23 @@ export async function updateEntry(formData: FormData) {
   const entryWorkTypeId = parsed.data.entry_type === 'time' && parsed.data.work_type_id
     ? String(parsed.data.work_type_id)
     : null
-  const [settingsResult, preloadedWorkTypeName] = await Promise.all([
+  const [settings, preloadedWorkTypeName] = await Promise.all([
     getVendorSettingsOrDefault(supabase, parsed.data.vendor_id),
     parsed.data.entry_type === 'time' ? getWorkTypeName(supabase, entryWorkTypeId) : Promise.resolve(null),
   ])
-  if (settingsResult.error !== undefined) return { error: settingsResult.error }
-  const settings = settingsResult.settings
+
+  // An entry keeps the rates it was logged at. Editing a description must not
+  // quietly reprice old work at today's rate. The rates are taken afresh only
+  // when the entry moves client or type, or when the user asks for it.
+  const rates = resolveEntryRateSnapshots({
+    existing,
+    next: { vendorId: parsed.data.vendor_id, entryType: parsed.data.entry_type },
+    reprice: parsed.data.reprice === true,
+    settings,
+  })
+
+  let patch: Record<string, unknown>
+  let auditValues: Record<string, unknown>
 
   if (parsed.data.entry_type === 'time') {
     if (!parsed.data.duration_minutes) {
@@ -1240,117 +1348,48 @@ export async function updateEntry(formData: FormData) {
     const roundedMinutes = Math.ceil(rawMinutes / 15) * 15
     if (roundedMinutes <= 0) return { error: 'Invalid duration after rounding' }
 
-    const workTypeId = entryWorkTypeId
-    const workTypeName = preloadedWorkTypeName
-
-    const { data, error } = await supabase
-      .from('oj_entries')
-      .update({
-        vendor_id: parsed.data.vendor_id,
-        project_id: projectResolution.projectId,
-        entry_type: 'time',
-        entry_date: parsed.data.entry_date,
-        start_at: existing.start_at ?? null,
-        end_at: existing.end_at ?? null,
-        duration_minutes_raw: rawMinutes,
-        duration_minutes_rounded: roundedMinutes,
-        miles: null,
-        amount_ex_vat_snapshot: null,
-        work_type_id: workTypeId,
-        work_type_name_snapshot: workTypeName,
-        description: parsed.data.description ?? null,
-        internal_notes: parsed.data.internal_notes ?? null,
-        billable: parsed.data.billable ?? true,
-        hourly_rate_ex_vat_snapshot: settings.hourly_rate_ex_vat,
-        vat_rate_snapshot: settings.vat_rate,
-        mileage_rate_snapshot: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', parsed.data.id)
-      // Only while it is still in the state we checked, so the billing run cannot be raced.
-      .eq('status', existing.status)
-      .select('*')
-      .maybeSingle()
-
-    if (error) return { error: error.message }
-    if (!data) return { error: ENTRY_CHANGED_MESSAGE }
-
-    await logAuditEvent({
-      user_id: user?.id,
-      user_email: user?.email,
-      operation_type: 'update',
-      resource_type: 'oj_entry',
-      resource_id: parsed.data.id,
-      operation_status: 'success',
-      new_values: { entry_type: 'time', duration_minutes_rounded: roundedMinutes },
-    })
-
-    return buildUpdateEntryResult({ entry: data, revisableInvoice, user })
-  }
-
-  // one_off
-  if (parsed.data.entry_type === 'one_off') {
+    patch = {
+      entry_type: 'time',
+      start_at: existing.start_at ?? null,
+      end_at: existing.end_at ?? null,
+      duration_minutes_raw: rawMinutes,
+      duration_minutes_rounded: roundedMinutes,
+      miles: null,
+      amount_ex_vat_snapshot: null,
+      work_type_id: entryWorkTypeId,
+      work_type_name_snapshot: preloadedWorkTypeName,
+      hourly_rate_ex_vat_snapshot: rates.hourlyRate,
+      vat_rate_snapshot: rates.vatRate,
+      mileage_rate_snapshot: null,
+    }
+    auditValues = { entry_type: 'time', duration_minutes_rounded: roundedMinutes }
+  } else if (parsed.data.entry_type === 'one_off') {
     if (typeof parsed.data.amount_ex_vat !== 'number' || !Number.isFinite(parsed.data.amount_ex_vat) || parsed.data.amount_ex_vat <= 0) {
       return { error: 'Amount must be greater than 0' }
     }
 
-    const { data, error } = await supabase
-      .from('oj_entries')
-      .update({
-        vendor_id: parsed.data.vendor_id,
-        project_id: projectResolution.projectId,
-        entry_type: 'one_off',
-        entry_date: parsed.data.entry_date,
-        start_at: null,
-        end_at: null,
-        duration_minutes_raw: null,
-        duration_minutes_rounded: null,
-        miles: null,
-        work_type_id: null,
-        work_type_name_snapshot: null,
-        amount_ex_vat_snapshot: parsed.data.amount_ex_vat,
-        description: parsed.data.description ?? null,
-        internal_notes: parsed.data.internal_notes ?? null,
-        billable: parsed.data.billable ?? true,
-        hourly_rate_ex_vat_snapshot: null,
-        vat_rate_snapshot: settings.vat_rate,
-        mileage_rate_snapshot: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', parsed.data.id)
-      // Only while it is still in the state we checked, so the billing run cannot be raced.
-      .eq('status', existing.status)
-      .select('*')
-      .maybeSingle()
+    patch = {
+      entry_type: 'one_off',
+      start_at: null,
+      end_at: null,
+      duration_minutes_raw: null,
+      duration_minutes_rounded: null,
+      miles: null,
+      work_type_id: null,
+      work_type_name_snapshot: null,
+      amount_ex_vat_snapshot: parsed.data.amount_ex_vat,
+      hourly_rate_ex_vat_snapshot: null,
+      vat_rate_snapshot: rates.vatRate,
+      mileage_rate_snapshot: null,
+    }
+    auditValues = { entry_type: 'one_off', amount_ex_vat_snapshot: parsed.data.amount_ex_vat }
+  } else {
+    if (typeof parsed.data.miles !== 'number' || !Number.isFinite(parsed.data.miles) || parsed.data.miles <= 0) {
+      return { error: 'Miles must be greater than 0' }
+    }
 
-    if (error) return { error: error.message }
-    if (!data) return { error: ENTRY_CHANGED_MESSAGE }
-
-    await logAuditEvent({
-      user_id: user?.id,
-      user_email: user?.email,
-      operation_type: 'update',
-      resource_type: 'oj_entry',
-      resource_id: parsed.data.id,
-      operation_status: 'success',
-      new_values: { entry_type: 'one_off', amount_ex_vat_snapshot: parsed.data.amount_ex_vat },
-    })
-
-    return buildUpdateEntryResult({ entry: data, revisableInvoice, user })
-  }
-
-  // mileage
-  if (typeof parsed.data.miles !== 'number' || !Number.isFinite(parsed.data.miles) || parsed.data.miles <= 0) {
-    return { error: 'Miles must be greater than 0' }
-  }
-
-  const { data, error } = await supabase
-    .from('oj_entries')
-    .update({
-      vendor_id: parsed.data.vendor_id,
-      project_id: projectResolution.projectId,
+    patch = {
       entry_type: 'mileage',
-      entry_date: parsed.data.entry_date,
       start_at: null,
       end_at: null,
       duration_minutes_raw: null,
@@ -1359,19 +1398,33 @@ export async function updateEntry(formData: FormData) {
       work_type_id: null,
       work_type_name_snapshot: null,
       amount_ex_vat_snapshot: null,
+      hourly_rate_ex_vat_snapshot: null,
+      mileage_rate_snapshot: rates.mileageRate,
+      vat_rate_snapshot: rates.vatRate,
+    }
+    auditValues = { entry_type: 'mileage', miles: parsed.data.miles }
+  }
+
+  // Guarded on the status (and last change) read above, so a billing run that
+  // locks or bills the entry in between wins, and this save is refused rather
+  // than editing work that is already on an invoice.
+  let updateQuery = supabase
+    .from('oj_entries')
+    .update({
+      ...patch,
+      vendor_id: parsed.data.vendor_id,
+      project_id: projectResolution.projectId,
+      entry_date: parsed.data.entry_date,
       description: parsed.data.description ?? null,
       internal_notes: parsed.data.internal_notes ?? null,
       billable: parsed.data.billable ?? true,
-      hourly_rate_ex_vat_snapshot: null,
-      mileage_rate_snapshot: settings.mileage_rate,
-      vat_rate_snapshot: settings.vat_rate,
       updated_at: new Date().toISOString(),
     })
     .eq('id', parsed.data.id)
-    // Only while it is still in the state we checked, so the billing run cannot be raced.
     .eq('status', existing.status)
-    .select('*')
-    .maybeSingle()
+  if (existing.updated_at) updateQuery = updateQuery.eq('updated_at', existing.updated_at)
+
+  const { data, error } = await updateQuery.select('*').maybeSingle()
 
   if (error) return { error: error.message }
   if (!data) return { error: ENTRY_CHANGED_MESSAGE }
@@ -1383,18 +1436,57 @@ export async function updateEntry(formData: FormData) {
     resource_type: 'oj_entry',
     resource_id: parsed.data.id,
     operation_status: 'success',
-    new_values: { entry_type: 'mileage', miles: parsed.data.miles },
+    new_values: { ...auditValues, ...(rates.repriced ? { repriced: true } : {}) },
   })
 
   return buildUpdateEntryResult({ entry: data, revisableInvoice, user })
 }
 
+/**
+ * The rate and VAT snapshots an edited entry should carry. Existing snapshots
+ * are kept unless the entry moves to another client or type, the user asks to
+ * reprice, or there is no snapshot to keep.
+ */
+function resolveEntryRateSnapshots(input: {
+  existing: {
+    vendor_id: string
+    entry_type: string
+    hourly_rate_ex_vat_snapshot: number | null
+    vat_rate_snapshot: number | null
+    mileage_rate_snapshot: number | null
+  }
+  next: { vendorId: string; entryType: string }
+  reprice: boolean
+  settings: { hourly_rate_ex_vat: number; vat_rate: number; mileage_rate: number }
+}) {
+  const repriced =
+    input.reprice ||
+    input.existing.vendor_id !== input.next.vendorId ||
+    input.existing.entry_type !== input.next.entryType
+  const keep = (snapshot: number | null, current: number) =>
+    !repriced && typeof snapshot === 'number' && Number.isFinite(snapshot) ? snapshot : current
+
+  return {
+    repriced,
+    hourlyRate: keep(input.existing.hourly_rate_ex_vat_snapshot, input.settings.hourly_rate_ex_vat),
+    vatRate: keep(input.existing.vat_rate_snapshot, input.settings.vat_rate),
+    mileageRate: keep(input.existing.mileage_rate_snapshot, input.settings.mileage_rate),
+  }
+}
+
+/**
+ * Deletes an entry. Deleting an entry on a sent invoice voids and replaces that
+ * invoice, so it needs `confirm_invoice_replacement=true` (otherwise code
+ * INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED is returned).
+ */
 export async function deleteEntry(formData: FormData) {
   const hasPermission = await checkUserPermission('oj_projects', 'delete')
   if (!hasPermission) return { error: 'You do not have permission to delete entries' }
 
   const id = String(formData.get('id') || '')
   if (!id) return { error: 'Entry ID is required' }
+  const confirmInvoiceReplacement = formBooleanSchema.safeParse(formData.get('confirm_invoice_replacement') ?? undefined)
+  const replacementConfirmed = confirmInvoiceReplacement.success && confirmInvoiceReplacement.data === true
 
   // L16: Validate UUID format before using in DB query
   if (!z.string().uuid().safeParse(id).success) return { error: 'Invalid entry ID' }
@@ -1404,7 +1496,7 @@ export async function deleteEntry(formData: FormData) {
 
   const { data: entry, error: fetchError } = await supabase
     .from('oj_entries')
-    .select('id, status, entry_type, entry_date, invoice_id, vendor_id, project_id')
+    .select('id, status, entry_type, entry_date, invoice_id, vendor_id, project_id, updated_at')
     .eq('id', id)
     .single()
 
@@ -1421,14 +1513,20 @@ export async function deleteEntry(formData: FormData) {
     })
     if ('error' in invoiceCheck) return { error: invoiceCheck.error }
     revisableInvoice = invoiceCheck.invoice
+
+    if (revisableInvoice.status !== 'draft' && !replacementConfirmed) {
+      return invoiceReplacementConfirmation(revisableInvoice, 'Deleting')
+    }
   }
 
-  const { data: deletedEntry, error } = await supabase
+  let deleteQuery = supabase
     .from('oj_entries')
     .delete()
     .eq('id', id)
-    // Only while it is still in the state we checked, so the billing run cannot be raced.
     .eq('status', entry.status)
+  if (entry.updated_at) deleteQuery = deleteQuery.eq('updated_at', entry.updated_at)
+
+  const { data: deletedEntry, error } = await deleteQuery
     .select('id')
     .maybeSingle()
 

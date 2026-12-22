@@ -5,7 +5,7 @@ import {
   DEFAULT_MILEAGE_RATE,
   resolveRate,
 } from '@/lib/oj-projects/rates'
-import { mileageVatRate } from '@/lib/oj-projects/charges'
+import { mileageLineAmounts, mileageVatRate } from '@/lib/oj-projects/charges'
 import { applyStatementCapTopUp } from '@/lib/oj-projects/statement-cap'
 import type { InvoiceLineItemInput } from '@/types/invoices'
 
@@ -218,11 +218,11 @@ function buildDetailedLineItems(input: {
 
     if (rates.size === 1) {
       const rate = [...rates][0]
+      const totalExVat = mileageEntries.reduce((acc, entry) => acc + getEntryCharge(entry, input.settings).exVat, 0)
       lineItems.push({
         catalog_item_id: undefined,
         description: `Mileage (${totalMiles.toFixed(2)} miles @ GBP ${rate.toFixed(3)}/mile)`,
-        quantity: roundMoney(totalMiles),
-        unit_price: roundMoney(rate),
+        ...mileageLineAmounts(totalMiles, rate, totalExVat),
         discount_percentage: 0,
         vat_rate: vatRate,
       })

@@ -13,8 +13,10 @@ const mocks = vi.hoisted(() => ({
   reviewLeaveRequest: vi.fn(),
   updateLeaveRequestDates: vi.fn(),
   deleteLeaveRequest: vi.fn(),
-  readRotaSettings: vi.fn(),
+  loadRotaSettings: vi.fn(),
   createClient: vi.fn(),
+  lookupPortalWorker: vi.fn(),
+  loadPortalLeave: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -33,8 +35,10 @@ vi.mock('@/app/actions/leave', () => ({
   updateLeaveRequestDates: mocks.updateLeaveRequestDates,
   deleteLeaveRequest: mocks.deleteLeaveRequest,
 }))
-vi.mock('@/lib/rota/rota-settings', () => ({ readRotaSettings: mocks.readRotaSettings }))
+vi.mock('@/lib/rota/settings-loader', () => ({ loadRotaSettings: mocks.loadRotaSettings }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
+vi.mock('@/lib/portal/worker', () => ({ lookupPortalWorker: mocks.lookupPortalWorker, NOT_LINKED_MESSAGE: 'not linked' }))
+vi.mock('@/lib/portal/leave', () => ({ loadPortalLeave: mocks.loadPortalLeave }))
 vi.mock('@/components/shells/StandaloneShell', () => ({
   StandalonePageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }))
@@ -106,20 +110,16 @@ describe('the rota leave manager', () => {
 
 describe('the staff portal holiday list', () => {
   it('labels each request as holiday or as days they cannot work', async () => {
-    const single = vi.fn().mockResolvedValue({ data: { employee_id: EMPLOYEE_ID, first_name: 'Alex', last_name: 'Rowe' } })
-    const chain: Record<string, unknown> = { single }
-    for (const method of ['select', 'eq', 'in']) chain[method] = () => chain
-    mocks.createClient.mockResolvedValue({
-      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }) },
-      from: () => chain,
+    mocks.lookupPortalWorker.mockResolvedValue({
+      kind: 'worker',
+      worker: { userId: 'user-1', employeeId: EMPLOYEE_ID },
+      employee: { employee_id: EMPLOYEE_ID, first_name: 'Alex', last_name: 'Rowe' },
     })
-    mocks.readRotaSettings.mockResolvedValue({ holidayYearStartMonth: 4, holidayYearStartDay: 1, defaultHolidayDays: 28 })
-    mocks.getLeaveRequests.mockResolvedValue({ success: true, data: [HOLIDAY, CANNOT_WORK] })
-    mocks.getHolidayUsage.mockResolvedValue({ success: true, count: 2, pendingCount: 0, allowance: 28, overThreshold: false })
+    mocks.loadPortalLeave.mockResolvedValue({ holidayYearLabel: '2099/00', requests: [HOLIDAY, CANNOT_WORK], usedDays: 2, errors: [] })
 
     render(await MyLeavePage())
 
-    expect(screen.getByText('Holiday · 2 days')).toBeInTheDocument()
-    expect(screen.getByText('Cannot work (not holiday) · 1 day')).toBeInTheDocument()
+    expect(screen.getByText('Holiday · 2 calendar days')).toBeInTheDocument()
+    expect(screen.getByText('Cannot work (not holiday) · 1 calendar day')).toBeInTheDocument()
   })
 })

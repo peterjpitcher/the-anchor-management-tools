@@ -1,34 +1,23 @@
 import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { getVendors } from '@/app/actions/vendors'
 import { getLineItemCatalog } from '@/app/actions/invoices'
-import { BACK_TO_QUOTES } from '@/app/(authenticated)/invoices/_shared/nav'
-import QuoteForm from '../_components/QuoteForm'
+import { getVendors } from '@/app/actions/vendors'
+import NewQuoteClient from './NewQuoteClient'
 
 export const dynamic = 'force-dynamic'
 
-/** New Quote: permission and the vendor and catalogue lists are settled on the server. */
-export default async function NewQuotePage(): Promise<React.JSX.Element> {
-  const canCreate = await checkUserPermission('invoices', 'create')
-  if (!canCreate) {
+export default async function NewQuotePage() {
+  if (!(await checkUserPermission('invoices', 'create'))) {
     redirect('/unauthorized')
   }
 
-  const [vendorResult, catalogResult] = await Promise.all([getVendors(), getLineItemCatalog()])
-  const loadError = vendorResult.error
-    ? vendorResult.error
-    : catalogResult.error
-      ? catalogResult.error
-      : null
+  const [vendorsResult, catalogResult] = await Promise.all([getVendors(), getLineItemCatalog()])
 
   return (
-    <QuoteForm
-      title="New Quote"
-      subtitle="Create a new quote"
-      backButton={BACK_TO_QUOTES}
-      vendors={vendorResult.vendors ?? []}
+    <NewQuoteClient
+      vendors={vendorsResult.vendors ?? []}
       catalogItems={catalogResult.items ?? []}
-      loadError={loadError}
+      loadError={vendorsResult.error || catalogResult.error || null}
     />
   )
 }

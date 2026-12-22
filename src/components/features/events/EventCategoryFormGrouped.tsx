@@ -77,6 +77,7 @@ export function EventCategoryFormGrouped({ category, onSubmit, onCancel }: Event
   const [defaultBookingUrl, setDefaultBookingUrl] = useState(category?.default_booking_url ?? '')
   const [defaultPromoSmsEnabled, setDefaultPromoSmsEnabled] = useState(category?.default_promo_sms_enabled ?? true)
   const [defaultBookingsEnabled, setDefaultBookingsEnabled] = useState(category?.default_bookings_enabled ?? true)
+  const [defaultChecklistEnabled, setDefaultChecklistEnabled] = useState(category?.default_marketing_checklist_enabled ?? true)
 
 
   // Keyword strategy fields
@@ -151,6 +152,7 @@ export function EventCategoryFormGrouped({ category, onSubmit, onCancel }: Event
         default_booking_url: defaultBookingUrl.trim() || undefined,
         default_promo_sms_enabled: defaultPromoSmsEnabled,
         default_bookings_enabled: defaultBookingsEnabled,
+        default_marketing_checklist_enabled: defaultChecklistEnabled,
         // Keyword strategy fields
         primary_keywords: parseKeywords(primaryKeywords),
         secondary_keywords: parseKeywords(secondaryKeywords),
@@ -295,6 +297,16 @@ export function EventCategoryFormGrouped({ category, onSubmit, onCancel }: Event
               description="This category will be available when creating events"
               checked={isActive}
               onChange={(checked) => setIsActive(checked)}
+            />
+          </div>
+
+          <div className="sm:col-span-4">
+            <Checkbox
+              id="default_marketing_checklist_enabled"
+              label="Marketing checklist"
+              description="Events in this category get marketing tasks and overdue reminders, unless an event says otherwise"
+              checked={defaultChecklistEnabled}
+              onChange={(checked) => setDefaultChecklistEnabled(checked)}
             />
           </div>
 

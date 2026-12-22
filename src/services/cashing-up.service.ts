@@ -12,6 +12,7 @@ import {
 } from '@/types/cashing-up';
 import { addDays, endOfMonth, subDays, format, subMonths } from 'date-fns';
 import { normalizeCashCountInputs } from '@/lib/cashing-up/cash-counts';
+import { cashupDatabaseError } from '@/lib/cashing-up/database-error';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { CHART_SERIES } from '@/lib/brand/palette';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -66,6 +67,9 @@ type ExistingCashupRow = {
  * never let through on a row whose source is unknown. A row that is not there passes: the write
  * that follows reports it in its own words.
  */
+export const CASHUP_DELETE_DRAFT_ONLY_MESSAGE =
+  'Only a draft cash-up can be deleted. Void a submitted or approved day instead, so the record is kept.';
+
 async function refuseTillSent(
   supabase: SupabaseClient,
   id: string,
@@ -714,7 +718,7 @@ export class CashingUpService {
     });
 
     if (error) {
-      throw error;
+      throw cashupDatabaseError(error);
     }
     if (!sessionId) {
       throw new Error('Failed to save cash-up session');
@@ -773,7 +777,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in draft status');
     return this.getSession(supabase, id);
   }
@@ -792,7 +796,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in submitted status');
     return this.getSession(supabase, id);
   }
@@ -806,7 +810,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not in approved status');
     return this.getSession(supabase, id);
   }
@@ -820,7 +824,7 @@ export class CashingUpService {
       .select('id')
       .maybeSingle();
     
-    if (error) throw error;
+    if (error) throw cashupDatabaseError(error);
     if (!updatedRow) throw new Error('Session not found or not locked');
     return this.getSession(supabase, id);
   }
@@ -831,12 +835,14 @@ export class CashingUpService {
       .from('cashup_sessions')
       .delete()
       .eq('id', id)
-      .neq('status', 'locked')
+      // Only a draft is ever deleted. A submitted, approved or locked day is money someone has
+      // signed off: it is voided instead, which keeps the record for audit.
+      .eq('status', 'draft')
       .select('id')
       .maybeSingle();
 
-    if (error) throw error;
-    if (!deletedRow) throw new Error('Session not found or locked');
+    if (error) throw cashupDatabaseError(error);
+    if (!deletedRow) throw new Error(CASHUP_DELETE_DRAFT_ONLY_MESSAGE);
     return deletedRow;
   }
 
