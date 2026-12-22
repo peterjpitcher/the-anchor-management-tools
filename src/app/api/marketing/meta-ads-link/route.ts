@@ -2,6 +2,11 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 
 import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import {
+  LEGACY_MARKETING_LINKS_SCOPES,
+  MARKETING_LINKS_AUTH_OPTIONS,
+  warnIfLegacyMarketingLinksKey,
+} from '@/lib/api/marketing-links-scope';
 import { buildShortLinkUrl } from '@/lib/short-links/base-url';
 import { CHANNEL_MAP } from '@/lib/short-links/channels';
 import { buildUtmUrl } from '@/lib/short-links/utm';
@@ -41,7 +46,9 @@ function normalizeShortCode(value: string): string {
 }
 
 export async function POST(_request: NextRequest) {
-  return withApiAuth(async (request) => {
+  return withApiAuth(async (request, apiKey) => {
+    warnIfLegacyMarketingLinksKey(apiKey, '/api/marketing/meta-ads-link');
+
     let parsed: z.infer<typeof MetaAdsLinkSchema>;
 
     try {
@@ -161,7 +168,7 @@ export async function POST(_request: NextRequest) {
       const message = error instanceof Error ? error.message : 'Failed to create Meta Ads short link';
       return createErrorResponse(message, 'SHORT_LINK_CREATE_FAILED', 500);
     }
-  }, ['read:events', 'read:menu'], _request);
+  }, LEGACY_MARKETING_LINKS_SCOPES, _request, MARKETING_LINKS_AUTH_OPTIONS);
 }
 
 export async function OPTIONS() {

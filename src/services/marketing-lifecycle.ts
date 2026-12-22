@@ -7,6 +7,7 @@ import { mapMarketingCampaign, type MarketingCampaign } from '@/types/marketing'
 
 import {
   assertNoMisleadingClosureCopy,
+  campaignChangedWhileLockingError,
   computeContentHash,
   countLifecycleAudience,
   parseCampaignContent,
@@ -150,11 +151,14 @@ export async function activateLifecycleCampaign(id: string, userId: string): Pro
     .eq('id', id)
     .eq('status', 'draft')
     .eq('kind', 'lifecycle')
+    // Refuse if the copy or rule was saved while the checks above ran (the trigger bumps
+    // updated_at on every update).
+    .eq('updated_at', existing.updatedAt)
     .select('*')
     .maybeSingle()
 
   if (error) throw new Error(error.message)
-  if (!data) throw new Error('Campaign was no longer a draft when it was switched on')
+  if (!data) throw await campaignChangedWhileLockingError(id, 'switched on')
 
   return { campaign: mapMarketingCampaign(data), audienceToday }
 }

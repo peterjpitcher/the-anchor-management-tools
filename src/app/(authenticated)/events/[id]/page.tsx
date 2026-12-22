@@ -114,6 +114,11 @@ export default async function EventDetailPage({ params }: PageProps) {
   const needsDoorTakings = Boolean(event && started && resolveEventPaymentMode(event) === 'cash_only')
 
   const skip = Promise.resolve(undefined)
+  // Sent marketing texts carry customer names and numbers, so they need messages.view as well.
+  const messagesPermission = event ? await getCurrentUserModuleActions('messages') : null
+  const canViewMessages = Boolean(
+    messagesPermission && !('error' in messagesPermission) && messagesPermission.actions.includes('view'),
+  )
   const [
     bookingsSettled,
     linksSettled,
@@ -131,7 +136,7 @@ export default async function EventDetailPage({ params }: PageProps) {
   ] = await Promise.allSettled([
     event ? getEventBookings(eventId) : skip,
     event ? getEventMarketingLinks(eventId) : skip,
-    event ? getEventMarketingMessages(eventId) : skip,
+    event && canViewMessages ? getEventMarketingMessages(eventId) : skip,
     getActiveEventCategories(),
     event && canView ? getEventTicketTypes(eventId) : skip,
     event && canView ? loadKitchenLoadFor('event', event.id, event.date) : skip,
@@ -166,9 +171,10 @@ export default async function EventDetailPage({ params }: PageProps) {
     }
   }
 
-  // Fetch sent marketing messages (non-fatal)
-  let marketingMessages: EventMarketingMessage[] = []
-  if (event) {
+  // Fetch sent marketing messages (non-fatal). Null hides the card for someone without messages.view.
+  let marketingMessages: EventMarketingMessage[] | null = null
+  if (event && canViewMessages) {
+    marketingMessages = []
     const messagesResult = settledValue(messagesSettled)
     if (messagesResult?.messages) {
       marketingMessages = messagesResult.messages

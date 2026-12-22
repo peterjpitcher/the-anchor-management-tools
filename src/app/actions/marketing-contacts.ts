@@ -7,6 +7,7 @@ import { logAuditEvent } from '@/app/actions/audit'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentUser } from '@/lib/supabase/current-user'
+import { toContactsCsvValue } from '@/lib/marketing-contacts-csv'
 import type { ActionType } from '@/types/rbac'
 import type {
   AudiencePreview,
@@ -616,11 +617,6 @@ export async function importBusinessContacts(
   }
 }
 
-function toCsvValue(value: string | null): string {
-  const text = value ?? ''
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
 export async function exportBusinessContacts(input: unknown): Promise<ActionResult<string>> {
   try {
     const context = await authorise('export')
@@ -656,17 +652,17 @@ export async function exportBusinessContacts(input: unknown): Promise<ActionResu
     for (const contact of contacts) {
       lines.push(
         [
-          toCsvValue(contact.email),
-          toCsvValue(contact.contactName),
-          toCsvValue(contact.firstName),
-          toCsvValue(contact.companyName),
-          toCsvValue(contact.jobTitle),
-          toCsvValue(contact.tags.join(' ')),
-          toCsvValue(contact.eligibilityStatus),
-          toCsvValue(contact.marketingBasis),
-          toCsvValue(contact.marketingStatus),
-          toCsvValue(contact.isFreemail ? 'yes' : 'no'),
-          toCsvValue(contact.lastMarketingEmailAt),
+          toContactsCsvValue(contact.email),
+          toContactsCsvValue(contact.contactName),
+          toContactsCsvValue(contact.firstName),
+          toContactsCsvValue(contact.companyName),
+          toContactsCsvValue(contact.jobTitle),
+          toContactsCsvValue(contact.tags.join(' ')),
+          toContactsCsvValue(contact.eligibilityStatus),
+          toContactsCsvValue(contact.marketingBasis),
+          toContactsCsvValue(contact.marketingStatus),
+          toContactsCsvValue(contact.isFreemail ? 'yes' : 'no'),
+          toContactsCsvValue(contact.lastMarketingEmailAt),
         ].join(','),
       )
     }

@@ -88,6 +88,21 @@ function resolveEventTime(event: ResendEmailEvent): string {
   return new Date().toISOString()
 }
 
+/**
+ * How long after the event an unmatched blocking event is retried rather than filed. Resend
+ * retries a refused delivery after about 5 seconds and again after about 5 minutes, which is
+ * far longer than the gap between its answer to our send and our log row being written.
+ */
+const UNMATCHED_RETRY_WINDOW_MS = 10 * 60 * 1000
+
+/** True only for an event with a readable time inside the window; no time means no retry. */
+function isWithinUnmatchedRetryWindow(event: ResendEmailEvent, now: number = Date.now()): boolean {
+  const raw = event.created_at || event.data?.created_at
+  const at = typeof raw === 'string' ? Date.parse(raw) : Number.NaN
+  if (!Number.isFinite(at)) return false
+  return now - at < UNMATCHED_RETRY_WINDOW_MS
+}
+
 function mapStatus(type: string): string | null {
   switch (type) {
     case 'email.sent':
@@ -952,6 +967,22 @@ export async function POST(request: Request) {
     // and 2 November 2026). The event is kept as evidence and goes no further: no block list, no
     // customer or contact health, no click record, no text fallback.
     if ((updatedMessages ?? []).length === 0) {
+      // One exception, for the race in our own sends: the send path writes its email_messages
+      // row only after Resend has answered, and Resend can raise email.suppressed (or a fast
+      // bounce) before that row exists. Filed as unmatched, our own suppressed address was
+      // never added to the block list. A blocking event that is still fresh is therefore
+      // refused with a retryable status, and Resend delivers it again a few seconds later,
+      // when the row is there. Once the window has passed it is filed as before, so another
+      // app's event still never reaches the block list.
+      if (suppressionReason(event) && isWithinUnmatchedRetryWindow(event)) {
+        await finishResendWebhookClaim(
+          adminClient,
+          svixId,
+          'failed',
+          new Error('No email_messages row yet for a blocking event; waiting for the send to be logged'),
+        )
+        return NextResponse.json({ success: false, retry: true }, { status: 503 })
+      }
       await quarantineUnmatchedEvent(adminClient, event, emailId, recipient)
       await finishResendWebhookClaim(adminClient, svixId, 'processed')
       return NextResponse.json({ success: true, unmatched: true })

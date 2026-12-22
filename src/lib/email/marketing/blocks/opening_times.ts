@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Historical compatibility renderer. Keep its original schema and markup so saved
@@ -64,21 +65,19 @@ export const openingTimesSchema = z.object({
 export type OpeningTimesData = z.infer<typeof openingTimesSchema>
 type OpeningTimesRow = z.infer<typeof openingTimesRowSchema>
 
-const SANS = "'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif"
-const SERIF = "'DM Serif Display',Georgia,'Times New Roman',serif"
 const HAIRLINE = 'border-bottom:1px solid #efe9dd'
 /** `fact_strip`'s label type, to the character. */
-const LABEL = `font-family:${SANS};font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}`
+const LABEL = `font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}`
 /** The same caps in the muted grey, so the column headers sit under the gold kicker. */
-const COLUMN = `font-family:${SANS};font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.textMuted}`
+const COLUMN = `font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.textMuted}`
 /** `fact_strip`'s value type. */
-const VALUE = `font-family:${SANS};font-size:15px;line-height:22px;color:${GUEST.text}`
+const VALUE = `font-family:${FONT_SANS};font-size:15px;line-height:22px;color:${GUEST.text}`
 
 /** The kitchen cell: one time, or the two labelled services stacked in their own table. */
 function kitchenCell(row: OpeningTimesRow): string {
   if (typeof row.kitchen === 'string') {
     const colour = row.kitchen_muted ? GUEST.textMuted : GUEST.text
-    return `<div style="font-family:${SANS};font-size:15px;line-height:22px;color:${colour}">${escapeEmailText(row.kitchen)}</div>`
+    return `<div style="font-family:${FONT_SANS};font-size:15px;line-height:22px;color:${colour}">${escapeEmailText(row.kitchen)}</div>`
   }
 
   const services = row.kitchen
@@ -93,11 +92,11 @@ function kitchenCell(row: OpeningTimesRow): string {
 
 function dayRow(row: OpeningTimesRow): string {
   const note = row.bar_note
-    ? `<div style="font-family:${SANS};font-size:12px;line-height:18px;color:${GUEST.textMuted}">${escapeEmailText(row.bar_note)}</div>`
+    ? `<div style="font-family:${FONT_SANS};font-size:12px;line-height:18px;color:${GUEST.textMuted}">${escapeEmailText(row.bar_note)}</div>`
     : ''
 
   return (
-    `<tr><td width="150" valign="top" style="width:150px;padding:14px 0;${HAIRLINE};font-family:${SERIF};font-size:19px;line-height:25px;color:${GUEST.green}">${escapeEmailText(row.day)}</td>` +
+    `<tr><td width="150" valign="top" style="width:150px;padding:14px 0;${HAIRLINE};font-family:${FONT_SERIF};font-size:19px;line-height:25px;color:${GUEST.green}">${escapeEmailText(row.day)}</td>` +
     `<td width="160" valign="top" style="width:160px;padding:14px 12px 14px 0;${HAIRLINE};${VALUE}">${escapeEmailText(row.bar)}${note}</td>` +
     `<td valign="top" style="padding:14px 0;${HAIRLINE}">${kitchenCell(row)}</td></tr>`
   )
@@ -133,7 +132,7 @@ export const openingTimes = defineBlock<OpeningTimesData>({
   }
 <tr><td width="150" valign="bottom" style="width:150px;padding:12px 0 6px;${HAIRLINE};${COLUMN}">Day</td><td width="160" valign="bottom" style="width:160px;padding:12px 12px 6px 0;${HAIRLINE};${COLUMN}">Bar</td><td valign="bottom" style="padding:12px 0 6px;${HAIRLINE};${COLUMN}">Kitchen</td></tr>
 ${data.rows.map(dayRow).join('\n')}
-<tr><td colspan="3" style="padding:14px 0 0;font-family:${SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(data.note)}</td></tr>
+<tr><td colspan="3" style="padding:14px 0 0;font-family:${FONT_SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(data.note)}</td></tr>
 </tbody></table>
 </td></tr>
 `,

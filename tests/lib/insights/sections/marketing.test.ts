@@ -723,7 +723,7 @@ describe('marketing section', () => {
   it('fails loudly on a read error rather than reporting zeros', async () => {
     const db = emptyDb()
     addCampaign(db, { id: 'f', startedAt: '2026-09-21T10:00:00.000Z' })
-    db.fail('email_messages')
+    db.fail('marketing_campaign_delivery_counts')
     await expect(buildMarketingSection(makeContext(db))).rejects.toThrow()
   })
 })

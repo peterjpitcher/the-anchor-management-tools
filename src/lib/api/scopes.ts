@@ -43,6 +43,11 @@ const SCOPE_DEFINITIONS = [
   { value: 'parking:create', label: 'Parking: Create Bookings and Take Payment', usedByRoutes: true },
   { value: 'write:recruitment', label: 'Write Job Applications', usedByRoutes: true },
   { value: 'write:marketing_conversions', label: 'Write Marketing Conversions', usedByRoutes: true },
+  // POST /api/marketing/meta-ads-link and /api/marketing/social-post-links: create short links
+  // (per-ad and per-post variants) for CheersAI. Held by name; the '*' wildcard does not open it.
+  // Until the CheersAI key is reissued with it, those routes still accept read:events plus
+  // read:menu and log a warning each time (src/lib/api/marketing-links-scope.ts).
+  { value: 'write:marketing_links', label: 'Write Marketing Short Links (CheersAI)', usedByRoutes: true },
   // POST /api/website/payment-failure-alert, which texts the pub's alert number, and
   // POST /api/website/booking-funnel, which records refused website bookings and form signals.
   { value: 'write:ops_alerts', label: 'Send Operations Alerts', usedByRoutes: true },

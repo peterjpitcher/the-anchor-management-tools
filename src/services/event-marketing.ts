@@ -256,6 +256,22 @@ function toMarketingMessage(params: {
   };
 }
 
+/**
+ * The event's own (non-variant) promotion link for a channel, if one exists. Used after a
+ * unique violation: the canonical key `short_links_event_channel_canonical_key` allows one per
+ * event and channel, so a concurrent caller may have created it first.
+ */
+async function findCanonicalLink(eventId: string, channel: string): Promise<ExistingShortLink | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from('short_links')
+    .select('id, short_code, destination_url, metadata, updated_at')
+    .eq('metadata->>event_id', eventId)
+    .eq('metadata->>channel', channel);
+  if (error) throw error;
+  return ((data ?? []).find((link) => !isShortLinkVariant(link)) as ExistingShortLink | undefined) ?? null;
+}
+
 async function insertShortLinkWithRetries(event: EventRecord, payload: EventMarketingLinkPayload, metadata: any, maxAttempts = 3) {
   const supabase = createAdminClient();
 
@@ -276,6 +292,10 @@ async function insertShortLinkWithRetries(event: EventRecord, payload: EventMark
 
     if (error) {
       if (error.code === '23505') {
+        // Either the short code is taken (try the next one) or another caller has just made
+        // this event's link for the channel, in which case that link is the answer.
+        const existing = await findCanonicalLink(event.id, payload.channel);
+        if (existing) return existing;
         continue;
       }
       throw error;
@@ -285,6 +305,11 @@ async function insertShortLinkWithRetries(event: EventRecord, payload: EventMark
   }
 
   throw new Error(`Failed to create short link for channel ${payload.channel}`);
+}
+
+export interface GetEventMarketingLinksOptions {
+  /** Build QR data URLs for the QR channels. Off for callers that only need the rows. */
+  includeQr?: boolean;
 }
 
 /** Some channels' links could not be written; the others were. */
@@ -362,27 +387,22 @@ export class EventMarketingService {
       }
     }
 
-    // Newer deployments may have a messages.metadata JSON column, which lets manual
-    // bulk campaigns selected for an event show up alongside automated promo sends.
+    // Manual bulk campaigns tagged with the event in messages.metadata show up alongside the
+    // automated promo sends. Filtered on the extracted text so idx_messages_metadata_event_id
+    // can serve it.
     const metadataMessages: SmsMessageRow[] = [];
-    try {
-      const { data, error } = await (supabase.from('messages') as any)
-        .select('id, customer_id, body, status, twilio_status, sent_at, created_at, to_number, template_key, message_sid, metadata')
-        .eq('direction', 'outbound')
-        .contains('metadata', { event_id: eventId })
-        .order('sent_at', { ascending: false })
-        .limit(safeLimit);
+    const { data: metadataRows, error: metadataError } = await supabase
+      .from('messages')
+      .select('id, customer_id, body, status, twilio_status, sent_at, created_at, to_number, template_key, message_sid, metadata')
+      .eq('direction', 'outbound')
+      .eq('metadata->>event_id', eventId)
+      .order('sent_at', { ascending: false })
+      .limit(safeLimit);
 
-      if (error) {
-        const message = typeof error.message === 'string' ? error.message.toLowerCase() : '';
-        if (!message.includes('metadata')) {
-          console.warn('Failed to load metadata-tagged event marketing messages', error);
-        }
-      } else {
-        metadataMessages.push(...((data || []) as SmsMessageRow[]).filter(isMarketingMetadataMessage));
-      }
-    } catch {
-      // The metadata column is optional in older schemas.
+    if (metadataError) {
+      console.warn('Failed to load metadata-tagged event marketing messages', metadataError);
+    } else {
+      metadataMessages.push(...((metadataRows || []) as SmsMessageRow[]).filter(isMarketingMetadataMessage));
     }
 
     const partialMessages: Array<{ context?: PromoContextRow; message?: SmsMessageRow }> = [];
@@ -433,6 +453,11 @@ export class EventMarketingService {
       .slice(0, safeLimit);
   }
 
+  /**
+   * Creates or refreshes the event's automatic links and returns the rows. Throws
+   * EventMarketingLinksPartialError naming the channels that failed (the others are written).
+   * The rows include QR images, as the event page shows them.
+   */
   static async generateLinks(eventId: string): Promise<EventMarketingLink[]> {
     const supabase = createAdminClient();
 
@@ -453,7 +478,7 @@ export class EventMarketingService {
     const { data: existingLinks, error: fetchError } = await supabase
       .from('short_links')
       .select('id, short_code, destination_url, metadata, updated_at')
-      .contains('metadata', { event_id: event.id });
+      .eq('metadata->>event_id', event.id);
 
     if (fetchError) {
       throw new Error('Failed to load existing marketing links');
@@ -527,20 +552,27 @@ export class EventMarketingService {
     return await this.getLinks(eventId);
   }
 
-  static async getLinks(eventId: string): Promise<EventMarketingLink[]> {
+  static async getLinks(
+    eventId: string,
+    options: GetEventMarketingLinksOptions = {},
+  ): Promise<EventMarketingLink[]> {
+    const { includeQr = true } = options;
     const supabase = createAdminClient();
 
     const { data: links, error } = await supabase
       .from('short_links')
       .select('id, short_code, destination_url, metadata, updated_at, click_count, last_clicked_at')
-      .contains('metadata', { event_id: eventId });
+      .eq('metadata->>event_id', eventId);
 
     if (error) {
       throw new Error('Failed to load marketing links');
     }
 
-    const items = links
-      ?.map((link) => {
+    const items = (links ?? [])
+      // Per-ad and per-post variants share the event id and channel; they are not the event's
+      // own links and would show as extra "Meta Ads" rows.
+      .filter((link) => !isShortLinkVariant(link))
+      .map((link) => {
         const channelKey = link.metadata?.channel as EventMarketingChannelKey | undefined;
         if (!channelKey) return null;
         const channel = EVENT_MARKETING_CHANNEL_MAP.get(channelKey);
@@ -570,6 +602,8 @@ export class EventMarketingService {
       const orderB = EVENT_MARKETING_CHANNELS.findIndex((channel) => channel.key === b.channel);
       return orderA - orderB;
     });
+
+    if (!includeQr) return items;
 
     const withQRCodes = await Promise.all(
       items.map(async (item) => {
@@ -625,7 +659,8 @@ export class EventMarketingService {
     const { data: existingLinks, error: fetchError } = await supabase
       .from('short_links')
       .select('id, short_code, destination_url, metadata, updated_at')
-      .contains('metadata', { event_id: event.id, channel });
+      .eq('metadata->>event_id', event.id)
+      .eq('metadata->>channel', channel);
 
     if (fetchError) {
       throw new Error('Failed to check for existing marketing link');

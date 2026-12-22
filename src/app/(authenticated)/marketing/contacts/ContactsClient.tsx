@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { Fragment, useCallback, useMemo, useState, useTransition } from 'react'
 
@@ -10,7 +11,10 @@ import {
   Card,
   Checkbox,
   ConfirmDialog,
+  DescriptionList,
+  type DescriptionListItem,
   Empty,
+  Field,
   Icon,
   IconButton,
   Input,
@@ -18,6 +22,7 @@ import {
   Modal,
   PageLayout,
   PageLoading,
+  RowActions,
   SearchInput,
   Select,
   SubHeading,
@@ -54,12 +59,21 @@ import {
 } from '../_shared/marketing-ui'
 import { marketingLayout } from '../_shared/nav'
 import { suggestSubscriberType } from '@/lib/email/marketing/subscriber-type'
-import { AddContactModal } from './AddContactModal'
-import { EligibilityModal } from './EligibilityModal'
-import dynamic from 'next/dynamic'
+import { parseTagList, tagsError } from './contact-email'
+import { TagsField } from './TagsField'
 
-// The CSV import pulls in papaparse; load it only when someone opens it.
-const ImportModal = dynamic(() => import('./ImportModal').then((mod) => mod.ImportModal), { ssr: false })
+// The dialogs load when first opened, so papaparse and the review copy stay out of the
+// contacts page's first load.
+const AddContactModal = dynamic(() => import('./AddContactModal').then((mod) => mod.AddContactModal), {
+  ssr: false,
+})
+const EligibilityModal = dynamic(
+  () => import('./EligibilityModal').then((mod) => mod.EligibilityModal),
+  { ssr: false },
+)
+const ImportModal = dynamic(() => import('./ImportModal').then((mod) => mod.ImportModal), {
+  ssr: false,
+})
 
 export interface ContactFilters {
   search: string
@@ -146,6 +160,24 @@ export function ContactsClient({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [engagement, setEngagement] = useState<Record<string, EngagementState>>({})
+
+  // The URL is the source of truth for the filters and the page. When it changes underneath
+  // this component (back and forward, the "Review Them" link, a pager click), the controls
+  // follow it, and the selection and open row are dropped: they belonged to the old list and
+  // would otherwise act on contacts nobody can see. Adjusted during render rather than in an
+  // effect, so the stale controls never paint.
+  const viewKey = `${JSON.stringify(initialFilters)}|${initialPage}`
+  const [syncedViewKey, setSyncedViewKey] = useState(viewKey)
+  if (syncedViewKey !== viewKey) {
+    setSyncedViewKey(viewKey)
+    setFilters((prev) => ({
+      ...initialFilters,
+      // The server trims the search. Keep a trailing space someone is still typing.
+      search: prev.search.trim() === initialFilters.search ? prev.search : initialFilters.search,
+    }))
+    setSelectedIds(new Set())
+    setExpandedId(null)
+  }
 
   /**
    * Opens one row at a time and fetches its engagement the first time it is opened.
@@ -248,7 +280,13 @@ export function ContactsClient({
     [filters, router],
   )
 
+  /**
+   * Re-reads the page after a change. Cached engagement is dropped too: an edit, an
+   * unsubscribe or an eligibility change can alter what a contact's panel should say.
+   */
   const refresh = useCallback(() => {
+    setEngagement({})
+    setExpandedId(null)
     startTransition(() => {
       router.refresh()
     })
@@ -319,7 +357,7 @@ export function ContactsClient({
               icon={<Icon name="plus" size={16} />}
               onClick={() => setAddOpen(true)}
             >
-              Add Contact
+              New Contact
             </Button>
           </>
         ) : undefined
@@ -349,17 +387,17 @@ export function ContactsClient({
           <div className="flex flex-wrap items-end gap-3">
             {/* SearchInput fires `onChange ?? onSearch`, never both, so the search handler
                 goes on onChange. debounceDelay makes it hold a draft while typing. */}
-            <SearchInput
-              value={filters.search}
-              debounceDelay={400}
-              onChange={(value) => applyFilters({ ...filters, search: value })}
-              placeholder="Search name, email or company"
-              aria-label="Search contacts"
-              className="w-full sm:w-72"
-            />
+            <Field label="Search" className="w-full sm:w-72">
+              <SearchInput
+                value={filters.search}
+                debounceDelay={400}
+                onChange={(value) => applyFilters({ ...filters, search: value })}
+                placeholder="Name, email or company"
+              />
+            </Field>
             <div className="w-full sm:w-48">
               <Select
-                aria-label="Filter by tag"
+                label="Tag"
                 options={tagOptions}
                 value={filters.tag}
                 onChange={(event) => applyFilters({ ...filters, tag: event.target.value })}
@@ -367,7 +405,7 @@ export function ContactsClient({
             </div>
             <div className="w-full sm:w-48">
               <Select
-                aria-label="Filter by area"
+                label="Area"
                 options={clusterOptions}
                 value={filters.cluster}
                 onChange={(event) => applyFilters({ ...filters, cluster: event.target.value })}
@@ -375,7 +413,7 @@ export function ContactsClient({
             </div>
             <div className="w-full sm:w-48">
               <Select
-                aria-label="Filter by eligibility"
+                label="Eligibility"
                 options={ELIGIBILITY_OPTIONS}
                 value={filters.eligibility}
                 onChange={(event) => applyFilters({ ...filters, eligibility: event.target.value })}
@@ -383,7 +421,7 @@ export function ContactsClient({
             </div>
             <div className="w-full sm:w-48">
               <Select
-                aria-label="Filter by marketing status"
+                label="Marketing status"
                 options={STATUS_OPTIONS}
                 value={filters.status}
                 onChange={(event) => applyFilters({ ...filters, status: event.target.value })}
@@ -391,12 +429,12 @@ export function ContactsClient({
             </div>
             {hasFilters && (
               <Button
-                variant="ghost"
+                variant="secondary"
                 onClick={() =>
                   applyFilters({ search: '', tag: '', cluster: '', eligibility: '', status: '' })
                 }
               >
-                Clear
+                Reset
               </Button>
             )}
           </div>
@@ -457,6 +495,12 @@ export function ContactsClient({
                 </div>
               )}
 
+              {/* While the next page or filter loads, the current rows dim in place rather
+                  than a spinner appearing under a long table where nobody sees it. */}
+              <div
+                aria-busy={isPending}
+                className={isPending ? 'pointer-events-none opacity-60 transition-opacity' : 'transition-opacity'}
+              >
               <Table>
                   <TableHeader>
                     <TableRow>
@@ -564,44 +608,39 @@ export function ContactsClient({
                           <MarketingStatusBadge status={contact.marketingStatus} />
                         </TableCell>
                         <TableCell align="right">
-                          <div className="flex flex-wrap justify-end gap-2">
-                            {canEdit && (
-                              <>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => setEditTarget(contact)}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => setEligibilityTarget([contact])}
-                                >
-                                  Set Eligibility
-                                </Button>
-                                {contact.marketingStatus === 'subscribed' ? (
-                                  // Secondary, not danger: Resubscribe undoes it from this screen.
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    onClick={() => setUnsubscribeTarget(contact)}
-                                  >
-                                    Unsubscribe
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    onClick={() => setResubscribeTarget(contact)}
-                                  >
-                                    Resubscribe
-                                  </Button>
-                                )}
-                              </>
-                            )}
-                          </div>
+                          {canEdit && (
+                            <RowActions
+                              label={`Actions for ${contact.email}`}
+                              actions={[
+                                {
+                                  key: 'edit',
+                                  label: 'Edit',
+                                  icon: <Icon name="edit" size={16} />,
+                                  onSelect: () => setEditTarget(contact),
+                                },
+                                {
+                                  key: 'eligibility',
+                                  label: 'Set Eligibility',
+                                  icon: <Icon name="shieldCheck" size={16} />,
+                                  onSelect: () => setEligibilityTarget([contact]),
+                                },
+                                contact.marketingStatus === 'subscribed'
+                                  ? {
+                                      key: 'unsubscribe',
+                                      label: 'Unsubscribe',
+                                      icon: <Icon name="userMinus" size={16} />,
+                                      tone: 'danger',
+                                      onSelect: () => setUnsubscribeTarget(contact),
+                                    }
+                                  : {
+                                      key: 'resubscribe',
+                                      label: 'Resubscribe',
+                                      icon: <Icon name="userPlus" size={16} />,
+                                      onSelect: () => setResubscribeTarget(contact),
+                                    },
+                              ]}
+                            />
+                          )}
                         </TableCell>
                       </TableRow>
 
@@ -622,6 +661,7 @@ export function ContactsClient({
                     ))}
                   </TableBody>
                 </Table>
+              </div>
 
               {totalPages > 1 && (
                 <TablePagination
@@ -636,7 +676,11 @@ export function ContactsClient({
           )}
         </Card>
 
-        {isPending && <PageLoading inline label="Loading contacts" className="py-4" />}
+        {isPending && (
+          <p role="status" className="sr-only">
+            Updating the list
+          </p>
+        )}
 
         {/* No link to Settings: it is a tab in the row above. That tab only shows with
             marketing:manage, so only those users are pointed at it (as on the Campaigns tab). */}
@@ -662,6 +706,7 @@ export function ContactsClient({
       {editTarget && (
         <EditContactModal
           contact={editTarget}
+          knownTags={tags}
           onClose={() => setEditTarget(null)}
           onSaved={() => {
             setEditTarget(null)
@@ -682,11 +727,13 @@ export function ContactsClient({
           <span>
             Stop marketing email to {unsubscribeTarget?.email}? They will be added to the
             do-not-contact list. That record outlives the contact, so a future import cannot bring
-            them back by accident.
+            them back by accident. Booking confirmations and reminders still send.
           </span>
         }
         confirmLabel="Unsubscribe"
-        tone="primary"
+        // Danger, as on the Campaigns tab's Unsubscribe an Email Address card: it stops email
+        // and records an objection, and only a resubscribe the contact asked for undoes it.
+        tone="danger"
       />
 
       <ConfirmDialog
@@ -710,6 +757,7 @@ export function ContactsClient({
 
       {addOpen && (
         <AddContactModal
+          knownTags={tags}
           onClose={() => setAddOpen(false)}
           onAdded={() => {
             setAddOpen(false)
@@ -731,20 +779,25 @@ export function ContactsClient({
   )
 }
 
-/**
- * One researched fact, as a label and its value inside a <dl>. Renders nothing at all when
- * there is nothing to say. `note` adds a line of help under the value.
- */
-function DetailFact({ label, value, note }: { label: string; value: string | null; note?: string }) {
-  if (!value) return null
-
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs uppercase tracking-wide text-text-muted">{label}</dt>
-      <dd className="mt-1 text-sm text-text break-words">{value}</dd>
-      {note && <dd className="mt-1 text-xs text-text-muted">{note}</dd>}
-    </div>
-  )
+/** The facts that have a value, as DescriptionList items. Empty facts are left out. */
+function facts(
+  entries: Array<{ key: string; label: string; value: string | null; note?: string; span?: 1 | 2 | 3 }>,
+): DescriptionListItem[] {
+  return entries
+    .filter((entry) => Boolean(entry.value))
+    .map((entry) => ({
+      key: entry.key,
+      label: entry.label,
+      span: entry.span,
+      value: entry.note ? (
+        <>
+          {entry.value}
+          <span className="mt-1 block text-xs text-text-muted">{entry.note}</span>
+        </>
+      ) : (
+        entry.value
+      ),
+    }))
 }
 
 /**
@@ -779,28 +832,30 @@ function ContactDetailPanel({
     <div className="space-y-5 py-2">
       {hasResearch ? (
         <>
-          <dl className="grid gap-4 md:grid-cols-2">
-            <DetailFact label="Why they should care" value={contact.angle} />
-            <DetailFact
-              label="Opening line"
-              value={contact.openingLine}
-              note="Written for a one-to-one approach. It is never merged into a campaign email."
-            />
-          </dl>
+          <DescriptionList
+            columns={2}
+            items={facts([
+              { key: 'angle', label: 'Why they should care', value: contact.angle },
+              {
+                key: 'opening',
+                label: 'Opening line',
+                value: contact.openingLine,
+                note: 'Written for a one-to-one approach. It is never merged into a campaign email.',
+              },
+            ])}
+          />
 
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            <DetailFact label="Fits our room" value={roomFit || null} />
-            <DetailFact label="Distance" value={contact.distanceNote} />
-            <DetailFact label="Staff" value={contact.staffEstimate} />
-            <DetailFact label="Best time to contact" value={contact.sendTiming} />
-            <DetailFact label="Area" value={contact.cluster} />
-          </dl>
-
-          {contact.notes && (
-            <dl>
-              <DetailFact label="Notes" value={contact.notes} />
-            </dl>
-          )}
+          <DescriptionList
+            columns={3}
+            items={facts([
+              { key: 'room', label: 'Fits our room', value: roomFit || null },
+              { key: 'distance', label: 'Distance', value: contact.distanceNote },
+              { key: 'staff', label: 'Staff', value: contact.staffEstimate },
+              { key: 'timing', label: 'Best time to contact', value: contact.sendTiming },
+              { key: 'area', label: 'Area', value: contact.cluster },
+              { key: 'notes', label: 'Notes', value: contact.notes, span: 3 },
+            ])}
+          />
         </>
       ) : (
         <p className="text-sm text-text-muted">
@@ -819,28 +874,30 @@ function ContactDetailPanel({
           </Alert>
         ) : (
           <>
-            <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              <DetailFact label="Campaigns sent" value={String(engagement.data.campaignsSent)} />
-              <DetailFact label="Delivered" value={String(engagement.data.delivered)} />
-              <DetailFact label="Bounced" value={String(engagement.data.bounced)} />
-              <DetailFact
-                label="Link clicks"
-                value={
-                  engagement.data.lastClickedAt
+            <DescriptionList
+              columns={3}
+              className="mt-2"
+              items={[
+                { key: 'sent', label: 'Campaigns sent', value: String(engagement.data.campaignsSent) },
+                { key: 'delivered', label: 'Delivered', value: String(engagement.data.delivered) },
+                { key: 'bounced', label: 'Bounced', value: String(engagement.data.bounced) },
+                {
+                  key: 'clicks',
+                  label: 'Link clicks',
+                  value: engagement.data.lastClickedAt
                     ? `${engagement.data.clicks}, last ${formatDateTimeInLondon(engagement.data.lastClickedAt)}`
-                    : String(engagement.data.clicks)
-                }
-              />
-              <DetailFact label="Bookings" value={String(engagement.data.conversions.bookings)} />
-              <DetailFact
-                label="Enquiries"
-                value={
-                  engagement.data.lastConversionAt
+                    : String(engagement.data.clicks),
+                },
+                { key: 'bookings', label: 'Bookings', value: String(engagement.data.conversions.bookings) },
+                {
+                  key: 'enquiries',
+                  label: 'Enquiries',
+                  value: engagement.data.lastConversionAt
                     ? `${engagement.data.conversions.enquiries}, last ${formatDateTimeInLondon(engagement.data.lastConversionAt)}`
-                    : String(engagement.data.conversions.enquiries)
-                }
-              />
-            </dl>
+                    : String(engagement.data.conversions.enquiries),
+                },
+              ]}
+            />
             <p className="mt-2 text-xs text-text-muted">
               Clicks, bookings and enquiries are counted through our own short links, across
               every campaign this contact has been sent. An enquiry is a question, not a
@@ -855,14 +912,18 @@ function ContactDetailPanel({
 
 function EditContactModal({
   contact,
+  knownTags,
   onClose,
   onSaved,
 }: {
   contact: BusinessContact
+  knownTags: MarketingTagCount[]
   onClose: () => void
   onSaved: () => void
 }) {
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [tagError, setTagError] = useState<string | undefined>(undefined)
   const [form, setForm] = useState({
     contactName: contact.contactName ?? '',
     companyName: contact.companyName ?? '',
@@ -870,21 +931,39 @@ function EditContactModal({
     tags: contact.tags.join(', '),
   })
 
-  async function handleSave() {
+  function update(field: keyof typeof form, value: string) {
+    setForm((prev) => ({ ...prev, [field]: value }))
+    if (field === 'tags') setTagError(undefined)
+    setSaveError(null)
+  }
+
+  async function handleSave(event?: React.FormEvent) {
+    event?.preventDefault()
+    if (saving) return
+
+    const tags = parseTagList(form.tags)
+    const invalidTags = tagsError(tags)
+    if (invalidTags) {
+      setTagError(invalidTags)
+      return
+    }
+
     setSaving(true)
-    const result = await updateBusinessContact(contact.id, {
-      contactName: form.contactName.trim() || null,
-      companyName: form.companyName.trim() || null,
-      jobTitle: form.jobTitle.trim() || null,
-      tags: form.tags
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    })
+    let result: Awaited<ReturnType<typeof updateBusinessContact>>
+    try {
+      result = await updateBusinessContact(contact.id, {
+        contactName: form.contactName.trim() || null,
+        companyName: form.companyName.trim() || null,
+        jobTitle: form.jobTitle.trim() || null,
+        tags,
+      })
+    } catch {
+      result = { error: 'Could not reach the server. Check your connection and try again.' }
+    }
     setSaving(false)
 
     if (result.error) {
-      toast.error(result.error)
+      setSaveError(result.error)
       return
     }
     toast.success('Contact updated.')
@@ -900,36 +979,44 @@ function EditContactModal({
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={handleSave} loading={saving}>
+          <Button variant="primary" onClick={() => handleSave()} loading={saving}>
             Save Changes
           </Button>
         </>
       }
     >
-      <div className="space-y-4">
+      <form className="space-y-4" onSubmit={handleSave} noValidate>
         <p className="text-sm text-text-muted break-all">{contact.email}</p>
+        {saveError && (
+          <Alert tone="danger" size="sm" title="Changes not saved">
+            <span className="break-words">{saveError}</span>
+          </Alert>
+        )}
         <Input
           label="Contact name"
           value={form.contactName}
-          onChange={(event) => setForm((prev) => ({ ...prev, contactName: event.target.value }))}
+          maxLength={200}
+          onChange={(event) => update('contactName', event.target.value)}
         />
         <Input
           label="Company name"
           value={form.companyName}
-          onChange={(event) => setForm((prev) => ({ ...prev, companyName: event.target.value }))}
+          maxLength={200}
+          onChange={(event) => update('companyName', event.target.value)}
         />
         <Input
           label="Job title"
           value={form.jobTitle}
-          onChange={(event) => setForm((prev) => ({ ...prev, jobTitle: event.target.value }))}
+          maxLength={200}
+          onChange={(event) => update('jobTitle', event.target.value)}
         />
-        <Input
-          label="Tags"
-          hint="Separate tags with commas. Tags decide who a campaign goes to."
+        <TagsField
           value={form.tags}
-          onChange={(event) => setForm((prev) => ({ ...prev, tags: event.target.value }))}
+          onChange={(value) => update('tags', value)}
+          knownTags={knownTags}
+          error={tagError}
         />
-      </div>
+      </form>
     </ContactModalShell>
   )
 }

@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Dated exceptions, for the runs where the ordinary week stops being true.
@@ -29,8 +30,6 @@ import { defineBlock } from './types'
  * line all answer from, and an email that disagrees with it is the one that is wrong.
  */
 
-const SANS = "'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif"
-const SERIF = "'DM Serif Display',Georgia,'Times New Roman',serif"
 
 const DARK = GUEST.greenDeep
 const HAIRLINE = 'border-bottom:1px solid #efe9dd;'
@@ -82,7 +81,7 @@ export type OpeningHoursDatesData = z.infer<typeof openingHoursDatesSchema>
  */
 function hoursAndNote(hours: string, note: string, hoursStyle: string, noteColour: string): string {
   const noteDiv = note
-    ? `<div style="font-family:${SANS};font-size:13px;line-height:20px;color:${noteColour}">${escapeEmailText(note)}</div>`
+    ? `<div style="font-family:${FONT_SANS};font-size:13px;line-height:20px;color:${noteColour}">${escapeEmailText(note)}</div>`
     : ''
 
   return (
@@ -98,13 +97,13 @@ function closedRowMarkup(row: OpeningHoursDatesRowData): string {
   const inner = hoursAndNote(
     'Closed',
     row.note ?? '',
-    `font-family:${SANS};font-size:15px;font-weight:600;line-height:22px;color:${GUEST.creamText};white-space:nowrap`,
+    `font-family:${FONT_SANS};font-size:15px;font-weight:600;line-height:22px;color:${GUEST.creamText};white-space:nowrap`,
     GUEST.creamText,
   )
 
   return (
     `<tr>` +
-    `<td width="112" valign="top" bgcolor="${DARK}" style="width:112px;background-color:${DARK};padding:13px 0 13px 12px;font-family:${SANS};font-size:15px;font-weight:600;line-height:22px;color:${GUEST.goldBright};white-space:nowrap">${escapeEmailText(row.date)}</td>` +
+    `<td width="112" valign="top" bgcolor="${DARK}" style="width:112px;background-color:${DARK};padding:13px 0 13px 12px;font-family:${FONT_SANS};font-size:15px;font-weight:600;line-height:22px;color:${GUEST.goldBright};white-space:nowrap">${escapeEmailText(row.date)}</td>` +
     `<td valign="top" bgcolor="${DARK}" style="background-color:${DARK};padding:13px 10px 13px 4px">${inner}</td>` +
     `</tr>`
   )
@@ -116,13 +115,13 @@ function openRowMarkup(row: OpeningHoursDatesRowData, isLast: boolean): string {
   const inner = hoursAndNote(
     row.hours ?? '',
     row.note ?? '',
-    `font-family:${SANS};font-size:15px;line-height:22px;color:${GUEST.text};white-space:nowrap`,
+    `font-family:${FONT_SANS};font-size:15px;line-height:22px;color:${GUEST.text};white-space:nowrap`,
     GUEST.textMuted,
   )
 
   return (
     `<tr>` +
-    `<td width="112" valign="top" style="width:112px;padding:13px 0 13px 12px;${hairline}font-family:${SANS};font-size:15px;line-height:22px;color:${GUEST.text};font-weight:600;white-space:nowrap">${escapeEmailText(row.date)}</td>` +
+    `<td width="112" valign="top" style="width:112px;padding:13px 0 13px 12px;${hairline}font-family:${FONT_SANS};font-size:15px;line-height:22px;color:${GUEST.text};font-weight:600;white-space:nowrap">${escapeEmailText(row.date)}</td>` +
     `<td valign="top" style="padding:13px 10px 13px 4px;${hairline}">${inner}</td>` +
     `</tr>`
   )
@@ -153,13 +152,13 @@ export const openingHoursDates = defineBlock<OpeningHoursDatesData>({
   render: (data) =>
     [
       `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>`,
-      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:32px 32px 14px;font-family:${SERIF};font-size:26px;line-height:32px;letter-spacing:-0.02em;color:${GUEST.green}">${escapeEmailText(data.heading)}</td></tr>`,
+      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:32px 32px 14px;font-family:${FONT_SERIF};font-size:26px;line-height:32px;letter-spacing:-0.02em;color:${GUEST.green}">${escapeEmailText(data.heading)}</td></tr>`,
       `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:0 32px;"><table role="presentation" width="536" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:536px;border-collapse:collapse;background-color:${GUEST.surface};border:1px solid ${GUEST.border}"><tbody>`,
       ...data.rows.map((row, index) =>
         row.closed ? closedRowMarkup(row) : openRowMarkup(row, index === data.rows.length - 1),
       ),
       `</tbody></table></td></tr>`,
-      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:14px 32px 30px;font-family:${SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(data.footnote)}</td></tr>`,
+      `<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:14px 32px 30px;font-family:${FONT_SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(data.footnote)}</td></tr>`,
       `</tbody></table>`,
     ].join('\n'),
   text: (data) => {

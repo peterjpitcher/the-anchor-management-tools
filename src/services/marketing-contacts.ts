@@ -131,12 +131,6 @@ function sanitiseSearchTerm(term: string): string {
   return term.replace(/[,()"\\%*]/g, ' ').trim()
 }
 
-/** Postgres array literal, used where supabase-js has no typed helper (NOT overlaps). */
-function toPgArrayLiteral(values: string[]): string {
-  const escaped = values.map((value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
-  return `{${escaped.join(',')}}`
-}
-
 function emptyToNull(value: string | null | undefined): string | null {
   if (value == null) return null
   const trimmed = value.trim()
@@ -267,19 +261,13 @@ export async function listContactsWithEngagement(
 export async function listClusters(): Promise<MarketingClusterCount[]> {
   const supabase = createAdminClient()
 
-  const rows = await fetchAllPages<{ cluster: string | null }>((from, to) =>
-    supabase.from('business_contacts').select('cluster').not('cluster', 'is', null).range(from, to),
-  )
+  // Grouped in the database (business_contact_cluster_counts, trimmed, blanks left out) rather
+  // than reading every contact's cluster on each page load.
+  const { data, error } = await supabase.rpc('business_contact_cluster_counts')
+  if (error) throw new Error(error.message)
 
-  const counts = new Map<string, number>()
-  for (const row of rows) {
-    const cluster = row.cluster?.trim()
-    if (!cluster) continue
-    counts.set(cluster, (counts.get(cluster) ?? 0) + 1)
-  }
-
-  return [...counts.entries()]
-    .map(([cluster, count]) => ({ cluster, count }))
+  return ((data ?? []) as Array<{ cluster: string; contact_count: number }>)
+    .map((row) => ({ cluster: row.cluster, count: row.contact_count }))
     .sort((a, b) => b.count - a.count || a.cluster.localeCompare(b.cluster))
 }
 
@@ -436,19 +424,13 @@ export async function getContact(id: string): Promise<BusinessContact | null> {
 export async function listTags(): Promise<MarketingTagCount[]> {
   const supabase = createAdminClient()
 
-  const rows = await fetchAllPages<{ tags: string[] | null }>((from, to) =>
-    supabase.from('business_contacts').select('tags').range(from, to),
-  )
+  // Grouped in the database (business_contact_tag_counts) rather than reading every contact's
+  // tags on each page load.
+  const { data, error } = await supabase.rpc('business_contact_tag_counts')
+  if (error) throw new Error(error.message)
 
-  const counts = new Map<string, number>()
-  for (const row of rows) {
-    for (const tag of row.tags ?? []) {
-      counts.set(tag, (counts.get(tag) ?? 0) + 1)
-    }
-  }
-
-  return [...counts.entries()]
-    .map(([tag, count]) => ({ tag, count }))
+  return ((data ?? []) as Array<{ tag: string; contact_count: number }>)
+    .map((row) => ({ tag: row.tag, count: row.contact_count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
 }
 
@@ -494,19 +476,25 @@ async function fetchActiveDoNotContact(
   return found
 }
 
-/**
- * The whole suppression list, lowercased.
- *
- * `email_suppressions.email` is not guaranteed to be stored lowercase, and the SQL compares
- * `lower(es.email)`. Filtering by `in` would therefore miss a mixed-case row, so the list is
- * read in full and lowercased here to match the database predicate exactly.
- */
-async function fetchSuppressedEmails(supabase: AdminClient): Promise<Set<string>> {
-  const rows = await fetchAllPages<{ email: string }>((from, to) =>
-    supabase.from('email_suppressions').select('email').range(from, to),
-  )
+/** The row both audience preview functions return. */
+interface AudiencePreviewRow {
+  eligible_count: number
+  not_eligible_count: number
+  unsubscribed_count: number
+  do_not_contact_count: number
+  suppressed_count: number
+}
 
-  return new Set(rows.map((row) => row.email.trim().toLowerCase()))
+function mapAudiencePreviewRow(row: AudiencePreviewRow): AudiencePreview {
+  return {
+    eligibleCount: row.eligible_count,
+    excludedCounts: {
+      notEligible: row.not_eligible_count,
+      unsubscribed: row.unsubscribed_count,
+      doNotContact: row.do_not_contact_count,
+      suppressed: row.suppressed_count,
+    },
+  }
 }
 
 export interface PreviewAudienceOptions {
@@ -519,10 +507,11 @@ export interface PreviewAudienceOptions {
 /**
  * What a campaign with this audience would actually reach.
  *
- * The predicates mirror `promote_due_marketing_campaigns()` exactly: eligible, subscribed,
- * include tags on ANY overlap (empty include means everyone), exclude tags remove on any
- * match, then not on the do-not-contact list and not suppressed. If that SQL changes, change
- * this together with it, because a preview that disagrees with the promotion query is worse
+ * Both lists are counted in SQL by functions whose predicates copy
+ * `promote_due_marketing_campaigns()` exactly (for business contacts: eligible, subscribed,
+ * include tags on ANY overlap with empty meaning everyone, exclude tags remove on any match,
+ * then not on the do-not-contact list and not suppressed). If that SQL changes, change
+ * `preview_business_marketing_audience` and `preview_customer_marketing_audience` with it, because a preview that disagrees with the promotion query is worse
  * than no preview: it is the number a human approves before a send.
  *
  * The exclusion buckets are counted in the same precedence order the send-time re-check uses,
@@ -539,65 +528,21 @@ export async function previewAudience(options: PreviewAudienceOptions = {}): Pro
     const { data, error } = await supabase.rpc('preview_customer_marketing_audience').single()
     if (error) throw error
 
-    const row = data as {
-      eligible_count: number
-      not_eligible_count: number
-      unsubscribed_count: number
-      do_not_contact_count: number
-      suppressed_count: number
-    }
-
-    return {
-      eligibleCount: row.eligible_count,
-      excludedCounts: {
-        notEligible: row.not_eligible_count,
-        unsubscribed: row.unsubscribed_count,
-        doNotContact: row.do_not_contact_count,
-        suppressed: row.suppressed_count,
-      },
-    }
+    return mapAudiencePreviewRow(data as AudiencePreviewRow)
   }
 
-  const includeTags = cleanTags(options.includeTags)
-  const excludeTags = cleanTags(options.excludeTags)
+  // Business contacts are counted in the database too, by a function that copies the business
+  // branch of the promote RPC (preview_business_marketing_audience). Counting here meant reading
+  // every matching contact and the whole suppression list on each preview.
+  const { data, error } = await supabase
+    .rpc('preview_business_marketing_audience', {
+      p_include_tags: cleanTags(options.includeTags),
+      p_exclude_tags: cleanTags(options.excludeTags),
+    })
+    .single()
+  if (error) throw error
 
-  const pool = await fetchAllPages<{
-    email: string
-    eligibility_status: string
-    marketing_status: string
-  }>((from, to) => {
-    let query = supabase
-      .from('business_contacts')
-      .select('email, eligibility_status, marketing_status')
-
-    if (includeTags.length > 0) query = query.overlaps('tags', includeTags)
-    if (excludeTags.length > 0) query = query.not('tags', 'ov', toPgArrayLiteral(excludeTags))
-
-    return query.order('created_at', { ascending: true }).range(from, to)
-  })
-
-  const emails = pool.map((row) => row.email)
-  const doNotContact = emails.length > 0 ? await fetchActiveDoNotContact(supabase, emails) : new Set<string>()
-  const suppressed = emails.length > 0 ? await fetchSuppressedEmails(supabase) : new Set<string>()
-
-  const excludedCounts = { notEligible: 0, unsubscribed: 0, doNotContact: 0, suppressed: 0 }
-  let eligibleCount = 0
-
-  for (const row of pool) {
-    if (row.eligibility_status !== 'eligible') {
-      excludedCounts.notEligible += 1
-    } else if (row.marketing_status !== 'subscribed') {
-      excludedCounts.unsubscribed += 1
-    } else if (doNotContact.has(row.email)) {
-      excludedCounts.doNotContact += 1
-    } else if (suppressed.has(row.email)) {
-      excludedCounts.suppressed += 1
-    } else {
-      eligibleCount += 1
-    }
-  }
-
-  return { eligibleCount, excludedCounts }
+  return mapAudiencePreviewRow(data as AudiencePreviewRow)
 }
 
 // ---------------------------------------------------------------------------
@@ -718,21 +663,15 @@ export interface EligibilityInput {
 }
 
 /**
- * Records a human's eligibility decision.
- *
- * The 'eligible' guard is checked here as well as by the database constraint so the person
- * gets a sentence explaining what is missing rather than a raw constraint violation.
+ * Builds the update for one eligibility decision, or throws a sentence saying what is missing.
+ * Shared by the single and bulk paths so every row meets the same evidence rules.
  */
-export async function setEligibility(
-  id: string,
+function buildEligibilityPayload(
+  existing: BusinessContact,
   input: EligibilityInput,
   userId: string,
-): Promise<BusinessContact> {
-  const supabase = createAdminClient()
-
-  const existing = await getContact(id)
-  if (!existing) throw new Error('Contact not found')
-
+  now: string,
+): Record<string, unknown> {
   const marketingBasis =
     input.marketingBasis !== undefined ? input.marketingBasis : existing.marketingBasis
   const basisEvidence =
@@ -748,7 +687,6 @@ export async function setEligibility(
   }
 
   const subscriberType = input.subscriberType ?? existing.subscriberType
-  const now = new Date().toISOString()
 
   const payload: Record<string, unknown> = {
     eligibility_status: input.eligibilityStatus,
@@ -765,6 +703,27 @@ export async function setEligibility(
     payload.subscriber_type_verified_at = now
   }
 
+  return payload
+}
+
+/**
+ * Records a human's eligibility decision.
+ *
+ * The 'eligible' guard is checked here as well as by the database constraint so the person
+ * gets a sentence explaining what is missing rather than a raw constraint violation.
+ */
+export async function setEligibility(
+  id: string,
+  input: EligibilityInput,
+  userId: string,
+): Promise<BusinessContact> {
+  const supabase = createAdminClient()
+
+  const existing = await getContact(id)
+  if (!existing) throw new Error('Contact not found')
+
+  const payload = buildEligibilityPayload(existing, input, userId, new Date().toISOString())
+
   const { data, error } = await supabase
     .from('business_contacts')
     .update(payload)
@@ -777,6 +736,11 @@ export async function setEligibility(
   return mapBusinessContact(data)
 }
 
+/** Ids per `.in()` read, kept well under PostgREST's URL limit. */
+const ELIGIBILITY_READ_CHUNK = 100
+/** Row updates in flight at once. */
+const ELIGIBILITY_WRITE_CONCURRENCY = 10
+
 /**
  * Applies one eligibility decision to many contacts at once.
  *
@@ -785,8 +749,9 @@ export async function setEligibility(
  * individually is the thing most likely to stall a launch, and a stalled review is what leads
  * to somebody marking the whole list eligible without reading it.
  *
- * Each contact still goes through setEligibility, so the same evidence rules apply to every
- * row and each keeps its own reviewer and timestamp. Failures are collected rather than
+ * The rows are read in one go and written in small parallel batches. Each row still goes
+ * through the same evidence rules as setEligibility (a basis kept from the row counts) and
+ * keeps its own reviewer and timestamp. Failures are collected with their reason rather than
  * thrown, so one bad row cannot silently discard the rest of the batch.
  */
 export async function setEligibilityBulk(
@@ -794,15 +759,59 @@ export async function setEligibilityBulk(
   input: EligibilityInput,
   userId: string,
 ): Promise<{ updated: number; failures: Array<{ id: string; error: string }> }> {
+  const supabase = createAdminClient()
+  const uniqueIds = [...new Set(ids)]
   const failures: Array<{ id: string; error: string }> = []
   let updated = 0
 
-  for (const id of ids) {
+  const existingById = new Map<string, BusinessContact>()
+  for (let i = 0; i < uniqueIds.length; i += ELIGIBILITY_READ_CHUNK) {
+    const chunk = uniqueIds.slice(i, i + ELIGIBILITY_READ_CHUNK)
+    const { data, error } = await supabase.from('business_contacts').select('*').in('id', chunk)
+    if (error) throw new Error(error.message)
+    for (const row of data ?? []) {
+      const contact = mapBusinessContact(row)
+      existingById.set(contact.id, contact)
+    }
+  }
+
+  const now = new Date().toISOString()
+  const writes: Array<{ id: string; payload: Record<string, unknown> }> = []
+  for (const id of uniqueIds) {
+    const existing = existingById.get(id)
+    if (!existing) {
+      failures.push({ id, error: 'Contact not found' })
+      continue
+    }
     try {
-      await setEligibility(id, input, userId)
-      updated++
+      writes.push({ id, payload: buildEligibilityPayload(existing, input, userId, now) })
     } catch (error) {
       failures.push({ id, error: error instanceof Error ? error.message : 'Unknown error' })
+    }
+  }
+
+  for (let i = 0; i < writes.length; i += ELIGIBILITY_WRITE_CONCURRENCY) {
+    const batch = writes.slice(i, i + ELIGIBILITY_WRITE_CONCURRENCY)
+    const results = await Promise.all(
+      batch.map(async ({ id, payload }) => {
+        try {
+          const { data, error } = await supabase
+            .from('business_contacts')
+            .update(payload)
+            .eq('id', id)
+            .select('id')
+            .maybeSingle()
+          if (error) return { id, error: error.message }
+          if (!data) return { id, error: 'Contact not found' }
+          return { id, error: null }
+        } catch (error) {
+          return { id, error: error instanceof Error ? error.message : 'Unknown error' }
+        }
+      }),
+    )
+    for (const result of results) {
+      if (result.error) failures.push({ id: result.id, error: result.error })
+      else updated++
     }
   }
 

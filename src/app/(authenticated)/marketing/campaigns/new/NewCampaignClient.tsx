@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   Alert,
@@ -26,10 +26,8 @@ import {
 import {
   createMarketingCampaign,
   lintMarketingCampaignContent,
-  scheduleMarketingCampaign,
 } from '@/app/actions/marketing-campaigns'
 import { previewMarketingAudience } from '@/app/actions/marketing-contacts'
-import { londonLocalInputToUtcIso } from '@/lib/dateUtils'
 import type { AudiencePreview, MarketingTagCount } from '@/types/marketing'
 
 import { MARKETING_BACK } from '../../_shared/nav'
@@ -53,8 +51,15 @@ interface ContentIssue {
  * match falls through as a single unstructured issue rather than being dropped, so a message
  * in a shape this does not expect is still shown to the person who has to fix it.
  */
+const CONTENT_ERROR_PREFIX = 'Campaign content is invalid.'
+
+/** Whether a server error is about the content, rather than permissions or the basics. */
+function isContentError(message: string): boolean {
+  return message.startsWith(CONTENT_ERROR_PREFIX)
+}
+
 function parseContentIssues(message: string): ContentIssue[] {
-  const prefix = 'Campaign content is invalid.'
+  const prefix = CONTENT_ERROR_PREFIX
   if (!message.startsWith(prefix)) {
     return [{ index: null, type: null, message }]
   }
@@ -86,7 +91,11 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
 
   const [includeTags, setIncludeTags] = useState<string[]>([])
   const [excludeTags, setExcludeTags] = useState<string[]>([])
-  const [scheduledLocal, setScheduledLocal] = useState('')
+
+  const [basicsErrors, setBasicsErrors] = useState<{ name?: string; subject?: string; preheader?: string }>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
+  // Set once the draft is saved, so the unsaved-changes guard lets the redirect through.
+  const savedRef = useRef(false)
 
   const [issues, setIssues] = useState<ContentIssue[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
@@ -133,6 +142,23 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
     }
   }, [includeTags, excludeTags])
 
+  // Pasted content is the expensive part to lose. Warn before a reload, a closed tab or a typed
+  // address throws it away. In-app links do not fire beforeunload; Cancel is a deliberate exit.
+  const dirty = Boolean(
+    name.trim() || subject.trim() || preheader.trim() || contentJson.trim() || includeTags.length || excludeTags.length,
+  )
+  useEffect(() => {
+    if (!dirty) return
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (savedRef.current) return
+      event.preventDefault()
+      // Older browsers need returnValue set to show the prompt.
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [dirty])
+
   const parseJson = useCallback((): unknown | null => {
     try {
       return JSON.parse(contentJson)
@@ -174,26 +200,46 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
   }
 
   async function createDraft(): Promise<string | null> {
-    if (!name.trim() || !subject.trim() || !preheader.trim()) {
-      toast.error('Give the campaign a name, a subject and a preheader.')
-      return null
+    const nextBasicsErrors = {
+      name: name.trim() ? undefined : 'Give the campaign a name.',
+      subject: subject.trim() ? undefined : 'Write the subject line people will see.',
+      preheader: preheader.trim() ? undefined : 'Write the preview line shown after the subject.',
+    }
+    setBasicsErrors(nextBasicsErrors)
+    setSaveError(null)
+
+    let parsed: unknown | null = null
+    if (contentJson.trim()) {
+      parsed = parseJson()
+    } else {
+      setIssues([{ index: null, type: null, message: 'Paste or upload the JSON content first.' }])
+      setChecked(false)
+    }
+    if (Object.values(nextBasicsErrors).some(Boolean) || parsed === null) return null
+
+    let result: Awaited<ReturnType<typeof createMarketingCampaign>>
+    try {
+      result = await createMarketingCampaign({
+        name: name.trim(),
+        subject: subject.trim(),
+        preheader: preheader.trim(),
+        content: parsed,
+        audience: { includeTags, excludeTags },
+      })
+    } catch {
+      result = { error: 'Could not reach the server. Check your connection and try again.' }
     }
 
-    const parsed = parseJson()
-    if (parsed === null) return null
-
-    const result = await createMarketingCampaign({
-      name: name.trim(),
-      subject: subject.trim(),
-      preheader: preheader.trim(),
-      content: parsed,
-      audience: { includeTags, excludeTags },
-    })
-
     if (result.error || !result.data) {
-      setIssues(parseContentIssues(result.error ?? 'Could not save the campaign'))
-      setChecked(false)
-      toast.error('The campaign was not saved. See the problems listed below.')
+      const message = result.error ?? 'Could not save the campaign'
+      // Only content problems belong in the content issue list. A permission refusal or a
+      // problem with the basics is shown where the save button is.
+      if (isContentError(message)) {
+        setIssues(parseContentIssues(message))
+        setChecked(false)
+      } else {
+        setSaveError(message)
+      }
       return null
     }
 
@@ -201,28 +247,12 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
     return result.data.id
   }
 
+  /**
+   * Saves the draft and opens it. Scheduling lives on the campaign page, behind the preview,
+   * the test send and the schedule confirmation, so nothing goes out from this form.
+   */
   async function handleSaveDraft() {
-    setSaving(true)
-    const id = await createDraft()
-    setSaving(false)
-    if (!id) return
-
-    toast.success('Draft saved.')
-    router.push(`/marketing/campaigns/${id}`)
-  }
-
-  async function handleSaveAndSchedule() {
-    if (!scheduledLocal) {
-      toast.error('Pick a date and time to send it.')
-      return
-    }
-
-    const scheduledFor = londonLocalInputToUtcIso(scheduledLocal)
-    if (!scheduledFor) {
-      toast.error('That send time is not a valid date.')
-      return
-    }
-
+    if (saving) return
     setSaving(true)
     const id = await createDraft()
     if (!id) {
@@ -230,16 +260,8 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
       return
     }
 
-    const result = await scheduleMarketingCampaign(id, { scheduledFor })
-    setSaving(false)
-
-    if (result.error) {
-      toast.error(`Saved as a draft, but not scheduled: ${result.error}`)
-      router.push(`/marketing/campaigns/${id}`)
-      return
-    }
-
-    toast.success('Campaign scheduled.')
+    savedRef.current = true
+    toast.success('Draft saved. Preview it and send yourself a test before scheduling.')
     router.push(`/marketing/campaigns/${id}`)
   }
 
@@ -258,7 +280,7 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
   return (
     <PageLayout
       title="New Campaign"
-      subtitle="Paste the content, choose who it goes to, then save or schedule"
+      subtitle="Paste the content and choose who it goes to, then preview and schedule the draft"
       backButton={MARKETING_BACK}
       containerSize="md"
     >
@@ -272,19 +294,34 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
               <Input
                 label="Campaign name"
                 hint="For staff only. Nobody outside sees this."
+                required
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                error={basicsErrors.name}
+                onChange={(event) => {
+                  setName(event.target.value)
+                  setBasicsErrors((prev) => ({ ...prev, name: undefined }))
+                }}
               />
               <Input
                 label="Subject line"
+                required
                 value={subject}
-                onChange={(event) => setSubject(event.target.value)}
+                error={basicsErrors.subject}
+                onChange={(event) => {
+                  setSubject(event.target.value)
+                  setBasicsErrors((prev) => ({ ...prev, subject: undefined }))
+                }}
               />
               <Input
                 label="Preheader"
                 hint="The preview line after the subject. Around 85 characters reads best."
+                required
                 value={preheader}
-                onChange={(event) => setPreheader(event.target.value)}
+                error={basicsErrors.preheader}
+                onChange={(event) => {
+                  setPreheader(event.target.value)
+                  setBasicsErrors((prev) => ({ ...prev, preheader: undefined }))
+                }}
               />
             </div>
           </CardBody>
@@ -461,41 +498,24 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
           </CardBody>
         </Card>
 
-        <Card>
-          <CardHeader
-            title="When It Goes Out"
-            subtitle="London time: it still waits for the send window and the send switch"
-          />
-          <CardBody>
-            <Input
-              type="datetime-local"
-              label="Send at"
-              value={scheduledLocal}
-              onChange={(event) => setScheduledLocal(event.target.value)}
-            />
-          </CardBody>
-        </Card>
+        {saveError && (
+          <Alert tone="danger" title="The campaign was not saved">
+            <span className="break-words">{saveError}</span>
+          </Alert>
+        )}
 
         <FormFooter
           start={
-            !canSend
-              ? 'You can save a draft, but scheduling needs the marketing send permission.'
-              : undefined
+            canSend
+              ? 'Saved as a draft. Preview it, send yourself a test and schedule it on the next page.'
+              : 'Saved as a draft. Scheduling it needs the marketing send permission.'
           }
         >
           <LinkButton href={MARKETING_BACK.href} variant="secondary">
             Cancel
           </LinkButton>
-          <Button variant="secondary" onClick={handleSaveDraft} loading={saving}>
-            Save as Draft
-          </Button>
-          <Button
-            variant="primary"
-            onClick={handleSaveAndSchedule}
-            loading={saving}
-            disabled={!canSend || !scheduledLocal}
-          >
-            Save and Schedule
+          <Button variant="primary" onClick={handleSaveDraft} loading={saving}>
+            Create Campaign
           </Button>
         </FormFooter>
     </PageLayout>

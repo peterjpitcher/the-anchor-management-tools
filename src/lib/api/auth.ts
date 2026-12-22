@@ -438,6 +438,28 @@ export interface WithApiAuthOptions {
    * one key could otherwise be replayed to a key that does hold the scope.
    */
   cacheMode?: ApiCacheMode;
+  /**
+   * A scope that opens the route on its own when the key holds it by name. The `*` wildcard
+   * does not count for it. For moving a route to a narrower scope without breaking a key that
+   * still holds only the old ones: `requiredPermissions` stay the fallback until that key is
+   * reissued.
+   */
+  orScopeByName?: ApiKeyScope;
+}
+
+/**
+ * Whether a key may call a route: it holds `options.orScopeByName` by name, or every one of
+ * `requiredPermissions` (each of which the `*` wildcard grants).
+ */
+export function keyHoldsPermissions(
+  key: Pick<ApiKey, 'permissions'>,
+  requiredPermissions: readonly ApiKeyScope[],
+  options?: Pick<WithApiAuthOptions, 'orScopeByName'>
+): boolean {
+  if (options?.orScopeByName && key.permissions.includes(options.orScopeByName)) return true;
+  return requiredPermissions.every(perm =>
+    key.permissions.includes(perm) || key.permissions.includes('*')
+  );
 }
 
 export async function withApiAuth(
@@ -474,9 +496,7 @@ export async function withApiAuth(
   const validatedKey = resolution.key;
 
   // Check permissions
-  const hasPermissions = requiredPermissions.every(perm => 
-    validatedKey.permissions.includes(perm) || validatedKey.permissions.includes('*')
-  );
+  const hasPermissions = keyHoldsPermissions(validatedKey, requiredPermissions, options);
   
   if (!hasPermissions) {
     const endpoint = safePathname(request?.url || headersList.get('x-url'));

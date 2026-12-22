@@ -20,6 +20,15 @@ vi.mock('@/ds', () => ({
   StatGrid: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Stat: ({ label, value }: { label: string; value: ReactNode }) => <div>{label}: {value}</div>,
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  DescriptionList: ({ items }: { items: Array<{ key: string; label: ReactNode; value: ReactNode }> }) => (
+    <dl>{items.map((item) => <div key={item.key}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
+  ),
+  Table: ({ children }: { children: ReactNode }) => <table>{children}</table>,
+  TableHeader: ({ children }: { children: ReactNode }) => <thead>{children}</thead>,
+  TableBody: ({ children }: { children: ReactNode }) => <tbody>{children}</tbody>,
+  TableRow: ({ children }: { children: ReactNode }) => <tr>{children}</tr>,
+  TableHead: ({ children }: { children: ReactNode }) => <th>{children}</th>,
+  TableCell: ({ children }: { children: ReactNode }) => <td>{children}</td>,
   toast,
 }))
 
@@ -79,6 +88,9 @@ describe('LifecyclePanel', () => {
     render(<LifecyclePanel campaign={CAMPAIGN} stats={STATS} statsError={null} canSend onChanged={vi.fn()} />)
     expect(screen.getByText('6 of 30 (20%)')).toBeTruthy()
     expect(screen.getByText('1 of 8 (12.5%)')).toBeTruthy()
+    // A real table: each group's figures sit in its own row under the period headers.
+    expect(screen.getByRole('columnheader', { name: 'Within 30 days' })).toBeTruthy()
+    expect(screen.getByRole('row', { name: /Control group 1 of 8/ })).toBeTruthy()
     expect(screen.getAllByText('-').length).toBe(2)
     expect(screen.getByText(/Discount given: £32.50/)).toBeTruthy()
   })

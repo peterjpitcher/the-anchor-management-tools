@@ -19,14 +19,12 @@ import {
   TableRow,
   toast,
 } from '@/ds'
-import {
-  importBusinessContacts,
-  listBusinessContacts,
-} from '@/app/actions/marketing-contacts'
+import { findExistingBusinessContactEmails } from '@/app/actions/marketing-contact-dedupe'
+import { importBusinessContacts } from '@/app/actions/marketing-contacts'
 import type { ImportContactsResult } from '@/services/marketing-contacts'
 
 import { CONTACT_IMPORT_FLAG_TONES } from '../_shared/marketing-ui'
-import { EMAIL_PATTERN, isFreemail } from './email-hints'
+import { EMAIL_PATTERN, isFreemail } from './contact-email'
 
 interface ImportModalProps {
   onClose: () => void
@@ -86,6 +84,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
   const [importing, setImporting] = useState(false)
   const [result, setResult] = useState<ImportContactsResult | null>(null)
   const [parseError, setParseError] = useState<string | null>(null)
+  const [duplicateCheckError, setDuplicateCheckError] = useState<string | null>(null)
 
   const importable = rows.filter((row) => !row.problem && !row.duplicateInFile)
   const problemCount = rows.length - importable.length
@@ -95,6 +94,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
   async function handleFile(file: File) {
     setParsing(true)
     setParseError(null)
+    setDuplicateCheckError(null)
     setResult(null)
     setFilename(file.name)
 
@@ -122,16 +122,26 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
       return
     }
 
-    // One pass over the existing contacts so duplicates are flagged before anything is
-    // written, rather than after. The do-not-contact list cannot be checked from here, so a
-    // suppressed address only shows up in the result once the import has run.
-    const existingEmails = new Set<string>()
-    for (let page = 1; page <= 25; page += 1) {
-      const batch = await listBusinessContacts({ page, pageSize: 200 })
-      if (batch.error || !batch.data) break
-      for (const contact of batch.data.contacts) existingEmails.add(contact.email.toLowerCase())
-      if (existingEmails.size >= batch.data.total || batch.data.contacts.length < 200) break
+    // One server check of the file's addresses against the existing contacts, so duplicates
+    // are flagged before anything is written, rather than after. The do-not-contact list
+    // cannot be checked from here, so a suppressed address only shows up in the result once
+    // the import has run.
+    const candidateEmails = parsedRows
+      .map((raw) => normalise(raw.email).toLowerCase())
+      .filter((email) => email && EMAIL_PATTERN.test(email) && email.length <= 320)
+    let existingEmails = new Set<string>()
+    let existingCheckFailed: string | null = null
+    try {
+      const existing = await findExistingBusinessContactEmails(candidateEmails)
+      if (existing.error || !existing.data) {
+        existingCheckFailed = existing.error ?? 'Could not check which contacts already exist'
+      } else {
+        existingEmails = new Set(existing.data)
+      }
+    } catch {
+      existingCheckFailed = 'Could not reach the server to check which contacts already exist'
     }
+    setDuplicateCheckError(existingCheckFailed)
 
     const seenInFile = new Set<string>()
     const preview: PreviewRow[] = parsedRows.map((raw, index) => {
@@ -190,15 +200,18 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
     toast.success(`${response.data.imported} contacts imported.`)
   }
 
+  // Once an import has written anything, every way out refreshes the list behind the dialog.
+  const handleClose = result ? onImported : onClose
+
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={handleClose}
       title="Import Contacts"
       width="xl"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={importing}>
+          <Button variant="secondary" onClick={handleClose} disabled={importing}>
             {result ? 'Close' : 'Cancel'}
           </Button>
           {result ? (
@@ -291,6 +304,13 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
               <PageLoading inline label="Checking the file against the contacts we already have" />
             )}
 
+            {duplicateCheckError && !parsing && (
+              <Alert tone="warning" title="Could not check for existing contacts">
+                {duplicateCheckError}. The rows below are not marked when they are already on the
+                list; the import still skips an existing contact rather than adding it twice.
+              </Alert>
+            )}
+
             {rows.length > 0 && !parsing && (
               <>
                 <div className="flex flex-wrap gap-2">
@@ -307,8 +327,8 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                 </div>
 
                 <Alert tone="info" title="What happens next">
-                  Contacts already on the list have their details updated rather than being
-                  added twice. Everything imported arrives waiting for eligibility review, so
+                  Contacts already on the list are skipped and keep their details, so nobody is
+                  added twice or loses an eligibility review. Everything imported arrives waiting for eligibility review, so
                   nobody can be emailed straight away. Addresses on the do-not-contact list are
                   skipped during the import and shown in the result.
                 </Alert>

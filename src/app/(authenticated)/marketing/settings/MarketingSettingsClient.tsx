@@ -49,6 +49,17 @@ export function MarketingSettingsClient({
   const [savingSwitch, setSavingSwitch] = useState(false)
   const [savingWindow, setSavingWindow] = useState(false)
   const [confirmEnable, setConfirmEnable] = useState(false)
+  const [windowErrors, setWindowErrors] = useState<{
+    sendDays?: string
+    endHour?: string
+    frequencyCapDays?: string
+    batchSize?: string
+  }>({})
+  const [windowSaveError, setWindowSaveError] = useState<string | null>(null)
+
+  // Sending cannot be switched on while marketing email is not configured: nothing could go
+  // out, and a switch reading "on" would say otherwise. Switching off always stays possible.
+  const cannotEnable = !readiness.ok && !settings.sendsEnabled
 
   const [form, setForm] = useState({
     startHour: String(initialSettings.sendWindowStartHour),
@@ -87,6 +98,7 @@ export function MarketingSettingsClient({
   }
 
   function toggleDay(day: number) {
+    setWindowErrors((prev) => ({ ...prev, sendDays: undefined }))
     setForm((prev) => ({
       ...prev,
       sendDays: prev.sendDays.includes(day)
@@ -101,22 +113,24 @@ export function MarketingSettingsClient({
     const frequencyCapDays = Number.parseInt(form.frequencyCapDays, 10)
     const batchSize = Number.parseInt(form.batchSize, 10)
 
-    if (!form.sendDays.length) {
-      toast.error('Pick at least one day for sending.')
-      return
+    const nextErrors = {
+      sendDays: form.sendDays.length ? undefined : 'Pick at least one day for sending.',
+      endHour:
+        Number.isFinite(startHour) && Number.isFinite(endHour) && endHour > startHour
+          ? undefined
+          : 'The send window must end after it starts.',
+      frequencyCapDays:
+        Number.isFinite(frequencyCapDays) && frequencyCapDays >= 0 && frequencyCapDays <= 365
+          ? undefined
+          : 'Enter a whole number of days from 0 to 365.',
+      batchSize:
+        Number.isFinite(batchSize) && batchSize >= 1 && batchSize <= 200
+          ? undefined
+          : 'Enter a number from 1 to 200.',
     }
-    if (!Number.isFinite(startHour) || !Number.isFinite(endHour) || endHour <= startHour) {
-      toast.error('The send window must end after it starts.')
-      return
-    }
-    if (!Number.isFinite(frequencyCapDays) || frequencyCapDays < 0) {
-      toast.error('The frequency cap must be zero or more days.')
-      return
-    }
-    if (!Number.isFinite(batchSize) || batchSize < 1) {
-      toast.error('The batch size must be at least one.')
-      return
-    }
+    setWindowErrors(nextErrors)
+    setWindowSaveError(null)
+    if (Object.values(nextErrors).some(Boolean)) return
 
     setSavingWindow(true)
     const result = await updateMarketingSettings({
@@ -129,7 +143,7 @@ export function MarketingSettingsClient({
     setSavingWindow(false)
 
     if (result.error || !result.data) {
-      toast.error(result.error ?? 'Could not save the send window')
+      setWindowSaveError(result.error ?? 'Could not save the send window')
       return
     }
 
@@ -158,10 +172,16 @@ export function MarketingSettingsClient({
                   label={settings.sendsEnabled ? 'Sending is on' : 'Sending is off'}
                   checked={settings.sendsEnabled}
                   onChange={handleSwitchChange}
-                  disabled={savingSwitch}
+                  disabled={savingSwitch || cannotEnable}
                 />
               </div>
             </div>
+            {cannotEnable && (
+              <p className="mt-3 text-sm text-text-muted">
+                Sending cannot be switched on until marketing email is configured. The missing
+                settings are listed under Configuration below.
+              </p>
+            )}
           </CardBody>
         </Card>
 
@@ -184,18 +204,20 @@ export function MarketingSettingsClient({
                   <Select
                     options={HOUR_OPTIONS}
                     value={form.startHour}
-                    onChange={(event) =>
+                    onChange={(event) => {
                       setForm((prev) => ({ ...prev, startHour: event.target.value }))
-                    }
+                      setWindowErrors((prev) => ({ ...prev, endHour: undefined }))
+                    }}
                   />
                 </Field>
-                <Field label="Send window ends">
+                <Field label="Send window ends" error={windowErrors.endHour}>
                   <Select
                     options={HOUR_OPTIONS}
                     value={form.endHour}
-                    onChange={(event) =>
+                    onChange={(event) => {
                       setForm((prev) => ({ ...prev, endHour: event.target.value }))
-                    }
+                      setWindowErrors((prev) => ({ ...prev, endHour: undefined }))
+                    }}
                   />
                 </Field>
               </div>
@@ -203,6 +225,7 @@ export function MarketingSettingsClient({
               <Fieldset
                 legend="Days"
                 hint="A scheduled campaign waits for the next allowed day if it falls outside these."
+                error={windowErrors.sendDays}
               >
                 <div className="flex flex-wrap gap-2">
                   {ISO_DAY_OPTIONS.map((day) => {
@@ -231,9 +254,11 @@ export function MarketingSettingsClient({
                   min={0}
                   max={365}
                   value={form.frequencyCapDays}
-                  onChange={(event) =>
+                  error={windowErrors.frequencyCapDays}
+                  onChange={(event) => {
                     setForm((prev) => ({ ...prev, frequencyCapDays: event.target.value }))
-                  }
+                    setWindowErrors((prev) => ({ ...prev, frequencyCapDays: undefined }))
+                  }}
                 />
                 <Input
                   label="Emails per batch"
@@ -242,11 +267,19 @@ export function MarketingSettingsClient({
                   min={1}
                   max={200}
                   value={form.batchSize}
-                  onChange={(event) =>
+                  error={windowErrors.batchSize}
+                  onChange={(event) => {
                     setForm((prev) => ({ ...prev, batchSize: event.target.value }))
-                  }
+                    setWindowErrors((prev) => ({ ...prev, batchSize: undefined }))
+                  }}
                 />
               </div>
+
+              {windowSaveError && (
+                <Alert tone="danger" size="sm" title="Send window not saved">
+                  <span className="break-words">{windowSaveError}</span>
+                </Alert>
+              )}
 
               <FormFooter
                 start={

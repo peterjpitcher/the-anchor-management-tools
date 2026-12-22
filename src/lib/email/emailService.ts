@@ -3,7 +3,7 @@ import { Client } from '@microsoft/microsoft-graph-client';
 import { ClientSecretCredential } from '@azure/identity';
 import { getErrorMessage } from '@/lib/errors';
 import { Resend } from 'resend';
-import { getEmailSuppressionStatus, recordEmailMessage } from '@/lib/email/logging';
+import { getEmailSuppressionStatus, recordEmailMessage, type EmailSuppressionStatus } from '@/lib/email/logging';
 import { htmlToPlainText } from '@/lib/email/plain-text';
 import { currentEmailSuspensionReason, EMAIL_SUSPENSION_SWITCHES } from '@/lib/email/suspension';
 import { textOpsAboutEmailFault } from '@/lib/ops-alerts/email-fault-text';
@@ -65,6 +65,13 @@ export interface EmailOptions {
    * this and retries once the check is available again.
    */
   suppressionMode?: 'fail_open' | 'fail_closed';
+  /**
+   * This address's suppression status, already read by the caller in one query for a whole
+   * batch (the marketing cron). When given, `sendEmail` uses it instead of reading the list
+   * itself; 'unavailable' is handled exactly as a failed read here would be. Every other caller
+   * leaves it out and keeps the per-send check.
+   */
+  suppressionStatus?: EmailSuppressionStatus;
 }
 
 export interface EmailAttachment {
@@ -257,7 +264,7 @@ export async function sendEmail(options: EmailOptions): Promise<EmailSendResult>
     };
   }
 
-  const suppressionStatus = await getEmailSuppressionStatus(options.to);
+  const suppressionStatus = options.suppressionStatus ?? await getEmailSuppressionStatus(options.to);
 
   // Only marketing opts into failing closed. Everything else keeps the original behaviour of
   // sending when the list cannot be read.

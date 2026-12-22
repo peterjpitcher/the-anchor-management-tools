@@ -83,6 +83,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'maintenance-areas': () => import('@/app/actions/maintenance-areas'),
   'maintenance-photos': () => import('@/app/actions/maintenance-photos'),
   'marketing-campaigns': () => import('@/app/actions/marketing-campaigns'),
+  'marketing-contact-dedupe': () => import('@/app/actions/marketing-contact-dedupe'),
   'marketing-contacts': () => import('@/app/actions/marketing-contacts'),
   'menu-management': () => import('@/app/actions/menu-management'),
   'menu-settings': () => import('@/app/actions/menu-settings'),

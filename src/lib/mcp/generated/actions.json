@@ -6034,6 +6034,21 @@
   "readOnly": false
  },
  {
+  "name": "marketing-contact-dedupe.findExistingBusinessContactEmails",
+  "module": "marketing-contact-dedupe",
+  "export": "findExistingBusinessContactEmails",
+  "params": [
+   {
+    "name": "input",
+    "type": "unknown",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Which of a CSV's addresses are already business contacts, so the import preview can flag\nthem before anything is written.\n\nReplaces paging through the whole contact list from the browser (which stopped at 5,000 and\nswallowed errors). `business_contacts.email` is stored trimmed and lower-cased (the\n`business_contacts_email_normalised` check constraint), so the addresses are normalised the\nsame way and matched with chunked `in` filters on the unique `email` index.\n\nGated on marketing:create, the permission `importBusinessContacts` checks: only someone who\nmay run the import needs the preview. Returns only addresses the caller sent in.",
+  "readOnly": true
+ },
+ {
   "name": "marketing-contacts.createBusinessContact",
   "module": "marketing-contacts",
   "export": "createBusinessContact",

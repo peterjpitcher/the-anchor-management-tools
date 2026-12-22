@@ -5,7 +5,9 @@ import type { InsightsDb } from '@/lib/insights/types'
  *
  * Supports the read chain sections use: select (with count and head), eq, neq, gt, gte,
  * lt, lte, in, is, not, like, ilike, or (flat conditions), filter, match, order, range,
- * limit, single, maybeSingle and abortSignal, plus rpc through registered handlers.
+ * limit, single, maybeSingle and abortSignal, plus rpc through registered handlers. The
+ * marketing statistics functions (migration 20261219180001) have built-in handlers that count
+ * the fixture tables the way the SQL does, so a fixture of plain rows still drives them.
  *
  * Column lists are ignored: rows come back whole, so put any embedded relation straight
  * into the fixture row (e.g. `{ id: 'b1', event: { name: 'Quiz' } }`). Dotted paths such
@@ -227,6 +229,61 @@ export class FakeQuery implements PromiseLike<{ data: unknown; error: { message:
   }
 }
 
+/**
+ * TypeScript copies of read-only SQL functions, over the fixture tables. Each must count exactly
+ * as its migration does; scripts/testing/marketing-review-rpcs-postgres.py checks the SQL.
+ */
+const BUILT_IN_RPCS: Record<string, (db: FakeDb, args: Record<string, unknown>) => unknown> = {
+  marketing_campaign_delivery_counts: (db, args) => {
+    const ids = new Set((args.p_campaign_ids as string[]) ?? [])
+    const recipients = (db.tables.marketing_campaign_recipients ?? []).filter((row) => ids.has(row.campaign_id as string))
+    const messages = new Map((db.tables.email_messages ?? []).map((row) => [row.id as string, row]))
+    const byCampaign = new Map<string, Row[]>()
+    for (const row of recipients) {
+      const list = byCampaign.get(row.campaign_id as string) ?? []
+      list.push(row)
+      byCampaign.set(row.campaign_id as string, list)
+    }
+    return [...byCampaign.entries()].map(([campaignId, rows]) => {
+      const count = (status: string) => rows.filter((row) => row.status === status).length
+      const skippedByReason: Record<string, number> = {}
+      for (const row of rows) {
+        if (row.status !== 'skipped') continue
+        const reason = (row.skip_reason as string | null) ?? 'unknown'
+        skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1
+      }
+      const linked = [...new Set(rows.map((row) => row.email_message_id as string | null).filter(Boolean))]
+        .map((id) => messages.get(id as string))
+        .filter((row): row is Row => Boolean(row))
+      const stamped = (column: string) => linked.filter((row) => row[column] != null).length
+      return {
+        campaign_id: campaignId,
+        recipients: rows.length,
+        pending: count('pending'),
+        sending: count('sending'),
+        sent: count('sent'),
+        failed: count('failed'),
+        skipped: count('skipped'),
+        needs_review: count('needs_review'),
+        skipped_by_reason: skippedByReason,
+        delivered: stamped('delivered_at'),
+        opened: stamped('opened_at'),
+        bounced: stamped('bounced_at'),
+        complained: stamped('complained_at'),
+      }
+    })
+  },
+  // The SQL ignores values not shaped like a UUID; fixture ids are plain strings, so this
+  // compares them as given.
+  marketing_campaign_clicked_recipients: (db, args) => {
+    const ids = new Set((args.p_campaign_ids as string[]) ?? [])
+    const wanted = new Set((args.p_recipient_ids as string[]) ?? [])
+    return (db.tables.marketing_campaign_recipients ?? [])
+      .filter((row) => ids.has(row.campaign_id as string) && wanted.has(row.id as string))
+      .map((row) => ({ campaign_id: row.campaign_id, recipient_id: row.id }))
+  },
+}
+
 export class FakeDb {
   tables: Record<string, Row[]> = {}
   failures = new Map<string, string>()
@@ -247,7 +304,9 @@ export class FakeDb {
 
   rpc = (fn: string, args: Record<string, unknown> = {}): PromiseLike<{ data: unknown; error: { message: string } | null }> & { abortSignal(): unknown } => {
     this.calls.push({ table: fn, kind: 'rpc', args })
-    const handler = this.rpcHandlers[fn]
+    const registered = this.rpcHandlers[fn]
+    const builtIn = BUILT_IN_RPCS[fn]
+    const handler = registered ?? (builtIn ? (callArgs: Record<string, unknown>) => builtIn(this, callArgs) : undefined)
     const result = Promise.resolve().then(() => {
       if (this.failures.has(fn)) return { data: null, error: { message: this.failures.get(fn) ?? 'Fixture failure' } }
       if (!handler) return { data: null, error: { message: `No fake handler for rpc ${fn}` } }
