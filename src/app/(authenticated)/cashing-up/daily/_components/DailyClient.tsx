@@ -41,6 +41,7 @@ import {
 } from '../../_shared/status-ui'
 import { needsSalesGapNote, salesGapNoteMessage } from '@/lib/cashing-up/sales-gap'
 import { CashupDayMoneyCard } from './CashupDayMoneyCard'
+import { formatCashupAmount } from '@/lib/cashing-up/format'
 
 const DENOMINATIONS = [
   { value: 50, label: '£50' },
@@ -93,8 +94,7 @@ interface Props {
   initialEditMode: boolean
 }
 
-const fmt = (num: number): string =>
-  num.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fmt = formatCashupAmount
 
 /** A counted figure the till sent, from the snapshot kept when the day was taken over (A16). */
 const tillSnapshotCounted = (session: CashupSessionWithVoid, code: 'CASH' | 'CARD'): number =>
@@ -644,7 +644,7 @@ export function DailyClient({
           Unlock
         </Button>
       )}
-      {sessionId && currentStatus !== 'locked' && !isTillSent && !takenOver && (
+      {sessionId && currentStatus === 'draft' && !isVoided && !isTillSent && !takenOver && (
         <Button
           variant="danger"
           size="sm"

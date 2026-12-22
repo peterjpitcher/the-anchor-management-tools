@@ -7,8 +7,6 @@ interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement
   label?: string
   error?: string | boolean
   hint?: string
-  /** @deprecated Textareas are always full-width. Accepted for backward compatibility. */
-  fullWidth?: boolean
   /** @deprecated Accepted for backward compatibility */
   maxRows?: number
   /** @deprecated Accepted for backward compatibility */
@@ -18,7 +16,7 @@ interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement
 }
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ label, error, hint, fullWidth: _fw, maxRows: _mr, autoResize: _ar, minRows: _minR, rows = 3, id: idProp, className, disabled, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
+  ({ label, error, hint, maxRows: _mr, autoResize: _ar, minRows: _minR, rows = 3, id: idProp, className, disabled, 'aria-describedby': ariaDescribedBy, ...rest }, ref) => {
     const autoId = useId()
     const id = idProp ?? autoId
     const errorId = `${id}-error`

@@ -343,7 +343,25 @@ export async function finalizeEmployeeSeparation(
 
   // Removing roles is a hard security prerequisite. If this fails, leave the
   // employee in their current status so the action can be retried.
+  // The roles are read first so they can be put back if the status change below fails: otherwise
+  // the employee would stay Active (or on notice) with no access at all.
+  let removedRoles: Array<{ user_id: string; role_id: string; assigned_at: string | null; assigned_by: string | null }> = [];
   if (employee.auth_user_id) {
+    const { data: currentRoles, error: rolesReadError } = await adminClient
+      .from('user_roles')
+      .select('user_id, role_id, assigned_at, assigned_by')
+      .eq('user_id', employee.auth_user_id);
+
+    if (rolesReadError) {
+      console.error('[finalizeEmployeeSeparation] Failed to read user roles before removing them:', rolesReadError);
+      return {
+        success: false,
+        error: 'Failed to remove system access. Please try again or contact an administrator.',
+        code: 'role_delete_failed',
+      };
+    }
+    removedRoles = (currentRoles ?? []) as typeof removedRoles;
+
     const { error: rolesError } = await adminClient
       .from('user_roles')
       .delete()
@@ -359,6 +377,14 @@ export async function finalizeEmployeeSeparation(
     }
   }
 
+  async function restoreRemovedRoles(): Promise<void> {
+    if (removedRoles.length === 0) return;
+    const { error: restoreError } = await adminClient.from('user_roles').insert(removedRoles);
+    if (restoreError) {
+      console.error('[finalizeEmployeeSeparation] CRITICAL: Separation stopped and their roles could not be restored:', restoreError);
+    }
+  }
+
   // An open invite link would still let a former employee into onboarding. If expiring it
   // fails, stop here and leave the employee in their current status so the action can be retried.
   const invitesExpired = await settleWrite(
@@ -371,6 +397,7 @@ export async function finalizeEmployeeSeparation(
   );
 
   if (!invitesExpired) {
+    await restoreRemovedRoles();
     return {
       success: false,
       error: 'Could not cancel this employee\'s open onboarding link, so they have not been marked as Former. Please try again.',
@@ -391,12 +418,23 @@ export async function finalizeEmployeeSeparation(
     .in('status', ['Active', 'Started Separation'])
     .select('employee_id');
 
-  if (updateError) {
-    console.error('[finalizeEmployeeSeparation] Error updating status:', updateError);
-    return { success: false, error: 'Failed to update employee status.', code: 'status_update_failed' };
-  }
-
-  if (!updatedRows || updatedRows.length === 0) {
+  if (updateError || !updatedRows || updatedRows.length === 0) {
+    // No row changed. If that is because another run has already marked them Former, their roles
+    // must stay removed: giving them back would leave a Former employee with access.
+    const { data: current } = await adminClient
+      .from('employees')
+      .select('status')
+      .eq('employee_id', employeeId)
+      .maybeSingle();
+    if (current?.status === 'Former') {
+      return { success: false, error: 'This employee has already been marked as Former.', code: 'already_former' };
+    }
+    // They have not been marked as Former, so give their access back.
+    await restoreRemovedRoles();
+    if (updateError) {
+      console.error('[finalizeEmployeeSeparation] Error updating status:', updateError);
+      return { success: false, error: 'Failed to update employee status.', code: 'status_update_failed' };
+    }
     return { success: false, error: 'Employee status could not be updated.', code: 'status_update_empty' };
   }
 

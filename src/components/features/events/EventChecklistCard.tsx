@@ -16,6 +16,7 @@ interface EventChecklistCardProps {
 export function EventChecklistCard({ eventId, eventName, className }: EventChecklistCardProps) {
   const [items, setItems] = useState<EventChecklistItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [switchedOff, setSwitchedOff] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pendingTasks = useRef(new Set<string>())
   const [pendingTaskKeys, setPendingTaskKeys] = useState<Set<string>>(new Set())
@@ -31,6 +32,7 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
         setItems([])
       } else {
         setItems(result.items)
+        setSwitchedOff(result.enabled === false)
       }
     } catch (err) {
       console.error('Failed to load event checklist', err)
@@ -167,6 +169,14 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
         <PageLoading inline label="Loading checklist" />
       ) : error ? (
         <Alert tone="danger">{error}</Alert>
+      ) : switchedOff ? (
+        <Empty
+          size="sm"
+          variant="minimal"
+          centered={false}
+          title="Checklist switched off"
+          description="No marketing tasks or reminders for this event. Change it under Edit event, or on its category."
+        />
       ) : (
         <div className="space-y-6">
           <div>

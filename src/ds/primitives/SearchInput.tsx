@@ -6,15 +6,11 @@ import { Input } from './Input'
 
 interface SearchInputProps {
   value?: string
-  /** @deprecated Use `value` + `onChange` instead */
-  defaultValue?: string
   onChange?: (v: string) => void
   /** @deprecated Use `onChange` instead */
   onSearch?: (v: string) => void
   /** @deprecated Accepted for backward compatibility */
   debounceDelay?: number
-  /** @deprecated Accepted for backward compatibility */
-  loading?: boolean
   placeholder?: string
   className?: string
   /** Goes on the text field, so a Field or a <label htmlFor> can name it. */
@@ -41,11 +37,9 @@ const ClearIcon = () => (
 
 export function SearchInput({
   value: valueProp,
-  defaultValue,
   onChange,
   onSearch,
   debounceDelay,
-  loading: _loading,
   placeholder = 'Search...',
   className,
   id,
@@ -60,7 +54,7 @@ export function SearchInput({
     },
     [onChange, onSearch]
   )
-  const committedValue = valueProp ?? defaultValue ?? ''
+  const committedValue = valueProp ?? ''
   const delay = useMemo(
     () => (typeof debounceDelay === 'number' && debounceDelay > 0 ? debounceDelay : 0),
     [debounceDelay]

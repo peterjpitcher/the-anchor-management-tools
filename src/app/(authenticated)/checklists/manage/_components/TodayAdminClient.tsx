@@ -22,11 +22,10 @@ import {
 } from '@/app/actions/checklists-admin'
 import type { ChecklistFlags } from '@/app/actions/checklists-admin'
 import type { TodayChecklistResult } from '@/app/actions/checklists'
-import { checklistsManageLayout } from '../../_shared/nav'
+import { useChecklistsManageLayout } from './ChecklistsManageAccess'
 import { CHECKLIST_GENERATION_STATUS } from '../../_shared/status-ui'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
-const LAYOUT = checklistsManageLayout('today')
 
 type Settings = ChecklistFlags & { spotChecksPerDay: number }
 
@@ -52,6 +51,7 @@ export function TodayAdminClient({
   today,
   todayError,
 }: TodayAdminClientProps) {
+  const LAYOUT = useChecklistsManageLayout('today')
   const router = useRouter()
   const [busyFlag, setBusyFlag] = useState<FlagKey | null>(null)
   const [spotChecks, setSpotChecks] = useState(String(settings?.spotChecksPerDay ?? 2))

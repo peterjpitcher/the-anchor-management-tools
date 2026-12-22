@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 function createQueryChain(resolvedValue: { data?: unknown; error?: unknown; count?: number } = { data: null, error: null }) {
   const chain: Record<string, unknown> = {}
-  const methods = ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'ilike', 'order', 'single', 'maybeSingle']
+  const methods = ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'ilike', 'order', 'single', 'maybeSingle', 'range']
 
   for (const method of methods) {
     chain[method] = vi.fn(() => chain)
@@ -262,10 +262,10 @@ describe('createExpense', () => {
 
 describe('updateExpense', () => {
   it('should update with valid data', async () => {
-    latestQueryResult = { data: { id: 'existing-id' }, error: null }
+    latestQueryResult = { data: { id: '44444444-4444-4444-8444-444444444444' }, error: null }
 
     const result = await updateExpense({
-      id: 'existing-id',
+      id: '44444444-4444-4444-8444-444444444444',
       expense_date: '2026-04-06',
       company_ref: 'B&Q',
       justification: 'Maintenance supplies',
@@ -293,7 +293,7 @@ describe('updateExpense', () => {
 
   it('should reject invalid amount', async () => {
     const result = await updateExpense({
-      id: 'existing-id',
+      id: '44444444-4444-4444-8444-444444444444',
       expense_date: '2026-04-06',
       company_ref: 'B&Q',
       justification: 'Test',
@@ -307,7 +307,7 @@ describe('updateExpense', () => {
 
   it('should reject VAT above the gross amount', async () => {
     const result = await updateExpense({
-      id: 'existing-id',
+      id: '44444444-4444-4444-8444-444444444444',
       expense_date: '2026-04-06',
       company_ref: 'B&Q',
       justification: 'Test',
@@ -328,10 +328,10 @@ describe('deleteExpense', () => {
   it('should delete expense and clean up storage files', async () => {
     mockRpc.mockResolvedValue({ data: ['exp-id/file1.jpg'], error: null })
 
-    const result = await deleteExpense('expense-to-delete')
+    const result = await deleteExpense('55555555-5555-4555-8555-555555555555')
     expect(result.success).toBe(true)
     expect(mockRpc).toHaveBeenCalledWith('delete_expense_atomic', {
-      p_expense_id: 'expense-to-delete',
+      p_expense_id: '55555555-5555-4555-8555-555555555555',
     })
     expect(mockRemove).toHaveBeenCalledWith(['exp-id/file1.jpg'])
   })
@@ -379,7 +379,7 @@ describe('getExpenseFiles', () => {
   it('should return empty array when no files exist', async () => {
     latestQueryResult = { data: [], error: null }
 
-    const result = await getExpenseFiles('exp-id')
+    const result = await getExpenseFiles('66666666-6666-4666-8666-666666666666')
     expect(result.success).toBe(true)
     expect(result.data).toEqual([])
   })
@@ -393,7 +393,7 @@ describe('getExpenseFiles', () => {
   it('should return error when permission denied', async () => {
     vi.mocked(checkUserPermission).mockResolvedValue(false)
 
-    const result = await getExpenseFiles('exp-id')
+    const result = await getExpenseFiles('66666666-6666-4666-8666-666666666666')
     expect(result.success).toBe(false)
     expect(result.error).toContain('permissions')
   })

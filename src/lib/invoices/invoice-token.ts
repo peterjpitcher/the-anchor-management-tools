@@ -35,7 +35,14 @@ const TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000
  * need re-sending.
  */
 function getSigningSecret(): string {
-  return process.env.PRIVATE_BOOKING_TOKEN_SECRET || process.env.CRON_SECRET || 'dev-secret'
+  const secret = process.env.PRIVATE_BOOKING_TOKEN_SECRET || process.env.CRON_SECRET
+  if (secret) return secret
+  // A guessable fallback would let anyone mint a payment link for any invoice. Only local
+  // development and tests may use it; production refuses.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('PRIVATE_BOOKING_TOKEN_SECRET (or CRON_SECRET) must be set to sign invoice links')
+  }
+  return 'dev-secret'
 }
 
 function sign(payload: string): string {

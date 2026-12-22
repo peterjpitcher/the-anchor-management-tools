@@ -51,18 +51,7 @@ export async function POST(request: NextRequest) {
     return validationError('Select a current staff member')
   }
 
-  // Friendly pre-check for booking-linked types; the RPC enforces the same rule
-  // atomically, this just produces a clearer message before the confirm step.
-  const { data: voucherRow, error: voucherError } = await auth.supabase
-    .from('vouchers')
-    .select('type_id, voucher_type:voucher_types!vouchers_type_id_fkey(requires_booking)')
-    .eq('voucher_number', voucherNumber)
-    .maybeSingle()
-
-  if (voucherError) {
-    return serverError('Failed to check the voucher. Please try again.')
-  }
-
+  // The RPC checks the voucher, its type's booking rule and its status atomically under a row lock.
   const { data, error } = await auth.supabase.rpc('voucher_redeem', {
     p_voucher_number: voucherNumber,
     p_employee_id: employee.id,

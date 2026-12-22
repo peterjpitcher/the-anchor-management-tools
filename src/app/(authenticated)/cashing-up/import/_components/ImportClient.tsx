@@ -8,10 +8,13 @@ import {
 import { Button, Alert, Checkbox, FileUpload, ProgressBar } from '@/ds'
 import Papa from 'papaparse'
 import { importCashupHistoryAction, ImportRow } from '@/app/actions/cashing-up-import'
+import { parseImportDate, parseImportMoney } from '@/lib/cashing-up/import-parse'
 import { cashingUpLayout } from '../../_shared/nav'
 import { cashupImportResultTone } from '../../_shared/status-ui'
 
 const PREVIEW_PAGE_SIZE = 25
+/** Most rows one file may hold; larger histories are imported in parts. */
+const MAX_IMPORT_ROWS = 3000
 
 interface ImportResultState {
   total: number
@@ -79,33 +82,64 @@ export function ImportClient() {
           return
         }
 
-        for (const row of data) {
+        if (data.length > MAX_IMPORT_ROWS) {
+          setError(`This file has ${data.length} rows. Import at most ${MAX_IMPORT_ROWS} at a time: split the file and import each part.`)
+          return
+        }
+
+        // Money cells are read with parseImportMoney ("£1,234.50" is 1234.5); a cell it cannot
+        // read stops the import with the row named, rather than going in as nought.
+        const rowErrors: string[] = []
+        data.forEach((row, index) => {
+          const rowNumber = index + 2 // the header is row 1 of the sheet
+          const problems: string[] = []
+          const money = (column: string, raw: string | undefined): number | undefined => {
+            const value = parseImportMoney(raw)
+            if (value === null) problems.push(`${column} "${raw}" is not an amount`)
+            return value ?? undefined
+          }
+
           const cashCounts: Record<number, number> = {}
           let hasCounts = false
           DENOMINATIONS.forEach((d) => {
-            if (row[d.label]) {
-              const totalAmount = parseFloat(row[d.label])
-              if (!isNaN(totalAmount) && totalAmount > 0) {
-                cashCounts[d.value] = totalAmount
-                hasCounts = true
-              }
+            const totalAmount = money(d.label, row[d.label])
+            if (totalAmount !== undefined && totalAmount > 0) {
+              cashCounts[d.value] = totalAmount
+              hasCounts = true
             }
           })
 
-          const counted = parseFloat(row['Cash'] || row['Actual Cash']) || 0
-          const expectedRaw = row['Z Report Cash'] || row['Expected Cash']
-          const expected = expectedRaw !== undefined && expectedRaw !== '' ? parseFloat(expectedRaw) : undefined
+          const counted = money('Cash', row['Cash'] || row['Actual Cash']) ?? 0
+          // 'Z Report Cash' is the older name for the same column, still read so old files import.
+          const expected = money('Expected Cash', row['Expected Cash'] || row['Z Report Cash'])
+          const card = money('Card', row['Card']) ?? 0
+          const stripe = money('Stripe', row['Stripe']) ?? 0
+          if (!parseImportDate(row['Date'])) {
+            problems.push(`date "${row['Date'] ?? ''}" is not YYYY-MM-DD or DD/MM/YYYY`)
+          }
+
+          if (problems.length > 0) {
+            rowErrors.push(`Row ${rowNumber}: ${problems.join('; ')}`)
+            return
+          }
 
           rows.push({
             date: row['Date'],
             siteName: row['Site'] || '',
             cashCounted: counted,
             cashExpected: expected,
-            card: parseFloat(row['Card']) || 0,
-            stripe: parseFloat(row['Stripe']) || 0,
+            card,
+            stripe,
             notes: row['Notes'] || '',
             cashCounts: hasCounts ? cashCounts : undefined,
           })
+        })
+
+        if (rowErrors.length > 0) {
+          const shown = rowErrors.slice(0, 10).join('\n')
+          const more = rowErrors.length > 10 ? `\n…and ${rowErrors.length - 10} more` : ''
+          setError(`Some cells could not be read. Fix them and upload the file again.\n${shown}${more}`)
+          return
         }
 
         setPreviewData(rows)
@@ -164,8 +198,10 @@ export function ImportClient() {
           <div className="text-sm text-text-muted space-y-2">
             <p>Use this tool to import historic cashing up data from spreadsheets or previous systems.</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>Required columns: <strong>Date</strong> (YYYY-MM-DD), <strong>Actual Cash</strong>, <strong>Card</strong>, <strong>Stripe</strong></li>
-              <li>Optional: <strong>Z Report Cash</strong>, <strong>Site</strong>, <strong>Notes</strong>, denomination totals</li>
+              <li>Required columns: <strong>Date</strong> (YYYY-MM-DD or DD/MM/YYYY), <strong>Actual Cash</strong>, <strong>Card</strong>, <strong>Stripe</strong></li>
+              <li>Optional: <strong>Expected Cash</strong> (the till&apos;s cashing up figure), <strong>Site</strong>, <strong>Notes</strong>, denomination totals</li>
+              <li>Amounts may include £ and commas, such as £1,234.50.</li>
+              <li>Days are imported as approved if you can approve cash-ups, otherwise as submitted for approval. A date that already has a cash-up is skipped.</li>
             </ul>
           </div>
         </CardBody>
@@ -183,7 +219,7 @@ export function ImportClient() {
 
           {error && (
             <Alert tone="danger">
-              {error}
+              <span className="whitespace-pre-line">{error}</span>
             </Alert>
           )}
 
@@ -239,7 +275,7 @@ export function ImportClient() {
                 <TableHead>Date</TableHead>
                 <TableHead>Site</TableHead>
                 <TableHead align="right">Cash</TableHead>
-                <TableHead align="right">Z Report</TableHead>
+                <TableHead align="right">Expected cash</TableHead>
                 <TableHead align="right">Card</TableHead>
                 <TableHead align="right">Stripe</TableHead>
                 <TableHead>Notes</TableHead>

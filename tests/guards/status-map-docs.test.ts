@@ -52,6 +52,8 @@ const NOT_STATUS_IN_STATUS_FILES: Record<string, string> = {
 /** Exports elsewhere in src whose names read as status maps but are not. */
 const NOT_STATUS_ELSEWHERE: Record<string, string> = {
   resolveConfirmDialogTone: 'the ConfirmDialog button colour, a DS prop resolver',
+  SUB_LABEL: 'recruitment dashboard small-heading class names, not a status',
+  scoreTone: 'recruitment helper that reads RECRUITMENT_SCORE_TONE from status-ui, which is listed',
   CUSTOMERS_BACK_LABEL: 'a back button label',
   MISSING_VENDOR_LABEL: 'the receipts group heading for no vendor',
   NO_CATEGORY_LABEL: 'the receipts answer that a payment takes no expense category',
@@ -61,6 +63,7 @@ const NOT_STATUS_ELSEWHERE: Record<string, string> = {
   GUEST_MARKETING_WHATSAPP_LABEL: 'consent wording',
   GUEST_MARKETING_SMS_STOP_LABEL: 'consent wording',
   QR_STRIP_LABEL: 'artwork text',
+  CHECKLIST_LABELS: 'onboarding checklist item names on the New Employee form',
   DRIVER_BASIS_LABELS: 'mileage report column words',
   VENDOR_SERVICE_TYPE_LABELS: 'private booking item categories',
   GROUP_LABELS: 'private booking item groups',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { hasPayrollVariance, payrollApprovalBlockers, planAdjacentPayrollPeriodEdges, validatePayrollPeriodRange } from './payroll-guards'
+import { hasPayrollVariance, payrollApprovalBlockers, payrollIssues, planAdjacentPayrollPeriodEdges, validatePayrollPeriodRange } from './payroll-guards'
 
 describe('hasPayrollVariance', () => {
   it('flags past planned shifts with no clocked time as variance', () => {
@@ -47,7 +47,7 @@ describe('payrollApprovalBlockers', () => {
   })
 
   it('blocks a shift with no clock-in until it has a note', () => {
-    expect(payrollApprovalBlockers([row({ flags: 'no_clock_in' })])).toContain('1 rota shift with no clock-in (Ryan B on 2026-11-27)')
+    expect(payrollApprovalBlockers([row({ flags: 'no_clock_in' })])).toContain('1 × rota shift with no clock-in (Ryan B on 2026-11-27)')
     expect(payrollApprovalBlockers([row({ flags: 'no_clock_in', note: 'Called in sick, no cover' })])).toBeNull()
   })
 
@@ -56,8 +56,43 @@ describe('payrollApprovalBlockers', () => {
       row({ flags: 'not_checked', sessionId: 'a' }),
       row({ flags: 'still_clocked_in, not_checked', sessionId: 'b', employeeName: 'Mandy J' }),
     ])
-    expect(result).toContain('1 still clocked in (Mandy J on 2026-11-27)')
-    expect(result).toContain('1 clock-in not checked (Ryan B on 2026-11-27)')
+    expect(result).toContain('1 × still clocked in (Mandy J on 2026-11-27)')
+    expect(result).toContain('1 × clock-in not checked (Ryan B on 2026-11-27)')
+  })
+})
+
+describe('payrollIssues', () => {
+  const row = (overrides: Record<string, unknown>) => ({
+    employeeName: 'Ryan B', employeeId: 'e1', date: '2026-11-27', department: 'bar',
+    plannedHours: 5, actualHours: 5, hourlyRate: 12.71, totalPay: 63.55, flags: '',
+    plannedStart: '19:00', plannedEnd: '00:00', actualStart: '19:00', actualEnd: '00:00',
+    shiftId: 's1', sessionId: 'x', note: null, sessionNote: null, sessionReviewed: true,
+    ...overrides,
+  }) as Parameters<typeof payrollIssues>[0][number]
+
+  it('blocks an automatic clock-out nobody has checked, and lets it go once checked', () => {
+    const unchecked = payrollIssues([row({ flags: 'auto_close, not_checked', sessionReviewed: false })])
+    expect(unchecked.map(i => [i.kind, i.blocking])).toEqual([['auto_closed', true]])
+    expect(payrollApprovalBlockers([row({ flags: 'auto_close', sessionReviewed: true })])).toBeNull()
+  })
+
+  it('blocks worked time with no pay rate, but not a rota shift nobody worked', () => {
+    expect(payrollApprovalBlockers([row({ hourlyRate: null })])).toContain('1 × no pay rate (Ryan B on 2026-11-27)')
+    expect(payrollApprovalBlockers([row({ hourlyRate: null, actualHours: null, flags: 'no_clock_in', note: 'Shift swapped' })])).toBeNull()
+  })
+
+  it('lists unrostered time without blocking approval', () => {
+    const issues = payrollIssues([row({ flags: 'unscheduled', shiftId: null })])
+    expect(issues).toEqual([expect.objectContaining({ kind: 'unscheduled', blocking: false, sessionId: 'x' })])
+    expect(payrollApprovalBlockers([row({ flags: 'unscheduled', shiftId: null })])).toBeNull()
+  })
+
+  it('puts open clock-ins first, then by date', () => {
+    const issues = payrollIssues([
+      row({ flags: 'no_clock_in', date: '2026-11-01', sessionId: null, actualHours: null }),
+      row({ flags: 'still_clocked_in, not_checked', date: '2026-11-20' }),
+    ])
+    expect(issues.map(i => i.kind)).toEqual(['still_clocked_in', 'no_clock_in'])
   })
 })
 

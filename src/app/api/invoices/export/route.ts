@@ -11,9 +11,14 @@ import { closePdfBrowser, createPdfBrowser, generateInvoicePDF } from '@/lib/pdf
 import { logAuditEvent } from '@/app/actions/audit'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import type { InvoiceStatus, InvoiceWithDetails } from '@/types/invoices'
+import { csvCell } from '@/lib/invoices/export-csv'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_EXPORT_WINDOW_DAYS = 366
+// Each PDF is rendered in a headless browser, about a second apiece, and the function has five
+// minutes. Past this many the export would time out half-built, so it is refused with a clear
+// message instead.
+const MAX_EXPORT_PDFS = 200
 const VALID_EXPORT_STATUSES = new Set<string>([
   'all',
   'unpaid',
@@ -181,24 +186,31 @@ export async function GET(request: NextRequest) {
       'Outstanding'
     ]
 
+    if (invoices.length > MAX_EXPORT_PDFS) {
+      return new NextResponse(
+        `This export has ${invoices.length} invoices, more than the ${MAX_EXPORT_PDFS} that can be turned into PDFs in one go. Choose a shorter date range or a status filter and export in parts.`,
+        { status: 400 }
+      )
+    }
+
     const csvRows = invoices.map(invoice => [
-      invoice.invoice_number,
-      invoice.invoice_date,
-      invoice.due_date,
-      invoice.vendor?.name || '',
-      invoice.reference || '',
-      invoice.status,
-      safeMoney(invoice.subtotal_amount).toFixed(2),
-      safeMoney(invoice.discount_amount).toFixed(2),
-      safeMoney(invoice.vat_amount).toFixed(2),
-      safeMoney(invoice.total_amount).toFixed(2),
-      safeMoney(invoice.paid_amount).toFixed(2),
-      invoiceBalanceDue(invoice).toFixed(2)
+      csvCell(invoice.invoice_number, { text: true }),
+      csvCell(invoice.invoice_date),
+      csvCell(invoice.due_date),
+      csvCell(invoice.vendor?.name || '', { text: true }),
+      csvCell(invoice.reference || '', { text: true }),
+      csvCell(invoice.status, { text: true }),
+      csvCell(safeMoney(invoice.subtotal_amount).toFixed(2)),
+      csvCell(safeMoney(invoice.discount_amount).toFixed(2)),
+      csvCell(safeMoney(invoice.vat_amount).toFixed(2)),
+      csvCell(safeMoney(invoice.total_amount).toFixed(2)),
+      csvCell(safeMoney(invoice.paid_amount).toFixed(2)),
+      csvCell(invoiceBalanceDue(invoice).toFixed(2))
     ])
 
     const csvContent = [
-      csvHeaders.join(','),
-      ...csvRows.map(row => row.map(cell => `"${cell}"`).join(','))
+      csvHeaders.map((header) => csvCell(header)).join(','),
+      ...csvRows.map(row => row.join(','))
     ].join('\n')
 
     zip.file('invoice-summary.csv', csvContent)

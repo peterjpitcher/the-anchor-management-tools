@@ -28,7 +28,45 @@ export async function getProjectContacts(projectId: string) {
   return { contacts: data || [] }
 }
 
-async function addProjectContact(formData: FormData) {
+/**
+ * The client's contacts that are not yet tagged on this project, for the Add
+ * contact picker on the project page.
+ */
+export async function getAvailableProjectContacts(projectId: string) {
+  const hasPermission = await checkUserPermission('oj_projects', 'view')
+  if (!hasPermission) return { error: 'You do not have permission to view project contacts' }
+  if (!z.string().uuid().safeParse(projectId).success) return { error: 'Invalid project ID' }
+
+  const supabase = await createClient()
+  const { data: project, error: projectError } = await supabase
+    .from('oj_projects')
+    .select('vendor_id')
+    .eq('id', projectId)
+    .maybeSingle()
+  if (projectError) return { error: projectError.message }
+  if (!project) return { error: 'Project not found' }
+
+  const [contactsResult, taggedResult] = await Promise.all([
+    supabase
+      .from('invoice_vendor_contacts')
+      .select('id, name, email, role, is_primary')
+      .eq('vendor_id', project.vendor_id)
+      .order('is_primary', { ascending: false })
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('oj_project_contacts')
+      .select('contact_id')
+      .eq('project_id', projectId),
+  ])
+  if (contactsResult.error) return { error: contactsResult.error.message }
+  if (taggedResult.error) return { error: taggedResult.error.message }
+
+  const tagged = new Set((taggedResult.data || []).map((row) => String(row.contact_id)))
+  return { contacts: (contactsResult.data || []).filter((contact) => !tagged.has(String(contact.id))) }
+}
+
+/** Tags one of the client's contacts on a project. The contact must belong to the project's client. */
+export async function addProjectContact(formData: FormData) {
   const hasPermission = await checkUserPermission('oj_projects', 'edit')
   if (!hasPermission) return { error: 'You do not have permission to edit project contacts' }
 

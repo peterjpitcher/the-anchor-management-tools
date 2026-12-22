@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { Select, Tabs } from '@/ds'
 import { usePermissions } from '@/contexts/PermissionContext'
@@ -31,7 +31,9 @@ function withTrainingTab(tabs: TabItem[], training: TabItem): TabItem[] {
  *
  * The Training tab is added here, for holders of training view only, and loads itself when it
  * is opened. `?tab=<key>` opens a tab directly (the training log and emails link to
- * `?tab=training`).
+ * `?tab=training`, and the Financial and Health edit forms return to their tab). Choosing a tab
+ * writes it back to the address with a shallow history replace (no server round trip), so a
+ * reload, a shared link or the back button from an edit form lands on the same tab.
  */
 export function EmployeeDetailTabs({ tabs: pageTabs }: EmployeeDetailTabsProps): React.JSX.Element {
   const params = useParams<{ employee_id?: string }>()
@@ -49,9 +51,17 @@ export function EmployeeDetailTabs({ tabs: pageTabs }: EmployeeDetailTabsProps):
   )
 
   const requested = searchParams?.get('tab') ?? null
-  const [active, setActive] = useState<string | null>(null)
+  const [active, setActiveState] = useState<string | null>(null)
   const activeTab =
     tabs.find((t) => t.key === active) ?? tabs.find((t) => t.key === requested) ?? tabs[0]
+
+  const setActive = useCallback((key: string) => {
+    setActiveState(key)
+    // window.history keeps Next's router in step without re-rendering the page on the server.
+    const params = new URLSearchParams(window.location.search)
+    params.set('tab', key)
+    window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}${window.location.hash}`)
+  }, [])
 
   return (
     <div className="min-w-0">

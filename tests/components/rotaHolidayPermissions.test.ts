@@ -25,18 +25,24 @@ describe('holiday permission wiring', () => {
     expect(rotaPage).toContain("checkUserPermission('leave', 'view'")
     expect(rotaPage).toContain("checkUserPermission('leave', 'create'")
     expect(rotaPage).toContain("checkUserPermission('leave', 'edit'")
-    expect(rotaGrid).toContain('onBookHoliday={canCreateLeave')
-    expect(rotaGrid).toContain('return canViewLeave && ld ?')
+    // The day cell is EmployeeDayCell: it gets the leave permissions as props and gates on them.
+    expect(rotaGrid).toContain('canCreateLeave={canCreateLeave}')
+    expect(rotaGrid).toContain('canViewLeave={canViewLeave}')
+    expect(rotaGrid).toContain('onBookHoliday={canCreateLeave && !isPending')
+    expect(rotaGrid).toContain('onLeaveClick={canViewLeave && leaveRequestId ?')
     expect(rotaGrid).toContain('canEdit={canEditLeave}')
     expect(rotaGrid).not.toContain('onBookHoliday={canEdit &&')
   })
 
   it('uses leave create permission for employee-profile holiday booking', () => {
-    const employeePage = readRepoFile('src/app/(authenticated)/employees/[employee_id]/page.tsx')
+    // The Holidays tab loads itself when opened: its loader reads the permission, and the
+    // lazy tab closes booking for a former employee as the page used to.
+    const holidaysLoader = readRepoFile('src/app/actions/employee-profile.ts')
+    const lazyTabs = readRepoFile('src/app/(authenticated)/employees/[employee_id]/_components/LazyEmployeeTabs.tsx')
     const holidaysTab = readRepoFile('src/components/features/employees/EmployeeHolidaysTab.tsx')
 
-    expect(employeePage).toContain("checkUserPermission('leave', 'create'")
-    expect(employeePage).toContain('canCreateLeave={canCreateLeave}')
+    expect(holidaysLoader).toContain("checkUserPermission('leave', 'create')")
+    expect(lazyTabs).toContain('canCreateLeave={data.canCreateLeave && !isFormer}')
     expect(holidaysTab).toContain('canCreateLeave: boolean')
     expect(holidaysTab).toContain('{canCreateLeave && !showBookForm &&')
     expect(holidaysTab).not.toContain('canEdit: boolean')

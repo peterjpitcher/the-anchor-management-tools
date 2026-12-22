@@ -1,29 +1,34 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getUserPermissions } from '@/app/actions/rbac';
 import type { UserPermission, ModuleName, ActionType } from '@/types/rbac';
 
 interface PermissionContextType {
   permissions: UserPermission[];
   loading: boolean;
+  /** Super admins hold every permission, with or without permission rows (same rule as the server). */
+  isSuperAdmin: boolean;
   hasPermission: (module: ModuleName, action: ActionType) => boolean;
   refreshPermissions: () => Promise<void>;
 }
 
 const PermissionContext = createContext<PermissionContextType | undefined>(undefined);
 
-export function PermissionProvider({ 
-  children, 
-  initialPermissions 
-}: { 
+export function PermissionProvider({
+  children,
+  initialPermissions,
+  isSuperAdmin = false,
+}: {
   children: React.ReactNode;
   initialPermissions?: UserPermission[];
+  /** Resolved by the server layout. Only widens what the UI shows; every server check still runs. */
+  isSuperAdmin?: boolean;
 }) {
   const [permissions, setPermissions] = useState<UserPermission[]>(initialPermissions || []);
   const [loading, setLoading] = useState(!initialPermissions);
 
-  const fetchPermissions = async () => {
+  const fetchPermissions = useCallback(async () => {
     try {
       const result = await getUserPermissions();
       if (result.success && result.data) {
@@ -34,37 +39,35 @@ export function PermissionProvider({
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!initialPermissions) {
-      fetchPermissions();
+      void fetchPermissions();
     }
-  }, [initialPermissions]);
+  }, [initialPermissions, fetchPermissions]);
 
-  const hasPermission = (module: ModuleName, action: ActionType) => {
-    return permissions.some(
-      p => p.module_name === module && p.action === action
-    );
-  };
+  const permissionKeys = useMemo(
+    () => new Set(permissions.map((p) => `${p.module_name}:${p.action}`)),
+    [permissions]
+  );
 
-  const refreshPermissions = async () => {
+  const hasPermission = useCallback(
+    (module: ModuleName, action: ActionType) => isSuperAdmin || permissionKeys.has(`${module}:${action}`),
+    [isSuperAdmin, permissionKeys]
+  );
+
+  const refreshPermissions = useCallback(async () => {
     setLoading(true);
     await fetchPermissions();
-  };
+  }, [fetchPermissions]);
 
-  return (
-    <PermissionContext.Provider
-      value={{
-        permissions,
-        loading,
-        hasPermission,
-        refreshPermissions,
-      }}
-    >
-      {children}
-    </PermissionContext.Provider>
+  const value = useMemo(
+    () => ({ permissions, loading, isSuperAdmin, hasPermission, refreshPermissions }),
+    [permissions, loading, isSuperAdmin, hasPermission, refreshPermissions]
   );
+
+  return <PermissionContext.Provider value={value}>{children}</PermissionContext.Provider>;
 }
 
 export function usePermissions() {

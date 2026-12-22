@@ -43,10 +43,10 @@ describe('/api/portal/calendar-feed', () => {
       }),
     })
 
-    const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=employee-1&token=valid'))
+    const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=valid'))
 
     expect(response.status).toBe(403)
-    expect(verifyCalendarTokenMock).toHaveBeenCalledWith('employee-1', 'valid')
+    expect(verifyCalendarTokenMock).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'valid', 0)
   })
 
   describe('someone on notice (today is 1 June 2026)', () => {
@@ -72,7 +72,7 @@ describe('/api/portal/calendar-feed', () => {
     it('still serves the calendar on their last working day', async () => {
       const tables = adminFor({ first_name: 'Sam', last_name: 'Taylor', status: 'Started Separation', employment_end_date: '2026-06-01' })
 
-      const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=employee-1&token=valid'))
+      const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=valid'))
 
       expect(response.status).toBe(200)
       expect(tables).toContain('rota_published_shifts')
@@ -81,7 +81,7 @@ describe('/api/portal/calendar-feed', () => {
     it('refuses the calendar once their last working day has passed, as for a former employee', async () => {
       const tables = adminFor({ first_name: 'Sam', last_name: 'Taylor', status: 'Started Separation', employment_end_date: '2026-05-31' })
 
-      const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=employee-1&token=valid'))
+      const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=valid'))
 
       expect(response.status).toBe(403)
       expect(tables).toEqual(['employees'])
@@ -158,12 +158,47 @@ describe('/api/portal/calendar-feed', () => {
       }),
     })
 
-    const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=employee-1&token=valid'))
+    const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=valid'))
     const body = await response.text()
 
     expect(response.status).toBe(200)
     expect(body).toContain('UID:staff-shift-shift-cancelled@anchor-management')
     expect(body).toContain('STATUS:CANCELLED')
     expect(body).toContain('Reason: Rejected by staff')
+  })
+
+  describe('link version', () => {
+    function adminWithEmployee(employee: Record<string, unknown> | null) {
+      const maybeSingle = vi.fn().mockResolvedValue({ data: employee, error: null })
+      createAdminClientMock.mockReturnValue({
+        from: vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle }) }) })),
+      })
+    }
+
+    it('checks the token against the employee\'s current link version', async () => {
+      adminWithEmployee({ first_name: 'Alex', last_name: 'Rowe', status: 'Former', calendar_token_version: 3 })
+
+      await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=valid'))
+
+      expect(verifyCalendarTokenMock).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'valid', 3)
+    })
+
+    it('refuses a reset (old version) link with 401', async () => {
+      adminWithEmployee({ first_name: 'Alex', last_name: 'Rowe', status: 'Active', calendar_token_version: 1 })
+      verifyCalendarTokenMock.mockReturnValue(false)
+
+      const response = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000001&token=old'))
+
+      expect(response.status).toBe(401)
+    })
+
+    it('answers 401 for an unknown employee and for an id that is not a uuid', async () => {
+      adminWithEmployee(null)
+      const unknown = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=00000000-0000-4000-8000-000000000009&token=valid'))
+      expect(unknown.status).toBe(401)
+
+      const malformed = await GET(new NextRequest('http://localhost/api/portal/calendar-feed?employee_id=employee-1&token=valid'))
+      expect(malformed.status).toBe(401)
+    })
   })
 })

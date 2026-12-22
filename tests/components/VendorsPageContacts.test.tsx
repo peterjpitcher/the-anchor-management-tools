@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InvoiceVendor } from '@/types/invoices'
-import VendorsPage from '@/app/(authenticated)/invoices/vendors/page'
+import { useEffect, useState } from 'react'
+import VendorsClient from '@/app/(authenticated)/invoices/vendors/VendorsClient'
 
 /**
  * The vendor Contacts dialog. A contacts list that failed to load must say so, never show
@@ -19,6 +20,7 @@ const contactActions = vi.hoisted(() => ({
   createVendorContact: vi.fn(),
   updateVendorContact: vi.fn(),
   deleteVendorContact: vi.fn(),
+  getVendorPrimaryContacts: vi.fn().mockResolvedValue({ contacts: {} }),
 }))
 
 // One router object for every render: the page reloads its vendors whenever the router changes.
@@ -48,6 +50,24 @@ vi.mock('@/components/providers/SupabaseProvider', () => ({
 }))
 
 vi.mock('@/app/actions/vendors', () => vendorActions)
+
+// The page loads vendors on the server and hands them to VendorsClient. This stand-in does the
+// same from the mocked getVendors, so the tests drive the real client component.
+function VendorsPage() {
+  const [vendors, setVendors] = useState<InvoiceVendor[] | null>(null)
+  useEffect(() => {
+    void Promise.resolve(vendorActions.getVendors()).then((result: { vendors?: InvoiceVendor[] }) => setVendors(result.vendors ?? []))
+  }, [])
+  if (!vendors) return null
+  return (
+    <VendorsClient
+      initialVendors={vendors}
+      initialPrimaryContacts={{}}
+      initialLoadError={null}
+      permissions={{ canCreate: true, canEdit: true, canDelete: true, canExport: true }}
+    />
+  )
+}
 vi.mock('@/app/actions/vendor-contacts', () => contactActions)
 
 const vendor: InvoiceVendor = {

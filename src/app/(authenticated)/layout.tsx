@@ -1,9 +1,12 @@
 import { getUserPermissions } from '@/app/actions/rbac';
 import { getCurrentUser } from '@/lib/supabase/current-user';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
+import { isFohOnlyUser } from '@/lib/foh/user-mode';
+import type { User } from '@supabase/supabase-js';
 import { PermissionService } from '@/services/permission';
 import { redirect } from 'next/navigation';
-import AuthenticatedLayout from './AuthenticatedLayout';
+import AuthenticatedLayout, { type ShellUser } from './AuthenticatedLayout';
 import { PermissionsUnavailable } from '@/components/features/shared/PermissionsUnavailable';
 
 export const dynamic = 'force-dynamic';
@@ -45,9 +48,39 @@ function roleLabelFromNames(roleNames: string[]): string {
   return 'Staff';
 }
 
+/** The fields the shell shows, so the whole Supabase user object never crosses to the browser. */
+function toShellUser(user: User): ShellUser {
+  const fullName = typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null;
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    name: fullName || user.email?.split('@')[0] || 'User',
+  };
+}
+
+/**
+ * The FOH-only user's own employee id, for the clock-in band, matched on their email. Read with
+ * their session (RLS applies, as when the browser read it). Null when there is no match or the
+ * read fails: the band is then simply not shown.
+ */
+async function loadFohEmployeeId(email: string | undefined): Promise<string | null> {
+  if (!email) return null;
+  try {
+    const supabase = await createClient();
+    const { data } = await supabase
+      .from('employees')
+      .select('employee_id')
+      .eq('email_address', email)
+      .maybeSingle();
+    return (data as { employee_id?: string } | null)?.employee_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function Layout({ children }: { children: React.ReactNode }) {
-  // Guard: ensure user is authenticated before any permissions check.
-  // (The proxy, then called middleware, was temporarily disabled due to Vercel incident — restored at layout level.)
+  // Guard: ensure user is authenticated before any permissions check. The proxy checks too; this
+  // is the check the page itself relies on.
   const { user: authUser } = await getCurrentUser();
   if (!authUser) {
     redirect('/auth/login');
@@ -93,7 +126,12 @@ export default async function Layout({ children }: { children: React.ReactNode }
       // instead of sending a manager to the staff portal (BK-095). Nothing is granted.
       if (rolesError) {
         return (
-          <AuthenticatedLayout initialPermissions={[]} userRoleLabel={userRoleLabel} isSuperAdmin={false}>
+          <AuthenticatedLayout
+            user={toShellUser(authUser)}
+            initialPermissions={[]}
+            userRoleLabel={userRoleLabel}
+            isSuperAdmin={false}
+          >
             <PermissionsUnavailable />
           </AuthenticatedLayout>
         );
@@ -109,8 +147,14 @@ export default async function Layout({ children }: { children: React.ReactNode }
     }
   }
 
+  const fohEmployeeId = isFohOnlyUser(initialPermissions)
+    ? await loadFohEmployeeId(authUser.email)
+    : null;
+
   return (
     <AuthenticatedLayout
+      user={toShellUser(authUser)}
+      fohEmployeeId={fohEmployeeId}
       initialPermissions={initialPermissions}
       userRoleLabel={userRoleLabel}
       isSuperAdmin={isSuperAdmin}

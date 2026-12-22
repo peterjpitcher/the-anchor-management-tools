@@ -15,6 +15,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
+      if (typeof window.matchMedia !== 'function') return () => {}
       const media = window.matchMedia(query)
       if (typeof media.addEventListener === 'function') {
         media.addEventListener('change', onStoreChange)
@@ -29,7 +30,7 @@ export function useMediaQuery(query: string): boolean {
 
   return useSyncExternalStore(
     subscribe,
-    () => window.matchMedia(query).matches,
+    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
     () => false
   )
 }

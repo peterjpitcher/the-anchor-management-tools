@@ -10,11 +10,13 @@ import { revalidatePath, revalidateTag } from 'next/cache'
 import type {
   Invoice,
   InvoiceStatus,
-  InvoiceLineItemInput,
   LineItemCatalogItem
 } from '@/types/invoices'
 import { InvoiceService, CreateInvoiceSchema } from '@/services/invoices'
 import { getTodayIsoDate } from '@/lib/dateUtils'
+import { isInvoiceStatusTransitionAllowed } from '@/lib/status-transitions'
+import { isOnOrAfter, parseLineItems } from '@/lib/invoices/line-item-validation'
+import { countOjRowsHeldByRunsForInvoice, releaseOjRowsHeldByRunsForVoidedInvoice } from '@/lib/oj-projects/void-release'
 import { resolveInvoiceGreetingName } from '@/lib/invoices/greeting'
 import {
   resolveReceiptRecipients,
@@ -60,6 +62,47 @@ async function markLinkedOjRowsBilled(invoiceId: string) {
   }
 }
 
+/**
+ * Mark as Sent changes the status only: `sent_at` means "the app emailed this invoice", and the
+ * reminder rules depend on that (an invoice the app never emailed is not chased with "another
+ * copy in case the first got buried", and is not moved to overdue). But when the app did email it
+ * and only failed to stamp the row (the recurring invoices cron tells staff to use Mark as Sent
+ * then), the email log proves delivery, so its time is recorded here and reminders work.
+ */
+async function recordEmailedDeliveryOnMarkSent(invoiceId: string) {
+  try {
+    const admin = createAdminClient()
+    const { data: firstSent, error: logError } = await admin
+      .from('invoice_email_logs')
+      .select('sent_to, sent_at, created_at')
+      .eq('invoice_id', invoiceId)
+      .eq('status', 'sent')
+      .is('payment_id', null)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+
+    if (logError) {
+      console.error('[Invoices] Could not read the email log after Mark as Sent:', logError)
+      return
+    }
+    if (!firstSent) return
+
+    const sentAt = firstSent.sent_at || firstSent.created_at || new Date().toISOString()
+    const { error: stampError } = await admin
+      .from('invoices')
+      .update({ sent_at: sentAt, sent_to: firstSent.sent_to })
+      .eq('id', invoiceId)
+      .is('sent_at', null)
+
+    if (stampError) {
+      console.error('[Invoices] Could not record the emailed delivery after Mark as Sent:', stampError)
+    }
+  } catch (error: unknown) {
+    console.error('[Invoices] Failed recording emailed delivery after Mark as Sent:', error)
+  }
+}
+
 async function reverseLinkedOjRowsForVoid(invoiceId: string) {
   const admin = createAdminClient()
   const nowIso = new Date().toISOString()
@@ -97,6 +140,13 @@ async function reverseLinkedOjRowsForVoid(invoiceId: string) {
   if (recurringError) {
     console.error('[Invoices] Failed to reverse linked OJ recurring charges after invoice void:', recurringError)
     return { error: recurringError.message || 'Failed to reverse linked OJ recurring charges after invoice void' }
+  }
+
+  // A cron-made draft holds its rows by billing_run_id, not invoice_id.
+  const runRelease = await releaseOjRowsHeldByRunsForVoidedInvoice(admin, invoiceId)
+  if ('error' in runRelease) {
+    console.error('[Invoices] Failed to release OJ rows held by billing run after invoice void:', runRelease.error)
+    return { error: runRelease.error }
   }
 
   return { success: true as const }
@@ -258,6 +308,11 @@ export async function getInvoice(invoiceId: string) {
       return { error: 'You do not have permission to view invoices' }
     }
 
+    // A malformed id cannot match an invoice: answer "not found" rather than a database error.
+    if (!z.string().uuid().safeParse(invoiceId).success) {
+      return { invoice: null }
+    }
+
     const invoice = await InvoiceService.getInvoiceById(invoiceId)
     return { invoice }
   } catch (error: unknown) {
@@ -288,29 +343,16 @@ export async function createInvoice(formData: FormData): Promise<CreateInvoiceRe
       internal_notes: formData.get('internal_notes') || undefined
     })
 
-    // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    if (!lineItemsJson) {
-      return { error: 'Line items are required' }
+    if (!isOnOrAfter(validatedData.due_date, validatedData.invoice_date)) {
+      return { error: 'The due date cannot be before the invoice date' }
     }
 
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      const rawLineItems: InvoiceLineItemInput[] = JSON.parse(lineItemsJson)
-      lineItems = rawLineItems.map((item) => ({
-        catalog_item_id: item.catalog_item_id,
-        description: item.description,
-        quantity: Number(item.quantity) || 0,
-        unit_price: Number(item.unit_price) || 0,
-        discount_percentage: Number(item.discount_percentage) || 0,
-        vat_rate: Number(item.vat_rate) || 0,
-      }))
-    } catch {
-      return { error: 'Invalid line items data' }
+    // Parse and validate line items on the server: the form's checks can be bypassed.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
     }
-    if (!Array.isArray(lineItems) || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
-    }
+    const lineItems = parsedLines.lineItems
 
     const invoice = await InvoiceService.createInvoice({
       ...validatedData,
@@ -374,51 +416,9 @@ export async function updateInvoiceStatus(formData: FormData) {
       return { error: 'Payment statuses must be set through the payment recording flow' }
     }
 
+    // Voiding has one path, with its own permission, reason and checks: see voidInvoice.
     if (newStatus === 'void') {
-      const adminClient = createAdminClient()
-
-      const [
-        { count: paymentCount, error: paymentError },
-        { count: entryCount, error: entryError },
-        { count: recurringCount, error: recurringError },
-      ] = await Promise.all([
-        adminClient
-          .from('invoice_payments')
-          .select('id', { count: 'exact', head: true })
-          .eq('invoice_id', invoiceId),
-        adminClient
-          .from('oj_entries')
-          .select('id', { count: 'exact', head: true })
-          .eq('invoice_id', invoiceId),
-        adminClient
-          .from('oj_recurring_charge_instances')
-          .select('id', { count: 'exact', head: true })
-          .eq('invoice_id', invoiceId),
-      ])
-
-      if (paymentError) {
-        return { error: paymentError.message || 'Failed to check invoice payments' }
-      }
-
-      if ((paymentCount ?? 0) > 0) {
-        return { error: 'Cannot void an invoice after a payment has been recorded. Issue a credit note instead.' }
-      }
-
-      if (entryError) {
-        return { error: entryError.message || 'Failed to check linked OJ Projects entries' }
-      }
-
-      if (recurringError) {
-        return { error: recurringError.message || 'Failed to check linked OJ Projects recurring charges' }
-      }
-
-      const linkedCount = (entryCount ?? 0) + (recurringCount ?? 0)
-      if (linkedCount > 0 && !force) {
-        return {
-          error: 'This invoice has linked OJ Projects items. Voiding it will revert those entries/charges to unbilled and remove the invoice link.',
-          code: 'OJ_LINKED_ITEMS',
-        }
-      }
+      return await voidInvoice(invoiceId, String(formData.get('reason') || ''), { force })
     }
 
     const [{ data: { user } }, { updatedInvoice, oldStatus }] = await Promise.all([
@@ -440,12 +440,8 @@ export async function updateInvoiceStatus(formData: FormData) {
     // since 'paid' status is blocked from this generic status update path.
     if (oldStatus === 'draft' && newStatus === 'sent') {
       await markLinkedOjRowsBilled(invoiceId)
+      await recordEmailedDeliveryOnMarkSent(invoiceId)
     }
-    if (newStatus === 'void') {
-      const reverseResult = await reverseLinkedOjRowsForVoid(invoiceId)
-      if ('error' in reverseResult) return reverseResult
-    }
-
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
     revalidatePath('/private-bookings', 'layout')
@@ -751,10 +747,25 @@ export async function recordPayment(formData: FormData) {
   }
 }
 
+/**
+ * Voids an invoice. The one void path: the invoice page (through updateInvoiceStatus) and agents
+ * both come here, so the same rules apply to both.
+ *
+ * - Needs invoices delete, and a reason, which is kept in the internal notes and the audit log.
+ * - Refused once any payment has been recorded (paid_amount or an invoice_payments row): issue a
+ *   credit note instead.
+ * - Refused from a status that cannot move to void (paid, written off, already void).
+ * - An invoice with linked OJ Projects items also needs oj_projects manage, and is refused with
+ *   code OJ_LINKED_ITEMS until the caller confirms with `force: true`; those items then go back
+ *   to unbilled.
+ * - The update only applies if the status is still the one checked, so a payment or another
+ *   change that lands in between is not overwritten.
+ */
 export async function voidInvoice(
   invoiceId: string,
-  reason: string
-): Promise<{ success?: boolean; error?: string }> {
+  reason: string,
+  options: { force?: boolean } = {}
+): Promise<{ success?: boolean; error?: string; code?: 'OJ_LINKED_ITEMS' }> {
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -766,23 +777,20 @@ export async function voidInvoice(
       return { error: 'You do not have permission to void invoices' }
     }
 
-    // Reversing OJ entries requires oj_projects manage permission
-    const hasOjPermission = await checkUserPermission('oj_projects', 'manage')
-    if (!hasOjPermission) {
-      return { error: 'You do not have permission to manage OJ Projects entries (required for voiding)' }
-    }
-
-    if (!invoiceId || !reason.trim()) {
+    const trimmedReason = String(reason || '').trim()
+    if (!invoiceId || !trimmedReason) {
       return { error: 'Invoice ID and void reason are required' }
     }
 
+    const adminClient = createAdminClient()
+
     // Fetch the invoice
-    const { data: invoice, error: fetchError } = await supabase
+    const { data: invoice, error: fetchError } = await adminClient
       .from('invoices')
       .select('id, invoice_number, status, paid_amount, internal_notes')
       .eq('id', invoiceId)
       .is('deleted_at', null)
-      .single()
+      .maybeSingle()
 
     if (fetchError || !invoice) {
       return { error: 'Invoice not found' }
@@ -792,30 +800,88 @@ export async function voidInvoice(
       return { error: 'Invoice is already voided' }
     }
 
+    if (!isInvoiceStatusTransitionAllowed(invoice.status as InvoiceStatus, 'void')) {
+      return { error: `A ${String(invoice.status).replace(/_/g, ' ')} invoice cannot be voided. Issue a credit note instead.` }
+    }
+
+    const [
+      { count: paymentCount, error: paymentError },
+      { count: entryCount, error: entryError },
+      { count: recurringCount, error: recurringError },
+    ] = await Promise.all([
+      adminClient
+        .from('invoice_payments')
+        .select('id', { count: 'exact', head: true })
+        .eq('invoice_id', invoiceId),
+      adminClient
+        .from('oj_entries')
+        .select('id', { count: 'exact', head: true })
+        .eq('invoice_id', invoiceId),
+      adminClient
+        .from('oj_recurring_charge_instances')
+        .select('id', { count: 'exact', head: true })
+        .eq('invoice_id', invoiceId),
+    ])
+
+    if (paymentError) {
+      return { error: paymentError.message || 'Failed to check invoice payments' }
+    }
+
     // ABSOLUTE GUARD: Cannot void an invoice with any payments
-    const paidAmount = Number(invoice.paid_amount || 0)
-    if (paidAmount > 0) {
+    if (Number(invoice.paid_amount || 0) > 0 || (paymentCount ?? 0) > 0) {
       return { error: 'Cannot void an invoice with payments. Issue a credit note instead.' }
     }
 
-    const adminClient = createAdminClient()
+    if (entryError) {
+      return { error: entryError.message || 'Failed to check linked OJ Projects entries' }
+    }
+    if (recurringError) {
+      return { error: recurringError.message || 'Failed to check linked OJ Projects recurring charges' }
+    }
+
+    // A cron-made draft holds its rows by billing_run_id, not invoice_id.
+    const runHeld = await countOjRowsHeldByRunsForInvoice(adminClient, invoiceId)
+    if ('error' in runHeld) return { error: runHeld.error }
+
+    const linkedCount = (entryCount ?? 0) + (recurringCount ?? 0) + runHeld.count
+    if (linkedCount > 0) {
+      // Reversing OJ entries requires oj_projects manage permission
+      const hasOjPermission = await checkUserPermission('oj_projects', 'manage')
+      if (!hasOjPermission) {
+        return { error: 'You do not have permission to manage OJ Projects entries (required for voiding)' }
+      }
+      if (!options.force) {
+        return {
+          error: 'This invoice has linked OJ Projects items. Voiding it will revert those entries/charges to unbilled and remove the invoice link.',
+          code: 'OJ_LINKED_ITEMS',
+        }
+      }
+    }
 
     // Update invoice status to void and record reason in internal_notes
-    const voidNote = `[VOIDED ${new Date().toISOString()}] Reason: ${reason.trim()}`
+    const voidNote = `[VOIDED ${new Date().toISOString()}] Reason: ${trimmedReason}`
     const updatedNotes = invoice.internal_notes
       ? `${invoice.internal_notes}\n\n${voidNote}`
       : voidNote
 
-    const { error: updateError } = await adminClient
+    const { data: voidedRow, error: updateError } = await adminClient
       .from('invoices')
       .update({
         status: 'void',
         internal_notes: updatedNotes,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', invoiceId)
+      .eq('status', invoice.status)
+      .is('deleted_at', null)
+      .select('id')
+      .maybeSingle()
 
     if (updateError) {
       return { error: updateError.message || 'Failed to void invoice' }
+    }
+    if (!voidedRow) {
+      return { error: 'The invoice changed while it was being voided. Reload it and try again.' }
     }
 
     const reverseResult = await reverseLinkedOjRowsForVoid(invoiceId)
@@ -829,15 +895,17 @@ export async function voidInvoice(
       resource_id: invoiceId,
       operation_status: 'success',
       old_values: { status: invoice.status },
-      new_values: { status: 'void', void_reason: reason.trim() },
+      new_values: { status: 'void', void_reason: trimmedReason },
       additional_info: {
         action: 'void_invoice',
         invoice_number: invoice.invoice_number,
+        unbilled_oj_items: linkedCount,
       },
     })
 
     revalidatePath('/invoices')
     revalidatePath(`/invoices/${invoiceId}`)
+    revalidatePath('/private-bookings', 'layout')
     revalidateTag('dashboard', { expire: 0 })
 
     return { success: true }
@@ -973,26 +1041,16 @@ export async function updateInvoice(formData: FormData) {
       internal_notes: formData.get('internal_notes') || undefined
     })
 
-    // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      const parsed: InvoiceLineItemInput[] = JSON.parse(lineItemsJson)
-      lineItems = parsed.map((item) => ({
-        catalog_item_id: item.catalog_item_id,
-        description: item.description,
-        quantity: Number(item.quantity) || 0,
-        unit_price: Number(item.unit_price) || 0,
-        discount_percentage: Number(item.discount_percentage) || 0,
-        vat_rate: Number(item.vat_rate) || 0,
-      }))
-    } catch {
-      return { error: 'Invalid line items data' }
+    if (!isOnOrAfter(validatedData.due_date, validatedData.invoice_date)) {
+      return { error: 'The due date cannot be before the invoice date' }
     }
 
-    if (!lineItems || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
+    // Parse and validate line items on the server: the form's checks can be bypassed.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
     }
+    const lineItems = parsedLines.lineItems
 
     const updatedInvoice = await InvoiceService.updateInvoice(invoiceId, {
       ...validatedData,

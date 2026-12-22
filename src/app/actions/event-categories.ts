@@ -140,6 +140,7 @@ const categorySchema = z.object({
   accessibility_notes: z.string().max(ACCESSIBILITY_NOTES_MAX_LENGTH).nullable().optional(),
   default_promo_sms_enabled: z.boolean().optional(),
   default_bookings_enabled: z.boolean().optional(),
+  default_marketing_checklist_enabled: z.boolean().optional(),
 }).superRefine((value, ctx) => {
   const retired = retiredKeywordTierError({
     primary: value.primary_keywords,
@@ -661,6 +662,10 @@ export async function createEventCategoryFromFormData(formData: FormData) {
     default_payment_mode: (getOptionalStringFromForm(formData, 'default_payment_mode') as CategoryFormData['default_payment_mode']) || 'free',
     default_promo_sms_enabled: formData.get('default_promo_sms_enabled') !== 'false',
     default_bookings_enabled: formData.get('default_bookings_enabled') !== 'false',
+    // Left alone when the form does not send it, so saving cannot switch an opted-out category back on.
+    ...(formData.has('default_marketing_checklist_enabled')
+      ? { default_marketing_checklist_enabled: formData.get('default_marketing_checklist_enabled') !== 'false' }
+      : {}),
     faqs: parseFAQs(),
     // SEO default fields
     primary_keywords: parseArrayField('primary_keywords'),
@@ -735,6 +740,10 @@ export async function updateEventCategoryFromFormData(id: string, formData: Form
     default_payment_mode: (getOptionalStringFromForm(formData, 'default_payment_mode') as CategoryFormData['default_payment_mode']) || 'free',
     default_promo_sms_enabled: formData.get('default_promo_sms_enabled') !== 'false',
     default_bookings_enabled: formData.get('default_bookings_enabled') !== 'false',
+    // Left alone when the form does not send it, so saving cannot switch an opted-out category back on.
+    ...(formData.has('default_marketing_checklist_enabled')
+      ? { default_marketing_checklist_enabled: formData.get('default_marketing_checklist_enabled') !== 'false' }
+      : {}),
     faqs: parseFAQs(),
     // SEO default fields
     primary_keywords: parseArrayField('primary_keywords'),

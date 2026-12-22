@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HoldingQueueActions } from '@/app/(authenticated)/messages/holding/_components/HoldingQueueActions'
 
@@ -66,6 +66,10 @@ describe('HoldingQueueActions', () => {
     render(<HoldingQueueActions unmatchedId="unmatched-1" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
+    // Ignore asks first; nothing is sent until the dialog's own Ignore is pressed.
+    expect(ignoreAction).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ignore' }))
 
     expect(await screen.findByText('Failed to ignore communication')).toBeInTheDocument()
     expect(refresh).not.toHaveBeenCalled()

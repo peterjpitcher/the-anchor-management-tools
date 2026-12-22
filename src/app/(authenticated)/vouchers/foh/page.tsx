@@ -22,19 +22,18 @@ export default async function VouchersFohPage() {
     redirect('/unauthorized')
   }
 
-  const [editCheck, permissionsResult, sessionsResult] = await Promise.all([
+  const admin = createAdminClient()
+  const [editCheck, permissionsResult, sessionsResult, { data: employeeRows }] = await Promise.all([
     requireFohVoucherPermission('edit'),
     getUserPermissions(),
-    getOpenSessions()
+    getOpenSessions(),
+    admin
+      .from('employees')
+      .select('employee_id, first_name, last_name, preferred_name, status, employment_end_date')
+      .in('status', ['Active', 'Started Separation'])
+      .order('first_name')
+      .order('last_name'),
   ])
-
-  const admin = createAdminClient()
-  const { data: employeeRows } = await admin
-    .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name, status, employment_end_date')
-    .in('status', ['Active', 'Started Separation'])
-    .order('first_name')
-    .order('last_name')
 
   const clockedInIds = new Set<string>(
     sessionsResult.success ? sessionsResult.data.map((session) => session.employee_id) : []

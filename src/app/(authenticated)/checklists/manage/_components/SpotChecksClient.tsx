@@ -16,11 +16,10 @@ import {
 } from '@/ds'
 import { recordSpotCheck } from '@/app/actions/checklists-spotcheck'
 import type { SpotCheckView } from '@/app/actions/checklists-spotcheck'
-import { checklistsManageLayout } from '../../_shared/nav'
+import { useChecklistsManageLayout } from './ChecklistsManageAccess'
 import { CHECKLIST_SPOT_CHECK_STATUS } from '../../_shared/status-ui'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
-const LAYOUT = checklistsManageLayout('spot-checks')
 
 interface SpotChecksClientProps {
   items: SpotCheckView[]
@@ -28,6 +27,7 @@ interface SpotChecksClientProps {
 }
 
 export function SpotChecksClient({ items, error }: SpotChecksClientProps) {
+  const LAYOUT = useChecklistsManageLayout('spot-checks')
   const router = useRouter()
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [busyId, setBusyId] = useState<string | null>(null)

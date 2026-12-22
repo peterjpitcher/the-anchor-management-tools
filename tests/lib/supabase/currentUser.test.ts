@@ -79,10 +79,22 @@ describe('rbac helpers take the user from getCurrentUser (S1)', () => {
     }
   })
 
-  it('skips the lookup entirely when the caller passes the user id', async () => {
+  it('checks the session user when the browser passes someone else\'s id', async () => {
     await checkUserPermission('events', 'view', 'user-2')
     await getPermissionStatus('events', 'view', 'user-2')
-    expect(mocks.getCurrentUser).not.toHaveBeenCalled()
+    expect(mocks.checkUserPermission).toHaveBeenCalledWith('events', 'view', 'user-1')
+    expect(mocks.getPermissionStatus).toHaveBeenCalledWith('events', 'view', 'user-1')
+  })
+
+  it('honours the passed id when it is the session user', async () => {
+    await checkUserPermission('events', 'view', 'user-1')
+    expect(mocks.checkUserPermission).toHaveBeenCalledWith('events', 'view', 'user-1')
+  })
+
+  it('uses the passed id when there is no session (server-side callers such as crons)', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ user: null, error: null })
+    await checkUserPermission('events', 'view', 'user-2')
+    expect(mocks.checkUserPermission).toHaveBeenCalledWith('events', 'view', 'user-2')
   })
 
   it('keeps every signed-out answer as it was', async () => {

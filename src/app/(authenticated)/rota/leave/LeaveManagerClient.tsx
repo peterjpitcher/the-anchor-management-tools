@@ -20,7 +20,7 @@ import {
 } from '@/ds';
 import { deleteLeaveRequest, reviewLeaveRequest, updateLeaveRequestDates } from '@/app/actions/leave';
 import type { LeaveRequest } from '@/app/actions/leave';
-import type { RotaSettings } from '@/app/actions/rota-settings';
+import type { RotaSettings } from '@/lib/rota/settings-loader';
 import { formatDateInLondon } from '@/lib/dateUtils';
 import { ROTA_LEAVE_STATUS_LABEL, rotaLeaveStatusLabel, rotaLeaveStatusTone } from '@/lib/rota/status-ui';
 import { leaveTypeLabel } from '@/lib/employees/leave-type-labels';
@@ -37,6 +37,8 @@ interface LeaveManagerClientProps {
   canApprove: boolean;
   canEdit: boolean;
   usageMap: Record<string, { count: number; allowance: number }>; // `${emp_id}:${year}` -> usage
+  /** Allowance days each request costs in its holiday year, `${request_id}:${year}`. */
+  requestDays?: Record<string, number>;
   /** When the holiday year starts, so a 1 January year reads "2026" and not "2026/27". */
   holidayYearStart: HolidayYearStart;
 }
@@ -80,6 +82,7 @@ function LeaveRequestRow({
   onUpdated,
   onDeleted,
   usage,
+  requestCost,
   holidayYearStart,
 }: {
   request: LeaveRequest;
@@ -89,6 +92,8 @@ function LeaveRequestRow({
   onUpdated: (updated: LeaveRequest) => void;
   onDeleted: (requestId: string) => void;
   usage?: { count: number; allowance: number };
+  /** Allowance days this request costs; undefined when not known. */
+  requestCost?: number;
   holidayYearStart: HolidayYearStart;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -108,6 +113,7 @@ function LeaveRequestRow({
     const result = await reviewLeaveRequest(request.id, decision, managerNote || undefined);
     if (!result.success) throw new Error((result as { success: false; error: string }).error);
     toast.success(decision === 'approved' ? 'Request approved' : 'Request declined');
+    if (result.warning) toast.error(result.warning);
     onUpdated({ ...request, status: decision, manager_note: managerNote || null });
     setExpanded(false);
   };
@@ -144,6 +150,13 @@ function LeaveRequestRow({
     toast.success('Request deleted');
     onDeleted(request.id);
   };
+
+  // What approving does to the allowance, so a quick approve from the list still shows it.
+  const allowanceLine = usage && usage.allowance > 0 && requestCost !== undefined && requestCost > 0
+    ? ` ${usage.count} of ${usage.allowance} days used; this takes it to ${usage.count + requestCost}${
+        usage.count + requestCost > usage.allowance ? `, ${usage.count + requestCost - usage.allowance} over the allowance` : ''
+      }.`
+    : '';
 
   const holidayYear = formatHolidayYear(
     request.holiday_year,
@@ -358,7 +371,7 @@ function LeaveRequestRow({
         title={confirmDecision === 'approved' ? 'Approve Holiday Request' : 'Decline Holiday Request'}
         message={
           confirmDecision === 'approved'
-            ? `Approve ${empName}'s holiday request for ${formatDate(request.start_date)} to ${formatDate(request.end_date)}?`
+            ? `Approve ${empName}'s holiday request for ${formatDate(request.start_date)} to ${formatDate(request.end_date)}?${allowanceLine}`
             : `Decline ${empName}'s holiday request for ${formatDate(request.start_date)} to ${formatDate(request.end_date)}? This will remove pending holiday days from the rota.`
         }
         confirmLabel={confirmDecision === 'approved' ? 'Approve' : 'Decline'}
@@ -388,6 +401,7 @@ export default function LeaveManagerClient({
   canApprove,
   canEdit,
   usageMap,
+  requestDays,
   holidayYearStart,
 }: LeaveManagerClientProps) {
   const [requests, setRequests] = useState(initialRequests);
@@ -444,6 +458,7 @@ export default function LeaveManagerClient({
                 onUpdated={handleUpdated}
                 onDeleted={handleDeleted}
                 usage={usageMap[`${req.employee_id}:${req.holiday_year}`]}
+                requestCost={requestDays ? requestDays[`${req.id}:${req.holiday_year}`] ?? 0 : undefined}
                 holidayYearStart={holidayYearStart}
               />
             ))}

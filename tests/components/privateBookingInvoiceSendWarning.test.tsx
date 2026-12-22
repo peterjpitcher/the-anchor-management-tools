@@ -190,7 +190,7 @@ describe('private booking page: invoice emailed but not recorded', () => {
     mockedGenerate.mockResolvedValue({ invoiceId: 'invoice-1', invoiceNumber: 'INV-1', sent: true, warning: WARNING })
     renderBooking()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm and send' }))
 
     await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(WARNING, { duration: 12000 }))
     expect(toast.success).not.toHaveBeenCalled()
@@ -201,7 +201,7 @@ describe('private booking page: invoice emailed but not recorded', () => {
     mockedGenerate.mockResolvedValue({ invoiceId: 'invoice-1', invoiceNumber: 'INV-1', sent: true })
     renderBooking()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm and send' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Invoice INV-1 sent'))
     expect(toast.warning).not.toHaveBeenCalled()

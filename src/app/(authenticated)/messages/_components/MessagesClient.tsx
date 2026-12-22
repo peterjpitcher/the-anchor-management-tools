@@ -28,6 +28,7 @@ import {
   markConversationAsUnread,
   searchConversations,
   type ConversationSummary,
+  type InboxResponse,
 } from '@/app/actions/messagesActions'
 import { sendSmsReply } from '@/app/actions/messageActions'
 import type { CustomerCommunication } from '@/types/communications'
@@ -52,7 +53,16 @@ const INBOX_MIN_HEIGHT = 360
 
 const QUERY_PARAM = 'customer'
 
-export function MessagesClient() {
+export function MessagesClient({
+  initialData,
+}: {
+  /**
+   * The first page of the inbox, read on the server so the list paints with the page. When it is
+   * missing or failed, the list loads in the browser as before. Polling carries on either way.
+   */
+  initialData?: InboxResponse
+} = {}) {
+  const initialInbox = initialData && !('error' in initialData) ? initialData : null
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -108,13 +118,13 @@ export function MessagesClient() {
 
   /* ---- List state ---- */
 
-  const [conversations, setConversations] = useState<ConversationSummary[]>([])
-  const [listLoading, setListLoading] = useState(true)
+  const [conversations, setConversations] = useState<ConversationSummary[]>(initialInbox?.conversations ?? [])
+  const [listLoading, setListLoading] = useState(!initialInbox)
   const [listError, setListError] = useState<string | null>(null)
-  const [totalUnreadCount, setTotalUnreadCount] = useState(0)
-  const [unreadIsCapped, setUnreadIsCapped] = useState(false)
-  const [hasMoreUnread, setHasMoreUnread] = useState(false)
-  const [unmatchedCount, setUnmatchedCount] = useState(0)
+  const [totalUnreadCount, setTotalUnreadCount] = useState(initialInbox?.totalUnread ?? 0)
+  const [unreadIsCapped, setUnreadIsCapped] = useState(initialInbox?.unreadIsCapped ?? false)
+  const [hasMoreUnread, setHasMoreUnread] = useState(initialInbox?.hasMoreUnread ?? false)
+  const [unmatchedCount, setUnmatchedCount] = useState(initialInbox?.unmatchedCount ?? 0)
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -238,7 +248,10 @@ export function MessagesClient() {
 
   /* ---- Effects ---- */
 
+  // Read once at mount: the server's first page, when it came, stands in for the first load.
+  const hadInitialInboxRef = useRef(Boolean(initialInbox))
   useEffect(() => {
+    if (hadInitialInboxRef.current) return
     void loadConversations({ withLoader: true })
   }, [loadConversations])
 
@@ -554,7 +567,9 @@ export function MessagesClient() {
   // labelled More menu, so the header never holds more than three actions plus More.
   const showMarkAllRead = canWriteReadState && totalUnreadCount > 0
   // The Message Templates link is gone with the page (BK-178): nothing sent from those templates.
-  const overflowActions = showMarkAllRead ? (
+  // Ask for email addresses needs send_marketing, as Bulk Messages does, and had no link anywhere.
+  const showEmailCapture = canSendBulk
+  const overflowActions = showMarkAllRead || showEmailCapture ? (
     <Dropdown
       align="right"
       trigger={
@@ -566,6 +581,11 @@ export function MessagesClient() {
       {showMarkAllRead && (
         <DropdownItem onClick={() => setConfirmMarkAllOpen(true)} icon={<Icon name="check" size={14} />}>
           {markingAll ? 'Marking all read…' : 'Mark All Read'}
+        </DropdownItem>
+      )}
+      {showEmailCapture && (
+        <DropdownItem onClick={() => router.push('/messages/email-capture')} icon={<Icon name="mail" size={14} />}>
+          Ask for Email Addresses
         </DropdownItem>
       )}
     </Dropdown>
