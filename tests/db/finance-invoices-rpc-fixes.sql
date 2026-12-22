@@ -1,5 +1,5 @@
 -- Behavioural proof for the finance / invoices RPC fixes of 22 December 2026
--- (20261222100100_finance_invoices_rpc_fixes.sql and 20261222100200_finance_invoices_unique_numbers.sql).
+-- (20261222102029_finance_invoices_rpc_fixes.sql and 20261222102038_finance_invoices_unique_numbers.sql).
 --
 -- Isolated PostgreSQL harness only. Never run it against a linked database. It builds bare
 -- stand-ins for the tables and helpers the functions read, then applies the REAL migrations, so
@@ -93,8 +93,8 @@ CREATE FUNCTION public.invoice_effective_amount(p_invoice_id uuid) RETURNS numer
   SELECT total_amount FROM public.invoices WHERE id = p_invoice_id
 $$;
 
-\ir ../../supabase/migrations/20261222100100_finance_invoices_rpc_fixes.sql
-\ir ../../supabase/migrations/20261222100200_finance_invoices_unique_numbers.sql
+\ir ../../supabase/migrations/20261222102029_finance_invoices_rpc_fixes.sql
+\ir ../../supabase/migrations/20261222102038_finance_invoices_unique_numbers.sql
 
 -- I1: VAT rate on (subtotal - discount); numbering by numeric suffix.
 DO $$

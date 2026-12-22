@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-MIGRATION = ROOT / 'supabase/migrations/20261222100000_receipts_card_settlement_and_pl_save.sql'
+MIGRATION = ROOT / 'supabase/migrations/20261222101932_receipts_card_settlement_and_pl_save.sql'
 
 SETUP = r"""
 CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;

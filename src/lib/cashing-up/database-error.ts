@@ -1,7 +1,7 @@
 // src/lib/cashing-up/database-error.ts
 
 /**
- * The database's own cash-up refusals (20261219190000) start CASHUP_PERMISSION: or
+ * The database's own cash-up refusals (20261222101758) start CASHUP_PERMISSION: or
  * CASHUP_WORKFLOW: followed by a sentence for the screen. Shown without the code and with a
  * capital letter; anything else
  * is passed on unchanged.

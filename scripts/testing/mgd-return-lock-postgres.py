@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 20261219194500_finance_mem_mgd_return_lock.sql in an isolated socket-only PostgreSQL database.
+"""Run 20261222101838_finance_mem_mgd_return_lock.sql in an isolated socket-only PostgreSQL database.
 
 E7 (finance review). The MGD submitted/paid lock was only in the app; the sync trigger
 mgd_collection_sync_return() recalculated a filed return's totals whatever its status. The migration
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 MIGRATIONS = ROOT / 'supabase/migrations'
 BASE = MIGRATIONS / '20260405130000_mileage_expenses_mgd.sql'
-LOCK = MIGRATIONS / '20261219194500_finance_mem_mgd_return_lock.sql'
+LOCK = MIGRATIONS / '20261222101838_finance_mem_mgd_return_lock.sql'
 
 SETUP = """
 create role anon nologin;

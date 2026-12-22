@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 20261219190000_cashup_permission_guards.sql in an isolated socket-only PostgreSQL database.
+"""Run 20261222101758_cashup_permission_guards.sql in an isolated socket-only PostgreSQL database.
 
 Cashing up review (C1, C3, C8, C9). Before it, upsert_cashup_session_atomic checked no permission
 and trusted p_user_id and p_status, and the cashup_sessions UPDATE policy let any one of edit,
@@ -43,7 +43,7 @@ _spec.loader.exec_module(base)  # type: ignore[union-attr]
 
 PG = base.PG
 MIGRATIONS = base.MIGRATIONS
-MIGRATION = MIGRATIONS / '20261219190000_cashup_permission_guards.sql'
+MIGRATION = MIGRATIONS / '20261222101758_cashup_permission_guards.sql'
 SITE = base.SITE
 PAYMENTS = base.PAYMENTS
 COUNTS = base.COUNTS
