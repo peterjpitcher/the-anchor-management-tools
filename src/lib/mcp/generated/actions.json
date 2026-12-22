@@ -15156,6 +15156,21 @@
   "readOnly": true
  },
  {
+  "name": "vouchers.getVoucherInStockByType",
+  "module": "vouchers",
+  "export": "getVoucherInStockByType",
+  "params": [
+   {
+    "name": "typeIds",
+    "type": "string[]",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Printed cards in stock for each voucher type, keyed by type id: the one figure the Generate tab\nshows. Count queries only (no voucher rows), so it stays quick however many vouchers exist.\nRead-only; needs vouchers:manage.",
+  "readOnly": true
+ },
+ {
   "name": "vouchers.getVoucherLedger",
   "module": "vouchers",
   "export": "getVoucherLedger",

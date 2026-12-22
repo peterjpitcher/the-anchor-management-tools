@@ -8,7 +8,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
-import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
+import { addMonthsToIsoDate, getTodayIsoDate, parseLondonDateTimeLocal, toLocalIsoDate } from '@/lib/dateUtils'
 import { generatePhoneVariants } from '@/lib/utils'
 import { displayName } from '@/lib/employees/display-name'
 import {
@@ -31,7 +31,8 @@ import {
   type RuleNames,
 } from '@/lib/vouchers/till-rules'
 import { getTillCatalogue } from '@/lib/till/catalogue'
-import { computeVoucherResults, type VoucherResults } from '@/lib/vouchers/results'
+import { computeVoucherResults, RESULTS_WINDOW_MONTHS, type VoucherResults } from '@/lib/vouchers/results'
+import { countVoucherStatusesByType } from '@/lib/vouchers/status-counts'
 import {
   mapVoucherRow,
   mapVoucherBatchRow,
@@ -1126,42 +1127,57 @@ export async function getVoucherSummary(): Promise<{
   }))
   // A slip batch is made ready on the spot and holds vouchers that are never in stock, so it is
   // never counted as stock and never listed as "not yet printable".
-  const readyBatchIds = new Set(batches.filter((b) => b.pdfStatus === 'ready' && !b.slip).map((b) => b.id))
   const batchInfo = new Map(batches.map((b) => [b.id, { slip: b.slip, digital: b.digital }]))
-
-  // Every voucher, read in pages. Without a fixed order Postgres may hand back the rows of one
-  // page again on the next and skip others, so once the table passed 1,000 rows the totals could
-  // silently drift. Ordering by id keeps each page distinct.
-  let vouchers: SummaryVoucherRow[]
-  try {
-    vouchers = await fetchAllRows<SummaryVoucherRow>(
-      (from, to) =>
-        admin
-          .from('vouchers')
-          .select('status, type_id, value_pence, issued_at, expiry_date, redeemed_at, batch_id')
-          .order('id', { ascending: true })
-          .range(from, to),
-      { maxRows: 50_000, label: 'voucher summary' }
-    )
-  } catch {
-    return { error: 'Could not load vouchers.' }
-  }
 
   const todayIso = getTodayIsoDate()
   const monthStartIso = `${todayIso.slice(0, 7)}-01`
   const expiryHorizon = addDaysIso(todayIso, 14)
+  const resultsWindowStartIso = addMonthsToIsoDate(todayIso, -RESULTS_WINDOW_MONTHS)
+  const londonMidnight = (isoDate: string) =>
+    (parseLondonDateTimeLocal(`${isoDate}T00:00:00`) ?? new Date(`${isoDate}T00:00:00Z`)).toISOString()
+
+  // The stock table is counts, one query per type and status, so the printed stock (most of the
+  // table) is never read row by row. Only the rows the other figures need are read: every voucher
+  // still out (value, age, expiry), every one handed out inside the results window, and every one
+  // redeemed this month. Ordered by id so each page is distinct.
+  let statusCounts: Awaited<ReturnType<typeof countVoucherStatusesByType>>
+  let vouchers: SummaryVoucherRow[]
+  try {
+    ;[statusCounts, vouchers] = await Promise.all([
+      countVoucherStatusesByType(admin, types.map((type) => type.id)),
+      fetchAllRows<SummaryVoucherRow>(
+        (from, to) =>
+          admin
+            .from('vouchers')
+            .select('status, type_id, value_pence, issued_at, expiry_date, redeemed_at, batch_id')
+            .or(
+              [
+                'status.eq.issued',
+                `issued_at.gte."${londonMidnight(resultsWindowStartIso)}"`,
+                `redeemed_at.gte."${londonMidnight(monthStartIso)}"`,
+              ].join(',')
+            )
+            .order('id', { ascending: true })
+            .range(from, to),
+        { maxRows: 50_000, label: 'voucher summary' }
+      ),
+    ])
+  } catch {
+    return { error: 'Could not load vouchers.' }
+  }
 
   const stockByType = new Map<string, VoucherStockRow>()
   for (const type of types) {
+    const counts = statusCounts.get(type.id)
     stockByType.set(type.id, {
       typeId: type.id,
       displayTitle: type.displayTitle,
       valuePence: type.valuePence,
-      inStock: 0,
-      issued: 0,
-      redeemed: 0,
-      expired: 0,
-      cancelled: 0,
+      inStock: counts?.inStock ?? 0,
+      issued: counts?.issued ?? 0,
+      redeemed: counts?.redeemed ?? 0,
+      expired: counts?.expired ?? 0,
+      cancelled: counts?.cancelled ?? 0,
       lowStock: false,
       digitalOnly: type.digitalOnly,
     })
@@ -1178,15 +1194,6 @@ export async function getVoucherSummary(): Promise<{
   let expiringSoon = 0
 
   for (const row of vouchers) {
-    const stock = stockByType.get(row.type_id)
-    if (stock) {
-      if (row.status === 'generated' && readyBatchIds.has(row.batch_id)) stock.inStock += 1
-      if (row.status === 'issued') stock.issued += 1
-      if (row.status === 'redeemed') stock.redeemed += 1
-      if (row.status === 'expired') stock.expired += 1
-      if (row.status === 'cancelled') stock.cancelled += 1
-    }
-
     if (row.status === 'issued') {
       outstandingValuePence += row.value_pence ?? 0
       if (row.issued_at) {
@@ -1251,6 +1258,31 @@ export async function getVoucherSummary(): Promise<{
       notPrintable,
       results: computeVoucherResults(vouchers, batchInfo, types, todayIso),
     },
+  }
+}
+
+/**
+ * Printed cards in stock for each voucher type, keyed by type id: the one figure the Generate tab
+ * shows. Count queries only (no voucher rows), so it stays quick however many vouchers exist.
+ * Read-only; needs vouchers:manage.
+ */
+export async function getVoucherInStockByType(
+  typeIds: string[]
+): Promise<{ success?: boolean; error?: string; data?: Record<string, number> }> {
+  const ctx = await requireVouchersManage()
+  if (!ctx) return { error: 'You do not have permission to view vouchers.' }
+
+  const ids = z.array(z.string().uuid()).max(100).safeParse(typeIds)
+  if (!ids.success) return { error: 'Invalid voucher types.' }
+
+  try {
+    const counts = await countVoucherStatusesByType(createAdminClient(), ids.data, ['inStock'])
+    return {
+      success: true,
+      data: Object.fromEntries(Array.from(counts.entries()).map(([typeId, row]) => [typeId, row.inStock])),
+    }
+  } catch {
+    return { error: 'Could not count voucher stock.' }
   }
 }
 

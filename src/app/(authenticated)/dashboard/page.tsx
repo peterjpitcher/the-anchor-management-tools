@@ -1,4 +1,5 @@
-import { formatDate, getLocalIsoDateDaysAhead, getTodayIsoDate } from '@/lib/dateUtils'
+import { Suspense } from 'react'
+import { formatDate, getLocalIsoDateDaysAhead, getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
 import { refreshDashboard } from './actions'
 import UpcomingScheduleCalendar from './UpcomingScheduleCalendar'
 import { getVenueCalendarMonth } from '@/app/actions/venue-calendar'
@@ -8,8 +9,13 @@ import { loadDashboardSnapshot } from './dashboard-data'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { countOpenEventPaymentExceptions } from '@/app/actions/event-payment-exceptions'
 import { listUnbookedEventReplies, type UnbookedEventReply } from '@/app/actions/unbooked-event-replies'
-import DashboardClient from './_components/DashboardClient'
-import { EVENT_FILL_BADGE, attentionCountTone, eventFillStatus } from './_shared/status-ui'
+import {
+  DashboardActionRow,
+  DashboardOverview,
+  DashboardSectionLoading,
+  DashboardShell,
+} from './_components/DashboardClient'
+import { attentionCountTone, eventFillBadge } from './_shared/status-ui'
 
 const LONDON_TIMEZONE = 'Europe/London'
 
@@ -55,6 +61,12 @@ function getInvoiceVendorName(vendor: unknown): string {
   return (vendor as { name?: string | null }).name ?? 'No Vendor'
 }
 
+/**
+ * The dashboard streams: the header paints at once, and the calendar, the action list and the
+ * overview each load inside their own Suspense boundary, so one slow read holds up only its own
+ * card. The action list and the overview share one snapshot read (loadDashboardSnapshot is
+ * per-request cached).
+ */
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -67,187 +79,55 @@ export default async function DashboardPage({
   const requestedMonth = typeof params[CAL_MONTH_PARAM] === 'string' ? params[CAL_MONTH_PARAM] : null
   const calendarMonth = requestedMonth && isCalendarMonth(requestedMonth) ? requestedMonth : currentCalendarMonth()
 
-  const [snapshot, canManageEvents, canManageSettings, paidNeedsAction, unbookedReplies, calendarMonthResult] = await Promise.all([
-    loadDashboardSnapshot(),
+  return (
+    <DashboardShell subtitle={londonLongDateFormatter.format(new Date())} refreshAction={refreshDashboard}>
+      <Suspense fallback={<DashboardSectionLoading label="Loading the calendar" />}>
+        <CalendarSection month={calendarMonth} />
+      </Suspense>
+      <Suspense fallback={<DashboardSectionLoading title="Action Required" label="Loading what needs doing" />}>
+        <ActionSection />
+      </Suspense>
+      <Suspense fallback={<DashboardSectionLoading title="Today at The Anchor" label="Loading today" />}>
+        <OverviewSection />
+      </Suspense>
+    </DashboardShell>
+  )
+}
+
+async function CalendarSection({ month }: { month: string }) {
+  const [canManageEvents, canManageSettings, calendarMonthResult] = await Promise.all([
     checkUserPermission('events', 'manage'),
     checkUserPermission('settings', 'manage'),
-    // Read live, outside the cached snapshot: a paid booking waiting on a person must not wait
-    // for the cache (BK-018). Empty without the events view permission.
-    countOpenEventPaymentExceptions().catch(() => ({ count: 0, eventId: null })),
-    // BK-034: event text replies nobody could book, live for the same reason.
-    listUnbookedEventReplies().catch(() => ({ data: [] as UnbookedEventReply[] })),
     // Read live, outside the cached snapshot, through the same loader /events uses.
-    getVenueCalendarMonth({ month: calendarMonth }).catch(() => ({ data: undefined })),
+    getVenueCalendarMonth({ month }).catch(() => ({ data: undefined })),
   ])
   // Calendar notes are written on events:manage, with settings:manage kept as a
   // fallback so nobody loses access. Gating on settings:manage alone meant only
   // super_admin could add a note anywhere.
   const canManageCalendarNotes = canManageEvents || canManageSettings
 
-  const lastUpdatedAt = new Date(snapshot.generatedAt)
-  const subtitle = `${londonLongDateFormatter.format(new Date())} · Updated ${londonTimeFormatter.format(lastUpdatedAt)}`
+  return (
+    <UpcomingScheduleCalendar
+      initialData={calendarMonthResult.data ?? null}
+      canManageCalendarNotes={canManageCalendarNotes}
+    />
+  )
+}
 
-  // --- Date Helpers ---
+async function ActionSection() {
+  const [snapshot, paidNeedsAction, unbookedReplies] = await Promise.all([
+    loadDashboardSnapshot(),
+    // Read live, outside the cached snapshot: a paid booking waiting on a person must not wait
+    // for the cache (BK-018). Empty without the events view permission.
+    countOpenEventPaymentExceptions().catch(() => ({ count: 0, eventId: null })),
+    // BK-034: event text replies nobody could book, live for the same reason.
+    listUnbookedEventReplies().catch(() => ({ data: [] as UnbookedEventReply[] })),
+  ])
+
   const todayIso = getTodayIsoDate()
-  const isToday = (dateString: string | null) => Boolean(dateString && dateString.startsWith(todayIso))
 
-  // --- Today Items ---
-  const privateToday = snapshot.privateBookings.permitted
-    ? snapshot.privateBookings.upcoming.filter((booking) => isToday(booking.event_date))
-    : []
-  const eventsToday = snapshot.events.permitted ? snapshot.events.today : []
-  const parkingToday = snapshot.parking.permitted
-    ? snapshot.parking.upcoming.filter((booking) => isToday(booking.start_at))
-    : []
-  const overdueInvoices = snapshot.invoices.permitted ? snapshot.invoices.overdue : []
-  const invoicesDueToday = snapshot.invoices.permitted ? snapshot.invoices.dueToday : []
-  const calendarNotes = snapshot.events.calendarNotes
-  const notesToday = calendarNotes.filter((note) => note.note_date <= todayIso && note.end_date >= todayIso)
-  const specialHoursToday = snapshot.events.specialHours.filter((entry) => entry.date === todayIso)
-
-  const todayItems = [
-    ...overdueInvoices.map((inv) => ({
-      id: `inv-overdue-${inv.id}`,
-      type: 'invoice' as const,
-      title: `Overdue Invoice #${inv.invoice_number}`,
-      subtitle: `Due ${inv.due_date ? formatDate(inv.due_date) : 'Unknown'} · ${currencyFormatter.format(inv.total_amount || 0)}`,
-      severity: 'high' as const,
-      href: `/invoices/${inv.id}`,
-    })),
-    ...invoicesDueToday.map((inv) => ({
-      id: `inv-today-${inv.id}`,
-      type: 'invoice' as const,
-      title: `Invoice Due #${inv.invoice_number}`,
-      subtitle: `${currencyFormatter.format(inv.total_amount || 0)} · ${getInvoiceVendorName(inv.vendor)}`,
-      severity: 'medium' as const,
-      href: `/invoices/${inv.id}`,
-    })),
-    ...eventsToday.map((event) => ({
-      id: `event-${event.id}`,
-      type: 'event' as const,
-      title: event.name,
-      subtitle: `Event · ${event.time || 'All Day'}`,
-      href: `/events/${event.id}`,
-    })),
-    ...privateToday.map((booking) => ({
-      id: `pb-${booking.id}`,
-      type: 'booking' as const,
-      title: booking.customer_name || 'Private Booking',
-      subtitle: `Private · ${booking.start_time || 'TBC'} · ${formatStatusLabel(booking.status)}`,
-      href: `/private-bookings/${booking.id}`,
-    })),
-    ...parkingToday.map((booking) => ({
-      id: `park-${booking.id}`,
-      type: 'parking' as const,
-      title: `Parking: ${booking.vehicle_registration}`,
-      subtitle: `${booking.customer_first_name} ${booking.customer_last_name}`,
-      href: '/parking',
-    })),
-    ...notesToday.map((note) => ({
-      id: `note-${note.id}`,
-      type: 'note' as const,
-      title: note.title,
-      subtitle: `Note · ${formatNoteDateRange(note.note_date, note.end_date)}`,
-    })),
-    ...specialHoursToday.map((entry) => ({
-      id: `special-${entry.id}`,
-      type: 'note' as const,
-      title: entry.note || (entry.is_closed ? 'Closed' : entry.is_kitchen_closed ? 'Kitchen closed' : 'Special opening hours'),
-      subtitle: entry.is_closed ? 'Special hours · Closed' : `Special hours · ${entry.opens?.slice(0, 5) || '--'}-${entry.closes?.slice(0, 5) || '--'}`,
-      href: '/settings/business-hours',
-    })),
-  ]
-
-  // --- Revenue Data (last 7 days only; full 14-day session list used for stats) ---
-  const allSessions = snapshot.cashingUp.permitted ? snapshot.cashingUp.dailySessions : []
-  const recentSessions = allSessions.slice(-7) // last 7 days for the chart
-  const priorSessions = allSessions.slice(0, Math.max(allSessions.length - 7, 0)) // prior days for comparison
-
-  const revenueData: { day: string; amount: number; target: number }[] = []
-  if (snapshot.cashingUp.permitted) {
-    if (recentSessions.length > 0) {
-      for (const s of recentSessions) {
-        const d = new Date(s.date + 'T12:00:00')
-        const label = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: LONDON_TIMEZONE })
-        revenueData.push({ day: label, amount: s.amount, target: s.target })
-      }
-    }
-  }
-
-  // --- Upcoming Events ---
-  const allUpcomingEvents = snapshot.events.permitted ? snapshot.events.upcoming : []
-  const upcomingEventsFormatted = allUpcomingEvents.slice(0, 5).map((e) => {
-    const d = e.date ? new Date(e.date + 'T12:00:00') : new Date()
-    const dayStr = d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: LONDON_TIMEZONE }).toUpperCase()
-    const dayNum = d.toLocaleDateString('en-GB', { day: 'numeric', timeZone: LONDON_TIMEZONE })
-    const capacity = e.capacity ?? 60
-    const booked = e.bookedSeatsCount
-    return {
-      id: e.id,
-      dateLabel: dayStr,
-      dayNumber: dayNum,
-      title: e.name,
-      time: e.time || 'All Day',
-      host: 'Team',
-      booked,
-      capacity,
-      badge: EVENT_FILL_BADGE[eventFillStatus(booked, capacity)],
-      href: `/events/${e.id}`,
-    }
-  })
-
-  // --- Activity ---
-  const activity: Array<{ id: string; actor: string; action: string; time: string }> = []
-  if (snapshot.invoices.permitted && snapshot.invoices.overdueCount > 0) {
-    activity.push({ id: 'inv-overdue', actor: 'Invoices', action: `${snapshot.invoices.overdueCount} overdue`, time: 'Urgent' })
-  }
-  if (eventsToday.length > 0) {
-    activity.push({ id: 'ev-today', actor: 'Events', action: `${eventsToday.length} event${eventsToday.length > 1 ? 's' : ''} today`, time: 'Today' })
-  }
-  if (privateToday.length > 0) {
-    activity.push({ id: 'pb-today', actor: 'Bookings', action: `${privateToday.length} private booking${privateToday.length > 1 ? 's' : ''} today`, time: 'Today' })
-  }
-  if (parkingToday.length > 0) {
-    activity.push({ id: 'park-today', actor: 'Parking', action: `${parkingToday.length} parking arrival${parkingToday.length > 1 ? 's' : ''} today`, time: 'Today' })
-  }
-  if (snapshot.messages.permitted && snapshot.messages.unread > 0) {
-    activity.push({ id: 'msg', actor: 'Messages', action: `${snapshot.messages.unread} unread`, time: 'Recent' })
-  }
-  if (snapshot.receipts.permitted && snapshot.receipts.needsAttention > 0) {
-    activity.push({ id: 'rcpt', actor: 'Receipts', action: `${snapshot.receipts.needsAttention} pending review`, time: 'Recent' })
-  }
-  if (snapshot.parking.permitted && snapshot.parking.pendingPayments > 0) {
-    activity.push({ id: 'park-pay', actor: 'Parking', action: `${snapshot.parking.pendingPayments} pending payment${snapshot.parking.pendingPayments > 1 ? 's' : ''}`, time: 'Recent' })
-  }
-
-  // --- Mini Metrics ---
-  // Shown as DS Stats. A non-zero SMS failure or unread count is amber, as the old tiles'
-  // sparkline was; "Action Required" above flags both too.
-  const miniMetrics = [
-    {
-      label: 'SMS failures (24h)',
-      value: snapshot.systemHealth.permitted ? String(snapshot.systemHealth.smsFailures24h) : '--',
-      tone: snapshot.systemHealth.permitted ? attentionCountTone(snapshot.systemHealth.smsFailures24h) : undefined,
-    },
-    {
-      label: 'Unread messages',
-      value: snapshot.messages.permitted ? String(snapshot.messages.unread) : '--',
-      tone: snapshot.messages.permitted ? attentionCountTone(snapshot.messages.unread) : undefined,
-    },
-    {
-      label: 'Active private bookings',
-      value: snapshot.privateBookings.permitted ? String(snapshot.privateBookings.upcoming.length) : '--',
-    },
-    {
-      label: 'New customers (month)',
-      value: snapshot.customers.permitted ? String(snapshot.customers.newThisMonth) : '--',
-    },
-  ]
-
-  // --- Action Items ---
   const now = new Date()
-  const holdExpiryCutoff = new Date(now)
-  holdExpiryCutoff.setDate(holdExpiryCutoff.getDate() + 7)
+  const holdExpiryCutoff = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
 
   const holdsExpiringSoon = snapshot.privateBookings.permitted
     ? snapshot.privateBookings.upcoming.filter((booking) => {
@@ -336,23 +216,189 @@ export default async function DashboardPage({
     actionItems.push({ id: 'rcpt', title: 'Receipts Pending', description: `${snapshot.receipts.needsAttention} to review`, href: '/receipts', severity: 'medium' })
   }
 
-  // --- Quick Actions ---
   const quickActions = [
     { label: 'New Event', href: '/events/new', permitted: snapshot.events.permitted },
     { label: 'New Private Booking', href: '/private-bookings/new', permitted: snapshot.privateBookings.permitted },
     { label: 'New Invoice', href: '/invoices/new', permitted: snapshot.invoices.permitted },
   ]
 
-  return (
-    <DashboardClient
-      subtitle={subtitle}
-      canViewAuditLog={canManageSettings}
-      calendar={
-        <UpcomingScheduleCalendar
-          initialData={calendarMonthResult.data ?? null}
-          canManageCalendarNotes={canManageCalendarNotes}
-        />
+  return <DashboardActionRow actionItems={actionItems} quickActions={quickActions} />
+}
+
+async function OverviewSection() {
+  const [snapshot, canManageSettings] = await Promise.all([
+    loadDashboardSnapshot(),
+    checkUserPermission('settings', 'manage'),
+  ])
+
+  // --- Date Helpers ---
+  // London calendar dates throughout. Private booking event dates are plain dates; parking start
+  // times are timestamps, so they are turned into their London date before comparing.
+  const todayIso = getTodayIsoDate()
+  const isTodayDate = (dateString: string | null) => Boolean(dateString && dateString.slice(0, 10) === todayIso)
+  const isTodayInstant = (timestamp: string | null) => {
+    if (!timestamp) return false
+    const instant = new Date(timestamp)
+    return !Number.isNaN(instant.getTime()) && toLocalIsoDate(instant) === todayIso
+  }
+
+  // --- Today Items ---
+  const privateToday = snapshot.privateBookings.permitted
+    ? snapshot.privateBookings.upcoming.filter((booking) => isTodayDate(booking.event_date))
+    : []
+  const eventsToday = snapshot.events.permitted ? snapshot.events.today : []
+  const parkingToday = snapshot.parking.permitted
+    ? snapshot.parking.upcoming.filter((booking) => isTodayInstant(booking.start_at))
+    : []
+  const overdueInvoices = snapshot.invoices.permitted ? snapshot.invoices.overdue : []
+  const invoicesDueToday = snapshot.invoices.permitted ? snapshot.invoices.dueToday : []
+  const notesToday = snapshot.events.calendarNotes.filter((note) => note.note_date <= todayIso && note.end_date >= todayIso)
+  const specialHoursToday = snapshot.events.specialHours.filter((entry) => entry.date === todayIso)
+  const todayItems = [
+    ...overdueInvoices.map((inv) => ({
+      id: `inv-overdue-${inv.id}`,
+      type: 'invoice' as const,
+      title: `Overdue Invoice #${inv.invoice_number}`,
+      subtitle: `Due ${inv.due_date ? formatDate(inv.due_date) : 'Unknown'} · ${currencyFormatter.format(inv.total_amount || 0)}`,
+      severity: 'high' as const,
+      href: `/invoices/${inv.id}`,
+    })),
+    ...invoicesDueToday.map((inv) => ({
+      id: `inv-today-${inv.id}`,
+      type: 'invoice' as const,
+      title: `Invoice Due #${inv.invoice_number}`,
+      subtitle: `${currencyFormatter.format(inv.total_amount || 0)} · ${getInvoiceVendorName(inv.vendor)}`,
+      severity: 'medium' as const,
+      href: `/invoices/${inv.id}`,
+    })),
+    ...eventsToday.map((event) => ({
+      id: `event-${event.id}`,
+      type: 'event' as const,
+      title: event.name,
+      subtitle: `Event · ${event.time || 'All Day'}`,
+      href: `/events/${event.id}`,
+    })),
+    ...privateToday.map((booking) => ({
+      id: `pb-${booking.id}`,
+      type: 'booking' as const,
+      title: booking.customer_name || 'Private Booking',
+      subtitle: `Private · ${booking.start_time || 'TBC'} · ${formatStatusLabel(booking.status)}`,
+      href: `/private-bookings/${booking.id}`,
+    })),
+    ...parkingToday.map((booking) => ({
+      id: `park-${booking.id}`,
+      type: 'parking' as const,
+      title: `Parking: ${booking.vehicle_registration}`,
+      subtitle: `${booking.customer_first_name} ${booking.customer_last_name}`,
+      href: '/parking',
+    })),
+    ...notesToday.map((note) => ({
+      id: `note-${note.id}`,
+      type: 'note' as const,
+      title: note.title,
+      subtitle: `Note · ${formatNoteDateRange(note.note_date, note.end_date)}`,
+    })),
+    ...specialHoursToday.map((entry) => ({
+      id: `special-${entry.id}`,
+      type: 'note' as const,
+      title: entry.note || (entry.is_closed ? 'Closed' : entry.is_kitchen_closed ? 'Kitchen closed' : 'Special opening hours'),
+      subtitle: entry.is_closed ? 'Special hours · Closed' : `Special hours · ${entry.opens?.slice(0, 5) || '--'}-${entry.closes?.slice(0, 5) || '--'}`,
+      href: '/settings/business-hours',
+    })),
+  ]
+
+  // --- Revenue Data (last 7 days only; full 14-day session list used for stats) ---
+  const allSessions = snapshot.cashingUp.permitted ? snapshot.cashingUp.dailySessions : []
+  const recentSessions = allSessions.slice(-7) // last 7 days for the chart
+  const priorSessions = allSessions.slice(0, Math.max(allSessions.length - 7, 0)) // prior days for comparison
+
+  const revenueData: { day: string; amount: number; target: number }[] = []
+  if (snapshot.cashingUp.permitted) {
+    if (recentSessions.length > 0) {
+      for (const s of recentSessions) {
+        const d = new Date(s.date + 'T12:00:00')
+        const label = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: LONDON_TIMEZONE })
+        revenueData.push({ day: label, amount: s.amount, target: s.target })
       }
+    }
+  }
+
+  // --- Upcoming Events ---
+  const allUpcomingEvents = snapshot.events.permitted ? snapshot.events.upcoming : []
+  const upcomingEventsFormatted = allUpcomingEvents.slice(0, 5).map((e) => {
+    const d = e.date ? new Date(e.date + 'T12:00:00') : new Date()
+    const dayStr = d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: LONDON_TIMEZONE }).toUpperCase()
+    const dayNum = d.toLocaleDateString('en-GB', { day: 'numeric', timeZone: LONDON_TIMEZONE })
+    // No capacity set means no fill figure, rather than one measured against a made-up 60.
+    const capacity = e.capacity != null && e.capacity > 0 ? e.capacity : null
+    const booked = e.bookedSeatsCount
+    return {
+      id: e.id,
+      dateLabel: dayStr,
+      dayNumber: dayNum,
+      title: e.name,
+      time: e.time || 'All Day',
+      host: 'Team',
+      booked,
+      capacity,
+      badge: eventFillBadge(booked, capacity),
+      href: `/events/${e.id}`,
+    }
+  })
+
+  // --- Activity ---
+  const activity: Array<{ id: string; actor: string; action: string; time: string }> = []
+  if (snapshot.invoices.permitted && snapshot.invoices.overdueCount > 0) {
+    activity.push({ id: 'inv-overdue', actor: 'Invoices', action: `${snapshot.invoices.overdueCount} overdue`, time: 'Urgent' })
+  }
+  if (eventsToday.length > 0) {
+    activity.push({ id: 'ev-today', actor: 'Events', action: `${eventsToday.length} event${eventsToday.length > 1 ? 's' : ''} today`, time: 'Today' })
+  }
+  if (privateToday.length > 0) {
+    activity.push({ id: 'pb-today', actor: 'Bookings', action: `${privateToday.length} private booking${privateToday.length > 1 ? 's' : ''} today`, time: 'Today' })
+  }
+  if (parkingToday.length > 0) {
+    activity.push({ id: 'park-today', actor: 'Parking', action: `${parkingToday.length} parking arrival${parkingToday.length > 1 ? 's' : ''} today`, time: 'Today' })
+  }
+  if (snapshot.messages.permitted && snapshot.messages.unread > 0) {
+    activity.push({ id: 'msg', actor: 'Messages', action: `${snapshot.messages.unread} unread`, time: 'Recent' })
+  }
+  if (snapshot.receipts.permitted && snapshot.receipts.needsAttention > 0) {
+    activity.push({ id: 'rcpt', actor: 'Receipts', action: `${snapshot.receipts.needsAttention} pending review`, time: 'Recent' })
+  }
+  if (snapshot.parking.permitted && snapshot.parking.pendingPayments > 0) {
+    activity.push({ id: 'park-pay', actor: 'Parking', action: `${snapshot.parking.pendingPayments} pending payment${snapshot.parking.pendingPayments > 1 ? 's' : ''}`, time: 'Recent' })
+  }
+
+  // --- Mini Metrics ---
+  // Shown as DS Stats. A non-zero SMS failure or unread count is amber, as the old tiles'
+  // sparkline was; "Action Required" above flags both too.
+  const miniMetrics = [
+    {
+      label: 'SMS failures (24h)',
+      value: snapshot.systemHealth.permitted ? String(snapshot.systemHealth.smsFailures24h) : '--',
+      tone: snapshot.systemHealth.permitted ? attentionCountTone(snapshot.systemHealth.smsFailures24h) : undefined,
+    },
+    {
+      label: 'Unread messages',
+      value: snapshot.messages.permitted ? String(snapshot.messages.unread) : '--',
+      tone: snapshot.messages.permitted ? attentionCountTone(snapshot.messages.unread) : undefined,
+    },
+    {
+      label: 'Active private bookings',
+      value: snapshot.privateBookings.permitted ? String(snapshot.privateBookings.upcoming.length) : '--',
+    },
+    {
+      label: 'New customers (month)',
+      value: snapshot.customers.permitted ? String(snapshot.customers.newThisMonth) : '--',
+    },
+  ]
+
+  const updatedAt = londonTimeFormatter.format(new Date(snapshot.generatedAt))
+
+  return (
+    <DashboardOverview
+      canViewAuditLog={canManageSettings}
       revenueData={revenueData}
       revenueSummary={(() => {
         if (!snapshot.cashingUp.permitted) return { avgDaily: '--', completedThrough: '--', vsLastWeek: '--', lastYearSameWeek: '--' }
@@ -382,10 +428,10 @@ export default async function DashboardPage({
 
         return { avgDaily, completedThrough, vsLastWeek, lastYearSameWeek }
       })()}
-      todayTitle={`Today at The Anchor`}
+      todayTitle="Today at The Anchor"
+      todaySubtitle={`Updated ${updatedAt}`}
       todayItems={todayItems}
       todayMeta={{
-        openTime: '12:00',
         onRota: snapshot.rotaToday.staffOnRota,
         bookings: snapshot.tableBookings.permitted ? String(snapshot.tableBookings.todayTotal) : '--',
         covers: (() => {
@@ -401,10 +447,6 @@ export default async function DashboardPage({
       upcomingEvents={upcomingEventsFormatted}
       activity={activity}
       miniMetrics={miniMetrics}
-      actionItems={actionItems}
-      quickActions={quickActions}
-      alerts={[]}
-      refreshAction={refreshDashboard}
     />
   )
 }

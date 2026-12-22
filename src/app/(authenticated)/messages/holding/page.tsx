@@ -23,7 +23,12 @@ function channelLabel(channel: string): string {
 }
 
 export default async function HoldingQueuePage() {
-  const canViewMessages = await checkUserPermission('messages', 'view')
+  const [canViewMessages, canManageMessages] = await Promise.all([
+    checkUserPermission('messages', 'view'),
+    // Linking and ignoring need messages:manage (the service re-checks it), so a view-only user
+    // sees the queue without controls that would only fail.
+    checkUserPermission('messages', 'manage'),
+  ])
   if (!canViewMessages) {
     redirect('/unauthorized')
   }
@@ -75,10 +80,12 @@ export default async function HoldingQueuePage() {
                     <p><span className="font-medium">To:</span> {row.to_address ?? 'Unknown'}</p>
                   </div>
                   <p className="mt-2 whitespace-pre-wrap text-sm text-text">{previewText(row)}</p>
-                  <HoldingQueueActions
-                    unmatchedId={row.id}
-                    candidateCustomerIds={Array.isArray(row.candidate_customer_ids) ? row.candidate_customer_ids : []}
-                  />
+                  {canManageMessages && (
+                    <HoldingQueueActions
+                      unmatchedId={row.id}
+                      candidateCustomerIds={Array.isArray(row.candidate_customer_ids) ? row.candidate_customer_ids : []}
+                    />
+                  )}
                 </li>
               ))}
             </ul>

@@ -397,14 +397,36 @@ describe('getVoucherSummary (spec 5.4)', () => {
     }
   }
 
-  /** Answers each table's read; the vouchers read is served in pages from `rows`, honouring range. */
-  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { failPage?: number; batches?: Record<string, unknown>[] } = {}) {
+  const DEFAULT_BATCHES = [
+    { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null },
+    { id: 'b-pending', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Sam', note: 'New', total_count: 5, pdf_status: 'pending', render_error: null },
+  ]
+
+  /** Honours the `or` filter the summary's row read sends: `column.op."value"` parts, eq or gte. */
+  function matchesOr(row: Record<string, unknown>, filter: string): boolean {
+    return filter.split(',').some((part) => {
+      const [column, op, ...rest] = part.split('.')
+      const value = rest.join('.').replace(/^"|"$/g, '')
+      const cell = row[column]
+      if (cell == null) return false
+      if (op === 'eq') return String(cell) === value
+      if (op === 'gte') return new Date(String(cell)).getTime() >= new Date(value).getTime()
+      throw new Error(`Unexpected or operator ${op}`)
+    })
+  }
+
+  /**
+   * Answers each table's read. A head count on vouchers is answered from `rows` with its eq and
+   * batch filters; the row read is served in pages from `rows`, honouring the or filter and range.
+   */
+  function setSummaryAdmin(rows: Record<string, unknown>[], opts: { failPage?: number; failCount?: boolean; batches?: Record<string, unknown>[] } = {}) {
     const queries: Array<{ table: string; calls: Call[] }> = []
+    const batches = opts.batches ?? DEFAULT_BATCHES
     const from = vi.fn((table: string) => {
       const calls: Call[] = []
       queries.push({ table, calls })
       const builder: Record<string, unknown> = {}
-      for (const method of ['select', 'order', 'range', 'eq']) {
+      for (const method of ['select', 'order', 'range', 'eq', 'not', 'or']) {
         builder[method] = (...args: unknown[]) => {
           calls.push({ method, args })
           return builder
@@ -421,19 +443,26 @@ describe('getVoucherSummary (spec 5.4)', () => {
             error: null,
           }
         } else if (table === 'voucher_batches') {
-          result = {
-            data: opts.batches ?? [
-              { id: 'b-ready', created_at: '2026-08-01T00:00:00Z', created_by_name: 'Sam', note: null, total_count: 10, pdf_status: 'ready', render_error: null },
-              { id: 'b-pending', created_at: '2026-08-02T00:00:00Z', created_by_name: 'Sam', note: 'New', total_count: 5, pdf_status: 'pending', render_error: null },
-            ],
-            error: null,
-          }
+          result = { data: batches, error: null }
+        } else if (table === 'vouchers' && (calls[0]?.args[1] as { head?: boolean } | undefined)?.head) {
+          const eqs = calls.filter((call) => call.method === 'eq').map((call) => call.args as [string, unknown])
+          const nots = calls.filter((call) => call.method === 'not').map((call) => call.args as [string, string, unknown])
+          const count = rows.filter((row) => {
+            const batch = batches.find((b) => b.id === row.batch_id) as Record<string, unknown> | undefined
+            const cell = (column: string) => (column.startsWith('batch.') ? batch?.[column.slice(6)] : row[column])
+            if (eqs.some(([column, value]) => cell(column) !== value)) return false
+            if (nots.some(([column, op, value]) => op === 'is' && cell(column) === value)) return false
+            return true
+          }).length
+          result = opts.failCount ? { data: null, count: null, error: { message: 'timeout' } } : { data: null, count, error: null }
         } else if (table === 'vouchers') {
           const range = calls.find((call) => call.method === 'range')?.args as [number, number]
+          const orFilter = calls.find((call) => call.method === 'or')?.args[0] as string
+          const matching = rows.filter((row) => matchesOr(row, orFilter))
           const page = Math.floor(range[0] / 1000)
           result = opts.failPage === page
             ? { data: null, error: { message: 'timeout' } }
-            : { data: rows.slice(range[0], range[1] + 1), error: null }
+            : { data: matching.slice(range[0], range[1] + 1), error: null }
         } else {
           throw new Error(`Unexpected table ${table}`)
         }
@@ -459,7 +488,8 @@ describe('getVoucherSummary (spec 5.4)', () => {
 
     const result = await getVoucherSummary()
 
-    const voucherReads = queries.filter((query) => query.table === 'vouchers')
+    // The row reads; the head counts behind the stock table are checked in their own test.
+    const voucherReads = queries.filter((query) => query.table === 'vouchers' && query.calls.some((call) => call.method === 'range'))
     expect(voucherReads.map((query) => query.calls.find((call) => call.method === 'range')?.args)).toEqual([
       [0, 999],
       [1000, 1999],
@@ -543,6 +573,37 @@ describe('getVoucherSummary (spec 5.4)', () => {
     expect(byMethod.emailed).toMatchObject({ handedOut: 1, used: 1, usedPercent: 100 })
     expect(byMethod.a4_card).toMatchObject({ handedOut: 1, cancelled: 1, usedPercent: null })
     expect(results.total.handedOut).toBe(5)
+  })
+
+  it('counts the stock table and reads only the rows the other figures need', async () => {
+    // Printed stock and old history are counted, never read: only vouchers still out, handed out
+    // in the last 12 months or redeemed this month come back as rows.
+    const rows = [
+      ...Array.from({ length: 1200 }, (_, i) => voucher(i, { status: 'generated', issued_at: null })),
+      voucher(2000, { status: 'issued', issued_at: '2024-01-01T10:00:00.000Z' }),
+      voucher(2001, { status: 'redeemed', issued_at: '2024-01-01T10:00:00.000Z', redeemed_at: '2024-02-01T10:00:00.000Z' }),
+      voucher(2002, { status: 'redeemed', issued_at: '2024-01-01T10:00:00.000Z', redeemed_at: '2026-08-03T10:00:00.000Z' }),
+    ]
+    const { queries } = setSummaryAdmin(rows)
+
+    const result = await getVoucherSummary()
+
+    const counts = queries.filter((query) => query.table === 'vouchers' && (query.calls[0]?.args[1] as { head?: boolean } | undefined)?.head)
+    // Two types, five figures each.
+    expect(counts).toHaveLength(10)
+    const rowReads = queries.filter((query) => query.table === 'vouchers' && !counts.includes(query))
+    expect(rowReads).toHaveLength(1)
+
+    const data = result.data!
+    expect(data.totals).toEqual({ inStock: 1200, issued: 1, redeemed: 2, expired: 0, cancelled: 0 })
+    expect(data.tiles).toMatchObject({ totalInStock: 1200, totalOutstanding: 1, redeemedThisMonth: 1, outstandingValuePence: 1000 })
+    expect(data.ageBuckets.find((bucket) => bucket.bucket === '181+')?.count).toBe(1)
+  })
+
+  it('returns an error rather than partial totals when a count cannot be read', async () => {
+    setSummaryAdmin([voucher(1)], { failCount: true })
+
+    expect(await getVoucherSummary()).toEqual({ error: 'Could not load vouchers.' })
   })
 
   it('returns an error rather than partial totals when a page cannot be read', async () => {
