@@ -93,18 +93,42 @@ const UpdateEntrySchema = z.object({
   billable: formBooleanSchema,
 })
 
-async function getVendorSettingsOrDefault(supabase: Awaited<ReturnType<typeof createClient>>, vendorId: string) {
-  const { data } = await supabase
+type VendorBillingSettings = {
+  hourly_rate_ex_vat: number
+  vat_rate: number
+  mileage_rate: number
+  retainer_included_hours_per_month: number | null
+}
+
+const VENDOR_SETTINGS_READ_ERROR = 'Could not read this client\'s billing rates, so the entry was not saved. Please try again.'
+
+/**
+ * The client's billing rates, or the standard rates (£75/h, 20% VAT, 55p a mile) when the client
+ * genuinely has no settings row. A failed read is an error: falling back to the standard rates
+ * then would snapshot the wrong rates onto the entry without anyone knowing.
+ */
+async function getVendorSettingsOrDefault(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  vendorId: string
+): Promise<{ settings: VendorBillingSettings; error?: undefined } | { settings?: undefined; error: string }> {
+  const { data, error } = await supabase
     .from('oj_vendor_billing_settings')
     .select('hourly_rate_ex_vat, vat_rate, mileage_rate, retainer_included_hours_per_month')
     .eq('vendor_id', vendorId)
     .maybeSingle()
 
+  if (error) {
+    console.error('Failed to read OJ vendor billing settings', { vendorId, error })
+    return { error: VENDOR_SETTINGS_READ_ERROR }
+  }
+
   return {
-    hourly_rate_ex_vat: typeof data?.hourly_rate_ex_vat === 'number' ? data.hourly_rate_ex_vat : 75,
-    vat_rate: typeof data?.vat_rate === 'number' ? data.vat_rate : 20,
-    mileage_rate: typeof data?.mileage_rate === 'number' ? data.mileage_rate : 0.55,
-    retainer_included_hours_per_month: typeof data?.retainer_included_hours_per_month === 'number' ? data.retainer_included_hours_per_month : null,
+    settings: {
+      hourly_rate_ex_vat: typeof data?.hourly_rate_ex_vat === 'number' ? data.hourly_rate_ex_vat : 75,
+      vat_rate: typeof data?.vat_rate === 'number' ? data.vat_rate : 20,
+      mileage_rate: typeof data?.mileage_rate === 'number' ? data.mileage_rate : 0.55,
+      retainer_included_hours_per_month: typeof data?.retainer_included_hours_per_month === 'number' ? data.retainer_included_hours_per_month : null,
+    },
   }
 }
 
@@ -135,6 +159,10 @@ async function ensureProjectMatchesVendor(
   }
   return { success: true as const }
 }
+
+/** Shown when an entry's status moved (usually the billing run) between our read and the write. */
+const ENTRY_CHANGED_MESSAGE =
+  'This entry changed while you were working on it (it may have just been billed). Refresh the page and try again.'
 
 const GENERAL_PROJECT_NAME = 'General Work'
 const GENERAL_PROJECT_NOTES = 'Auto-created by OJ Projects for client-level entries without a specific project.'
@@ -224,7 +252,9 @@ async function resolveProjectForEntry(
     return { projectId: input.projectId }
   }
 
-  const settings = await getVendorSettingsOrDefault(supabase, input.vendorId)
+  const settingsResult = await getVendorSettingsOrDefault(supabase, input.vendorId)
+  if (settingsResult.error !== undefined) return { error: settingsResult.error }
+  const settings = settingsResult.settings
   const includedHours = Number(settings.retainer_included_hours_per_month || 0)
   if (Number.isFinite(includedHours) && includedHours > 0) {
     return resolveRetainerProjectForEntry(supabase, input.vendorId, input.entryDate, includedHours)
@@ -943,10 +973,12 @@ export async function createTimeEntry(formData: FormData) {
   if ('error' in projectResolution) return { error: projectResolution.error }
 
   const workTypeId = parsed.data.work_type_id ? String(parsed.data.work_type_id) : null
-  const [settings, workTypeName] = await Promise.all([
+  const [settingsResult, workTypeName] = await Promise.all([
     getVendorSettingsOrDefault(supabase, parsed.data.vendor_id),
     getWorkTypeName(supabase, workTypeId),
   ])
+  if (settingsResult.error !== undefined) return { error: settingsResult.error }
+  const settings = settingsResult.settings
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1020,7 +1052,9 @@ export async function createMileageEntry(formData: FormData) {
   })
   if ('error' in projectResolution) return { error: projectResolution.error }
 
-  const settings = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
+  const settingsResult = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
+  if (settingsResult.error !== undefined) return { error: settingsResult.error }
+  const settings = settingsResult.settings
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1089,7 +1123,9 @@ export async function createOneOffCharge(formData: FormData) {
   })
   if ('error' in projectResolution) return { error: projectResolution.error }
 
-  const settings = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
+  const settingsResult = await getVendorSettingsOrDefault(supabase, parsed.data.vendor_id)
+  if (settingsResult.error !== undefined) return { error: settingsResult.error }
+  const settings = settingsResult.settings
 
   const { data, error } = await supabase
     .from('oj_entries')
@@ -1188,10 +1224,12 @@ export async function updateEntry(formData: FormData) {
   const entryWorkTypeId = parsed.data.entry_type === 'time' && parsed.data.work_type_id
     ? String(parsed.data.work_type_id)
     : null
-  const [settings, preloadedWorkTypeName] = await Promise.all([
+  const [settingsResult, preloadedWorkTypeName] = await Promise.all([
     getVendorSettingsOrDefault(supabase, parsed.data.vendor_id),
     parsed.data.entry_type === 'time' ? getWorkTypeName(supabase, entryWorkTypeId) : Promise.resolve(null),
   ])
+  if (settingsResult.error !== undefined) return { error: settingsResult.error }
+  const settings = settingsResult.settings
 
   if (parsed.data.entry_type === 'time') {
     if (!parsed.data.duration_minutes) {
@@ -1229,11 +1267,13 @@ export async function updateEntry(formData: FormData) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', parsed.data.id)
+      // Only while it is still in the state we checked, so the billing run cannot be raced.
+      .eq('status', existing.status)
       .select('*')
       .maybeSingle()
 
     if (error) return { error: error.message }
-    if (!data) return { error: 'Entry not found' }
+    if (!data) return { error: ENTRY_CHANGED_MESSAGE }
 
     await logAuditEvent({
       user_id: user?.id,
@@ -1278,11 +1318,13 @@ export async function updateEntry(formData: FormData) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', parsed.data.id)
+      // Only while it is still in the state we checked, so the billing run cannot be raced.
+      .eq('status', existing.status)
       .select('*')
       .maybeSingle()
 
     if (error) return { error: error.message }
-    if (!data) return { error: 'Entry not found' }
+    if (!data) return { error: ENTRY_CHANGED_MESSAGE }
 
     await logAuditEvent({
       user_id: user?.id,
@@ -1326,11 +1368,13 @@ export async function updateEntry(formData: FormData) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', parsed.data.id)
+    // Only while it is still in the state we checked, so the billing run cannot be raced.
+    .eq('status', existing.status)
     .select('*')
     .maybeSingle()
 
   if (error) return { error: error.message }
-  if (!data) return { error: 'Entry not found' }
+  if (!data) return { error: ENTRY_CHANGED_MESSAGE }
 
   await logAuditEvent({
     user_id: user?.id,
@@ -1383,11 +1427,13 @@ export async function deleteEntry(formData: FormData) {
     .from('oj_entries')
     .delete()
     .eq('id', id)
+    // Only while it is still in the state we checked, so the billing run cannot be raced.
+    .eq('status', entry.status)
     .select('id')
     .maybeSingle()
 
   if (error) return { error: error.message }
-  if (!deletedEntry) return { error: 'Entry not found' }
+  if (!deletedEntry) return { error: ENTRY_CHANGED_MESSAGE }
 
   await logAuditEvent({
     user_id: user?.id,

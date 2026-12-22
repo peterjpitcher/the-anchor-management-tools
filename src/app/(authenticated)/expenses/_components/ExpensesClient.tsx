@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useTransition, useMemo } from 'react'
+import { useState, useCallback, useTransition, useMemo, useRef, useEffect } from 'react'
 import {
   Button,
   Input,
@@ -19,6 +19,7 @@ import {
   Modal,
   IconButton,
   RowActions,
+  TablePagination,
   type Column,
 } from '@/ds'
 import { formatDateInLondon } from '@/lib/dateUtils'
@@ -59,6 +60,9 @@ const expenseRowKey = (expense: Expense): string => expense.id
 
 interface ExpensesClientProps {
   initialExpenses: Expense[]
+  /** How many expenses match the initial filters (initialExpenses is the first page of them). */
+  initialTotal?: number
+  initialPageSize?: number
   initialStats: ExpenseStats
   /** The dates the server already applied to initialExpenses (from the page address). */
   initialFilters?: ExpenseFilters
@@ -70,10 +74,21 @@ interface ExpensesClientProps {
 
 export function ExpensesClient({
   initialExpenses,
+  initialTotal,
+  initialPageSize,
   initialStats,
   initialFilters,
 }: ExpensesClientProps): React.JSX.Element {
   const [expenses, setExpenses] = useState<Expense[]>(initialExpenses)
+  const [total, setTotal] = useState<number>(initialTotal ?? initialExpenses.length)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(initialPageSize ?? Math.max(initialExpenses.length, 1))
+  // Only the newest request may set the list, so a slow early answer cannot replace a later one.
+  const requestSeq = useRef(0)
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current)
+  }, [])
   const [stats, setStats] = useState<ExpenseStats>(initialStats)
   // The server has already applied these filters to initialExpenses, so nothing is refetched on mount.
   const [filters, setFilters] = useState<ExpenseFilters>(() => ({
@@ -95,29 +110,61 @@ export function ExpensesClient({
   const [viewerOpen, setViewerOpen] = useState(false)
   const [viewerIndex, setViewerIndex] = useState(0)
 
+  // One page of the list, read on the server with the filters applied there.
+  const loadPage = useCallback((nextFilters: ExpenseFilters, nextPage: number) => {
+    const seq = ++requestSeq.current
+    startTransition(async () => {
+      const result = await getExpenses({ ...nextFilters, page: nextPage })
+      if (seq !== requestSeq.current) return
+      if (result.success && result.data) {
+        // A delete can leave the current page past the end: go back to the last page that exists.
+        const matched = result.total ?? result.data.length
+        const size = result.pageSize ?? pageSize
+        const lastPage = Math.max(1, Math.ceil(matched / Math.max(size, 1)))
+        if (result.data.length === 0 && nextPage > lastPage) {
+          loadPage(nextFilters, lastPage)
+          return
+        }
+        setExpenses(result.data)
+        setTotal(result.total ?? result.data.length)
+        if (result.pageSize) setPageSize(result.pageSize)
+        setPage(result.page ?? nextPage)
+      }
+    })
+  }, [])
+
   // Data refresh
   const refreshData = useCallback(() => {
+    loadPage(filters, page)
     startTransition(async () => {
-      const [expResult, statsResult] = await Promise.all([
-        getExpenses(filters),
-        getExpenseStats(),
-      ])
-      if (expResult.success && expResult.data) setExpenses(expResult.data)
+      const statsResult = await getExpenseStats()
       if (statsResult.success && statsResult.data) setStats(statsResult.data)
     })
-  }, [filters])
+  }, [filters, page, loadPage])
 
-  // Filter handlers
+  // Filter handlers. A new filter goes back to page 1; typing in the company box waits for a
+  // pause so each keystroke is not its own request.
   const handleFilterChange = useCallback(
     (newFilters: Partial<ExpenseFilters>) => {
       const merged = { ...filters, ...newFilters }
       setFilters(merged)
-      startTransition(async () => {
-        const result = await getExpenses(merged)
-        if (result.success && result.data) setExpenses(result.data)
-      })
+      setPage(1)
+      if (searchTimer.current) clearTimeout(searchTimer.current)
+      if ('companySearch' in newFilters) {
+        searchTimer.current = setTimeout(() => loadPage(merged, 1), 300)
+      } else {
+        loadPage(merged, 1)
+      }
     },
-    [filters]
+    [filters, loadPage]
+  )
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      setPage(nextPage)
+      loadPage(filters, nextPage)
+    },
+    [filters, loadPage]
   )
 
   // CRUD handlers
@@ -223,8 +270,7 @@ export function ExpensesClient({
   const hasActiveFilters = Boolean(filters.dateFrom || filters.dateTo || filters.companySearch)
   const highestSupplierSpend = Math.max(...stats.supplierSpend.map((row) => row.amount), 0)
 
-  // The list opens newest first, as it always has. DataTable sorts from there when a header is
-  // clicked (it used to be the compat SortableHeader with the useSort hook).
+  // Each page opens newest first, as the list always has. A header click sorts the current page.
   const expensesByDate = useMemo(
     () => [...expenses].sort((a, b) => b.expense_date.localeCompare(a.expense_date)),
     [expenses],
@@ -394,6 +440,15 @@ export function ExpensesClient({
                 onRowClick={(expense) => { void handleEdit(expense) }}
                 clickableRows
                 bordered={false}
+              />
+            )}
+            {total > pageSize && (
+              <TablePagination
+                page={page}
+                totalPages={Math.max(1, Math.ceil(total / pageSize))}
+                onPageChange={handlePageChange}
+                pageSize={pageSize}
+                totalItems={total}
               />
             )}
           </Card>

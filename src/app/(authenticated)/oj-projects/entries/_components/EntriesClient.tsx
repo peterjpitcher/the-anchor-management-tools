@@ -19,15 +19,10 @@ import {
   Button,
   SearchInput,
   Select,
-  Modal,
-  Field,
   Input,
-  Textarea,
   Empty,
   ConfirmDialog,
   RowActions,
-  Checkbox,
-  Segmented,
   toast,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
@@ -37,9 +32,9 @@ import type { OJClientSummary } from '@/app/actions/oj-projects/clients'
 import { formatDateDdMmmmYyyy, getTodayIsoDate } from '@/lib/dateUtils'
 import { isProjectSelectableForEntryDate } from '@/lib/oj-projects/retainers'
 import { DEFAULT_HOURLY_RATE_EX_VAT, DEFAULT_MILEAGE_RATE, resolveRate } from '@/lib/oj-projects/rates'
-import { invoiceStatusLabel } from '@/lib/invoices/status-ui'
 import { ojProjectsLayout } from '../../_shared/nav'
 import { ojBillable, ojEntryStatus, ojEntryType } from '../../_shared/status-ui'
+import { EntryFormModal, createBlankEditEntryForm, createBlankEntryForm, hoursInputToMinutes, minutesToHoursInput } from '../../_components/EntryFormModal'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
 const LAYOUT = ojProjectsLayout('entries')
@@ -48,18 +43,7 @@ function formatCurrency(value: number): string {
   return `£${value.toFixed(2)}`
 }
 
-function minutesToHoursInput(minutes: unknown): string {
-  const value = Number(minutes || 0)
-  if (!Number.isFinite(value) || value <= 0) return ''
-  const hours = value / 60
-  return Number.isInteger(hours) ? String(hours) : String(Number(hours.toFixed(2)))
-}
 
-function hoursInputToMinutes(value: string): string {
-  const hours = Number(value)
-  if (!Number.isFinite(hours)) return ''
-  return String(Math.round(hours * 60))
-}
 
 function isEntryBillable(entry: any): boolean {
   return entry.billable !== false
@@ -77,20 +61,6 @@ interface EntriesClientProps {
   loadError?: string
 }
 
-function createBlankEntryForm(vendorId = '') {
-  return {
-    vendor_id: vendorId,
-    project_id: '',
-    entry_date: getTodayIsoDate(),
-    duration_hours: '',
-    miles: '',
-    amount_ex_vat: '',
-    work_type_id: '',
-    description: '',
-    internal_notes: '',
-    billable: true,
-  }
-}
 
 export function EntriesClient({
   initialEntries,
@@ -131,23 +101,7 @@ export function EntriesClient({
   // Edit modal state
   const [editOpen, setEditOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [editForm, setEditForm] = useState({
-    id: '',
-    entry_type: 'time' as string,
-    vendor_id: '',
-    project_id: '',
-    entry_date: '',
-    duration_hours: '',
-    miles: '',
-    amount_ex_vat: '',
-    work_type_id: '',
-    description: '',
-    internal_notes: '',
-    billable: true,
-    linked_invoice_id: '',
-    linked_invoice_number: '',
-    linked_invoice_status: '',
-  })
+  const [editForm, setEditForm] = useState(createBlankEditEntryForm)
 
   // Delete confirm state
   const [deleteId, setDeleteId] = useState<string | null>(null)
@@ -322,21 +276,6 @@ export function EntriesClient({
     [projects],
   )
 
-  function projectMatchesEntryContext(project: any, vendorId: string, entryDate: string): boolean {
-    if (vendorId && project.vendor_id !== vendorId) return false
-    return isProjectSelectableForEntryDate(project, entryDate)
-  }
-
-  function keepProjectForEntryDate(projectId: string, vendorId: string, entryDate: string): string {
-    if (!projectId) return ''
-    const project = addableProjects.find((item: any) => item.id === projectId)
-    return project && projectMatchesEntryContext(project, vendorId, entryDate) ? projectId : ''
-  }
-
-  const createProjectOptions = addableProjects.filter((p: any) =>
-    projectMatchesEntryContext(p, createForm.vendor_id, createForm.entry_date),
-  )
-
   function openCreate(): void {
     const filterVendorId = clientFilter === 'all' ? '' : clientFilter
     setCreateForm(createBlankEntryForm(filterVendorId || lastCreateVendorId))
@@ -425,9 +364,6 @@ export function EntriesClient({
     { label: 'Non-billable', value: 'non_billable' },
   ]
 
-  const vendorProjectOptions = addableProjects.filter((p) =>
-    projectMatchesEntryContext(p, editForm.vendor_id, editForm.entry_date),
-  )
   const deleteEntryTarget = deleteId ? entries.find((entry) => entry.id === deleteId) : null
   const totalPages = Math.max(1, Math.ceil(entriesTotal / pageSize))
 
@@ -704,315 +640,36 @@ export function EntriesClient({
         )}
       </Card>
 
-      {/* Create Modal */}
-      <Modal
+      <EntryFormModal
+        mode="create"
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="New Entry"
-        footer={
-          <>
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" form="oj-entry-create-form" variant="primary" loading={saving}>
-              Create Entry
-            </Button>
-          </>
-        }
-      >
-        <form id="oj-entry-create-form" onSubmit={handleCreateSubmit} className="flex flex-col gap-4">
-          <Segmented
-            options={[
-              { id: 'time', label: 'Time' },
-              { id: 'mileage', label: 'Mileage' },
-              { id: 'one_off', label: 'One-off' },
-            ]}
-            value={createType}
-            onChange={(id) => setCreateType(id as 'time' | 'mileage' | 'one_off')}
-            size="sm"
-            aria-label="Entry type"
-          />
+        formId="oj-entry-create-form"
+        saving={saving}
+        vendors={vendors}
+        workTypes={workTypes}
+        addableProjects={addableProjects}
+        onSubmit={handleCreateSubmit}
+        form={createForm}
+        setForm={setCreateForm}
+        entryType={createType}
+        setEntryType={setCreateType}
+        onVendorChange={setLastCreateVendorId}
+      />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Client" required>
-              <Select
-                value={createForm.vendor_id}
-                onChange={(e) => {
-                  const vendorId = e.target.value
-                  setLastCreateVendorId(vendorId)
-                  setCreateForm({ ...createForm, vendor_id: vendorId, project_id: '' })
-                }}
-                required
-                options={[
-                  { label: 'Select client...', value: '' },
-                  ...vendors.map((v) => ({ label: v.name, value: v.id })),
-                ]}
-              />
-            </Field>
-            <Field label="Date" required>
-              <Input
-                type="date"
-                value={createForm.entry_date}
-                onChange={(e) => {
-                  const entryDate = e.target.value
-                  setCreateForm({
-                    ...createForm,
-                    entry_date: entryDate,
-                    project_id: keepProjectForEntryDate(createForm.project_id, createForm.vendor_id, entryDate),
-                  })
-                }}
-                required
-              />
-            </Field>
-          </div>
-
-          <Field label="Project">
-            <Select
-              value={createForm.project_id}
-              onChange={(e) => setCreateForm({ ...createForm, project_id: e.target.value })}
-              options={[
-                { label: 'Current retainer / General Work', value: '' },
-                ...createProjectOptions.map((p: any) => ({
-                  label: `${p.project_code} - ${p.project_name}${p.status === 'paused' ? ' (paused)' : ''}`,
-                  value: p.id,
-                })),
-              ]}
-            />
-          </Field>
-
-          {createType === 'time' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Duration (hours)" required>
-                <Input
-                  type="number"
-                  min="0.25"
-                  step="0.25"
-                  value={createForm.duration_hours}
-                  onChange={(e) => setCreateForm({ ...createForm, duration_hours: e.target.value })}
-                  placeholder="e.g. 1.5"
-                  required
-                />
-              </Field>
-              <Field label="Work Type">
-                <Select
-                  value={createForm.work_type_id}
-                  onChange={(e) => setCreateForm({ ...createForm, work_type_id: e.target.value })}
-                  options={[
-                    { label: 'None', value: '' },
-                    ...workTypes.filter((w: any) => w.is_active).map((w: any) => ({
-                      label: w.name,
-                      value: w.id,
-                    })),
-                  ]}
-                />
-              </Field>
-            </div>
-          )}
-
-          {createType === 'mileage' && (
-            <Field label="Miles" required>
-              <Input
-                type="number"
-                min="0.1"
-                step="0.1"
-                value={createForm.miles}
-                onChange={(e) => setCreateForm({ ...createForm, miles: e.target.value })}
-                placeholder="e.g. 12.5"
-                required
-              />
-            </Field>
-          )}
-
-          {createType === 'one_off' && (
-            <Field label="Amount (ex VAT)" required>
-              <Input
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={createForm.amount_ex_vat}
-                onChange={(e) => setCreateForm({ ...createForm, amount_ex_vat: e.target.value })}
-                placeholder="e.g. 150.00"
-                required
-              />
-            </Field>
-          )}
-
-          <Field label="Description">
-            <Input
-              value={createForm.description}
-              onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
-              placeholder="What was done..."
-            />
-          </Field>
-          <Field label="Internal Notes">
-            <Textarea
-              value={createForm.internal_notes}
-              onChange={(e) => setCreateForm({ ...createForm, internal_notes: e.target.value })}
-              rows={2}
-            />
-          </Field>
-
-          <Checkbox
-            label="Billable"
-            checked={createForm.billable}
-            onChange={(checked) => setCreateForm({ ...createForm, billable: checked })}
-          />
-        </form>
-      </Modal>
-
-      {/* Edit Modal */}
-      <Modal
+      <EntryFormModal
+        mode="edit"
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        title="Edit Entry"
-        footer={
-          <>
-            <Button type="button" variant="secondary" onClick={() => setEditOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" form="oj-entry-edit-form" variant="primary" loading={saving}>
-              {editForm.linked_invoice_number
-                ? editForm.linked_invoice_status === 'draft'
-                  ? 'Save and Recalculate Draft'
-                  : 'Save and Create Replacement Draft'
-                : 'Save Changes'}
-            </Button>
-          </>
-        }
-      >
-        <form id="oj-entry-edit-form" onSubmit={handleEditSubmit} className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Entry Type">
-              <Input value={editForm.entry_type} disabled />
-            </Field>
-            <Field label="Date" required>
-              <Input
-                type="date"
-                value={editForm.entry_date}
-                onChange={(e) => {
-                  const entryDate = e.target.value
-                  setEditForm({
-                    ...editForm,
-                    entry_date: entryDate,
-                    project_id: keepProjectForEntryDate(editForm.project_id, editForm.vendor_id, entryDate),
-                  })
-                }}
-                required
-              />
-            </Field>
-          </div>
-
-          {editForm.linked_invoice_number && (
-            <Field label="Invoice">
-              <Input
-                value={`${editForm.linked_invoice_number}${editForm.linked_invoice_status ? ` (${invoiceStatusLabel(editForm.linked_invoice_status)})` : ''}`}
-                disabled
-              />
-            </Field>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Client" required>
-              <Select
-                value={editForm.vendor_id}
-                onChange={(e) => setEditForm({ ...editForm, vendor_id: e.target.value, project_id: '' })}
-                required
-                options={[
-                  { label: 'Select client...', value: '' },
-                  ...vendors.map((v) => ({ label: v.name, value: v.id })),
-                ]}
-              />
-            </Field>
-            <Field label="Project">
-              <Select
-                value={editForm.project_id}
-                onChange={(e) => setEditForm({ ...editForm, project_id: e.target.value })}
-                options={[
-                  { label: 'Current retainer / General Work', value: '' },
-                  ...vendorProjectOptions.map((p) => ({
-                    label: `${p.project_code} - ${p.project_name}${p.status === 'paused' ? ' (paused)' : ''}`,
-                    value: p.id,
-                  })),
-                ]}
-              />
-            </Field>
-          </div>
-
-          {editForm.entry_type === 'time' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Duration (hours)" required>
-                <Input
-                  type="number"
-                  min="0.25"
-                  step="0.25"
-                  value={editForm.duration_hours}
-                  onChange={(e) => setEditForm({ ...editForm, duration_hours: e.target.value })}
-                  required
-                />
-              </Field>
-              <Field label="Work Type">
-                <Select
-                  value={editForm.work_type_id}
-                  onChange={(e) => setEditForm({ ...editForm, work_type_id: e.target.value })}
-                  options={[
-                    { label: 'None', value: '' },
-                    ...workTypes.filter((w) => w.is_active).map((w) => ({
-                      label: w.name,
-                      value: w.id,
-                    })),
-                  ]}
-                />
-              </Field>
-            </div>
-          )}
-
-          {editForm.entry_type === 'mileage' && (
-            <Field label="Miles" required>
-              <Input
-                type="number"
-                min="0.1"
-                step="0.1"
-                value={editForm.miles}
-                onChange={(e) => setEditForm({ ...editForm, miles: e.target.value })}
-                required
-              />
-            </Field>
-          )}
-
-          {editForm.entry_type === 'one_off' && (
-            <Field label="Amount (ex VAT)" required>
-              <Input
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={editForm.amount_ex_vat}
-                onChange={(e) => setEditForm({ ...editForm, amount_ex_vat: e.target.value })}
-                required
-              />
-            </Field>
-          )}
-
-          <Field label="Description">
-            <Input
-              value={editForm.description}
-              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-            />
-          </Field>
-          <Field label="Internal Notes">
-            <Textarea
-              value={editForm.internal_notes}
-              onChange={(e) => setEditForm({ ...editForm, internal_notes: e.target.value })}
-              rows={2}
-            />
-          </Field>
-
-          <Checkbox
-            label="Billable"
-            checked={editForm.billable}
-            onChange={(checked) => setEditForm({ ...editForm, billable: checked })}
-          />
-        </form>
-      </Modal>
+        formId="oj-entry-edit-form"
+        saving={saving}
+        vendors={vendors}
+        workTypes={workTypes}
+        addableProjects={addableProjects}
+        onSubmit={handleEditSubmit}
+        form={editForm}
+        setForm={setEditForm}
+      />
 
       {/* Delete Confirmation */}
       <ConfirmDialog

@@ -4369,15 +4369,15 @@
   "export": "getExpenses",
   "params": [
    {
-    "name": "filters",
-    "type": "ExpenseFilters",
+    "name": "query",
+    "type": "ExpenseListQuery",
     "optional": true
    }
   ],
   "typeRefs": {
-   "ExpenseFilters": "interface ExpenseFilters {\n  dateFrom?: string\n  dateTo?: string\n  companySearch?: string\n}"
+   "ExpenseListQuery": "interface ExpenseListQuery extends ExpenseFilters {\n  /** 1-based page number. */\n  page?: number\n  pageSize?: number\n}"
   },
-  "doc": "---------------------------------------------------------------------------\nQUERIES\n---------------------------------------------------------------------------\nFetch expenses with optional date range and company search filters.\nIncludes a file_count for each expense.",
+  "doc": "One page of expenses, newest first, filtered on the server by date range and company.\nEach expense carries file_count, counted by the database. `total` is the number of expenses\nmatching the filters, for the pager. The quarter figures come from getExpenseStats.",
   "readOnly": true
  },
  {

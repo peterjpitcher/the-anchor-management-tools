@@ -372,6 +372,26 @@ const RECRUITMENT_CANDIDATE_LIST_COLUMNS =
 /** Columns of recruitment_ai_runs the recruitment screen reads (not the raw model output). */
 const RECRUITMENT_AI_RUN_LIST_COLUMNS = 'id, application_id, candidate_id, cost, created_at, model, operation, status'
 
+/*
+ * The columns the recruitment dashboard reads from each table. Left out: booking token hashes,
+ * who-did-it ids the screen never shows, and JSON the screen never opens.
+ */
+const RECRUITMENT_POSTING_LIST_COLUMNS =
+  'id,title,slug,status,role_type,employment_type,description,requirements,ai_scoring_notes,positions_available,application_closing_date,is_public,version,opened_at,closed_at,created_at,updated_at'
+const RECRUITMENT_APPLICATION_LIST_COLUMNS =
+  'id,candidate_id,job_posting_id,status,source,is_general,availability,start_availability,travel_answer,relevant_experience_answer,cover_note,ai_score,ai_recommendation,ai_rationale,ai_strengths,ai_concerns,ai_model,ai_scored_at,ai_scored_against_version,latest_ai_run_id,duplicate_of_application_id,rejected_at,rejection_reason,booking_token_type,booking_token_expires_at,booking_token_used_at,archived_at,created_at,updated_at'
+const RECRUITMENT_APPLICATION_POSTING_EMBED_COLUMNS = 'id,title,slug,status,requirements,ai_scoring_notes,version'
+const RECRUITMENT_SLOT_LIST_COLUMNS =
+  'id,type,status,starts_at,ends_at,timezone,location,capacity,interviewer_user_id,supervisor_staff_id,archived_at,created_at,updated_at'
+const RECRUITMENT_APPOINTMENT_LIST_COLUMNS =
+  'id,application_id,candidate_id,slot_id,type,status,scheduled_start,scheduled_end,timezone,location,meal_provided,supervisor_staff_id,outcome,outcome_rating,outcome_recorded_at,reschedule_count,calendar_sync_status,calendar_last_error,reminder_email_sent_at,reminder_sms_sent_at,archived_at,created_at,updated_at'
+const RECRUITMENT_SCORECARD_LIST_COLUMNS =
+  'id,application_id,appointment_id,candidate_id,overall_rating,recommendation,criteria,comments,created_at,updated_at'
+const RECRUITMENT_TEMPLATE_LIST_COLUMNS = 'id,type,subject,body,is_active,created_at,updated_at'
+const RECRUITMENT_STATUS_EVENT_LIST_COLUMNS = 'id,application_id,from_status,to_status,note,created_at,updated_at'
+const RECRUITMENT_COMMUNICATION_LIST_COLUMNS =
+  'id,application_id,candidate_id,ai_run_id,type,channel,provider,subject,final_body,delivery_status,sent_at,was_ai_assisted,created_at,updated_at'
+
 /**
  * Server-side paginated, searchable, filterable list of candidates (talent pool).
  * Mirrors the getCustomerList shape: parallel exact-count + data queries with
@@ -434,38 +454,38 @@ export async function listRecruitmentAdminData(supabase: GenericClient = createA
   const [postings, applications, candidatesPage, slots, appointments, scorecards, templates, statusEvents, aiRuns, communications] = await Promise.all([
     supabase
       .from('recruitment_job_postings')
-      .select('*')
+      .select(RECRUITMENT_POSTING_LIST_COLUMNS)
       .order('created_at', { ascending: false }),
     supabase
       .from('recruitment_applications')
-      .select(`*, candidate:recruitment_candidates(${RECRUITMENT_CANDIDATE_LIST_COLUMNS}), job_posting:recruitment_job_postings(*)`)
+      .select(`${RECRUITMENT_APPLICATION_LIST_COLUMNS}, candidate:recruitment_candidates(${RECRUITMENT_CANDIDATE_LIST_COLUMNS}), job_posting:recruitment_job_postings(${RECRUITMENT_APPLICATION_POSTING_EMBED_COLUMNS})`)
       .neq('status', 'talent_pool')
       .order('created_at', { ascending: false })
       .limit(100),
     getRecruitmentCandidatesPage(supabase, { page: 1, pageSize: RECRUITMENT_CANDIDATES_PAGE_SIZE }),
     supabase
       .from('recruitment_appointment_slots')
-      .select('*')
+      .select(RECRUITMENT_SLOT_LIST_COLUMNS)
       .gte('starts_at', new Date().toISOString())
       .order('starts_at', { ascending: true })
       .limit(100),
     supabase
       .from('recruitment_candidate_appointments')
-      .select('*, candidate:recruitment_candidates(first_name,last_name,email), application:recruitment_applications(id,status,job_posting:recruitment_job_postings(title)), supervisor:employees!supervisor_staff_id(first_name,last_name,preferred_name)')
+      .select(`${RECRUITMENT_APPOINTMENT_LIST_COLUMNS}, candidate:recruitment_candidates(first_name,last_name,email), application:recruitment_applications(id,status,job_posting:recruitment_job_postings(title)), supervisor:employees!supervisor_staff_id(first_name,last_name,preferred_name)`)
       .order('scheduled_start', { ascending: false })
       .limit(150),
     supabase
       .from('recruitment_interview_scorecards')
-      .select('*')
+      .select(RECRUITMENT_SCORECARD_LIST_COLUMNS)
       .order('created_at', { ascending: false })
       .limit(300),
     supabase
       .from('recruitment_email_templates')
-      .select('*')
+      .select(RECRUITMENT_TEMPLATE_LIST_COLUMNS)
       .order('type', { ascending: true }),
     supabase
       .from('recruitment_application_status_events')
-      .select('*')
+      .select(RECRUITMENT_STATUS_EVENT_LIST_COLUMNS)
       .order('created_at', { ascending: false })
       .limit(300),
     supabase
@@ -475,7 +495,7 @@ export async function listRecruitmentAdminData(supabase: GenericClient = createA
       .limit(300),
     supabase
       .from('recruitment_communications')
-      .select('*')
+      .select(RECRUITMENT_COMMUNICATION_LIST_COLUMNS)
       .order('created_at', { ascending: false })
       .limit(300),
   ])

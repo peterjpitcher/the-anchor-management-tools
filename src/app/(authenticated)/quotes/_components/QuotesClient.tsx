@@ -29,6 +29,7 @@ import { emptyQuoteSummary, type QuoteSummary } from '@/lib/quotes/summary'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { quoteStatusLabel, quoteStatusTone } from '@/lib/invoices/status-ui'
 import { financeNav } from '@/app/(authenticated)/invoices/_shared/nav'
+import { formatDateInLondon } from '@/lib/dateUtils'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -240,8 +241,8 @@ export default function QuotesClient({
                             <span className="text-ui">{q.vendor?.name || '-'}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-text-muted">{new Date(q.quote_date).toLocaleDateString('en-GB')}</TableCell>
-                        <TableCell className="text-text-muted">{new Date(q.valid_until).toLocaleDateString('en-GB')}</TableCell>
+                        <TableCell className="text-text-muted">{formatDateInLondon(q.quote_date)}</TableCell>
+                        <TableCell className="text-text-muted">{formatDateInLondon(q.valid_until)}</TableCell>
                         <TableCell>
                           <Badge tone={quoteStatusTone(q.status)} dot>
                             {quoteStatusLabel(q.status)}
@@ -303,11 +304,11 @@ export default function QuotesClient({
                     <div className="grid grid-cols-2 gap-3 text-sm mb-3">
                       <div>
                         <p className="text-text-muted">Date</p>
-                        <p className="font-medium">{new Date(q.quote_date).toLocaleDateString('en-GB')}</p>
+                        <p className="font-medium">{formatDateInLondon(q.quote_date)}</p>
                       </div>
                       <div>
                         <p className="text-text-muted">Valid Until</p>
-                        <p className="font-medium">{new Date(q.valid_until).toLocaleDateString('en-GB')}</p>
+                        <p className="font-medium">{formatDateInLondon(q.valid_until)}</p>
                       </div>
                     </div>
                     <div className="flex justify-between items-center pt-3 border-t border-border">

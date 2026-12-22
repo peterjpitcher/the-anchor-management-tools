@@ -150,50 +150,84 @@ function revalidateExpensePaths(): void {
 // QUERIES
 // ---------------------------------------------------------------------------
 
+const EXPENSES_PAGE_SIZE = 50
+const MAX_EXPENSES_PAGE_SIZE = 200
+
+/** The columns the expense list draws, plus the receipt count. */
+const EXPENSE_LIST_COLUMNS =
+  'id, expense_date, company_ref, justification, amount, vat_applicable, vat_amount, notes, created_by, created_at, updated_at, expense_files(count)'
+
+export interface ExpenseListQuery extends ExpenseFilters {
+  /** 1-based page number. */
+  page?: number
+  pageSize?: number
+}
+
+export interface ExpensePage {
+  expenses: Expense[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** A PostgREST `expense_files(count)` embed comes back as `[{ count: n }]`. */
+function embeddedFileCount(value: unknown): number {
+  if (Array.isArray(value)) {
+    const first = value[0] as { count?: unknown } | undefined
+    if (first && typeof first.count === 'number') return first.count
+    return value.length
+  }
+  return 0
+}
+
+/** Escape the LIKE wildcards in a search so "50%" matches the text, not everything. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`)
+}
+
 /**
- * Fetch expenses with optional date range and company search filters.
- * Includes a file_count for each expense.
+ * One page of expenses, newest first, filtered on the server by date range and company.
+ * Each expense carries file_count, counted by the database. `total` is the number of expenses
+ * matching the filters, for the pager. The quarter figures come from getExpenseStats.
  */
 export async function getExpenses(
-  filters: ExpenseFilters = {}
-): Promise<{ success: boolean; data?: Expense[]; error?: string }> {
+  query: ExpenseListQuery = {}
+): Promise<{ success: boolean; data?: Expense[]; total?: number; page?: number; pageSize?: number; error?: string }> {
   try {
     await requireExpensePermission('view')
     const supabase = await createClient()
 
-    // Supabase stops at 1,000 rows without saying so, so every page is read. The order ends on
-    // `id` so the page boundaries neither overlap nor skip when several expenses share a date.
-    // The query is rebuilt for each page because a Supabase builder runs only once.
-    let data: Record<string, unknown>[]
-    try {
-      data = await fetchAllRows<Record<string, unknown>>(
-        (from, to) => {
-          let query = supabase
-            .from('expenses')
-            .select('*, expense_files(id)')
-            .order('expense_date', { ascending: false })
-            .order('id', { ascending: false })
+    const pageSize = Math.min(Math.max(Math.floor(query.pageSize ?? EXPENSES_PAGE_SIZE), 1), MAX_EXPENSES_PAGE_SIZE)
+    const page = Math.max(Math.floor(query.page ?? 1), 1)
+    const from = (page - 1) * pageSize
 
-          if (filters.dateFrom) {
-            query = query.gte('expense_date', filters.dateFrom)
-          }
-          if (filters.dateTo) {
-            query = query.lte('expense_date', filters.dateTo)
-          }
-          if (filters.companySearch) {
-            query = query.ilike('company_ref', `%${filters.companySearch}%`)
-          }
+    // The order ends on `id` so pages neither overlap nor skip when several expenses share a date.
+    let builder = supabase
+      .from('expenses')
+      .select(EXPENSE_LIST_COLUMNS, { count: 'exact' })
+      .order('expense_date', { ascending: false })
+      .order('id', { ascending: false })
 
-          return query.range(from, to)
-        },
-        { label: 'expenses' }
-      )
-    } catch (error) {
-      logger.error('Failed to fetch expenses', { error: error instanceof Error ? error : new Error(String(error)) })
+    if (query.dateFrom) {
+      builder = builder.gte('expense_date', query.dateFrom)
+    }
+    if (query.dateTo) {
+      builder = builder.lte('expense_date', query.dateTo)
+    }
+    const search = query.companySearch?.trim()
+    if (search) {
+      builder = builder.ilike('company_ref', `%${escapeLikePattern(search)}%`)
+    }
+
+    const { data, error, count } = await builder.range(from, from + pageSize - 1)
+
+    if (error) {
+      logger.error('Failed to fetch expenses', { error: new Error(error.message) })
       return { success: false, error: 'Failed to fetch expenses' }
     }
 
-    const expenses: Expense[] = data.map((row: Record<string, unknown>) => ({
+    const rows = (data ?? []) as unknown as Record<string, unknown>[]
+    const expenses: Expense[] = rows.map((row) => ({
       id: row.id as string,
       expense_date: row.expense_date as string,
       company_ref: row.company_ref as string,
@@ -205,10 +239,10 @@ export async function getExpenses(
       created_by: (row.created_by as string | null) ?? null,
       created_at: row.created_at as string,
       updated_at: row.updated_at as string,
-      file_count: Array.isArray(row.expense_files) ? row.expense_files.length : 0,
+      file_count: embeddedFileCount(row.expense_files),
     }))
 
-    return { success: true, data: expenses }
+    return { success: true, data: expenses, total: count ?? expenses.length, page, pageSize }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch expenses'
     return { success: false, error: message }
@@ -243,18 +277,25 @@ export async function getExpenseStats(): Promise<{
     const qEndStr = `${year}-${String(quarterMonth + 3).padStart(2, '0')}-${String(qEndDate.getDate()).padStart(2, '0')}`
 
     // Fetch all expenses for this quarter with file info
-    const { data, error } = await supabase
-      .from('expenses')
-      .select('id, amount, vat_applicable, vat_amount, company_ref, expense_files(id)')
-      .gte('expense_date', qStartStr)
-      .lte('expense_date', qEndStr)
-
-    if (error) {
-      logger.error('Failed to fetch expense stats', { error: error as unknown as Error })
+    // Paged so a busy quarter is never cut off at 1,000 rows; receipts are counted, not read.
+    let rows: Array<{ amount: unknown; vat_applicable: unknown; vat_amount: unknown; company_ref: unknown; expense_files: unknown }>
+    try {
+      rows = await fetchAllRows(
+        (from, to) =>
+          supabase
+            .from('expenses')
+            .select('id, amount, vat_applicable, vat_amount, company_ref, expense_files(count)')
+            .gte('expense_date', qStartStr)
+            .lte('expense_date', qEndStr)
+            .order('id', { ascending: true })
+            .range(from, to),
+        { label: 'expense stats' }
+      )
+    } catch (error) {
+      logger.error('Failed to fetch expense stats', { error: error instanceof Error ? error : new Error(String(error)) })
       return { success: false, error: 'Failed to fetch expense stats' }
     }
 
-    const rows = data ?? []
     let quarterTotal = 0
     let vatReclaimable = 0
     let missingReceipts = 0
@@ -268,8 +309,7 @@ export async function getExpenseStats(): Promise<{
       }
       const supplier = String(row.company_ref ?? '').trim() || 'Unknown supplier'
       supplierTotals.set(supplier, (supplierTotals.get(supplier) ?? 0) + amount)
-      const fileCount = Array.isArray(row.expense_files) ? row.expense_files.length : 0
-      if (fileCount === 0) {
+      if (embeddedFileCount(row.expense_files) === 0) {
         missingReceipts++
       }
     }
@@ -777,13 +817,21 @@ export async function getExpenseInsights(
     await requireExpensePermission('view')
     const supabase = await createClient()
 
-    const { data, error } = await supabase
-      .from('expenses')
-      .select('expense_date, amount, vat_applicable, vat_amount, company_ref')
-      .order('expense_date', { ascending: true })
-
-    if (error) {
-      logger.error('Failed to fetch expense insights', { error: error as unknown as Error })
+    // Every expense, not the first 1,000 Supabase hands over, so the totals are complete.
+    let data: Array<{ expense_date: string; amount: unknown; vat_applicable: unknown; vat_amount: unknown; company_ref: unknown }>
+    try {
+      data = await fetchAllRows(
+        (from, to) =>
+          supabase
+            .from('expenses')
+            .select('expense_date, amount, vat_applicable, vat_amount, company_ref')
+            .order('expense_date', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to),
+        { label: 'expense insights' }
+      )
+    } catch (error) {
+      logger.error('Failed to fetch expense insights', { error: error instanceof Error ? error : new Error(String(error)) })
       return { success: false, error: 'Failed to fetch expense insights' }
     }
 
