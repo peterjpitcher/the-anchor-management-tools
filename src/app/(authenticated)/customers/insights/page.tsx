@@ -6,7 +6,7 @@ import {
   type CustomerInsightsSnapshot,
   type CustomerInsightsWindow
 } from '@/lib/analytics/customer-insights'
-import { PageLayout, Icon } from '@/ds'
+import { PageLayout, Icon, CustomerLink } from '@/ds'
 import { Alert, Badge, Card, CardBody, CardHeader, Empty, Section, Stat, StatGrid, SubHeading } from '@/ds'
 import { BarChart } from '@/ds/composites/Chart'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ds'
@@ -14,7 +14,7 @@ import { WinBackCampaign } from '@/components/features/customers/WinBackCampaign
 import { CUSTOMERS_NAV } from '../_shared/nav'
 import { STRATEGIC_SIGNAL_TONE } from '../_shared/status-ui'
 import { InsightsWindowPicker } from './_components/InsightsWindowPicker'
-import { formatDateTimeInLondon } from '@/lib/dateUtils'
+import { formatDateInLondon, formatDateTimeInLondon } from '@/lib/dateUtils'
 
 const WINDOW_OPTIONS: Array<{ key: CustomerInsightsWindow; label: string }> = [
   { key: '30d', label: '30 days' },
@@ -30,18 +30,14 @@ function formatPercent(value: number): string {
   return `${value.toFixed(1)}%`
 }
 
+/**
+ * A last booking date. `customer_scores.last_booking_date` is a Postgres date ("2026-10-02"),
+ * read as UTC midnight; London is never behind UTC, so the London clock shows the same day.
+ */
 function formatDate(value: string | null): string {
   if (!value) return 'N/A'
-
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    }).format(new Date(value))
-  } catch {
-    return value
-  }
+  const formatted = formatDateInLondon(value, { year: 'numeric', month: 'short', day: 'numeric' })
+  return formatted === 'Invalid Date' ? value : formatted
 }
 
 function formatGeneratedAt(iso: string): string {
@@ -56,12 +52,14 @@ type CustomerInsightsPageProps = {
 }
 
 export default async function CustomersInsightsPage({ searchParams }: CustomerInsightsPageProps) {
-  const canViewCustomers = await checkUserPermission('customers', 'view')
+  // Both checks at once: the second does not depend on the first, only the redirect does.
+  const [canViewCustomers, canSendMarketing] = await Promise.all([
+    checkUserPermission('customers', 'view'),
+    checkUserPermission('messages', 'send_marketing'),
+  ])
   if (!canViewCustomers) {
     redirect('/unauthorized')
   }
-
-  const canManageCustomers = await checkUserPermission('customers', 'manage')
 
   const resolvedSearchParams = searchParams ? await searchParams : {}
   const windowParamRaw = resolvedSearchParams.window
@@ -318,7 +316,7 @@ export default async function CustomersInsightsPage({ searchParams }: CustomerIn
                       {snapshot.win_back_candidates.map((candidate) => (
                         <TableRow key={candidate.customer_id}>
                           <TableCell>
-                            <p className="font-medium text-text">{candidate.name}</p>
+                            <p><CustomerLink customerId={candidate.customer_id} name={candidate.name} /></p>
                             {candidate.mobile ? <p className="text-xs text-text-muted">{candidate.mobile}</p> : null}
                           </TableCell>
                           <TableCell align="right" className="font-medium">{formatNumber(candidate.total_score)}</TableCell>
@@ -341,7 +339,7 @@ export default async function CustomersInsightsPage({ searchParams }: CustomerIn
                     <li key={candidate.customer_id} className="px-pad-card py-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-medium text-text">{candidate.name}</p>
+                          <p><CustomerLink customerId={candidate.customer_id} name={candidate.name} /></p>
                           {candidate.mobile ? <p className="text-xs text-text-muted">{candidate.mobile}</p> : null}
                         </div>
                         <Badge size="sm" className="flex-shrink-0">
@@ -374,7 +372,7 @@ export default async function CustomersInsightsPage({ searchParams }: CustomerIn
             )}
           </Card>
 
-          {canManageCustomers && <WinBackCampaign />}
+          {canSendMarketing && <WinBackCampaign />}
         </>
       )}
     </PageLayout>

@@ -33,7 +33,11 @@ vi.mock('@/lib/supabase/admin', () => ({
           select: () => ({
             in: (_column: string, values: string[]) => {
               state.phonesAskedFor.push(values)
-              return { order: () => ({ limit: async () => ({ data: error ? null : rows, error }) }) }
+              const chain: { order: () => typeof chain; limit: () => Promise<{ data: unknown[] | null; error: { message: string } | null }> } = {
+                order: () => chain,
+                limit: async () => ({ data: error ? null : rows, error }),
+              }
+              return chain
             },
             eq: () => ({ limit: async () => ({ data: [], error: null }) }),
           }),

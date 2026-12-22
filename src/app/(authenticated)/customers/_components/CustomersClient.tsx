@@ -1,30 +1,19 @@
 'use client'
 
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react'
-import { useRouter, usePathname } from 'next/navigation'
+import { useCallback, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import type { Customer } from '@/types/database'
 import { CustomerForm } from '@/components/features/customers/CustomerForm'
-import dynamic from 'next/dynamic'
-
-const CustomerImport = dynamic(
-  () => import('@/components/features/customers/CustomerImport').then(mod => mod.CustomerImport),
-  { ssr: false }
-)
-import type { CustomerImportOutcome } from '@/components/features/customers/CustomerImport'
 import { CustomerName } from '@/components/features/customers/CustomerName'
 import { CustomerLabelDisplay } from '@/components/features/customers/CustomerLabelDisplay'
-import type { CustomerLabelAssignment } from '@/app/actions/customer-labels'
-import type { CustomerCategoryStats, CustomerListResult } from '@/app/actions/customers'
+import { UpdateBookingContactsModal } from '@/components/features/customers/UpdateBookingContactsModal'
+import type { BookingContactOffer } from '@/services/private-bookings/contact-sync'
+import type { CustomerListResult, CustomerSmsFilter } from '@/app/actions/customers'
 import {
-  createCustomer as createCustomerAction,
   updateCustomer as updateCustomerAction,
   deleteCustomer as deleteCustomerAction,
-  importCustomers as importCustomersAction,
-  getCustomerList,
-  type CustomerSmsFilter,
 } from '@/app/actions/customers'
-
 import {
   PageLayout,
   Alert,
@@ -34,14 +23,15 @@ import {
   StatGrid,
   Badge,
   Button,
+  LinkButton,
   Avatar,
   Checkbox,
   SearchInput,
   Segmented,
-  PageLoading,
   Empty,
   ConfirmDialog,
   IconButton,
+  Modal,
   Table,
   TableHeader,
   TableBody,
@@ -50,14 +40,17 @@ import {
   TableCell,
   TablePagination,
   Icon,
+  toast,
 } from '@/ds'
-
-/* ---------- Toast helper (re-use existing) ---------- */
-import { toast } from '@/ds'
-import { UpdateBookingContactsModal } from '@/components/features/customers/UpdateBookingContactsModal'
-import type { BookingContactOffer } from '@/services/private-bookings/contact-sync'
-import { CUSTOMERS_BACK_LABEL, CUSTOMERS_NAV } from '../_shared/nav'
+import { cn } from '@/lib/utils'
+import { CUSTOMERS_NAV } from '../_shared/nav'
 import { CONTACT_CHANNEL_TONE } from '../_shared/status-ui'
+import { buildCustomerFormData, type CustomerFormValues } from '../_shared/customer-form-data'
+import {
+  buildCustomersListHref,
+  customerDetailHref,
+  type CustomersListState,
+} from '../_shared/list-url'
 
 /** The SMS filter above the list: every customer, or only those whose texts are on or off. */
 const SMS_FILTER_OPTIONS: Array<{ id: CustomerSmsFilter; label: string }> = [
@@ -66,17 +59,26 @@ const SMS_FILTER_OPTIONS: Array<{ id: CustomerSmsFilter; label: string }> = [
   { id: 'deactivated', label: 'Deactivated' },
 ]
 
+const EDIT_CUSTOMER_FORM_ID = 'customers-list-edit-customer'
+
+const NO_SELECTION: ReadonlySet<string> = new Set()
+
+function customerFullName(customer: Pick<Customer, 'first_name' | 'last_name'>): string {
+  return [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'customer'
+}
+
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 
 export interface CustomersClientProps {
-  initialData: CustomerListResult
-  initialPage: number
-  initialPageSize: number
-  initialSearch: string
-  initialSmsFilter: CustomerSmsFilter
+  /** The page of customers the server read for `listState`. */
+  data: CustomerListResult
+  /** Page, size, search and SMS filter, as read from the URL. */
+  listState: CustomersListState
   canManageCustomers: boolean
+  /** Delete anonymises the person, so it needs customers:delete (the server checks the same). */
+  canDeleteCustomers?: boolean
   canSendBulkMessages: boolean
 }
 
@@ -84,214 +86,122 @@ export interface CustomersClientProps {
 // Component
 // ---------------------------------------------------------------------------
 
+/**
+ * The customer list. The URL holds its state: every page, search and filter change is a
+ * router.replace inside a transition, so the server reads the new page while the old rows stay
+ * on screen, dimmed, instead of a spinner replacing the table. New and Import are their own
+ * routes; Edit is a Modal, the same one the customer's own page uses.
+ */
 export default function CustomersClient({
-  initialData,
-  initialPage,
-  initialPageSize,
-  initialSearch,
-  initialSmsFilter,
+  data,
+  listState,
   canManageCustomers,
+  canDeleteCustomers = false,
   canSendBulkMessages,
 }: CustomersClientProps) {
   const router = useRouter()
-  const pathname = usePathname()
+  const [isPending, startTransition] = useTransition()
 
-  const [customers, setCustomers] = useState<Customer[]>(initialData.customers)
-  // BK-163: the upcoming hires still on a customer's old details, offered after an edit here.
-  const [contactOffer, setContactOffer] = useState<{ customerId: string | null; offers: BookingContactOffer[] }>({ customerId: null, offers: [] })
-  const [totalCount, setTotalCount] = useState(initialData.totalCount)
-  const [smsActiveCount, setSmsActiveCount] = useState(initialData.smsActiveCount ?? 0)
-  const [smsDeactivatedCount, setSmsDeactivatedCount] = useState(initialData.smsDeactivatedCount ?? 0)
-  // The search and filter the tab counts above were counted for. The counts do not
-  // depend on the page, so a plain page change keeps them and asks the server for
-  // none. null means the counts held are not trustworthy (a failed load), so the
-  // next fetch counts again.
-  const tabCountsKey = useRef<string | null>(
-    initialData.error || initialData.smsActiveCount === null || initialData.smsDeactivatedCount === null
-      ? null
-      : JSON.stringify([initialSearch, initialSmsFilter])
-  )
-  const [customerPreferences, setCustomerPreferences] = useState<
-    Record<string, CustomerCategoryStats[]>
-  >(initialData.customerPreferences)
-  const [customerLabels, setCustomerLabels] = useState<
-    Record<string, CustomerLabelAssignment[]>
-  >(initialData.customerLabels)
-  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>(
-    initialData.unreadCounts
-  )
+  const { customers, totalCount, customerPreferences, customerLabels, unreadCounts } = data
+  const loadError = data.error ?? null
+  const smsActiveCount = data.smsActiveCount ?? 0
+  const smsDeactivatedCount = data.smsDeactivatedCount ?? 0
+  const { page, pageSize, smsFilter } = listState
 
-  const [searchTerm, setSearchTerm] = useState(initialSearch)
-  const [currentPage, setCurrentPage] = useState(initialPage)
-  const [pageSize, setPageSize] = useState(initialPageSize)
-  const [smsFilter, setSmsFilter] = useState<CustomerSmsFilter>(initialSmsFilter)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // The search box commits a term after its debounce. The committed term is held here so the
+  // box does not snap back while the server is still reading the new list; a change of URL from
+  // elsewhere (the sidebar link, Back) resets it.
+  const [searchTerm, setSearchTerm] = useState(listState.search)
+  const [searchFromUrl, setSearchFromUrl] = useState(listState.search)
+  if (searchFromUrl !== listState.search) {
+    setSearchFromUrl(listState.search)
+    setSearchTerm(listState.search)
+  }
 
-  // Client-side column sorting of the loaded page (list is paginated server-side,
-  // so we sort the currently loaded rows, which mirrors the previous DataTable behaviour)
-  const [sortColumn, setSortColumn] = useState<'name' | 'contact' | null>(null)
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
+  // The current list's own URL: written on every change and carried to a customer's page as
+  // returnTo, so its back button lands on the same search, filter and page.
+  const currentHref = buildCustomersListHref(listState)
 
-  // Form / UI state
-  const [showForm, setShowForm] = useState(false)
-  const [showImport, setShowImport] = useState(false)
+  // Selection belongs to the rows on screen. It is keyed by the view, so a new page, search or
+  // filter starts with nothing selected rather than texting people staff can no longer see.
+  const viewKey = currentHref
+  const [selection, setSelection] = useState<{ key: string; ids: ReadonlySet<string> }>({
+    key: viewKey,
+    ids: NO_SELECTION,
+  })
+  const selected = selection.key === viewKey ? selection.ids : NO_SELECTION
+  const visibleSelected = customers.filter((c) => selected.has(c.id))
+  const allOnPageSelected = customers.length > 0 && visibleSelected.length === customers.length
+
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
+  const [savingCustomer, setSavingCustomer] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null)
-  const [isFetching, setIsFetching] = useState(false)
-  // A failed read returns an empty list with an error. Showing that as "No customers found"
-  // told staff the database was empty, so the error is kept and shown in its place.
-  const [loadError, setLoadError] = useState<string | null>(initialData.error ?? null)
+  // BK-163: the upcoming hires still on a customer's old details, offered after an edit here.
+  const [contactOffer, setContactOffer] = useState<{ customerId: string | null; offers: BookingContactOffer[] }>({
+    customerId: null,
+    offers: [],
+  })
 
-  // URL sync
-  const pushParams = useCallback(
-    (updates: { page?: number; search?: string; deactivated?: boolean; sms?: CustomerSmsFilter; size?: number }) => {
-      const params = new URLSearchParams(window.location.search)
-      if (updates.page !== undefined) {
-        if (updates.page <= 1) params.delete('page')
-        else params.set('page', String(updates.page))
-      }
-      if (updates.search !== undefined) {
-        if (updates.search === '') params.delete('search')
-        else params.set('search', updates.search)
-      }
-      if (updates.deactivated !== undefined) {
-        if (!updates.deactivated) params.delete('deactivated')
-        else params.set('deactivated', '1')
-      }
-      if (updates.sms !== undefined) {
-        // The legacy ?deactivated=1 param is still read on load, but only one of
-        // the two should ever be in the URL at a time.
-        params.delete('deactivated')
-        if (updates.sms === 'all') params.delete('sms')
-        else params.set('sms', updates.sms)
-      }
-      if (updates.size !== undefined) {
-        if (updates.size === 50) params.delete('size')
-        else params.set('size', String(updates.size))
-      }
-      const query = params.toString()
-      const nextUrl = query ? `${pathname}?${query}` : pathname
-      window.history.replaceState(null, '', nextUrl)
+  const navigate = useCallback(
+    (next: Partial<CustomersListState>) => {
+      const href = buildCustomersListHref({ ...listState, ...next })
+      startTransition(() => {
+        router.replace(href, { scroll: false })
+      })
     },
-    [pathname]
+    [listState, router]
   )
 
-  // Data fetching
-  const fetchPage = useCallback(
-    async (opts: { page: number; size: number; search: string; smsFilter: CustomerSmsFilter; forceTabCounts?: boolean }) => {
-      setIsFetching(true)
-      const key = JSON.stringify([opts.search, opts.smsFilter])
-      // Counts are asked for on page 1, after a change of search or filter, after a save
-      // (forceTabCounts), and whenever the ones held are not known to be good.
-      const includeTabCounts = Boolean(opts.forceTabCounts) || opts.page === 1 || tabCountsKey.current !== key
-      try {
-        const result = await getCustomerList({
-          page: opts.page, pageSize: opts.size, searchTerm: opts.search, smsFilter: opts.smsFilter,
-          includeTabCounts,
-        })
-        setCustomers(result.customers)
-        setTotalCount(result.totalCount)
-        if (result.smsActiveCount !== null && result.smsDeactivatedCount !== null) {
-          setSmsActiveCount(result.smsActiveCount)
-          setSmsDeactivatedCount(result.smsDeactivatedCount)
-          tabCountsKey.current = result.error ? null : key
-        } else if (result.error) {
-          tabCountsKey.current = null
-        }
-        setCustomerPreferences(result.customerPreferences)
-        setCustomerLabels(result.customerLabels)
-        setUnreadCounts(result.unreadCounts)
-        setLoadError(result.error ?? null)
-      } catch {
-        tabCountsKey.current = null
-        setLoadError('Failed to load customers')
-      } finally {
-        setIsFetching(false)
-      }
-    },
-    []
-  )
-
-  const isFirstMount = useMemo(() => ({ value: true }), [])
-  useEffect(() => {
-    if (isFirstMount.value) { isFirstMount.value = false; return }
-    fetchPage({ page: currentPage, size: pageSize, search: searchTerm, smsFilter })
-  }, [currentPage, fetchPage, isFirstMount, pageSize, searchTerm, smsFilter])
+  const refreshList = useCallback(() => {
+    startTransition(() => {
+      router.refresh()
+    })
+  }, [router])
 
   // Filter handlers
-  const handleSearch = useCallback((term: string) => {
-    setSearchTerm(term); setCurrentPage(1); pushParams({ search: term, page: 1 })
-  }, [pushParams])
+  const handleSearch = useCallback(
+    (term: string) => {
+      setSearchTerm(term)
+      navigate({ search: term, page: 1 })
+    },
+    [navigate]
+  )
 
-  const handlePageChange = useCallback((page: number) => {
-    setCurrentPage(page); pushParams({ page })
-  }, [pushParams])
+  const handlePageChange = useCallback((nextPage: number) => navigate({ page: nextPage }), [navigate])
 
-  const handleFilterChange = useCallback((next: CustomerSmsFilter) => {
-    setSmsFilter(next); setCurrentPage(1); pushParams({ sms: next, page: 1 })
-  }, [pushParams])
-
-  const refreshCurrentPage = useCallback(() => {
-    // After a create, edit, delete or import the tab counts may have moved, so recount.
-    fetchPage({ page: currentPage, size: pageSize, search: searchTerm, smsFilter, forceTabCounts: true })
-  }, [currentPage, fetchPage, pageSize, searchTerm, smsFilter])
+  const handleFilterChange = useCallback(
+    (next: CustomerSmsFilter) => navigate({ smsFilter: next, page: 1 }),
+    [navigate]
+  )
 
   const totalPages = Math.ceil(totalCount / pageSize)
 
-  // CRUD handlers (preserved from original)
-  const handleCreateCustomer = useCallback(
-    async (customerData: Omit<Customer, 'id' | 'created_at'>) => {
-      if (!canManageCustomers) { toast.error('You do not have permission to manage customers.'); return }
-      try {
-        const formData = new FormData()
-        formData.append('first_name', customerData.first_name)
-        formData.append('last_name', customerData.last_name ?? '')
-        formData.append('mobile_number', customerData.mobile_number ?? '')
-        formData.append('default_country_code', '44')
-        if (customerData.email) formData.append('email', customerData.email)
-        const result = await createCustomerAction(formData)
-        if ('error' in result && result.error) {
-          toast.error(typeof result.error === 'string' ? result.error : 'Failed to create customer'); return
-        }
-        toast.success('Customer created successfully')
-        setShowForm(false); refreshCurrentPage()
-      } catch { toast.error('Failed to create customer') }
-    },
-    [canManageCustomers, refreshCurrentPage]
-  )
-
+  // CRUD handlers
   const handleUpdateCustomer = useCallback(
-    async (customerData: Omit<Customer, 'id' | 'created_at'>) => {
+    async (values: CustomerFormValues) => {
       if (!editingCustomer || !canManageCustomers) return
+      setSavingCustomer(true)
       try {
-        const formData = new FormData()
-        formData.append('first_name', customerData.first_name)
-        formData.append('last_name', customerData.last_name ?? '')
-        formData.append('mobile_number', customerData.mobile_number ?? '')
-        formData.append('default_country_code', '44')
-        if (customerData.email) formData.append('email', customerData.email)
-        const result = await updateCustomerAction(editingCustomer.id, formData)
+        const result = await updateCustomerAction(editingCustomer.id, buildCustomerFormData(values))
         if ('error' in result && result.error) {
-          toast.error(typeof result.error === 'string' ? result.error : 'Failed to update customer'); return
+          toast.error(typeof result.error === 'string' ? result.error : 'Failed to update customer')
+          return
         }
-        toast.success('Customer updated successfully')
+        toast.success('Customer updated')
         // BK-163: offer, here, to update the upcoming hires still on the old details.
         setContactOffer({
           customerId: editingCustomer.id,
           offers: 'privateBookingsWithOldContact' in result ? result.privateBookingsWithOldContact ?? [] : [],
         })
-        setEditingCustomer(null); setShowForm(false); refreshCurrentPage()
-      } catch { toast.error('Failed to update customer') }
+        setEditingCustomer(null)
+        refreshList()
+      } catch {
+        toast.error('Failed to update customer')
+      } finally {
+        setSavingCustomer(false)
+      }
     },
-    [canManageCustomers, editingCustomer, refreshCurrentPage]
-  )
-
-  const handleDeleteCustomer = useCallback(
-    async (customer: Customer) => {
-      if (!canManageCustomers) { toast.error('You do not have permission.'); return }
-      setDeleteTarget(customer)
-    },
-    [canManageCustomers]
+    [canManageCustomers, editingCustomer, refreshList]
   )
 
   const confirmDelete = useCallback(async () => {
@@ -306,149 +216,92 @@ export default function CustomersClient({
       } else {
         toast.success('Customer deleted. Their details are removed and their opt-outs kept.')
       }
-      refreshCurrentPage()
+      refreshList()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to delete customer')
-    } finally { setDeleteTarget(null) }
-  }, [deleteTarget, refreshCurrentPage])
+    } finally {
+      setDeleteTarget(null)
+    }
+  }, [deleteTarget, refreshList])
 
-  // Returns the outcome rather than toasting it: CustomerImport owns the import
-  // UI and reports the real result, so reporting here as well would double up
-  // and, previously, claim success even when nothing was written.
-  const handleImportCustomers = useCallback(
-    async (customersData: Omit<Customer, 'id' | 'created_at'>[]): Promise<CustomerImportOutcome> => {
-      if (!canManageCustomers) {
-        return { success: false, error: 'You do not have permission to import customers.' }
-      }
-      try {
-        const result = await importCustomersAction(
-          customersData.map(c => ({
-            first_name: c.first_name, last_name: c.last_name ?? '', mobile_number: c.mobile_number ?? '', email: c.email ?? undefined,
-          }))
-        )
-        if ('error' in result && result.error) {
-          return { success: false, error: typeof result.error === 'string' ? result.error : 'Failed to import customers' }
-        }
-        if (!('success' in result) || !result.success) {
-          return { success: false, error: 'Failed to import customers' }
-        }
-        const skippedTotal = (result.skippedInvalid ?? 0) + (result.skippedDuplicateInFile ?? 0) + (result.skippedExisting ?? 0)
-        setShowImport(false)
-        refreshCurrentPage()
-        return { success: true, created: result.created ?? 0, skipped: skippedTotal }
-      } catch {
-        return { success: false, error: 'Failed to import customers' }
-      }
+  const closeEdit = useCallback(() => {
+    if (savingCustomer) return
+    setEditingCustomer(null)
+  }, [savingCustomer])
+
+  // Selection
+  const toggleSel = useCallback(
+    (id: string) => {
+      setSelection((prev) => {
+        const next = new Set(prev.key === viewKey ? prev.ids : NO_SELECTION)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return { key: viewKey, ids: next }
+      })
     },
-    [canManageCustomers, refreshCurrentPage]
+    [viewKey]
   )
 
-  const openCreateCustomer = useCallback(() => {
-    if (!canManageCustomers) { toast.error('No permission.'); return }
-    setEditingCustomer(null); setShowForm(true)
-  }, [canManageCustomers])
-
-  const openImportCustomers = useCallback(() => {
-    if (!canManageCustomers) { toast.error('No permission.'); return }
-    setShowImport(true)
-  }, [canManageCustomers])
-
-  const startEditCustomer = useCallback((customer: Customer) => {
-    if (!canManageCustomers) { toast.error('No permission.'); return }
-    setEditingCustomer(customer); setShowForm(true)
-  }, [canManageCustomers])
-
-  // Toggle selection
-  const toggleSel = useCallback((id: string) => {
-    setSelected(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id); else next.add(id)
-      return next
-    })
-  }, [])
-
   const toggleAll = useCallback(() => {
-    setSelected(prev =>
-      prev.size === customers.length ? new Set() : new Set(customers.map(c => c.id))
-    )
-  }, [customers])
+    setSelection({
+      key: viewKey,
+      ids: allOnPageSelected ? NO_SELECTION : new Set(customers.map((c) => c.id)),
+    })
+  }, [allOnPageSelected, customers, viewKey])
 
   const openBulkSmsForSelected = useCallback(() => {
-    if (selected.size === 0) return
-
+    if (visibleSelected.length === 0) return
     const params = new URLSearchParams()
-    params.set('customerIds', Array.from(selected).join(','))
+    params.set('customerIds', visibleSelected.map((c) => c.id).join(','))
     router.push(`/messages/bulk?${params.toString()}`)
-  }, [router, selected])
+  }, [router, visibleSelected])
 
-  // Toggle sort: same column flips direction, new column starts ascending
-  const handleSort = useCallback((column: 'name' | 'contact') => {
-    setSortColumn(prev => {
-      if (prev === column) {
-        setSortDirection(d => (d === 'asc' ? 'desc' : 'asc'))
-        return prev
-      }
-      setSortDirection('asc')
-      return column
-    })
-  }, [])
+  const hasFilters = Boolean(listState.search) || smsFilter !== 'all'
 
-  // Sorted view of the currently loaded page
-  const sortedCustomers = useMemo(() => {
-    if (!sortColumn) return customers
-    const sortKey = (customer: Customer) => {
-      if (sortColumn === 'name') {
-        return [customer.first_name, customer.last_name].filter(Boolean).join(' ').toLowerCase()
-      }
-      return (customer.mobile_number || customer.email || '').toLowerCase()
-    }
-    const dir = sortDirection === 'asc' ? 1 : -1
-    return [...customers].sort((a, b) => sortKey(a).localeCompare(sortKey(b)) * dir)
-  }, [customers, sortColumn, sortDirection])
-
-  const closeForm = useCallback(() => {
-    setShowForm(false); setEditingCustomer(null)
-  }, [])
-
-  // --- Form/Import subviews ---
-  // Both stay on /customers (no route of their own), so the back button returns to the list
-  // in place rather than navigating. They are child pages, so they show the back button and
-  // not the Customers tab row.
-  if (showForm || editingCustomer) {
+  const rowActions = (customer: Customer) => {
+    const name = customerFullName(customer)
     return (
-      <PageLayout
-        title={editingCustomer ? 'Edit Customer' : 'New Customer'}
-        subtitle={editingCustomer ? "Update this customer's name and contact details" : 'Create a new customer'}
-        backButton={{ label: CUSTOMERS_BACK_LABEL, onBack: closeForm }}
-        containerSize="md"
-      >
-        <CustomerForm
-          framed
-          customer={editingCustomer ?? undefined}
-          onSubmit={editingCustomer ? handleUpdateCustomer : handleCreateCustomer}
-          onCancel={closeForm}
+      <div className="flex flex-shrink-0 items-center gap-1">
+        <IconButton
+          icon={<Icon name="edit" size={14} />}
+          label={`Edit ${name}`}
+          size="sm"
+          onClick={() => setEditingCustomer(customer)}
         />
-      </PageLayout>
+        {canDeleteCustomers && (
+          <IconButton
+            icon={<Icon name="trash" size={14} />}
+            label={`Delete ${name}`}
+            size="sm"
+            variant="danger"
+            onClick={() => setDeleteTarget(customer)}
+          />
+        )}
+      </div>
     )
   }
 
-  if (showImport) {
-    return (
-      <PageLayout
-        title="Import Customers"
-        subtitle="Import multiple customers from a CSV file"
-        backButton={{ label: CUSTOMERS_BACK_LABEL, onBack: () => setShowImport(false) }}
-      >
-        <CustomerImport
-          onImportComplete={handleImportCustomers}
-          onCancel={() => setShowImport(false)}
-          existingCustomers={customers}
-        />
-      </PageLayout>
-    )
-  }
+  const preferenceBadges = (customerId: string) =>
+    customerPreferences[customerId]?.slice(0, 2).map((pref) => (
+      <Badge key={pref.category_id} tone="success">
+        {pref.event_categories.name}
+        {pref.times_attended > 1 && <span className="ml-0.5">x{pref.times_attended}</span>}
+      </Badge>
+    ))
 
-  // --- Main list view ---
+  const morePreferences = (customerId: string) =>
+    (customerPreferences[customerId]?.length ?? 0) > 2 ? (
+      <span className="text-xs text-text-soft">+{customerPreferences[customerId].length - 2}</span>
+    ) : null
+
+  // CustomerLink (@/ds) is not used for the name: it cannot carry returnTo or the loyalty star
+  // CustomerName draws, so the row keeps a plain Link to the same place.
+  const nameLink = (customer: Customer, className: string) => (
+    <Link href={customerDetailHref(customer.id, currentHref)} className={className}>
+      <CustomerName customer={customer} />
+    </Link>
+  )
+
   return (
     <PageLayout
       title="Customers"
@@ -458,10 +311,12 @@ export default function CustomersClient({
       headerActions={
         canManageCustomers ? (
           <>
-            <Button variant="secondary" size="sm" onClick={openImportCustomers}>Import Customers</Button>
-            <Button variant="primary" size="sm" icon={<Icon name="plus" size={16} />} onClick={openCreateCustomer}>
+            <LinkButton href="/customers/import" variant="secondary" size="sm">
+              Import Customers
+            </LinkButton>
+            <LinkButton href="/customers/new" variant="primary" size="sm" icon={<Icon name="plus" size={16} />}>
               New Customer
-            </Button>
+            </LinkButton>
           </>
         ) : undefined
       }
@@ -476,9 +331,7 @@ export default function CustomersClient({
         </StatGrid>
       )}
 
-      {/* Search and the SMS filter sit directly above the list they filter. Each filter option
-          maps to its own query: All and SMS Active used to collapse into one boolean and run
-          the identical query. */}
+      {/* Search and the SMS filter sit directly above the list they filter. */}
       <div className="flex flex-wrap items-end gap-3">
         <SearchInput
           value={searchTerm}
@@ -495,9 +348,9 @@ export default function CustomersClient({
           onChange={(id) => handleFilterChange(id as CustomerSmsFilter)}
         />
         <div className="flex-1" />
-        {selected.size > 0 ? (
+        {visibleSelected.length > 0 ? (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-text-muted">{selected.size} selected</span>
+            <span className="text-xs text-text-muted">{visibleSelected.length} selected on this page</span>
             {canSendBulkMessages && (
               <Button size="sm" icon={<Icon name="message" size={14} />} onClick={openBulkSmsForSelected}>
                 SMS
@@ -511,200 +364,193 @@ export default function CustomersClient({
         )}
       </div>
 
-      {loadError && !isFetching ? (
+      {loadError ? (
         <Alert tone="danger" title="Could not load customers">
           {loadError}
           <div className="mt-3">
-            <Button variant="secondary" size="sm" onClick={refreshCurrentPage}>
+            <Button variant="secondary" size="sm" onClick={refreshList} loading={isPending}>
               Try Again
             </Button>
           </div>
         </Alert>
       ) : (
-      <Card padding="none">
-        {isFetching ? (
-          <CardBody>
-            <PageLoading inline label="Loading customers" />
-          </CardBody>
-        ) : customers.length === 0 ? (
-          <CardBody>
-            <Empty
-              size="sm"
-              title={searchTerm || smsFilter !== 'all' ? 'No customers match these filters' : 'No customers yet'}
-              description={
-                searchTerm || smsFilter !== 'all'
-                  ? 'Try a different search or SMS filter, or add a new customer.'
-                  : 'Customers appear here once they book or are added.'
-              }
-              action={
-                canManageCustomers ? (
-                  <Button size="sm" onClick={openCreateCustomer}>New Customer</Button>
-                ) : undefined
-              }
-            />
-          </CardBody>
-        ) : (
-          <>
-            {/* Desktop table (>=768px) */}
-            <div className="hidden md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-9">
-                    <Checkbox aria-label="Select all" checked={selected.size === customers.length && customers.length > 0} onChange={toggleAll} />
-                  </TableHead>
-                  <TableHead
-                    sortable
-                    sortDirection={sortColumn === 'name' ? sortDirection : null}
-                    onSort={() => handleSort('name')}
-                  >
-                    Customer
-                  </TableHead>
-                  <TableHead>Labels</TableHead>
-                  <TableHead>Preferences</TableHead>
-                  <TableHead
-                    sortable
-                    sortDirection={sortColumn === 'contact' ? sortDirection : null}
-                    onSort={() => handleSort('contact')}
-                  >
-                    Contact
-                  </TableHead>
-                  {canManageCustomers && <TableHead className="w-20" />}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {sortedCustomers.map(customer => (
-                  <TableRow key={customer.id}>
-                    <TableCell>
-                      <Checkbox aria-label="Select customer" checked={selected.has(customer.id)} onChange={() => toggleSel(customer.id)} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar name={`${customer.first_name} ${customer.last_name || ''}`} size="md" />
-                        <div>
-                          <Link href={`/customers/${customer.id}`} className="text-ui font-semibold text-text-strong hover:text-primary">
-                            <CustomerName customer={customer} />
-                          </Link>
-                          {unreadCounts[customer.id] > 0 && (
-                            <Badge tone="primary" className="ml-1.5">{unreadCounts[customer.id]}</Badge>
-                          )}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        <CustomerLabelDisplay assignments={customerLabels[customer.id] || []} />
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {customerPreferences[customer.id]?.length ? (
-                        <div className="flex flex-wrap gap-1">
-                          {customerPreferences[customer.id].slice(0, 2).map(pref => (
-                            <Badge key={pref.category_id} tone="success">
-                              {pref.event_categories.name}
-                              {pref.times_attended > 1 && <span className="ml-0.5">x{pref.times_attended}</span>}
-                            </Badge>
-                          ))}
-                          {customerPreferences[customer.id].length > 2 && (
-                            <span className="text-xs text-text-soft">+{customerPreferences[customer.id].length - 2}</span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-text-soft">--</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-meta text-text-muted">
-                        {customer.mobile_number || '--'}
-                        {customer.email && <div>{customer.email}</div>}
-                      </div>
-                      {customer.sms_opt_in === false && <Badge tone={CONTACT_CHANNEL_TONE.inactive}>SMS off</Badge>}
-                    </TableCell>
-                    {canManageCustomers && (
-                      <TableCell>
-                        <div className="flex items-center gap-1">
-                          <IconButton icon={<Icon name="edit" size={14} />} label="Edit" size="sm" onClick={() => startEditCustomer(customer)} />
-                          <IconButton icon={<Icon name="trash" size={14} />} label="Delete" size="sm" variant="danger" onClick={() => handleDeleteCustomer(customer)} />
-                        </div>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            </div>
-
-            {/* Mobile cards (<768px): stacked version of the list table */}
-            <div className="divide-y divide-border md:hidden">
-              {sortedCustomers.map(customer => (
-                <div key={customer.id} className="flex gap-3 p-3">
-                  <Checkbox
-                    aria-label="Select customer"
-                    checked={selected.has(customer.id)}
-                    onChange={() => toggleSel(customer.id)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start gap-2.5">
-                      <Avatar name={`${customer.first_name} ${customer.last_name || ''}`} size="md" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Link href={`/customers/${customer.id}`} className="text-sm font-semibold text-text-strong hover:text-primary">
-                            <CustomerName customer={customer} />
-                          </Link>
-                          {unreadCounts[customer.id] > 0 && (
-                            <Badge tone="primary">{unreadCounts[customer.id]}</Badge>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-xs text-text-muted">
-                          {customer.mobile_number || '--'}
-                        </div>
-                        {customer.email && (
-                          <div className="text-xs text-text-muted break-all">{customer.email}</div>
-                        )}
-                        {customer.sms_opt_in === false && (
-                          <Badge tone={CONTACT_CHANNEL_TONE.inactive} className="mt-1">SMS off</Badge>
-                        )}
-                      </div>
-                      {canManageCustomers && (
-                        <div className="flex flex-shrink-0 items-center gap-1">
-                          <IconButton icon={<Icon name="edit" size={14} />} label="Edit" size="sm" onClick={() => startEditCustomer(customer)} />
-                          <IconButton icon={<Icon name="trash" size={14} />} label="Delete" size="sm" variant="danger" onClick={() => handleDeleteCustomer(customer)} />
-                        </div>
-                      )}
-                    </div>
-
-                    {(customerLabels[customer.id]?.length || customerPreferences[customer.id]?.length) ? (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        <CustomerLabelDisplay assignments={customerLabels[customer.id] || []} />
-                        {customerPreferences[customer.id]?.slice(0, 2).map(pref => (
-                          <Badge key={pref.category_id} tone="success">
-                            {pref.event_categories.name}
-                            {pref.times_attended > 1 && <span className="ml-0.5">x{pref.times_attended}</span>}
-                          </Badge>
-                        ))}
-                        {(customerPreferences[customer.id]?.length ?? 0) > 2 && (
-                          <span className="text-xs text-text-soft">+{customerPreferences[customer.id].length - 2}</span>
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
+        <Card padding="none">
+          {/* While the next page is read the current rows stay, dimmed, so the table does not jump. */}
+          <div
+            aria-busy={isPending || undefined}
+            className={cn('transition-opacity', isPending && 'pointer-events-none opacity-60')}
+          >
+            {customers.length === 0 ? (
+              <CardBody>
+                <Empty
+                  size="sm"
+                  title={hasFilters ? 'No customers match these filters' : 'No customers yet'}
+                  description={
+                    hasFilters
+                      ? 'Try a different search or SMS filter, or add a new customer.'
+                      : 'Customers appear here once they book or are added.'
+                  }
+                  action={
+                    canManageCustomers ? (
+                      <LinkButton href="/customers/new" size="sm">New Customer</LinkButton>
+                    ) : undefined
+                  }
+                />
+              </CardBody>
+            ) : (
+              <>
+                {/* Desktop table (>=768px) */}
+                <div className="hidden md:block">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-9">
+                          <Checkbox
+                            aria-label="Select all customers on this page"
+                            touchTarget
+                            checked={allOnPageSelected}
+                            onChange={toggleAll}
+                          />
+                        </TableHead>
+                        <TableHead>Customer</TableHead>
+                        <TableHead>Labels</TableHead>
+                        <TableHead>Preferences</TableHead>
+                        <TableHead>Contact</TableHead>
+                        {canManageCustomers && <TableHead className="w-20" />}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {customers.map((customer) => (
+                        <TableRow key={customer.id}>
+                          <TableCell>
+                            <Checkbox
+                              aria-label={`Select ${customerFullName(customer)}`}
+                              touchTarget
+                              checked={selected.has(customer.id)}
+                              onChange={() => toggleSel(customer.id)}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2.5">
+                              <Avatar name={customerFullName(customer)} size="md" />
+                              <div>
+                                {nameLink(customer, 'text-ui font-semibold text-text-strong hover:text-primary')}
+                                {unreadCounts[customer.id] > 0 && (
+                                  <Badge tone="primary" className="ml-1.5">{unreadCounts[customer.id]}</Badge>
+                                )}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <CustomerLabelDisplay assignments={customerLabels[customer.id] || []} />
+                          </TableCell>
+                          <TableCell>
+                            {customerPreferences[customer.id]?.length ? (
+                              <div className="flex flex-wrap gap-1">
+                                {preferenceBadges(customer.id)}
+                                {morePreferences(customer.id)}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-text-soft">--</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="text-meta text-text-muted">
+                              {customer.mobile_number || '--'}
+                              {customer.email && <div>{customer.email}</div>}
+                            </div>
+                            {customer.sms_opt_in === false && <Badge tone={CONTACT_CHANNEL_TONE.inactive}>SMS off</Badge>}
+                          </TableCell>
+                          {canManageCustomers && <TableCell>{rowActions(customer)}</TableCell>}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
-              ))}
-            </div>
+
+                {/* Mobile cards (<768px): stacked version of the list table */}
+                <div className="divide-y divide-border md:hidden">
+                  {customers.map((customer) => (
+                    <div key={customer.id} className="flex gap-3.5 p-3">
+                      <Checkbox
+                        aria-label={`Select ${customerFullName(customer)}`}
+                        touchTarget
+                        checked={selected.has(customer.id)}
+                        onChange={() => toggleSel(customer.id)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start gap-2.5">
+                          <Avatar name={customerFullName(customer)} size="md" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {nameLink(customer, 'text-sm font-semibold text-text-strong hover:text-primary')}
+                              {unreadCounts[customer.id] > 0 && (
+                                <Badge tone="primary">{unreadCounts[customer.id]}</Badge>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-xs text-text-muted">{customer.mobile_number || '--'}</div>
+                            {customer.email && (
+                              <div className="text-xs text-text-muted break-all">{customer.email}</div>
+                            )}
+                            {customer.sms_opt_in === false && (
+                              <Badge tone={CONTACT_CHANNEL_TONE.inactive} className="mt-1">SMS off</Badge>
+                            )}
+                          </div>
+                          {canManageCustomers && rowActions(customer)}
+                        </div>
+
+                        {customerLabels[customer.id]?.length || customerPreferences[customer.id]?.length ? (
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            <CustomerLabelDisplay assignments={customerLabels[customer.id] || []} />
+                            {preferenceBadges(customer.id)}
+                            {morePreferences(customer.id)}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
 
             {totalPages > 1 && (
               <TablePagination
-                page={currentPage}
+                page={page}
                 totalPages={totalPages}
                 totalItems={totalCount}
                 pageSize={pageSize}
                 onPageChange={handlePageChange}
               />
             )}
-          </>
-        )}
-      </Card>
+          </div>
+        </Card>
       )}
+
+      <Modal
+        open={editingCustomer !== null}
+        onClose={closeEdit}
+        title="Edit Customer"
+        footer={
+          <>
+            <Button variant="secondary" type="button" onClick={closeEdit} disabled={savingCustomer}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form={EDIT_CUSTOMER_FORM_ID} loading={savingCustomer}>
+              Save Changes
+            </Button>
+          </>
+        }
+      >
+        {editingCustomer && (
+          <CustomerForm
+            key={editingCustomer.id}
+            formId={EDIT_CUSTOMER_FORM_ID}
+            customer={editingCustomer}
+            onSubmit={handleUpdateCustomer}
+            onCancel={closeEdit}
+          />
+        )}
+      </Modal>
 
       {/* Delete confirmation.
           deleteCustomer anonymises the record through the shared erasure path and refuses while

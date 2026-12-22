@@ -4,6 +4,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { loadEventIdsClosedByWholePubHire } from '@/services/private-bookings/night-clashes';
 import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth';
 import { eventToSchema } from '@/lib/api/schema';
+import { EVENT_LIST_COLUMNS } from '@/lib/api/event-columns';
+import { isDateFilterValue, isUuid } from '@/lib/api/query-params';
 import { buildEventImageFields } from '@/lib/api/eventImageFields';
 import { getTodayIsoDate } from '@/lib/dateUtils';
 import { resolveStatusFilters } from '@/lib/events/status-filters';
@@ -59,7 +61,7 @@ function normaliseCategoryRow(raw: unknown): EventCategoryRow | null {
 export async function OPTIONS(request: NextRequest) {
   return createCorsPreflightResponse({
     request,
-    methods: 'GET, POST, OPTIONS',
+    methods: 'GET, OPTIONS',
     allowedHeaders: 'Content-Type, Authorization, X-API-Key',
   });
 }
@@ -95,6 +97,18 @@ export async function GET(_request: NextRequest) {
     const rawOffset = parseInt(searchParams.get('offset') || '0', 10);
     const offset = Number.isNaN(rawOffset) ? 0 : Math.max(rawOffset, 0);
 
+    // A value Postgres cannot read is the caller's mistake, so a 400 rather than the database
+    // error (and 500) it used to become.
+    if (fromDate && !isDateFilterValue(fromDate)) {
+      return createErrorResponse('from_date must be a date in the form YYYY-MM-DD', 'VALIDATION_ERROR', 400);
+    }
+    if (toDate && !isDateFilterValue(toDate)) {
+      return createErrorResponse('to_date must be a date in the form YYYY-MM-DD', 'VALIDATION_ERROR', 400);
+    }
+    if (categoryId && !isUuid(categoryId)) {
+      return createErrorResponse('category_id must be a category id (uuid)', 'VALIDATION_ERROR', 400);
+    }
+
     const supabase = createAdminClient();
     const { statuses, applyAvailabilityFilter, emptyResult } = resolveStatusFilters(status, availableOnly);
 
@@ -115,7 +129,7 @@ export async function GET(_request: NextRequest) {
     let query = supabase
       .from('events')
       .select(`
-        *,
+        ${EVENT_LIST_COLUMNS},
         category:event_categories(
           id,
           name,
@@ -142,6 +156,10 @@ export async function GET(_request: NextRequest) {
     }
     if (applyAvailabilityFilter) {
       query = query.or('event_status.is.null,event_status.not.in.(sold_out,cancelled,draft)');
+    } else if (!statuses && !status) {
+      // No status asked for: never list a draft, which is not public yet. An explicit
+      // status=all still lists every status, as before.
+      query = query.or('event_status.is.null,event_status.neq.draft');
     }
 
     if (fromDate) {
@@ -170,24 +188,43 @@ export async function GET(_request: NextRequest) {
       return createErrorResponse('Failed to fetch events', 'DATABASE_ERROR', 500);
     }
 
-    const eventIds = (events || []).map((event: any) => event.id).filter(Boolean)
+    const eventIds = (events || []).map((event) => event.id).filter(Boolean)
     const capacityByEventId = new Map<string, EventCapacityRow>()
 
-    if (eventIds.length > 0) {
-      const { data: capacityRows, error: capacityError } = await supabase.rpc(
-        'get_event_capacity_snapshot_v05',
-        { p_event_ids: eventIds }
-      )
+    // The four reads below depend only on the page of event ids, so they run together rather
+    // than one after another.
+    const [capacityResult, closedByWholePubHire, whatsappGroupLinks, ticketTypesResult] = await Promise.all([
+      eventIds.length > 0
+        ? supabase.rpc('get_event_capacity_snapshot_v05', { p_event_ids: eventIds })
+        : Promise.resolve({ data: [], error: null }),
+      // Owner decision D24: a whole-pub private hire stops ticket sales for an event it overlaps,
+      // so the website stops offering it. The booking function refuses such a booking whatever
+      // this says, so a failed read here only leaves the button showing.
+      loadEventIdsClosedByWholePubHire(eventIds, supabase),
+      loadWhatsAppGroupLinks(supabase),
+      // Multiple ticket options (feature-flagged, same gate as the detail route).
+      // Loaded for the whole page in ONE query: without this a list-sourced event
+      // with several differently-priced types advertises a single price, because
+      // the website only ever sees ticket_types from the detail endpoint.
+      eventTicketTypesEnabled() && eventIds.length > 0
+        ? supabase
+            .from('event_ticket_types')
+            .select('id, event_id, name, description, base_price, capacity, sort_order, is_active')
+            .in('event_id', eventIds)
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('created_at', { ascending: true })
+        : null,
+    ])
 
-      if (capacityError) {
-        logger.error('Failed to load event capacity snapshot', {
-          metadata: { error: capacityError.message }
-        })
-        return createErrorResponse('Event availability is temporarily unavailable', 'AVAILABILITY_UNAVAILABLE', 503)
-      } else if (Array.isArray(capacityRows)) {
-        for (const row of capacityRows as EventCapacityRow[]) {
-          capacityByEventId.set(row.event_id, row)
-        }
+    if (capacityResult.error) {
+      logger.error('Failed to load event capacity snapshot', {
+        metadata: { error: capacityResult.error.message }
+      })
+      return createErrorResponse('Event availability is temporarily unavailable', 'AVAILABILITY_UNAVAILABLE', 503)
+    } else if (Array.isArray(capacityResult.data)) {
+      for (const row of capacityResult.data as EventCapacityRow[]) {
+        capacityByEventId.set(row.event_id, row)
       }
     }
 
@@ -195,26 +232,10 @@ export async function GET(_request: NextRequest) {
       return createErrorResponse('Event availability is temporarily unavailable', 'AVAILABILITY_UNAVAILABLE', 503)
     }
 
-    // Owner decision D24: a whole-pub private hire stops ticket sales for an event it overlaps, so
-    // the website stops offering it. The booking function refuses such a booking whatever this
-    // says, so a failed read here only leaves the button showing.
-    const closedByWholePubHire = await loadEventIdsClosedByWholePubHire(eventIds, supabase)
-    const whatsappGroupLinks = await loadWhatsAppGroupLinks(supabase)
-
-    // Multiple ticket options (feature-flagged, same gate as the detail route).
-    // Loaded for the whole page in ONE query: without this a list-sourced event
-    // with several differently-priced types advertises a single price, because
-    // the website only ever sees ticket_types from the detail endpoint.
     const ticketTypeRowsByEventId = new Map<string, EventTicketTypeRow[]>()
 
-    if (eventTicketTypesEnabled() && eventIds.length > 0) {
-      const { data: ticketTypeRows, error: ticketTypesError } = await supabase
-        .from('event_ticket_types')
-        .select('id, event_id, name, description, base_price, capacity, sort_order, is_active')
-        .in('event_id', eventIds)
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true })
+    if (ticketTypesResult) {
+      const { data: ticketTypeRows, error: ticketTypesError } = ticketTypesResult
 
       if (ticketTypesError) {
         logger.warn('Failed to load event ticket types for the events list', {

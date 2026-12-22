@@ -20626,6 +20626,7 @@ export type Database = {
           linked_shift_id: string | null
           manager_note: string | null
           notes: string | null
+          pay_outside_rota: boolean
           premium_end_at: string | null
           premium_reason: string | null
           premium_start_at: string | null
@@ -20650,6 +20651,7 @@ export type Database = {
           linked_shift_id?: string | null
           manager_note?: string | null
           notes?: string | null
+          pay_outside_rota?: boolean
           premium_end_at?: string | null
           premium_reason?: string | null
           premium_start_at?: string | null
@@ -20673,6 +20675,7 @@ export type Database = {
           linked_shift_id?: string | null
           manager_note?: string | null
           notes?: string | null
+          pay_outside_rota?: boolean
           premium_end_at?: string | null
           premium_reason?: string | null
           premium_start_at?: string | null

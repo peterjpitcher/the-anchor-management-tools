@@ -73,12 +73,22 @@ describe('deleteCustomer action', () => {
     expect(mockedAudit).not.toHaveBeenCalled()
   })
 
-  it('still needs customers manage', async () => {
+  it('needs customers delete', async () => {
     mockedPermission.mockResolvedValue(false)
 
     const result = await deleteCustomer('customer-1')
 
     expect(result).toEqual({ error: 'Insufficient permissions' })
+    expect(mockedDelete).not.toHaveBeenCalled()
+  })
+
+  it('refuses customers manage without customers delete', async () => {
+    mockedPermission.mockImplementation(async (_module: string, action: string) => action === 'manage')
+
+    const result = await deleteCustomer('customer-1')
+
+    expect(result).toEqual({ error: 'Insufficient permissions' })
+    expect(mockedPermission).toHaveBeenCalledWith('customers', 'delete', 'user-1')
     expect(mockedDelete).not.toHaveBeenCalled()
   })
 })
