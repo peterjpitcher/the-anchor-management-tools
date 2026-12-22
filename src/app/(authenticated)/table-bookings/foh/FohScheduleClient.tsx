@@ -528,6 +528,10 @@ export function FohScheduleClient({
   const partySizeEditBookingType = partySizeEditBookingId && liveSelectedBooking?.id === partySizeEditBookingId
     ? liveSelectedBooking.booking_type
     : null
+  // Its current size too, so a booking already above the typo guard can still be reduced.
+  const partySizeEditCurrentSize = partySizeEditBookingId && liveSelectedBooking?.id === partySizeEditBookingId
+    ? liveSelectedBooking.party_size ?? null
+    : null
 
   // --- Change time ---
   //
@@ -632,7 +636,7 @@ export function FohScheduleClient({
   // memoised modals get stable props.
   const miniModalActions = {
     confirmPartySizeEdit: (submittedValue: string) => {
-      const parsed = parseStaffPartySizeInput(submittedValue, partySizeEditBookingType)
+      const parsed = parseStaffPartySizeInput(submittedValue, partySizeEditBookingType, { currentPartySize: partySizeEditCurrentSize })
       if (!parsed.ok) { setMiniModalError(parsed.message); return }
       const nextSize = parsed.value
       const bid = partySizeEditBookingId
@@ -830,7 +834,7 @@ export function FohScheduleClient({
 
       <FohPartySizeModal
         bookingId={partySizeEditBookingId}
-        maxPartySize={staffPartySizeInputMax(partySizeEditBookingType)}
+        maxPartySize={staffPartySizeInputMax(partySizeEditBookingType, { currentPartySize: partySizeEditCurrentSize })}
         onCoursesChange={setChristmasPartyChange}
         open={partySizeEditOpen}
         bookingActionInFlight={bookingActionInFlight}

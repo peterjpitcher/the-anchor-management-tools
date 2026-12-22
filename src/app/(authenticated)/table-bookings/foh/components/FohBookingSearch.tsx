@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, SearchInput } from '@/ds'
 import { cn } from '@/lib/utils'
 import { formatDateInLondon } from '@/lib/dateUtils'
@@ -47,28 +47,51 @@ export const FohBookingSearch = React.memo(function FohBookingSearch({
   const [otherDates, setOtherDates] = useState<
     { query: string; state: 'loading' } | { query: string; state: 'done'; results: FohBookingLookupResult[] } | { query: string; state: 'failed'; message: string } | null
   >(null)
-  // A different query forgets the last any-date answer.
+  // The query as typed now, for an any-date answer that arrives after it changed.
+  const queryRef = useRef(query)
+  queryRef.current = query
+  const lookupAbortRef = useRef<AbortController | null>(null)
+  // A different query forgets the last any-date answer and drops a lookup still in flight.
   useEffect(() => {
     setOtherDates((current) => (current && current.query !== query ? null : current))
+    if (lookupAbortRef.current) {
+      lookupAbortRef.current.abort()
+      lookupAbortRef.current = null
+    }
   }, [query])
+  useEffect(() => () => lookupAbortRef.current?.abort(), [])
+  // Never show an answer for a query other than the one in the box.
+  const currentOtherDates = otherDates && otherDates.query === query ? otherDates : null
 
   async function lookUpOtherDates() {
     const asked = query
+    lookupAbortRef.current?.abort()
+    const controller = new AbortController()
+    lookupAbortRef.current = controller
+    // Only an answer to the query still in the box may be stored.
+    const settle = (next: NonNullable<typeof otherDates>) => {
+      if (controller.signal.aborted || queryRef.current !== asked) return
+      setOtherDates(next)
+    }
     setOtherDates({ query: asked, state: 'loading' })
     try {
-      const response = await fetch(`/api/foh/booking-lookup?q=${encodeURIComponent(asked.trim())}`, { cache: 'no-store' })
+      const response = await fetch(`/api/foh/booking-lookup?q=${encodeURIComponent(asked.trim())}`, { cache: 'no-store', signal: controller.signal })
       const payload = await response.json().catch(() => null) as { data?: FohBookingLookupResult[]; error?: string } | null
       if (!response.ok || !Array.isArray(payload?.data)) {
-        setOtherDates({ query: asked, state: 'failed', message: payload?.error || 'Could not search other dates. Try again.' })
+        settle({ query: asked, state: 'failed', message: payload?.error || 'Could not search other dates. Try again.' })
         return
       }
-      setOtherDates({ query: asked, state: 'done', results: payload.data })
+      settle({ query: asked, state: 'done', results: payload.data })
     } catch {
-      setOtherDates({ query: asked, state: 'failed', message: 'Could not search other dates. Try again.' })
+      settle({ query: asked, state: 'failed', message: 'Could not search other dates. Try again.' })
+    } finally {
+      if (lookupAbortRef.current === controller) lookupAbortRef.current = null
     }
   }
 
   function clear() {
+    lookupAbortRef.current?.abort()
+    lookupAbortRef.current = null
     setQuery('')
     setOtherDates(null)
   }
@@ -130,14 +153,14 @@ export const FohBookingSearch = React.memo(function FohBookingSearch({
           )}
           {offerOtherDates && (
             <div className="border-t border-border px-3 py-2">
-              {otherDates?.state === 'done' ? (
-                otherDates.results.length === 0 ? (
+              {currentOtherDates?.state === 'done' ? (
+                currentOtherDates.results.length === 0 ? (
                   <p className="text-sm text-text-muted">No booking found on any date.</p>
                 ) : (
                   <>
                     <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Any date</p>
                     <ul aria-label="Bookings on any date">
-                      {otherDates.results.map((found) => (
+                      {currentOtherDates.results.map((found) => (
                         <li key={found.id}>
                           <Button
                             type="button"
@@ -168,15 +191,15 @@ export const FohBookingSearch = React.memo(function FohBookingSearch({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  loading={otherDates?.state === 'loading'}
+                  loading={currentOtherDates?.state === 'loading'}
                   onClick={() => void lookUpOtherDates()}
                   className="min-h-touch w-full"
                 >
                   Search all dates
                 </Button>
               )}
-              {otherDates?.state === 'failed' && (
-                <p className="mt-1 text-sm text-danger-fg" role="alert">{otherDates.message}</p>
+              {currentOtherDates?.state === 'failed' && (
+                <p className="mt-1 text-sm text-danger-fg" role="alert">{currentOtherDates.message}</p>
               )}
             </div>
           )}

@@ -811,9 +811,9 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
   }
 
   async function handleSubmitPartySize() {
-    // A typo guard only; the server checks the real limit from the settings. A Christmas booking
-    // goes up to christmas_staff_max_party (60, A3). The same rule as Front of House.
-    const parsedSize = parseStaffPartySizeInput(partySizeEditValue, booking.booking_type)
+    // A typo guard only; the server checks the real limit from the settings, and only on an
+    // increase. The same rule as Front of House.
+    const parsedSize = parseStaffPartySizeInput(partySizeEditValue, booking.booking_type, { currentPartySize: booking.party_size })
     if (!parsedSize.ok) {
       toast.error(parsedSize.message)
       return
@@ -2171,8 +2171,8 @@ export default function BookingDetailClient({ booking, canEdit, canManage, canRe
               label="New party size"
               type="number"
               min={1}
-              // A staff Christmas booking can be up to christmas_staff_max_party (60, A3).
-              max={staffPartySizeInputMax(booking.booking_type)}
+              // A typo guard (50, 60 for Christmas, or the current size if bigger); the server checks the limit.
+              max={staffPartySizeInputMax(booking.booking_type, { currentPartySize: booking.party_size })}
               value={partySizeEditValue}
               onChange={(e) => setPartySizeEditValue(e.target.value)}
             />

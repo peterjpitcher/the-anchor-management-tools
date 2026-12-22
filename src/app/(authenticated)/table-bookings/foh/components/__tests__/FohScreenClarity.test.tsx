@@ -153,10 +153,44 @@ describe('finding a booking by name or reference', () => {
       await userEvent.type(screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' }), 'TB-9999')
       await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }))
 
-      expect(fetchMock).toHaveBeenCalledWith('/api/foh/booking-lookup?q=TB-9999', { cache: 'no-store' })
+      expect(fetchMock).toHaveBeenCalledWith('/api/foh/booking-lookup?q=TB-9999', expect.objectContaining({ cache: 'no-store' }))
       const anyDate = await screen.findByRole('list', { name: 'Bookings on any date' })
       await userEvent.click(within(anyDate).getByRole('button', { name: /Far Away/ }))
       expect(onOpenOtherDate).toHaveBeenCalledWith(expect.objectContaining({ id: 'far-1', booking_date: '2027-01-08' }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('any-date lookup that answers late', () => {
+  it('ignores an answer that arrives after the query changed', async () => {
+    let resolveLookup: (value: unknown) => void = () => {}
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveLookup = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      render(<FohBookingSearch schedule={schedule()} onOpen={vi.fn()} onOpenOtherDate={vi.fn()} />)
+      const box = screen.getByRole('textbox', { name: 'Find a booking by name, phone or reference' })
+      await userEvent.type(box, 'TB-9999')
+      await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }))
+
+      // Staff move on to the next guest before the first answer comes back.
+      await userEvent.clear(box)
+      await userEvent.type(box, 'TB-1234')
+      await act(async () => {
+        resolveLookup({
+          ok: true,
+          json: async () => ({ success: true, data: [{ id: 'old-1', booking_reference: 'TB-9999', booking_date: '2027-01-08', booking_time: '19:30:00', party_size: 3, status: 'confirmed', guest_name: 'Previous Guest' }] }),
+        })
+        await Promise.resolve()
+      })
+
+      expect(screen.queryByRole('list', { name: 'Bookings on any date' })).toBeNull()
+      expect(screen.queryByText(/Previous Guest/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Search all dates' })).toBeEnabled()
+      // The first request was told to stop.
+      const firstInit = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit
+      expect(firstInit.signal?.aborted).toBe(true)
     } finally {
       vi.unstubAllGlobals()
     }
