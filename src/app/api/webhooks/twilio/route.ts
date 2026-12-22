@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 export const runtime = 'nodejs'
+import { isPassedOnEvent } from '@/lib/handover/forwardedEvent'
 import { createAdminClient } from '@/lib/supabase/admin';
 import twilio from 'twilio';
 import { logger } from '@/lib/logger';
@@ -493,7 +494,10 @@ export async function POST(request: NextRequest) {
     const skipValidationRequested = skipTwilioSignatureValidation();
     const skipValidation = skipValidationRequested && process.env.NODE_ENV !== 'production';
 
-    if (!skipValidation) {
+    // A passed-on event was already checked against the hand-over secret (SW-23).
+    if (isPassedOnEvent()) {
+      // Twilio signs the address it called, which was the new app's.
+    } else if (!skipValidation) {
       const isValid = verifyTwilioSignature(request, body);
 
       if (!isValid) {
