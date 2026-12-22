@@ -208,6 +208,11 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
   // ── Checklist ──
   const [checklistItems, setChecklistItems] = useState<EventChecklistItem[]>([])
   const [checklistLoading, setChecklistLoading] = useState(false)
+  // '' follows the category, 'true' and 'false' are this event's own setting.
+  const [checklistSetting, setChecklistSetting] = useState('')
+  const categoryChecklistEnabled =
+    categories.find((c) => c.id === categoryId)?.default_marketing_checklist_enabled ?? true
+  const checklistOn = checklistSetting === '' ? categoryChecklistEnabled : checklistSetting === 'true'
 
   // ── AI content ──
   const [aiLoading, setAiLoading] = useState(false)
@@ -258,6 +263,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       setBookingsEnabled(event.bookings_enabled ?? true)
       setBookingCutoffAt(event.booking_cutoff_at ? utcIsoToLondonLocalInput(event.booking_cutoff_at) : '')
       setPromoSmsEnabled(event.promo_sms_enabled ?? true)
+      setChecklistSetting(event.marketing_checklist_enabled == null ? '' : String(event.marketing_checklist_enabled))
       setHeroImageUrl(event.hero_image_url || '')
       setSlug(event.slug || '')
       setMetaTitle(event.meta_title || '')
@@ -298,6 +304,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       setBookingsEnabled(true)
       setBookingCutoffAt('')
       setPromoSmsEnabled(true)
+      setChecklistSetting('')
       setHeroImageUrl('')
       setSlug('')
       setMetaTitle('')
@@ -500,6 +507,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
       formData.set('bookings_enabled', String(bookingsEnabled))
       formData.set('booking_cutoff_at', bookingCutoffAt) // London wall-time or '' (cleared)
       formData.set('promo_sms_enabled', String(promoSmsEnabled))
+      formData.set('marketing_checklist_enabled', checklistSetting)
 
       // Time & schedule
       if (doorsTime) formData.set('doors_time', doorsTime)
@@ -1002,27 +1010,37 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           />
         </FieldGroup>
 
-        {/* ── Checklist, only for existing events ── */}
-        {isEdit && (
-          <FieldGroup title="Checklist">
-            {checklistLoading ? (
-              <PageLoading inline label="Loading checklist" className="py-4" />
-            ) : checklistItems.length === 0 ? (
-              <Empty size="sm" title="No checklist items" />
-            ) : (
-              <div className="flex flex-col gap-2">
-                {checklistItems.map((item) => (
-                  <Checkbox
-                    key={item.key}
-                    label={item.label}
-                    checked={item.completed}
-                    onChange={() => handleToggleChecklist(item.key, item.completed)}
-                  />
-                ))}
-              </div>
-            )}
-          </FieldGroup>
-        )}
+        {/* ── Checklist: the switch for every event, the tasks for existing ones ── */}
+        <FieldGroup title="Checklist">
+          <Select
+            label="Marketing checklist"
+            options={[
+              { value: '', label: `Follow the category (${categoryChecklistEnabled ? 'on' : 'off'})` },
+              { value: 'true', label: 'On for this event' },
+              { value: 'false', label: 'Off for this event' },
+            ]}
+            value={checklistSetting}
+            onChange={(e) => setChecklistSetting(e.target.value)}
+          />
+          {!checklistOn ? (
+            <p className="text-sm text-text-muted">No marketing tasks or overdue reminders for this event.</p>
+          ) : !isEdit ? null : checklistLoading ? (
+            <PageLoading inline label="Loading checklist" className="py-4" />
+          ) : checklistItems.length === 0 ? (
+            <Empty size="sm" title="No checklist items" description="If you have just switched it on, save the event to see the tasks." />
+          ) : (
+            <div className="flex flex-col gap-2">
+              {checklistItems.map((item) => (
+                <Checkbox
+                  key={item.key}
+                  label={item.label}
+                  checked={item.completed}
+                  onChange={() => handleToggleChecklist(item.key, item.completed)}
+                />
+              ))}
+            </div>
+          )}
+        </FieldGroup>
 
         {/* ── Keyword Strategy ── */}
         <KeywordStrategyCard
