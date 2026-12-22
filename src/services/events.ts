@@ -137,6 +137,7 @@ export type CreateEventInput = {
   gallery_image_urls?: string[];
   faqs?: Array<{ question: string; answer: string; sort_order?: number }>;
   promo_sms_enabled?: boolean;
+  marketing_checklist_enabled?: boolean | null;
   bookings_enabled?: boolean;
   booking_cutoff_at?: string | null;
 };
@@ -261,6 +262,32 @@ async function updateEventBookingCutoff(
   return data
 }
 
+// Written after the event transaction, which only saves the columns it names.
+async function updateEventMarketingChecklist(
+  eventId: string,
+  input: Pick<UpdateEventInput, 'marketing_checklist_enabled'>
+) {
+  if (input.marketing_checklist_enabled === undefined) return null
+
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('events')
+    .update({ marketing_checklist_enabled: input.marketing_checklist_enabled })
+    .eq('id', eventId)
+    .select('*')
+    .maybeSingle()
+
+  if (error) {
+    logger.error('Failed to update the event marketing checklist setting', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { eventId }
+    })
+    throw new Error('Failed to update the event marketing checklist setting')
+  }
+
+  return data
+}
+
 async function updateEventOnlineDiscountFields(
   eventId: string,
   input: Pick<UpdateEventInput, 'online_discount_type' | 'online_discount_value'>
@@ -290,15 +317,15 @@ async function updateEventOnlineDiscountFields(
 }
 
 /**
- * Saves the online discount and the booking cutoff after the main event write has committed.
- * They are separate writes, so a failure here must not turn a saved event into a reported
+ * Saves the online discount, the booking cutoff and the marketing checklist setting after the
+ * main event write has committed. They are separate writes, so a failure here must not turn a saved event into a reported
  * failure (and skip the audit, reschedule messages and calendar sync that follow): each failure
  * is logged by its writer and comes back as a warning instead.
  */
 async function applyPostSaveEventFields(
   eventId: string,
   pricing: Pick<UpdateEventInput, 'online_discount_type' | 'online_discount_value'>,
-  input: Pick<UpdateEventInput, 'booking_cutoff_at'>
+  input: Pick<UpdateEventInput, 'booking_cutoff_at' | 'marketing_checklist_enabled'>
 ) {
   const warnings: string[] = []
   let discountEvent: Awaited<ReturnType<typeof updateEventOnlineDiscountFields>> = null
@@ -313,7 +340,13 @@ async function applyPostSaveEventFields(
   } catch {
     warnings.push('Event saved, but the booking cutoff could not be saved. Check it on the event and save again.')
   }
-  return { savedEvent: cutoffEvent || discountEvent, warnings }
+  let checklistEvent: Awaited<ReturnType<typeof updateEventMarketingChecklist>> = null
+  try {
+    checklistEvent = await updateEventMarketingChecklist(eventId, input)
+  } catch {
+    warnings.push('Event saved, but the marketing checklist setting could not be saved. Check it on the event and save again.')
+  }
+  return { savedEvent: checklistEvent || cutoffEvent || discountEvent, warnings }
 }
 
 /**
@@ -595,6 +628,7 @@ export const eventSchema = z.object({
   }),
   faqs: z.array(eventFaqSchema).default([]),
   promo_sms_enabled: z.boolean().optional(),
+  marketing_checklist_enabled: z.boolean().nullable().optional(),
   bookings_enabled: z.boolean().optional(),
   booking_cutoff_at: z.preprocess(
     (val) => (val === '' || val === undefined ? null : val),
@@ -701,7 +735,7 @@ export class EventService {
     const postSave = await applyPostSaveEventFields(
       event.id,
       { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
-      { booking_cutoff_at: input.booking_cutoff_at }
+      { booking_cutoff_at: input.booking_cutoff_at, marketing_checklist_enabled: input.marketing_checklist_enabled }
     )
     const savedEvent = postSave.savedEvent || event
 
@@ -1010,7 +1044,7 @@ export class EventService {
     const postSave = await applyPostSaveEventFields(
       id,
       { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
-      { booking_cutoff_at: input.booking_cutoff_at }
+      { booking_cutoff_at: input.booking_cutoff_at, marketing_checklist_enabled: input.marketing_checklist_enabled }
     )
     const savedEvent = postSave.savedEvent || event
 

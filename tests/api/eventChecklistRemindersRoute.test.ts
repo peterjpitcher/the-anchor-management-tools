@@ -87,4 +87,43 @@ describe('GET /api/cron/event-checklist-reminders', () => {
     expect(options.text).toContain('Bonfire Night')
     expect(options.text).toContain('[Due today]')
   })
+
+  it('leaves opted-out events out of the email', async () => {
+    const darts = { id: 'event-2', name: 'Ladies Darts Night', date: '2026-10-08' }
+    vi.mocked(createAdminClient).mockReturnValue(
+      fixtureDb({
+        events: [
+          { id: 'event-1', name: 'Harvest Quiz Night', date: '2026-10-04' },
+          { ...darts, category: { default_marketing_checklist_enabled: false } },
+          { ...darts, id: 'event-3', name: 'Quiet Night', marketing_checklist_enabled: false },
+        ],
+        event_checklist_statuses: [],
+      })
+    )
+
+    const response = await run()
+
+    expect(await response.json()).toMatchObject({ sent: true, overdue: 6, events: 1 })
+    const [options] = vi.mocked(sendEmail).mock.calls[0] as unknown as [{ text: string; html: string }]
+    for (const body of [options.text, options.html]) {
+      expect(body).toContain('Harvest Quiz Night')
+      expect(body).not.toContain('Ladies Darts Night')
+      expect(body).not.toContain('Quiet Night')
+    }
+  })
+
+  it('sends nothing when the only late tasks would be on an opted-out event', async () => {
+    vi.mocked(createAdminClient).mockReturnValue(
+      fixtureDb({
+        events: [
+          { id: 'event-1', name: 'Ladies Darts Night', date: '2026-10-04', marketing_checklist_enabled: false },
+        ],
+        event_checklist_statuses: [],
+      })
+    )
+
+    await run()
+
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
 })
