@@ -1,27 +1,21 @@
 'use client'
 
-import { useState, useTransition, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  Alert,
   Card,
   CardBody,
   CardHeader,
   DataTable,
   Empty,
   PageLayout,
-  PageLoading,
   Segmented,
   Stat,
   StatGrid,
   type Column,
 } from '@/ds'
 import { BarChart } from '@/ds/composites/Chart'
-import {
-  getMileageInsights,
-  type MileageInsightsData,
-  type MileageGranularity,
-} from '@/app/actions/mileage'
+import type { MileageInsightsData, MileageGranularity } from '@/app/actions/mileage'
 import { MILEAGE_INSIGHTS_LAYOUT } from '../../_shared/nav'
 
 const PERIOD_OPTIONS: Array<{ id: MileageGranularity; label: string }> = [
@@ -31,8 +25,6 @@ const PERIOD_OPTIONS: Array<{ id: MileageGranularity; label: string }> = [
   { id: 'annually', label: 'Financial Year' },
   { id: 'all', label: 'All Time' },
 ]
-
-const PERIOD_LOAD_FAILED = 'Could not load mileage for that period. Try again.'
 
 type DestinationRow = MileageInsightsData['byDestination'][number]
 
@@ -68,9 +60,9 @@ interface MileageInsightsClientProps {
 export function MileageInsightsClient({ initialData }: MileageInsightsClientProps): React.ReactElement {
   const router = useRouter()
   const [granularity, setGranularity] = useState<MileageGranularity>('monthly')
-  const [data, setData] = useState<MileageInsightsData>(initialData)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const data = initialData
+  // The server sends the bars for every period with the first load, so switching reads nothing.
+  const bars = data.barsByGranularity?.[granularity] ?? data.bars
 
   // The destination table opens longest distance first, as it always has. DataTable sorts from
   // there when a header is clicked.
@@ -114,32 +106,17 @@ export function MileageInsightsClient({ initialData }: MileageInsightsClientProp
   ]
 
   function handlePeriodChange(key: string): void {
-    const newGranularity = key as MileageGranularity
-    setGranularity(newGranularity)
-    startTransition(async () => {
-      try {
-        const result = await getMileageInsights(newGranularity)
-        if (result.success && result.data) {
-          setData(result.data)
-          setLoadError(null)
-        } else {
-          // A failed read is shown as a failure, never as the previous period's figures.
-          setLoadError(result.error ?? PERIOD_LOAD_FAILED)
-        }
-      } catch {
-        setLoadError(PERIOD_LOAD_FAILED)
-      }
-    })
+    setGranularity(key as MileageGranularity)
   }
 
   function handleBarClick(index: number): void {
-    const bar = data.bars[index]
+    const bar = bars[index]
     if (!bar) return
     const periodEnd = getPeriodEnd(bar.periodStart, granularity)
     router.push(`/mileage?from=${bar.periodStart}&to=${periodEnd}`)
   }
 
-  const chartData = data.bars.map((bar) => ({
+  const chartData = bars.map((bar) => ({
     label: bar.label,
     value: bar.totalMiles,
   }))
@@ -157,12 +134,7 @@ export function MileageInsightsClient({ initialData }: MileageInsightsClientProp
         />
       }
     >
-      {isPending ? (
-        <PageLoading inline />
-      ) : loadError ? (
-        <Alert tone="danger" title="Couldn't load this period">{loadError}</Alert>
-      ) : (
-        <>
+      <>
           <StatGrid columns={3}>
             <Stat label="Total Miles" value={`${formatMiles(data.totals.totalMiles)} mi`} />
             <Stat label="Total Amount Due" value={formatCurrency(data.totals.totalAmountDue)} />
@@ -199,8 +171,7 @@ export function MileageInsightsClient({ initialData }: MileageInsightsClientProp
               />
             </Card>
           )}
-        </>
-      )}
+      </>
     </PageLayout>
   )
 }
