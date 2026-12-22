@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
       return createApiResponse({
         success: true,
         data: { booking_id: booking.id, reference: booking.reference, status: 'confirmed' },
-      }, 200)
+      }, 200, {}, 'POST')
     }
 
     if (booking.status === 'cancelled' || booking.status === 'expired') {
@@ -73,6 +73,6 @@ export async function POST(request: NextRequest) {
     return createApiResponse({
       success: true,
       data: { booking_id: confirmed.id, reference: confirmed.reference, status: confirmed.status },
-    }, 200)
+    }, 200, {}, 'POST')
   }, ['parking:create'], request)
 }

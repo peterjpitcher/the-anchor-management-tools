@@ -1,16 +1,25 @@
 import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth';
+import { getTodayIsoDate } from '@/lib/dateUtils';
 
 export async function GET(_request: NextRequest) {
   return withApiAuth(async (_req, _apiKey) => {
     const supabase = createAdminClient();
     
-    // Get all events (since we no longer have recurring events)
+    // A legacy route from before repeating events (those are /api/event-series now). Nothing in
+    // this app calls it and the website's use of it is unknown, so it stays, but it no longer reads
+    // every event ever held, nor drafts: upcoming public events only, and only the columns mapped.
     const { data: recurringEvents, error } = await supabase
       .from('events')
       .select(`
-        *,
+        id,
+        name,
+        time,
+        performer_name,
+        performer_type,
+        price,
+        is_free,
         category:event_categories(
           id,
           name,
@@ -19,6 +28,8 @@ export async function GET(_request: NextRequest) {
           icon
         )
       `)
+      .gte('date', getTodayIsoDate())
+      .or('event_status.is.null,event_status.neq.draft')
       .order('name', { ascending: true });
 
     if (error) {
@@ -53,5 +64,5 @@ export async function GET(_request: NextRequest) {
 }
 
 export async function OPTIONS(request: NextRequest) {
-  return createApiResponse({}, 200);
+  return createCorsPreflightResponse({ request, methods: 'GET, OPTIONS' });
 }
