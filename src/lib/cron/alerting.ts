@@ -1,3 +1,11 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+import {
+  claimIdempotencyKey,
+  computeIdempotencyRequestHash,
+  persistIdempotencyResponse,
+  releaseIdempotencyClaim,
+} from '@/lib/api/idempotency'
 import { sendEmail } from '@/lib/email/emailService'
 import { getAppUrl } from '@/lib/env'
 import { getErrorMessage } from '@/lib/errors'
@@ -207,4 +215,50 @@ export async function reportCronFailure(
     )
     return false
   }
+}
+
+/**
+ * `reportCronFailure`, at most once per `everyHours` for one job and stage.
+ *
+ * For a fault a frequent cron meets on every run until somebody fixes it (the marketing cron
+ * runs every five minutes): unthrottled, that is twelve identical emails an hour. The claim
+ * lives in `idempotency_keys`, as the money alerts' do, because an in-memory flag does not
+ * survive between serverless invocations. A failed send releases the claim so the next run
+ * tries again; a claim that cannot be read sends anyway, since a duplicate alert is a far
+ * smaller problem than a missed one.
+ */
+export async function reportCronFailureThrottled(
+  supabase: SupabaseClient<any, 'public', any>,
+  cronName: string,
+  error: unknown,
+  options: { stage: string; everyHours?: number; context?: Record<string, unknown> },
+): Promise<{ sent: boolean; throttled: boolean }> {
+  const key = `cron-alert:${cronName}:${options.stage}`
+  const requestHash = computeIdempotencyRequestHash({ key })
+  const ttlHours = options.everyHours ?? 1
+
+  let claimed = false
+  try {
+    const claim = await claimIdempotencyKey(supabase, key, requestHash, ttlHours)
+    if (claim.state !== 'claimed') return { sent: false, throttled: true }
+    claimed = true
+  } catch (claimError) {
+    console.error(`[cron-alert] Could not check the alert throttle for ${cronName}; alerting anyway:`, claimError)
+  }
+
+  const sent = await reportCronFailure(cronName, error, { stage: options.stage, ...(options.context ?? {}) })
+
+  if (claimed) {
+    try {
+      if (sent) {
+        await persistIdempotencyResponse(supabase, key, requestHash, { state: 'alerted' }, ttlHours)
+      } else {
+        await releaseIdempotencyClaim(supabase, key, requestHash)
+      }
+    } catch (persistError) {
+      console.error(`[cron-alert] Could not record the alert throttle for ${cronName}:`, persistError)
+    }
+  }
+
+  return { sent, throttled: false }
 }

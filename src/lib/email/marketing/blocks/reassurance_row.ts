@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * Three green ticks on one quiet line, sitting directly under a call to action.
@@ -31,7 +32,7 @@ export const reassuranceRow = defineBlock<ReassuranceRowData>({
   },
   render: (data) =>
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>
-<tr><td bgcolor="${GUEST.cream}" align="center" class="gutter" style="background-color:${GUEST.cream};padding:18px 32px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:22px;color:${GUEST.textMuted}">${data.items
+<tr><td bgcolor="${GUEST.cream}" align="center" class="gutter" style="background-color:${GUEST.cream};padding:18px 32px;font-family:${FONT_SANS};font-size:13px;line-height:22px;color:${GUEST.textMuted}">${data.items
       .map((item) => `${TICK}${escapeEmailText(item)}`)
       .join(' &nbsp;&nbsp;')}</td></tr>
 </tbody></table>`,

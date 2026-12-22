@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF, pillButtonCell } from './shared'
 
 /**
  * Opening panel for sends with no photograph: deep green field, inset gold rule-frame.
@@ -42,10 +43,10 @@ export const heroFramed = defineBlock<HeroFramedData>({
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.greenDeep}"><tbody>
 <tr><td bgcolor="${GUEST.greenDeep}" style="background-color:${GUEST.greenDeep};padding:26px"><table role="presentation" width="548" cellpadding="0" cellspacing="0" border="0" style="width:548px;border-collapse:collapse;border:1px solid rgba(201,160,32,0.55)"><tbody>
 <tr><td align="center" style="padding:44px 34px 40px">
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.goldBright};padding-bottom:14px">${escapeEmailText(data.kicker)}</div>
-<div style="font-family:'DM Serif Display',Georgia,'Times New Roman',serif;font-size:36px;line-height:42px;letter-spacing:-0.02em;color:${GUEST.creamText};padding-bottom:14px">${escapeEmailText(data.headline)}</div>
-<div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:26px;color:${GUEST.creamText};padding-bottom:24px">${escapeEmailText(data.body)}</div>
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 auto"><tbody><tr><td align="center" bgcolor="${GUEST.buttonBg}" style="background-color:${GUEST.buttonBg};border-radius:999px"><a href="${escapeEmailUrl(data.cta_url)}" style="display:block;padding:14px 30px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:20px;color:${GUEST.buttonText};text-decoration:none">${escapeEmailText(data.cta_label)}</a></td></tr></tbody></table>
+<div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.18em;text-transform:uppercase;color:${GUEST.goldBright};padding-bottom:14px">${escapeEmailText(data.kicker)}</div>
+<div style="font-family:${FONT_SERIF};font-size:36px;line-height:42px;letter-spacing:-0.02em;color:${GUEST.creamText};padding-bottom:14px">${escapeEmailText(data.headline)}</div>
+<div style="font-family:${FONT_SANS};font-size:16px;line-height:26px;color:${GUEST.creamText};padding-bottom:24px">${escapeEmailText(data.body)}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 auto"><tbody><tr>${pillButtonCell({ href: escapeEmailUrl(data.cta_url), label: escapeEmailText(data.cta_label), padding: '14px 30px', fontSize: '16px', textColour: GUEST.buttonText, fill: GUEST.buttonBg })}</tr></tbody></table>
 </td></tr></tbody></table></td></tr>
 </tbody></table>`,
   text: (data) =>

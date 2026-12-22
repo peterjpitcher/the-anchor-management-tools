@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * Full-bleed photograph on its own row, ruled off top and bottom.
@@ -52,7 +53,7 @@ function imageRow(data: ImageFullData): string {
   return `<!-- IMAGE SLOT: replace this whole row with the row below once the photo is hosted
 <tr><td style="padding:0;font-size:0;line-height:0"><img src="https://YOUR-HOST/lunch-daytime.jpg" width="${data.image.width}" height="${data.image.height}" alt="${escapeEmailText(data.image.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0"></td></tr>
 -->
-<tr><td align="center" valign="middle" height="${data.image.height}" style="height:${data.image.height}px;background-color:${GUEST.sand};border-top:1px solid ${GUEST.border};border-bottom:1px solid ${GUEST.border};font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:12px;font-weight:600;line-height:20px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}">${escapeEmailText(data.placeholder_label)}<br>${escapeEmailText(data.placeholder_caption)}</td></tr>`
+<tr><td align="center" valign="middle" height="${data.image.height}" style="height:${data.image.height}px;background-color:${GUEST.sand};border-top:1px solid ${GUEST.border};border-bottom:1px solid ${GUEST.border};font-family:${FONT_SANS};font-size:12px;font-weight:600;line-height:20px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}">${escapeEmailText(data.placeholder_label)}<br>${escapeEmailText(data.placeholder_caption)}</td></tr>`
 }
 
 export const imageFull = defineBlock<ImageFullData>({

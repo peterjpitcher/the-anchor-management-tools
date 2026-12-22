@@ -266,3 +266,46 @@ export async function cancelVoucherIfRecipientFailed(db: Db, recipientId: string
     })
   }
 }
+
+/** The columns `isLifecycleCampaignDue` reads, as PostgREST returns them. */
+export interface LifecycleScheduleRow {
+  send_days: number[] | null
+  promote_at_local: string | null
+  last_promoted_on: string | null
+}
+
+/**
+ * Whether `promote_due_marketing_campaigns` would add today's audience for this return-visit
+ * campaign right now: a London send day, at or after its promotion time, and not yet promoted
+ * today. The same test as the SQL, so the cron reads the venue hours (the closure gate) only
+ * on a run that can actually promote one.
+ */
+export function isLifecycleCampaignDue(row: LifecycleScheduleRow, now: Date = new Date()): boolean {
+  if (!row.send_days?.length || !row.promote_at_local) return false
+
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/London',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      weekday: 'short',
+      hourCycle: 'h23',
+    })
+      .formatToParts(now)
+      .map((part) => [part.type, part.value]),
+  ) as Record<string, string>
+
+  const today = `${parts.year}-${parts.month}-${parts.day}`
+  if (row.last_promoted_on === today) return false
+
+  const isoDow = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.weekday) + 1
+  if (!row.send_days.map(Number).includes(isoDow)) return false
+
+  const nowTime = `${parts.hour}:${parts.minute}:${parts.second}`
+  const promoteAt = row.promote_at_local.length === 5 ? `${row.promote_at_local}:00` : row.promote_at_local.slice(0, 8)
+  return nowTime >= promoteAt
+}

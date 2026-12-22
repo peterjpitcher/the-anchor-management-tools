@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText, escapeEmailUrl } from '../escape'
 import { defineBlock, type EmailImage } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Two or three cards side by side, each one bookable.
@@ -50,8 +51,6 @@ const GEOMETRY: Record<number, Geometry> = {
  */
 const PLACEHOLDER_SRC = 'img/slot-1x1.png'
 
-const SANS = "'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif"
-const SERIF = "'DM Serif Display',Georgia,'Times New Roman',serif"
 
 const cardImageSchema: z.ZodType<EmailImage> = z.object({
   /** Empty keeps the designer's placeholder. Otherwise an absolute https URL. */
@@ -110,9 +109,9 @@ function cardCell(card: LinkedCardData, geometry: Geometry): string {
   return [
     `<td width="${geometry.cell}" valign="top" class="stack" style="width:${geometry.cell}px"><table role="presentation" width="${geometry.cell}" cellpadding="0" cellspacing="0" border="0" class="stack" style="width:100%;max-width:${geometry.cell}px;border-collapse:collapse;background-color:${GUEST.surface};border:1px solid ${GUEST.border}"><tbody>`,
     `<tr><td style="padding:0;font-size:0;line-height:0"><a href="${href}" style="text-decoration:none"><img src="${src}" width="${card.image.width}" height="${card.image.height}" alt="${escapeEmailText(card.image.alt)}" style="display:block;width:100%;max-width:100%;height:auto;border:0"></a></td></tr>`,
-    `<tr><td style="padding:${geometry.pad}px ${geometry.pad}px 0;font-family:${SERIF};font-size:${geometry.headingSize}px;line-height:${geometry.headingLine}px;color:${GUEST.green}">${escapeEmailText(card.heading)}</td></tr>`,
-    `<tr><td style="padding:6px ${geometry.pad}px 0;font-family:${SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(card.body)}</td></tr>`,
-    `<tr><td style="padding:12px ${geometry.pad}px ${geometry.ctaBottom}px;font-family:${SANS};font-size:14px;font-weight:600;line-height:20px"><a href="${href}" style="color:${GUEST.accentText};text-decoration:none">${escapeEmailText(card.cta_label)}</a></td></tr>`,
+    `<tr><td style="padding:${geometry.pad}px ${geometry.pad}px 0;font-family:${FONT_SERIF};font-size:${geometry.headingSize}px;line-height:${geometry.headingLine}px;color:${GUEST.green}">${escapeEmailText(card.heading)}</td></tr>`,
+    `<tr><td style="padding:6px ${geometry.pad}px 0;font-family:${FONT_SANS};font-size:13px;line-height:20px;color:${GUEST.textMuted}">${escapeEmailText(card.body)}</td></tr>`,
+    `<tr><td style="padding:12px ${geometry.pad}px ${geometry.ctaBottom}px;font-family:${FONT_SANS};font-size:14px;font-weight:600;line-height:20px"><a href="${href}" style="color:${GUEST.accentText};text-decoration:none">${escapeEmailText(card.cta_label)}</a></td></tr>`,
     `</tbody></table></td>`,
   ].join('\n')
 }
