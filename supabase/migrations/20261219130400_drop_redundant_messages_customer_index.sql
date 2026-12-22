@@ -1,0 +1,21 @@
+-- Drop idx_messages_customer_id, which is a strict prefix of two other indexes.
+--
+-- public.messages has three btree indexes leading on customer_id:
+--   idx_messages_customer_id             (customer_id)
+--   idx_messages_customer_id_created_at  (customer_id, created_at)
+--   idx_messages_customer_created        (customer_id, created_at DESC)
+-- Any lookup that idx_messages_customer_id can serve (customer_id = x, or the
+-- foreign-key check when a customer is deleted) is served just as well by either
+-- of the composite indexes, so the single-column one only costs write time on
+-- every inbound and outbound SMS and disk space.
+--
+-- Only this one is dropped. The other two are near-duplicates of each other
+-- (a btree reads backwards as cheaply as forwards), but neither is a strict
+-- column prefix of the other, so they are left for a separate decision after
+-- pg_stat_user_indexes has been read.
+--
+-- Plain DROP INDEX, not CONCURRENTLY: the migration runner wraps each file in a
+-- transaction. Dropping an index is a catalogue change and takes milliseconds,
+-- though it does briefly take an exclusive lock on messages.
+
+drop index if exists public.idx_messages_customer_id;

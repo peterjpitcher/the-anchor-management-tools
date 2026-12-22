@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
 import { PageLayout } from '@/ds'
 import { getCurrentUserModuleActions, checkUserPermission } from '@/app/actions/rbac'
 import {
@@ -20,7 +21,7 @@ export default async function PrivateBookingGrowthReportPage() {
   }
 
   const actions = new Set(permissionsResult.actions)
-  if ((!actions.has('view') && !actions.has('manage')) || !canViewReports) {
+  if (!hasPrivateBookingPermission(actions, 'view') || !canViewReports) {
     redirect('/unauthorized')
   }
 

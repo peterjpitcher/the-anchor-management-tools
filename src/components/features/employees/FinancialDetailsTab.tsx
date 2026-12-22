@@ -1,5 +1,3 @@
-'use client';
-
 import type { EmployeeFinancialDetails } from '@/types/database';
 import { Alert, Card, CardBody, CardHeader, DescriptionList, LinkButton } from '@/ds';
 

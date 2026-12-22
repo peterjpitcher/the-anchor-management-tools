@@ -1,19 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import toast from 'react-hot-toast'
+import { act } from 'react'
+import { toast } from '@/ds/primitives/Toast'
 import FohClockWidget from '@/app/(authenticated)/table-bookings/foh/FohClockWidget'
-import { clockIn, clockOut, type OpenSessionSummary } from '@/app/actions/timeclock'
+import { clockIn, clockOut, getOpenSessions, type OpenSessionSummary } from '@/app/actions/timeclock'
 
 vi.mock('@/app/actions/timeclock', () => ({
   clockIn: vi.fn(),
   clockOut: vi.fn(),
+  getOpenSessions: vi.fn(),
 }))
 
-vi.mock('react-hot-toast', () => ({
-  default: {
-    error: vi.fn(),
-    success: vi.fn(),
-  },
+// The widget uses the design system's toast (@/ds), not react-hot-toast directly.
+vi.mock('@/ds/primitives/Toast', () => ({
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
 // clockIn and clockOut return only these three columns (OPEN_SESSION_COLUMNS).
@@ -77,5 +77,22 @@ describe('FohClockWidget', () => {
     await waitFor(() => {
       expect(clockOut).toHaveBeenCalledWith('emp-1')
     })
+  })
+
+  it('reads who is clocked in again when the iPad comes back to the screen', async () => {
+    vi.mocked(getOpenSessions).mockResolvedValue({
+      success: true,
+      data: [{ ...session, employee_name: 'Alice Jones' }],
+    })
+
+    render(<FohClockWidget employees={employees} initialSessions={[]} />)
+    expect(screen.queryByRole('button', { name: /Alice Jones/ })).toBeNull()
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    expect(getOpenSessions).toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: /Alice Jones/ })).toBeInTheDocument()
   })
 })

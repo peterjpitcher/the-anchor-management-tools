@@ -13136,6 +13136,10 @@
     "type": "string | null"
    },
    {
+    "name": "paypal_reconciliation_last_checked_at",
+    "type": "string | null"
+   },
+   {
     "name": "portal_links_revoked_at",
     "type": "string | null"
    },
@@ -19102,7 +19106,15 @@
     "type": "string | null"
    },
    {
+    "name": "paypal_deposit_checked_at",
+    "type": "string | null"
+   },
+   {
     "name": "paypal_deposit_order_id",
+    "type": "string | null"
+   },
+   {
+    "name": "paypal_deposit_order_closed_at",
     "type": "string | null"
    },
    {

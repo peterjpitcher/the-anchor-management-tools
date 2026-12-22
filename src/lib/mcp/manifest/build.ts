@@ -149,6 +149,8 @@ const COLLECTION_OR_HASH = /^(new (Map|Set|WeakMap|WeakSet|URLSearchParams|Heade
  * which writes.
  */
 const READ_ONLY_RPCS = new Set([
+  'marketing_campaign_delivery_counts', 'marketing_campaign_clicked_recipients', 'preview_business_marketing_audience',
+  'count_table_return_visit_audience', 'business_contact_tag_counts', 'business_contact_cluster_counts',
   'count_receipt_statuses', 'count_receipts_completed_without_receipt', 'events_closed_by_whole_pub_hire',
   'find_table_allocation_candidates', 'get_all_links_analytics', 'get_all_links_analytics_v2',
   'get_amex_card_members', 'get_audit_log_users', 'get_booking_periods', 'get_bulk_sms_recipients',

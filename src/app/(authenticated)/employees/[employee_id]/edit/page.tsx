@@ -9,14 +9,21 @@ type EditEmployeePageProps = {
   params: Promise<{
     employee_id: string
   }>
+  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>
 }
 
-export default async function EditEmployeePage({ params }: EditEmployeePageProps) {
+export default async function EditEmployeePage({ params, searchParams }: EditEmployeePageProps) {
   const resolvedParams = await Promise.resolve(params)
   const employeeId = resolvedParams.employee_id
 
   if (!employeeId) {
     notFound()
+  }
+
+  // Right to work is edited on the profile's own tab now; an old link to it here goes there.
+  const requestedTab = (await searchParams)?.tab
+  if (requestedTab === 'right_to_work') {
+    redirect(`/employees/${employeeId}?tab=right_to_work`)
   }
 
   const result = await getEmployeeEditData(employeeId)
@@ -43,15 +50,16 @@ export default async function EditEmployeePage({ params }: EditEmployeePageProps
     notFound()
   }
 
+  // A former employee's record is read-only (business rule), so there is nothing to edit.
+  if (result.data.employee.status === 'Former') {
+    redirect(`/employees/${employeeId}`)
+  }
+
   return (
     <EmployeeEditClient
       employee={result.data.employee}
       financialDetails={result.data.financialDetails}
       healthRecord={result.data.healthRecord}
-      rightToWork={result.data.rightToWork}
-      canViewDocuments={result.data.canViewDocuments}
-      canUploadDocuments={result.data.canUploadDocuments}
-      canDeleteDocuments={result.data.canDeleteDocuments}
     />
   )
 }

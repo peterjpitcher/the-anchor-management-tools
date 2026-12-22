@@ -115,7 +115,7 @@ describe('Meta Ads short-link API', () => {
     ])
   })
 
-  it('requires the existing management API scopes', async () => {
+  it('opens with write:marketing_links by name, or the legacy read scopes for now', async () => {
     await POST(new Request('http://localhost/api/marketing/meta-ads-link', {
       method: 'POST',
       body: JSON.stringify({
@@ -124,7 +124,12 @@ describe('Meta Ads short-link API', () => {
       }),
     }) as any)
 
-    expect(withApiAuth).toHaveBeenCalledWith(expect.any(Function), ['read:events', 'read:menu'], expect.any(Request))
+    expect(withApiAuth).toHaveBeenCalledWith(
+      expect.any(Function),
+      ['read:events', 'read:menu'],
+      expect.any(Request),
+      { orScopeByName: 'write:marketing_links' },
+    )
   })
 
   it('returns 403 when API auth denies the request', async () => {

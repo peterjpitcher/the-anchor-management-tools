@@ -121,6 +121,16 @@ async function loadStaff(db: Db): Promise<TillStaffMember[]> {
   return employees
     .filter((employee) => isCurrentStaff(employee))
     .filter((employee) => accessById.get(employee.employee_id)?.is_enabled !== false)
+    // The till refuses the whole list if one person has no name, and keeps its old copy. A person
+    // still onboarding with a blank name is left out and logged instead (till-ams review,
+    // 19 December 2026); they appear once their name is filled in.
+    .filter((employee) => {
+      if (tillFirstName(employee)) return true
+      logger.warn('Left a current employee off the till staff list because they have no name', {
+        metadata: { employeeId: employee.employee_id },
+      })
+      return false
+    })
     .map((employee) => {
       const row = accessById.get(employee.employee_id)
       const tillRole = tillRoleOf(row?.till_role)

@@ -6,7 +6,6 @@ import { formatErrorMessage } from '@/lib/sms-status'
 import {
   Alert,
   Badge,
-  Button,
   Card,
   CustomerLink,
   Empty,
@@ -23,7 +22,7 @@ import {
 } from '@/ds'
 import { loadUndeliveredGuestMessages } from '@/lib/notifications/undelivered'
 import { SMS_FAILURE_TONES, smsFailureBadge } from '../_shared/status-ui'
-import { dismissSmsFailureFromForm, retrySmsFailureFromForm } from './actions'
+import { SmsFailureRowActions } from './SmsFailureRowActions'
 import { UndeliveredGuestMessagesSection } from './UndeliveredGuestMessagesSection'
 import { WindowSwitch } from './WindowSwitch'
 import { formatDateTimeInLondon } from '@/lib/dateUtils'
@@ -257,18 +256,7 @@ export default async function SmsFailuresPage({ searchParams }: PageProps) {
                         </div>
                       </dl>
                       <div className="mt-3 flex gap-2">
-                        <form action={retrySmsFailureFromForm} className="flex-1">
-                          <input type="hidden" name="message_id" value={row.id} />
-                          <Button type="submit" size="sm" variant="secondary" fullWidth>
-                            Retry
-                          </Button>
-                        </form>
-                        <form action={dismissSmsFailureFromForm} className="flex-1">
-                          <input type="hidden" name="message_id" value={row.id} />
-                          <Button type="submit" size="sm" variant="ghost" fullWidth>
-                            Dismiss
-                          </Button>
-                        </form>
+                        <SmsFailureRowActions messageId={row.id} layout="card" />
                       </div>
                     </li>
                   )
@@ -324,18 +312,7 @@ export default async function SmsFailuresPage({ searchParams }: PageProps) {
                           <TableCell className="max-w-md whitespace-normal text-text-muted">{truncate(row.body)}</TableCell>
                           <TableCell>
                             <div className="flex justify-end gap-2">
-                              <form action={retrySmsFailureFromForm}>
-                                <input type="hidden" name="message_id" value={row.id} />
-                                <Button type="submit" size="xs" variant="secondary">
-                                  Retry
-                                </Button>
-                              </form>
-                              <form action={dismissSmsFailureFromForm}>
-                                <input type="hidden" name="message_id" value={row.id} />
-                                <Button type="submit" size="xs" variant="ghost">
-                                  Dismiss
-                                </Button>
-                              </form>
+                              <SmsFailureRowActions messageId={row.id} />
                             </div>
                           </TableCell>
                         </TableRow>

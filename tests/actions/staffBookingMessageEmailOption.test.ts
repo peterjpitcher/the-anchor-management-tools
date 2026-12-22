@@ -154,6 +154,24 @@ describe('BOH "Message guests" with the email option (P7)', () => {
     expect(mockedSendEmail).not.toHaveBeenCalled()
   })
 
+  it('two different messages to the same booking get different duplicate-guard keys, so both send', async () => {
+    const { buildSmsDedupContext } = await vi.importActual<typeof import('@/lib/sms/safety')>('@/lib/sms/safety')
+    await messageTableBookingGuests({ date: '2026-10-03', message: 'The kitchen opens at 6pm.', channel: 'sms' })
+    await messageTableBookingGuests({ date: '2026-10-03', message: 'Parking is closed tonight.', channel: 'sms' })
+    await messageTableBookingGuests({ date: '2026-10-03', message: 'The kitchen opens at 6pm.', channel: 'sms' })
+
+    const callsFor = mockedSendSMS.mock.calls.filter((call) => call[0] === '+447700900002')
+    expect(callsFor).toHaveLength(3)
+    const keys = callsFor.map(([to, body, options]) =>
+      buildSmsDedupContext({ to, body, customerId: options.customerId, metadata: options.metadata })!.key
+    )
+    expect(callsFor[0][2].metadata.stage).toMatch(/^[0-9a-f]{16}$/)
+    // A different message is a new send, not a conflicting retry of the first.
+    expect(keys[1]).not.toBe(keys[0])
+    // The same message again is still caught as a duplicate.
+    expect(keys[2]).toBe(keys[0])
+  })
+
   it('with the option switched off, an email-first request is sent exactly as today', async () => {
     state.flagOn = false
 

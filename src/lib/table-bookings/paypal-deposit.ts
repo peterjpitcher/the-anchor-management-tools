@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { sendTableBookingDepositConfirmation } from '@/lib/table-bookings/bookings'
+import { parsePayPalAmountGbp, paypalAmountsMatch } from '@/lib/payments/paypal-capture-checks'
+
+export { parsePayPalAmountGbp }
 
 export type PayPalDepositCaptureBooking = {
   id: string
@@ -21,13 +24,6 @@ export type PayPalDepositCaptureBlockReason =
 
 const CLOSED_CAPTURE_STATUSES = new Set(['cancelled', 'no_show', 'completed'])
 
-export function parsePayPalAmountGbp(value: string | number | null | undefined): number | null {
-  if (value === null || value === undefined) return null
-  const parsed = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(parsed) || parsed <= 0) return null
-  return Number(parsed.toFixed(2))
-}
-
 export function extractPayPalOrderAmountGbp(order: unknown): number | null {
   const amount = (order as any)?.purchase_units?.[0]?.amount
   const currencyCode = typeof amount?.currency_code === 'string'
@@ -38,13 +34,21 @@ export function extractPayPalOrderAmountGbp(order: unknown): number | null {
   return parsePayPalAmountGbp(rawValue)
 }
 
-export function payPalAmountsMatch(a: number, b: number): boolean {
-  return Math.abs(Number(a.toFixed(2)) - Number(b.toFixed(2))) < 0.01
-}
+/** The one amount comparison, shared with every PayPal path (src/lib/payments/paypal-capture-checks.ts). */
+export const payPalAmountsMatch = paypalAmountsMatch
 
+/**
+ * Why this booking cannot take its deposit now, or null when it can.
+ *
+ * `graceMs` lets a capture through for that long after the hold ends (HOLD_GRACE_MS in
+ * lapsed-hold.ts, the same margin the timeout cron waits). A caller that passes it must then check
+ * the booking's tables are still free (lapsedHoldTablesStillFree) before taking money, because a
+ * lapsed hold no longer holds its table. Creating new orders keeps the default of none.
+ */
 export function getPayPalDepositCaptureBlockReason(
   booking: PayPalDepositCaptureBooking,
   now: Date = new Date(),
+  options: { graceMs?: number } = {},
 ): PayPalDepositCaptureBlockReason | null {
   if (booking.payment_status === 'completed' || booking.paypal_deposit_capture_id) {
     return 'already_completed'
@@ -65,7 +69,8 @@ export function getPayPalDepositCaptureBlockReason(
   }
 
   const holdExpiry = new Date(booking.hold_expires_at)
-  if (!Number.isFinite(holdExpiry.getTime()) || holdExpiry.getTime() <= now.getTime()) {
+  const graceMs = Math.max(0, options.graceMs ?? 0)
+  if (!Number.isFinite(holdExpiry.getTime()) || holdExpiry.getTime() + graceMs <= now.getTime()) {
     return 'hold_expired'
   }
 

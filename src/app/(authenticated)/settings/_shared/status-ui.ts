@@ -78,9 +78,6 @@ export const SPECIAL_HOURS_BADGE: Record<'closed' | 'kitchenClosed' | 'modified'
   modified: { tone: 'info', label: 'Modified' },
 }
 
-/** The "Default" marker on a built-in message template. */
-export const DEFAULT_TEMPLATE_TONE: SettingsBadgeTone = 'info'
-
 /** A pay band rate: upcoming (not yet in force), current, or historical. */
 export type PayRateStatus = 'upcoming' | 'current' | 'historical'
 

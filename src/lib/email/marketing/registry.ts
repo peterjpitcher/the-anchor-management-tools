@@ -169,6 +169,17 @@ export function validateMarketingContent(content: MarketingContent): ContentVali
     }
   })
 
+  // The footer is where the visible unsubscribe link lives, and a marketing email without one
+  // is not lawful to send. A lint warning was not enough: it let a footer-less campaign be
+  // scheduled, and the send then went out with only the List-Unsubscribe header.
+  if (!content.blocks.some((entry) => FOOTER_TYPES.includes(entry.type))) {
+    issues.push({
+      index: null,
+      type: null,
+      message: 'Every marketing email needs a footer block (footer or footer_dark), which carries the unsubscribe link.',
+    })
+  }
+
   return issues
 }
 

@@ -48,19 +48,48 @@ async function retrySmsFailure(messageId: string): Promise<{ success?: boolean; 
   const message = loaded.message
   if (!message.to_number) return { error: 'Message has no recipient number' }
 
-  const result = await sendSms({
-    to: message.to_number,
-    body: message.body,
-    customerId: message.customer_id,
-    templateKey: message.template_key || 'sms_failure_retry',
-    triggerType: 'sms_failure_retry',
-    metadata: {
-      retry_of_message_id: message.id,
-      source: 'settings_sms_failures',
-    },
-  })
+  // Claim the row first, so two clicks (or two managers) cannot send the same text twice.
+  const { data: claimed, error: claimError } = await permission.admin
+    .from('messages')
+    .update({ status: 'retrying', updated_at: new Date().toISOString() })
+    .eq('id', message.id)
+    .eq('status', 'failed')
+    .select('id')
+    .maybeSingle()
 
-  if (result.error) return { error: result.error }
+  if (claimError) return { error: 'Failed to start the retry' }
+  if (!claimed) return { error: 'This message is already being retried or is no longer failed' }
+
+  let result: Awaited<ReturnType<typeof sendSms>>
+  try {
+    result = await sendSms({
+      to: message.to_number,
+      body: message.body,
+      customerId: message.customer_id,
+      templateKey: message.template_key || 'sms_failure_retry',
+      triggerType: 'sms_failure_retry',
+      metadata: {
+        retry_of_message_id: message.id,
+        source: 'settings_sms_failures',
+      },
+    })
+  } catch (error) {
+    console.error('SMS failure retry threw:', error)
+    result = { error: 'Failed to send SMS' } as Awaited<ReturnType<typeof sendSms>>
+  }
+
+  if (result.error) {
+    // Put the row back so it can be retried or dismissed later.
+    const { error: releaseError } = await permission.admin
+      .from('messages')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('id', message.id)
+      .eq('status', 'retrying')
+    if (releaseError) {
+      console.error('Failed to put the SMS failure back after a failed retry:', releaseError)
+    }
+    return { error: result.error }
+  }
 
   const { error: updateError } = await permission.admin
     .from('messages')
@@ -71,7 +100,7 @@ async function retrySmsFailure(messageId: string): Promise<{ success?: boolean; 
       updated_at: new Date().toISOString(),
     })
     .eq('id', message.id)
-    .eq('status', 'failed')
+    .eq('status', 'retrying')
 
   if (updateError) return { error: 'SMS retried but the failure row could not be updated' }
 
@@ -125,12 +154,16 @@ async function dismissSmsFailure(messageId: string): Promise<{ success?: boolean
   return { success: true }
 }
 
-export async function retrySmsFailureFromForm(formData: FormData) {
+/** Resends one failed SMS. Returns the outcome so the screen can show it. */
+export async function retrySmsFailureFromForm(formData: FormData): Promise<{ success?: boolean; error?: string }> {
   const messageId = String(formData.get('message_id') || '')
-  if (messageId) await retrySmsFailure(messageId)
+  if (!messageId) return { error: 'Missing message' }
+  return retrySmsFailure(messageId)
 }
 
-export async function dismissSmsFailureFromForm(formData: FormData) {
+/** Marks one failed SMS as dismissed. Returns the outcome so the screen can show it. */
+export async function dismissSmsFailureFromForm(formData: FormData): Promise<{ success?: boolean; error?: string }> {
   const messageId = String(formData.get('message_id') || '')
-  if (messageId) await dismissSmsFailure(messageId)
+  if (!messageId) return { error: 'Missing message' }
+  return dismissSmsFailure(messageId)
 }

@@ -16,6 +16,7 @@ import { cashupDatabaseError } from '@/lib/cashing-up/database-error';
 import { fetchAllRows } from '@/lib/supabase/paged-read';
 import { CHART_SERIES } from '@/lib/brand/palette';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { handCashupBlockedMessage, isHandCashupBlockedForDate } from '@/lib/till/cashup-go-live';
 
 /**
  * A cash-up the till (OJ-EPOS) sent is read-only here: the till's count includes the float and a
@@ -662,6 +663,11 @@ export class CashingUpService {
       existing = (result?.data as ExistingCashupRow | null | undefined) ?? null;
       if (existing?.source === 'oj_epos') throw new Error(TILL_SENT_CASHUP_MESSAGE);
     }
+    // From the till's go-live date a new hand cash-up would block the till's own (TILL_CASHUP_FROM).
+    // Editing a row that already exists, or a day taken over from the till, is still allowed.
+    if (!existingId && isHandCashupBlockedForDate(data.sessionDate)) {
+      throw new Error(handCashupBlockedMessage());
+    }
     const salesBreakdownRows = normaliseSalesBreakdowns(data.salesBreakdowns, {
       allowNegative: Boolean(existingId && existing?.till_taken_over_at),
     });
@@ -896,7 +902,10 @@ export class CashingUpService {
         case 'CARD':
           totals.card = roundCurrency(totals.card + amount);
           break;
+        // The till sends phone payments (Stripe) as their own ONLINE row. They are in the day's
+        // total, so they belong in the Stripe bucket or cash + non-cash stops adding up.
         case 'STRIPE':
+        case 'ONLINE':
           totals.stripe = roundCurrency(totals.stripe + amount);
           break;
       }
@@ -991,7 +1000,10 @@ export class CashingUpService {
       const breakdowns = (s.cashup_payment_breakdowns as any[]) || []; // any: Supabase doesn't narrow nested join types
       const cashTotal = breakdowns.find((b: any) => b.payment_type_code === 'CASH')?.counted_amount || 0;
       const cardTotal = breakdowns.find((b: any) => b.payment_type_code === 'CARD')?.counted_amount || 0;
-      const stripeTotal = breakdowns.find((b: any) => b.payment_type_code === 'STRIPE')?.counted_amount || 0;
+      // The till's ONLINE row (phone payments, Stripe) counts as Stripe, as in the weekly view.
+      const stripeTotal = breakdowns
+        .filter((b: any) => b.payment_type_code === 'STRIPE' || b.payment_type_code === 'ONLINE')
+        .reduce((sum: number, b: any) => roundCurrency(sum + Number(b.counted_amount || 0)), 0);
       return { ...s, target, cashTotal, cardTotal, stripeTotal };
     });
 
@@ -1320,13 +1332,16 @@ export class CashingUpService {
 
       const cash = session?.cashup_payment_breakdowns.find(b => b.payment_type_code === 'CASH');
       const card = session?.cashup_payment_breakdowns.find(b => b.payment_type_code === 'CARD');
-      const stripe = session?.cashup_payment_breakdowns.find(b => b.payment_type_code === 'STRIPE');
+      // STRIPE from a hand cash-up, ONLINE (phone payments, Stripe) from the till.
+      const stripeRows = session?.cashup_payment_breakdowns.filter(
+        b => b.payment_type_code === 'STRIPE' || b.payment_type_code === 'ONLINE'
+      ) ?? [];
 
       const cashExpected = Number(cash?.expected_amount ?? 0);
       const cashActual = Number(cash?.counted_amount ?? 0);
       const cardExpected = Number(card?.expected_amount ?? 0);
       const cardActual = Number(card?.counted_amount ?? 0);
-      const stripeActual = Number(stripe?.counted_amount ?? 0);
+      const stripeActual = roundCurrency(stripeRows.reduce((sum, b) => sum + Number(b.counted_amount ?? 0), 0));
       const totalExpected = Number(session?.total_expected_amount ?? 0);
       const totalActual = Number(session?.total_counted_amount ?? 0);
 

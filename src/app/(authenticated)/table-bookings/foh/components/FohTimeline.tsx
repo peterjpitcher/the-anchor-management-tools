@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { cn } from '@/lib/utils'
 import { bookingNoteMarker } from '@/lib/table-bookings/allergy-words'
 import { isChristmasBookingType } from '@/lib/table-bookings/christmas'
@@ -26,7 +26,7 @@ import {
   resolveBookingWindowMinutes,
   statusBlockClass,
 } from '../utils'
-import type { PendingMove } from '../useFohDrag'
+import type { DragPointerStore, PendingMove } from '../useFohDrag'
 
 type FohTimelineProps = {
   schedule: FohScheduleResponse['data'] | null
@@ -49,7 +49,8 @@ type FohTimelineProps = {
     widthPx: number
     statusClassName: string
   } | null
-  pointerPosition: { x: number; y: number } | null
+  /** Where the drag ghost is; read by the ghost alone, so a drag move redraws nothing else. */
+  pointerStore: DragPointerStore
   liveSnapTime: string | null
   isOutOfBounds: boolean
   pendingMove: PendingMove | null
@@ -164,7 +165,7 @@ export const FohTimeline = React.memo(function FohTimeline(props: FohTimelinePro
     zoom = 'day',
     sensors,
     activeDragData,
-    pointerPosition,
+    pointerStore,
     liveSnapTime,
     isOutOfBounds,
     pendingMove,
@@ -314,26 +315,15 @@ export const FohTimeline = React.memo(function FohTimeline(props: FohTimelinePro
             ))}
           </div>
         </div>
-        {activeDragData && pointerPosition ? (
-          // The opaque card underneath keeps the tinted status colour readable over the page.
-          <div
-            className="fixed z-[9999] pointer-events-none select-none rounded-sm bg-surface opacity-95 shadow-lg ring-2 ring-white/70"
-            style={{
-              left: pointerPosition.x,
-              top: pointerPosition.y,
-              width: activeDragData.widthPx,
-            }}
-          >
-            <div className={cn(bookingOverlayBaseClass, activeDragData.statusClassName)}>
-              <p className="truncate font-semibold">{activeDragData.bookingLabel}</p>
-              {liveSnapTime && !isOutOfBounds && (
-                <p className="truncate text-xs font-semibold opacity-80">{formatTime12Hour(liveSnapTime)}</p>
-              )}
-              {isOutOfBounds && (
-                <p className="truncate text-xs font-semibold text-danger-fg">Out of range</p>
-              )}
-            </div>
-          </div>
+        {activeDragData ? (
+          <DragGhost
+            pointerStore={pointerStore}
+            widthPx={activeDragData.widthPx}
+            className={cn(bookingOverlayBaseClass, activeDragData.statusClassName)}
+            bookingLabel={activeDragData.bookingLabel}
+            liveSnapTime={liveSnapTime}
+            isOutOfBounds={isOutOfBounds}
+          />
         ) : null}
       </DndContext>
       <DragConfirmationModal
@@ -346,6 +336,48 @@ export const FohTimeline = React.memo(function FohTimeline(props: FohTimelinePro
     </div>
   )
 })
+
+const noPointer = () => null
+
+/**
+ * The card that follows the finger during a drag. It subscribes to the pointer store itself, so a
+ * pointer move redraws this card and nothing else.
+ */
+function DragGhost({
+  pointerStore,
+  widthPx,
+  className,
+  bookingLabel,
+  liveSnapTime,
+  isOutOfBounds,
+}: {
+  pointerStore: DragPointerStore
+  widthPx: number
+  className: string
+  bookingLabel: string
+  liveSnapTime: string | null
+  isOutOfBounds: boolean
+}) {
+  const pointer = useSyncExternalStore(pointerStore.subscribe, pointerStore.get, noPointer)
+  if (!pointer) return null
+  return (
+    // The opaque card underneath keeps the tinted status colour readable over the page.
+    <div
+      className="fixed z-[9999] pointer-events-none select-none rounded-sm bg-surface opacity-95 shadow-lg ring-2 ring-white/70"
+      style={{ left: pointer.x, top: pointer.y, width: widthPx }}
+    >
+      <div className={className}>
+        <p className="truncate font-semibold">{bookingLabel}</p>
+        {liveSnapTime && !isOutOfBounds && (
+          <p className="truncate text-xs font-semibold opacity-80">{formatTime12Hour(liveSnapTime)}</p>
+        )}
+        {isOutOfBounds && (
+          <p className="truncate text-xs font-semibold text-danger-fg">Out of range</p>
+        )}
+      </div>
+    </div>
+  )
+}
 
 /**
  * What a timeline block says (owner review, 22 November 2026). The NAME comes first, with the

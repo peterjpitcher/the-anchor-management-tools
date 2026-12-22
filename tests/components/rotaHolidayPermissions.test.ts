@@ -35,11 +35,14 @@ describe('holiday permission wiring', () => {
   })
 
   it('uses leave create permission for employee-profile holiday booking', () => {
-    const employeePage = readRepoFile('src/app/(authenticated)/employees/[employee_id]/page.tsx')
+    // The Holidays tab loads itself when opened: its loader reads the permission, and the
+    // lazy tab closes booking for a former employee as the page used to.
+    const holidaysLoader = readRepoFile('src/app/actions/employee-profile.ts')
+    const lazyTabs = readRepoFile('src/app/(authenticated)/employees/[employee_id]/_components/LazyEmployeeTabs.tsx')
     const holidaysTab = readRepoFile('src/components/features/employees/EmployeeHolidaysTab.tsx')
 
-    expect(employeePage).toContain("checkUserPermission('leave', 'create'")
-    expect(employeePage).toContain('canCreateLeave={canCreateLeave}')
+    expect(holidaysLoader).toContain("checkUserPermission('leave', 'create')")
+    expect(lazyTabs).toContain('canCreateLeave={data.canCreateLeave && !isFormer}')
     expect(holidaysTab).toContain('canCreateLeave: boolean')
     expect(holidaysTab).toContain('{canCreateLeave && !showBookForm &&')
     expect(holidaysTab).not.toContain('canEdit: boolean')

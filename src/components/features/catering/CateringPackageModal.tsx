@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { toast } from '@/ds'
 import { CateringPackage } from '@/types/private-bookings'
 import {
     Alert,
@@ -115,6 +116,7 @@ export function CateringPackageModal({
             if (result.error) {
                 setError(result.error)
             } else {
+                if ('warning' in result && typeof result.warning === 'string') toast.error(result.warning)
                 onSuccess()
                 onClose()
             }

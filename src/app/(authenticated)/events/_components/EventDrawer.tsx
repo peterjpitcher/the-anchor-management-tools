@@ -5,13 +5,11 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Alert, Drawer, Button, Field, Input, Select, Textarea, DateTimePicker,
-  Checkbox, ConfirmDialog, Empty, FormFooter, PageLoading, Spinner, SubHeading, toast, Switch,
+  ConfirmDialog, FormFooter, Spinner, SubHeading, toast, Switch,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { createEvent, updateEvent } from '@/app/actions/events'
 import { EventNightNotice } from './EventNightNotice'
-import { EventLifecycleActions } from './EventLifecycleActions'
-import { getEventChecklist, toggleEventChecklistTask } from '@/app/actions/event-checklist'
 import { generateEventSeoContent } from '@/app/actions/event-content'
 import { parseKeywords, keywordsToDisplay, buildKeywordsUnion } from '@/lib/keywords'
 import { KeywordStrategyCard } from '@/components/features/events/KeywordStrategyCard'
@@ -22,7 +20,6 @@ import { SeoHealthIndicator } from '@/components/features/events/SeoHealthIndica
 import { EventImagePanel, type EventImagePanelHandle } from './EventImagePanel'
 import type { Event } from '@/types/database'
 import type { EventCategory } from '@/types/event-categories'
-import type { EventChecklistItem } from '@/lib/event-checklist'
 import { resolveEventPaymentMode, resolveEventTicketPriceAmount } from '@/lib/events/pricing'
 import { utcIsoToLondonLocalInput } from '@/lib/dateUtils'
 import { ACCESSIBILITY_NOTES_MAX_LENGTH } from '@/lib/events/field-limits'
@@ -205,9 +202,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
   const [faqs, setFaqs] = useState<{ question: string; answer: string; sort_order?: number }[]>([])
   const [faqsModified, setFaqsModified] = useState(false)
 
-  // ── Checklist ──
-  const [checklistItems, setChecklistItems] = useState<EventChecklistItem[]>([])
-  const [checklistLoading, setChecklistLoading] = useState(false)
+  // ── Checklist switch (the tasks themselves are ticked on the event page) ──
   // '' follows the category, 'true' and 'false' are this event's own setting.
   const [checklistSetting, setChecklistSetting] = useState('')
   const categoryChecklistEnabled =
@@ -378,23 +373,6 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
     }
   }, [time, endTime])
 
-  // Load checklist for existing events
-  useEffect(() => {
-    if (event?.id && open) {
-      setChecklistLoading(true)
-      getEventChecklist(event.id).then((result) => {
-        if (result.success && result.items) {
-          setChecklistItems(result.items)
-        }
-        setChecklistLoading(false)
-      }).catch(() => {
-        // A failed background read leaves the checklist empty; nothing else to show here.
-        setChecklistLoading(false)
-      })
-    } else {
-      setChecklistItems([])
-    }
-  }, [event?.id, open])
 
   const categoryOptions = [
     { value: '', label: 'Select category' },
@@ -601,18 +579,6 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
         onClose()
         if (!existingPaid && paymentMode !== 'free') router.push(`/events/${targetId}?tab=tickets`)
       }
-    }
-  }
-
-  async function handleToggleChecklist(taskKey: string, completed: boolean) {
-    if (!event?.id) return
-    const result = await toggleEventChecklistTask(event.id, taskKey, !completed)
-    if (result.success) {
-      setChecklistItems((prev) =>
-        prev.map((item) =>
-          item.key === taskKey ? { ...item, completed: !completed } : item
-        )
-      )
     }
   }
 
@@ -1010,7 +976,7 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           />
         </FieldGroup>
 
-        {/* ── Checklist: the switch for every event, the tasks for existing ones ── */}
+        {/* ── Checklist: the switch is set here; tasks are ticked on the event's page, the one place they are edited ── */}
         <FieldGroup title="Checklist">
           <Select
             label="Marketing checklist"
@@ -1024,22 +990,18 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           />
           {!checklistOn ? (
             <p className="text-sm text-text-muted">No marketing tasks or overdue reminders for this event.</p>
-          ) : !isEdit ? null : checklistLoading ? (
-            <PageLoading inline label="Loading checklist" className="py-4" />
-          ) : checklistItems.length === 0 ? (
-            <Empty size="sm" title="No checklist items" description="If you have just switched it on, save the event to see the tasks." />
-          ) : (
-            <div className="flex flex-col gap-2">
-              {checklistItems.map((item) => (
-                <Checkbox
-                  key={item.key}
-                  label={item.label}
-                  checked={item.completed}
-                  onChange={() => handleToggleChecklist(item.key, item.completed)}
-                />
-              ))}
-            </div>
-          )}
+          ) : isEdit && event ? (
+            <>
+              <p className="text-sm text-text-muted">Tick off prep tasks in the checklist on the event&apos;s page.</p>
+              <Link
+                className="inline-block rounded-sm text-sm font-semibold text-primary underline focus-visible:outline-hidden focus-visible:shadow-ring"
+                href={`/events/${event.id}`}
+                onClick={onClose}
+              >
+                Open the checklist
+              </Link>
+            </>
+          ) : null}
         </FieldGroup>
 
         {/* ── Keyword Strategy ── */}
@@ -1217,23 +1179,27 @@ export function EventDrawer({ open, onClose, event, categories, onSave, seatsSol
           )}
         </FieldGroup>
 
-        {/* ── Cancel or postpone, only for existing events (BK-026, D8) ── */}
+        {/* ── Cancel or postpone: done from the event's page header, the one place for it (BK-026, D8) ── */}
         {isEdit && activeEventId && (
           <FieldGroup title="Cancel or Postpone">
-            <EventLifecycleActions
-              eventId={activeEventId}
-              status={event?.event_status ?? 'scheduled'}
-              // Close the drawer: its form still holds the old status, and saving it would undo
-              // the cancellation or postponement.
-              onChanged={() => { onSave(); router.refresh(); onClose() }}
-            />
+            <p className="text-sm text-text-muted">
+              Use Cancel Event or Postpone Event at the top of the event&apos;s page. You see who is affected before
+              anything happens.
+            </p>
+            <Link
+              className="inline-block rounded-sm text-sm font-semibold text-primary underline focus-visible:outline-hidden focus-visible:shadow-ring"
+              href={`/events/${activeEventId}`}
+              onClick={onClose}
+            >
+              Open the event page
+            </Link>
           </FieldGroup>
         )}
 
         {/* ── Footer actions ── */}
         <FormFooter className="border-t border-border pt-4">
           <Button variant="secondary" onClick={requestClose} disabled={isPending}>
-            Cancel
+            Close
           </Button>
           <Button variant="primary" onClick={handleSave} loading={isPending}>
             {isEdit ? 'Save Changes' : 'Create Event'}

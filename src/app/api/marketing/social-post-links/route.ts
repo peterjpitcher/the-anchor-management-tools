@@ -2,6 +2,11 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 
 import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import {
+  LEGACY_MARKETING_LINKS_SCOPES,
+  MARKETING_LINKS_AUTH_OPTIONS,
+  warnIfLegacyMarketingLinksKey,
+} from '@/lib/api/marketing-links-scope';
 import { EventMarketingService } from '@/services/event-marketing';
 import { ShortLinkService } from '@/services/short-links';
 
@@ -48,7 +53,9 @@ const SocialPostLinksSchema = z.object({
 });
 
 export async function POST(_request: NextRequest) {
-  return withApiAuth(async (request) => {
+  return withApiAuth(async (request, apiKey) => {
+    warnIfLegacyMarketingLinksKey(apiKey, '/api/marketing/social-post-links');
+
     let parsed: z.infer<typeof SocialPostLinksSchema>;
     try {
       parsed = SocialPostLinksSchema.parse(await request.json());
@@ -103,7 +110,7 @@ export async function POST(_request: NextRequest) {
       const message = error instanceof Error ? error.message : 'Failed to create social post links';
       return createErrorResponse(message, 'SHORT_LINK_CREATE_FAILED', 500);
     }
-  }, ['read:events', 'read:menu'], _request);
+  }, LEGACY_MARKETING_LINKS_SCOPES, _request, MARKETING_LINKS_AUTH_OPTIONS);
 }
 
 export async function OPTIONS() {

@@ -2,7 +2,24 @@
 
 import { useState } from 'react'
 
-import { Alert, Button, Card, CardBody, CardHeader, Input, Stat, StatGrid, toast } from '@/ds'
+import {
+  Alert,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  DescriptionList,
+  Input,
+  Stat,
+  StatGrid,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  toast,
+} from '@/ds'
 import { setMarketingLifecycleHoldout } from '@/app/actions/marketing-campaigns'
 import { describeReturnVisitFilter, describeSendDays } from '@/lib/email/marketing/lifecycle'
 import type { LifecycleCampaignStats, LifecycleGroupOutcome } from '@/services/marketing-lifecycle'
@@ -26,11 +43,11 @@ function bookingRate(booked: number, matured: number): string {
 
 function GroupRow({ label, group }: { label: string; group: LifecycleGroupOutcome }) {
   return (
-    <div className="grid grid-cols-3 gap-2 text-sm">
-      <span className="text-text">{label}</span>
-      <span className="text-text">{bookingRate(group.booked30, group.matured30)}</span>
-      <span className="text-text">{bookingRate(group.booked90, group.matured90)}</span>
-    </div>
+    <TableRow>
+      <TableCell>{label}</TableCell>
+      <TableCell>{bookingRate(group.booked30, group.matured30)}</TableCell>
+      <TableCell>{bookingRate(group.booked90, group.matured90)}</TableCell>
+    </TableRow>
   )
 }
 
@@ -72,23 +89,24 @@ export function LifecyclePanel({ campaign, stats, statsError, canSend, onChanged
             <p className="text-sm text-text">
               {filter ? describeReturnVisitFilter(filter) : 'This campaign has no rule to pick guests by.'}
             </p>
-            <dl className="grid gap-2 text-sm sm:grid-cols-3">
-              <div>
-                <dt className="text-text-muted">Sends on</dt>
-                <dd className="text-text">
-                  {describeSendDays(campaign.sendDays)}
-                  {campaign.promoteAtLocal ? ` from ${campaign.promoteAtLocal}` : ''}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-text-muted">Once per guest every</dt>
-                <dd className="text-text">{campaign.cooldownDays ?? '-'} days</dd>
-              </div>
-              <div>
-                <dt className="text-text-muted">Held back as the control group</dt>
-                <dd className="text-text">{campaign.holdoutPercent ?? 0}%</dd>
-              </div>
-            </dl>
+            <DescriptionList
+              columns={3}
+              items={[
+                {
+                  key: 'sends-on',
+                  label: 'Sends on',
+                  value: `${describeSendDays(campaign.sendDays)}${
+                    campaign.promoteAtLocal ? ` from ${campaign.promoteAtLocal}` : ''
+                  }`,
+                },
+                { key: 'cooldown', label: 'Once per guest every', value: `${campaign.cooldownDays ?? '-'} days` },
+                {
+                  key: 'holdout',
+                  label: 'Held back as the control group',
+                  value: `${campaign.holdoutPercent ?? 0}%`,
+                },
+              ]}
+            />
             <p className="text-sm text-text-muted">
               No email goes out while the kitchen is closed on more than 7 of the next 30 days, so a
               voucher is never sent that could not be used.
@@ -167,13 +185,19 @@ export function LifecyclePanel({ campaign, stats, statsError, canSend, onChanged
               </StatGrid>
 
               <div className="space-y-2">
-                <div className="grid grid-cols-3 gap-2 text-sm text-text-muted">
-                  <span>Booked a table</span>
-                  <span>Within 30 days</span>
-                  <span>Within 90 days</span>
-                </div>
-                <GroupRow label="Sent the email" group={stats.sentGroup} />
-                <GroupRow label="Control group" group={stats.holdoutGroup} />
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Booked a table</TableHead>
+                      <TableHead>Within 30 days</TableHead>
+                      <TableHead>Within 90 days</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <GroupRow label="Sent the email" group={stats.sentGroup} />
+                    <GroupRow label="Control group" group={stats.holdoutGroup} />
+                  </TableBody>
+                </Table>
                 <p className="text-sm text-text-muted">
                   Each guest counts once they have been in their group for the full 30 or 90 days.
                 </p>

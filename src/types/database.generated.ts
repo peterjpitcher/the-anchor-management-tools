@@ -13382,6 +13382,7 @@ export type Database = {
           paypal_deposit_order_id: string | null
           paypal_reconciliation_attempts: number
           paypal_reconciliation_last_error: string | null
+          paypal_reconciliation_last_checked_at: string | null
           portal_links_revoked_at: string | null
           post_event_outcome: string | null
           post_event_outcome_decided_at: string | null
@@ -13487,6 +13488,7 @@ export type Database = {
           paypal_deposit_order_id?: string | null
           paypal_reconciliation_attempts?: number
           paypal_reconciliation_last_error?: string | null
+          paypal_reconciliation_last_checked_at?: string | null
           portal_links_revoked_at?: string | null
           post_event_outcome?: string | null
           post_event_outcome_decided_at?: string | null
@@ -13591,6 +13593,7 @@ export type Database = {
           paypal_deposit_order_id?: string | null
           paypal_reconciliation_attempts?: number
           paypal_reconciliation_last_error?: string | null
+          paypal_reconciliation_last_checked_at?: string | null
           portal_links_revoked_at?: string | null
           post_event_outcome?: string | null
           post_event_outcome_decided_at?: string | null
@@ -19900,7 +19903,9 @@ export type Database = {
             | null
           payment_status: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id: string | null
+          paypal_deposit_checked_at: string | null
           paypal_deposit_order_id: string | null
+          paypal_deposit_order_closed_at: string | null
           reminder_sent: boolean | null
           requires_accessible_table: boolean
           review_clicked_at: string | null
@@ -19987,7 +19992,9 @@ export type Database = {
             | null
           payment_status?: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id?: string | null
+          paypal_deposit_checked_at?: string | null
           paypal_deposit_order_id?: string | null
+          paypal_deposit_order_closed_at?: string | null
           reminder_sent?: boolean | null
           requires_accessible_table?: boolean
           review_clicked_at?: string | null
@@ -20073,7 +20080,9 @@ export type Database = {
             | null
           payment_status?: Database["public"]["Enums"]["payment_status"] | null
           paypal_deposit_capture_id?: string | null
+          paypal_deposit_checked_at?: string | null
           paypal_deposit_order_id?: string | null
+          paypal_deposit_order_closed_at?: string | null
           reminder_sent?: boolean | null
           requires_accessible_table?: boolean
           review_clicked_at?: string | null
@@ -23424,6 +23433,19 @@ export type Database = {
           week_start: string
         }[]
       }
+      assign_walk_in_tables_v01: {
+        Args: {
+          p_end_datetime: string
+          p_high_chair_count?: number
+          p_party_size: number
+          p_preferred_table_ids?: string[]
+          p_purpose?: string
+          p_requires_accessible_table?: boolean
+          p_start_datetime: string
+          p_table_booking_id: string
+        }
+        Returns: Json
+      }
       assert_rpc_permission: {
         Args: { p_action: string; p_module: string }
         Returns: undefined
@@ -23557,6 +23579,20 @@ export type Database = {
       booking_period_menu_ready: {
         Args: { p_period_id: string }
         Returns: boolean
+      }
+      business_contact_cluster_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          cluster: string
+          contact_count: number
+        }[]
+      }
+      business_contact_tag_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          contact_count: number
+          tag: string
+        }[]
       }
       business_hours_for_date: {
         Args: { p_date: string }
@@ -23993,6 +24029,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      count_table_return_visit_audience: {
+        Args: { p_filter: Json }
+        Returns: number
+      }
       create_credit_note_atomic: {
         Args: {
           p_amount_ex_vat: number
@@ -24331,6 +24371,32 @@ export type Database = {
           p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
           p_party_size: number
           p_pin?: boolean
+          p_requires_accessible_table?: boolean
+          p_source?: string
+          p_sunday_lunch?: boolean
+        }
+        Returns: Json
+      }
+      create_table_booking_staff_v07: {
+        Args: {
+          p_actor_id?: string
+          p_booking_date: string
+          p_booking_period_answer?: boolean
+          p_booking_period_id?: string
+          p_booking_purpose?: string
+          p_booking_time: string
+          p_bypass_cutoff?: boolean
+          p_bypass_pacing?: boolean
+          p_channel?: string
+          p_customer_id: string
+          p_deposit_waived?: boolean
+          p_high_chair_count?: number
+          p_notes?: string
+          p_outside_seating?: boolean
+          p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
+          p_party_size: number
+          p_pin?: boolean
+          p_preferred_table_ids?: string[]
           p_requires_accessible_table?: boolean
           p_source?: string
           p_sunday_lunch?: boolean
@@ -25431,6 +25497,31 @@ export type Database = {
       marketing_send_window_open:
         | { Args: Record<PropertyKey, never>; Returns: boolean }
         | { Args: { p_audience_type?: string }; Returns: boolean }
+      marketing_campaign_clicked_recipients: {
+        Args: { p_campaign_ids: string[]; p_recipient_ids: string[] }
+        Returns: {
+          campaign_id: string
+          recipient_id: string
+        }[]
+      }
+      marketing_campaign_delivery_counts: {
+        Args: { p_campaign_ids: string[] }
+        Returns: {
+          bounced: number
+          campaign_id: string
+          complained: number
+          delivered: number
+          failed: number
+          needs_review: number
+          opened: number
+          pending: number
+          recipients: number
+          sending: number
+          sent: number
+          skipped: number
+          skipped_by_reason: Json
+        }[]
+      }
       menu_create_ingredient_with_price: {
         Args: {
           p_abv: number
@@ -25717,6 +25808,16 @@ export type Database = {
         Returns: Json
       }
       preorder_sync_covers: { Args: { p_booking_id: string }; Returns: Json }
+      preview_business_marketing_audience: {
+        Args: { p_exclude_tags?: string[]; p_include_tags?: string[] }
+        Returns: {
+          do_not_contact_count: number
+          eligible_count: number
+          not_eligible_count: number
+          suppressed_count: number
+          unsubscribed_count: number
+        }[]
+      }
       preview_customer_marketing_audience: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -26268,6 +26369,19 @@ export type Database = {
           operation: string
         }[]
       }
+      reschedule_table_booking_v07: {
+        Args: {
+          p_actor_id?: string
+          p_booking_date: string
+          p_booking_time: string
+          p_bypass_cutoff?: boolean
+          p_bypass_pacing?: boolean
+          p_duration_minutes: number
+          p_start_datetime: string
+          p_table_booking_id: string
+        }
+        Returns: Json
+      }
       reserve_high_chairs: {
         Args: {
           p_booking_id: string
@@ -26746,8 +26860,21 @@ export type Database = {
         }
         Returns: Json
       }
+      update_quote_transaction: {
+        Args: { p_line_items: Json; p_quote_data: Json; p_quote_id: string }
+        Returns: Json
+      }
       update_recipe_transaction: {
         Args: { p_ingredients?: Json; p_recipe_data: Json; p_recipe_id: string }
+        Returns: Json
+      }
+      update_review_feedback_status: {
+        Args: {
+          p_feedback_id: string
+          p_handled_by: string
+          p_note_line?: string
+          p_status: string
+        }
         Returns: Json
       }
       upsert_booking_period_menu_item: {

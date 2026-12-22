@@ -14,8 +14,13 @@ export interface EventMarketingMessagesResult {
 
 export async function getEventMarketingMessages(eventId: string): Promise<EventMarketingMessagesResult> {
   try {
-    const canViewEvents = await checkUserPermission('events', 'view')
-    if (!canViewEvents) {
+    // The rows carry guests' phone numbers and SMS bodies, which the messages table's own RLS
+    // keeps behind messages.view; the admin client here must not widen that to events.view.
+    const [canViewEvents, canViewMessages] = await Promise.all([
+      checkUserPermission('events', 'view'),
+      checkUserPermission('messages', 'view'),
+    ])
+    if (!canViewEvents || !canViewMessages) {
       return { success: false, error: 'Insufficient permissions to view marketing messages' }
     }
 

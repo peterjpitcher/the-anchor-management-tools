@@ -411,12 +411,15 @@ async function checkPayPalDepositBeforeExpiry(
   if (payPalCaptureOutcome(capture?.status ?? null) !== 'completed') return 'payment_in_progress';
 
   try {
-    await finalizeDepositPayment({
+    const finalized = await finalizeDepositPayment({
       bookingId,
       amount: Number(capture?.amount?.value ?? 0),
       method: 'paypal',
       paypalCaptureId: capture?.id ?? null,
     });
+    // A capture that does not match the booking is left for a manager (already told); the guest
+    // has paid, so the hold is kept rather than expired.
+    if (finalized.needsReview) return 'payment_in_progress';
     return 'deposit_recorded';
   } catch (error) {
     // An amount that does not match, for example. The reconciliation sweep alerts a manager.

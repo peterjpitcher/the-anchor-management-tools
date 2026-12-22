@@ -40,8 +40,6 @@ interface CheckboxProps {
    * before a link or button beside it, or the checkbox takes that control's first taps.
    */
   touchTarget?: boolean
-  /** @deprecated Accepted for backward compatibility */
-  error?: boolean
   className?: string
   children?: React.ReactNode
 }
@@ -59,7 +57,6 @@ export function Checkbox({
   name,
   value,
   touchTarget = false,
-  error: _error,
   className,
   children,
 }: CheckboxProps) {

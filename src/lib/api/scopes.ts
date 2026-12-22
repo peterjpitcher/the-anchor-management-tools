@@ -43,6 +43,11 @@ const SCOPE_DEFINITIONS = [
   { value: 'parking:create', label: 'Parking: Create Bookings and Take Payment', usedByRoutes: true },
   { value: 'write:recruitment', label: 'Write Job Applications', usedByRoutes: true },
   { value: 'write:marketing_conversions', label: 'Write Marketing Conversions', usedByRoutes: true },
+  // POST /api/marketing/meta-ads-link and /api/marketing/social-post-links: create short links
+  // (per-ad and per-post variants) for CheersAI. Held by name; the '*' wildcard does not open it.
+  // Until the CheersAI key is reissued with it, those routes still accept read:events plus
+  // read:menu and log a warning each time (src/lib/api/marketing-links-scope.ts).
+  { value: 'write:marketing_links', label: 'Write Marketing Short Links (CheersAI)', usedByRoutes: true },
   // POST /api/website/payment-failure-alert, which texts the pub's alert number, and
   // POST /api/website/booking-funnel, which records refused website bookings and form signals.
   { value: 'write:ops_alerts', label: 'Send Operations Alerts', usedByRoutes: true },
@@ -130,3 +135,20 @@ export const API_KEY_SCOPE_OPTIONS: readonly ApiKeyScopeOption[] = [
 export function isKnownApiKeyScope(value: string): value is ApiKeyScope {
   return SCOPE_DEFINITIONS.some((scope) => scope.value === value)
 }
+
+/**
+ * Scopes only a super admin may grant from the API keys screen: the agent bridge, the takings
+ * widget and every till scope. Each one acts as a person or reaches money, staff PINs or guest
+ * phone numbers, so holding settings:manage is not enough to hand one out.
+ */
+export function isSuperAdminOnlyScope(value: string): boolean {
+  return value === 'mcp:full' || value === 'read:takings' || value.startsWith('till:') || /^(read|write):till_/.test(value)
+}
+
+/** Every value the screen may store: the defined scopes plus the wildcard. */
+export function isGrantableApiKeyScope(value: string): boolean {
+  return value === API_KEY_WILDCARD_SCOPE || isKnownApiKeyScope(value)
+}
+
+export const API_KEY_RATE_LIMIT_MIN = 1
+export const API_KEY_RATE_LIMIT_MAX = 100_000

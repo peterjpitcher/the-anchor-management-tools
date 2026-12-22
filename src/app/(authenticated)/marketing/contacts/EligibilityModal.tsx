@@ -43,14 +43,33 @@ const BASIS_OPTIONS = [
   })),
 ]
 
+/** A bulk review starts with nothing chosen, so the decision is always a deliberate one. */
+const BULK_ELIGIBILITY_OPTIONS = [{ value: '', label: 'Choose one' }, ...ELIGIBILITY_OPTIONS]
+
+interface FieldErrors {
+  eligibilityStatus?: string
+  marketingBasis?: string
+  basisEvidence?: string
+}
+
+interface RowFailure {
+  id: string
+  email: string
+  error: string
+}
+
 export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModalProps) {
   const [saving, setSaving] = useState(false)
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [failures, setFailures] = useState<RowFailure[]>([])
+  const [savedCount, setSavedCount] = useState(0)
   const isBulk = contacts.length > 1
   const contact = contacts[0]
   // A bulk review starts blank rather than inheriting the first contact's answers, so nobody
   // applies one row's evidence to thirty others without noticing.
   const [form, setForm] = useState({
-    eligibilityStatus: (isBulk ? 'eligible' : contact.eligibilityStatus) as EligibilityStatus,
+    eligibilityStatus: (isBulk ? '' : contact.eligibilityStatus) as EligibilityStatus | '',
     subscriberType: isBulk ? ('corporate' as const) : contact.subscriberType,
     marketingBasis: isBulk ? '' : contact.marketingBasis ?? '',
     basisEvidence: isBulk ? '' : contact.basisEvidence ?? '',
@@ -72,8 +91,33 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
 
   const markingEligible = form.eligibilityStatus === 'eligible'
 
+  function update<K extends keyof typeof form>(field: K, value: (typeof form)[K]) {
+    setForm((prev) => ({ ...prev, [field]: value }))
+    setErrors((prev) => ({ ...prev, [field]: undefined }))
+    setSaveError(null)
+  }
+
+  /** The same rules the service applies, checked first so nobody gets "0 updated". */
+  function validate(): FieldErrors {
+    const next: FieldErrors = {}
+    if (!form.eligibilityStatus) next.eligibilityStatus = 'Choose whether we can email them.'
+    if (form.eligibilityStatus === 'eligible') {
+      if (!form.marketingBasis) next.marketingBasis = 'Choose the lawful basis for emailing them.'
+      if (!form.basisEvidence.trim()) {
+        next.basisEvidence = 'Say where the address came from and how you checked.'
+      }
+    }
+    return next
+  }
+
   async function handleSave() {
+    if (saving) return
+    const fieldErrors = validate()
+    setErrors(fieldErrors)
+    if (Object.values(fieldErrors).some(Boolean) || !form.eligibilityStatus) return
+
     setSaving(true)
+    setSaveError(null)
     const payload = {
       eligibilityStatus: form.eligibilityStatus,
       subscriberType: form.subscriberType,
@@ -82,42 +126,97 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
       note: form.note.trim() || null,
     }
 
-    const result = isBulk
-      ? await setContactEligibilityBulk(contacts.map((item) => item.id), payload)
-      : await setContactEligibility(contact.id, payload)
+    // Only the contacts still to do: after a partial failure, a retry does not rewrite the
+    // ones that already saved.
+    const targets = failures.length
+      ? contacts.filter((item) => failures.some((failure) => failure.id === item.id))
+      : contacts
+
+    let result:
+      | Awaited<ReturnType<typeof setContactEligibilityBulk>>
+      | Awaited<ReturnType<typeof setContactEligibility>>
+    try {
+      result =
+        targets.length > 1
+          ? await setContactEligibilityBulk(targets.map((item) => item.id), payload)
+          : await setContactEligibility(targets[0].id, payload)
+    } catch {
+      result = { error: 'Could not reach the server. Check your connection and try again.' }
+    }
     setSaving(false)
 
     if (result.error) {
-      toast.error(result.error)
+      setSaveError(result.error)
       return
     }
 
-    if (isBulk && result.data && 'failures' in result.data && result.data.failures.length) {
-      toast.error(`${result.data.updated} updated, ${result.data.failures.length} could not be saved.`)
-    } else {
-      toast.success(isBulk ? `Eligibility saved for ${contacts.length} contacts.` : 'Eligibility saved.')
+    const rowFailures =
+      result.data && 'failures' in result.data ? result.data.failures : []
+    if (rowFailures.length > 0) {
+      const emailById = new Map(contacts.map((item) => [item.id, item.email]))
+      setSavedCount((prev) => prev + (targets.length - rowFailures.length))
+      setFailures(
+        rowFailures.map((failure) => ({
+          id: failure.id,
+          email: emailById.get(failure.id) ?? failure.id,
+          error: failure.error,
+        })),
+      )
+      return
     }
+
+    const total = savedCount + targets.length
+    toast.success(isBulk ? `Eligibility saved for ${total} contacts.` : 'Eligibility saved.')
     onSaved()
   }
+
+  // Closing after a partial save still refreshes the list, because some rows did change.
+  const handleClose = savedCount > 0 ? onSaved : onClose
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={handleClose}
       title={isBulk ? `Set Eligibility for ${contacts.length} Contacts` : 'Set Eligibility'}
       width="lg"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Cancel
+          <Button variant="secondary" onClick={handleClose} disabled={saving}>
+            {savedCount > 0 ? 'Close' : 'Cancel'}
           </Button>
           <Button variant="primary" onClick={handleSave} loading={saving}>
-            {isBulk ? `Save for ${contacts.length} Contacts` : 'Save Eligibility'}
+            {failures.length > 0
+              ? `Try Again for ${failures.length} ${failures.length === 1 ? 'Contact' : 'Contacts'}`
+              : isBulk
+                ? `Save for ${contacts.length} Contacts`
+                : 'Save Eligibility'}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
+        {saveError && (
+          <Alert tone="danger" size="sm" title="Eligibility not saved">
+            <span className="break-words">{saveError}</span>
+          </Alert>
+        )}
+
+        {failures.length > 0 && (
+          <Alert
+            tone="danger"
+            title={`${failures.length} could not be saved${savedCount > 0 ? `, ${savedCount} saved` : ''}`}
+          >
+            <ul className="space-y-1">
+              {failures.map((failure) => (
+                <li key={failure.id} className="min-w-0 break-words">
+                  <span className="font-medium break-all">{failure.email}</span>: {failure.error}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2">Fix the details below and try again for these contacts only.</p>
+          </Alert>
+        )}
+
         <div className="min-w-0">
           {isBulk ? (
             <p className="font-medium text-text">
@@ -167,17 +266,13 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
           </Alert>
         )}
 
-        <Field label="Can we email them?">
+        <Field label="Can we email them?" error={errors.eligibilityStatus}>
           <Select
-            options={ELIGIBILITY_OPTIONS}
+            options={isBulk ? BULK_ELIGIBILITY_OPTIONS : ELIGIBILITY_OPTIONS}
             value={form.eligibilityStatus}
             onChange={(event) =>
-              setForm((prev) => ({
-                ...prev,
-                eligibilityStatus: event.target.value as EligibilityStatus,
-              }))
+              update('eligibilityStatus', event.target.value as EligibilityStatus | '')
             }
-            fullWidth
           />
         </Field>
 
@@ -185,50 +280,41 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
           <Select
             options={SUBSCRIBER_TYPE_OPTIONS}
             value={form.subscriberType}
-            onChange={(event) =>
-              setForm((prev) => ({
-                ...prev,
-                subscriberType: event.target.value as SubscriberType,
-              }))
-            }
-            fullWidth
+            onChange={(event) => update('subscriberType', event.target.value as SubscriberType)}
           />
         </Field>
 
         <Field
           label="On what basis?"
           hint="Legitimate interest suits a company we already deal with. Consent means they asked to hear from us."
+          required={markingEligible}
+          error={errors.marketingBasis}
         >
           <Select
             options={BASIS_OPTIONS}
             value={form.marketingBasis}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, marketingBasis: event.target.value }))
-            }
-            fullWidth
+            onChange={(event) => update('marketingBasis', event.target.value)}
           />
         </Field>
 
         <Field
           label="Evidence"
           hint="Where the address came from and how you checked. For example: Companies House number 12345678, met at the Chamber of Commerce breakfast."
+          required={markingEligible}
+          error={errors.basisEvidence}
         >
           <Textarea
             value={form.basisEvidence}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, basisEvidence: event.target.value }))
-            }
+            onChange={(event) => update('basisEvidence', event.target.value)}
             rows={3}
-            fullWidth
           />
         </Field>
 
         <Field label="Note" hint="Anything else the next person should know.">
           <Textarea
             value={form.note}
-            onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
+            onChange={(event) => update('note', event.target.value)}
             rows={2}
-            fullWidth
           />
         </Field>
 

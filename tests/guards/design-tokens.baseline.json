@@ -27,13 +27,13 @@
     "brand-ramp-outside-shell": 1
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohBookingDetailModal.tsx": {
-    "rounded-md": 7
+    "rounded-md": 6
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohChangeTimeModal.tsx": {
-    "rounded-md": 3
+    "rounded-md": 2
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohCreateBookingModal.tsx": {
-    "rounded-md": 11
+    "rounded-md": 10
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohTimeline.tsx": {
     "raw-palette": 1,
@@ -83,7 +83,7 @@
     "hex-colour": 3
   },
   "src/lib/email/marketing/blocks/footer_dark.ts": {
-    "hex-colour": 6
+    "hex-colour": 4
   },
   "src/lib/email/marketing/blocks/hours_table.ts": {
     "hex-colour": 1

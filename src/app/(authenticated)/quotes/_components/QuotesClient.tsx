@@ -236,7 +236,7 @@ export default function QuotesClient({
                   </TableHeader>
                   <TableBody>
                     {pagedQuotes.map((q) => (
-                      <TableRow key={q.id} onClick={() => router.push(`/quotes/${q.id}`)}>
+                      <TableRow key={q.id} href={`/quotes/${q.id}`}>
                         <TableCell>
                           <div className="font-medium text-xs font-mono">{q.quote_number}</div>
                           {q.reference && <div className="text-xs text-text-muted">{q.reference}</div>}

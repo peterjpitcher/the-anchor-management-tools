@@ -62,6 +62,11 @@ interface RepeatingEventsPanelProps {
   focusSeriesId?: string | null
   /** Called after every saved change (create, edit, skip, undo, pause, end), so the calendar reloads its nights. */
   onSeriesChanged?: () => void
+  /**
+   * Bumped by the page's New Event menu ("Repeating event") to open the new repeating event form.
+   * 0 opens nothing.
+   */
+  createRequestKey?: number
 }
 
 function showResult(result: { error?: string; data?: { warning?: string } }, success: string): boolean {
@@ -74,7 +79,7 @@ function showResult(result: { error?: string; data?: { warning?: string } }, suc
   return true
 }
 
-export function RepeatingEventsPanel({ categories, canManage, onMakeFullEvent, refreshKey = 0, focusSeriesId = null, onSeriesChanged }: RepeatingEventsPanelProps) {
+export function RepeatingEventsPanel({ categories, canManage, onMakeFullEvent, refreshKey = 0, focusSeriesId = null, onSeriesChanged, createRequestKey = 0 }: RepeatingEventsPanelProps) {
   const [series, setSeries] = useState<EventSeriesListItem[] | null>(null)
   const [closedDays, setClosedDays] = useState<SeriesSpecialHoursDay[]>([])
   const [today, setToday] = useState('')
@@ -84,6 +89,10 @@ export function RepeatingEventsPanel({ categories, canManage, onMakeFullEvent, r
   const [ending, setEnding] = useState<EventSeriesListItem | null>(null)
   const [pausing, setPausing] = useState<EventSeriesListItem | null>(null)
   const [expanded, setExpanded] = useState<string | null>(focusSeriesId)
+
+  useEffect(() => {
+    if (createRequestKey > 0 && canManage) setEditing('new')
+  }, [createRequestKey, canManage])
 
   const load = useCallback(async () => {
     try {

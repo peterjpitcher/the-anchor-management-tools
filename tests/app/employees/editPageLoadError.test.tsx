@@ -9,10 +9,13 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 const notFound = vi.hoisted(() => vi.fn(() => {
   throw new Error('NEXT_NOT_FOUND')
 }))
+const redirect = vi.hoisted(() => vi.fn((to: string) => {
+  throw new Error(`NEXT_REDIRECT ${to}`)
+}))
 
 vi.mock('next/navigation', () => ({
   notFound,
-  redirect: vi.fn(),
+  redirect,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => '/employees/e1/edit',
   useSearchParams: () => new URLSearchParams(),
@@ -49,5 +52,20 @@ describe('edit employee page load states', () => {
 
     await expect(EditEmployeePage({ params: Promise.resolve({ employee_id: 'missing' }) })).rejects.toThrow('NEXT_NOT_FOUND')
     expect(notFound).toHaveBeenCalled()
+  })
+
+  // A former employee's record is read-only, so there is nothing to edit.
+  it('sends a Former record back to their read-only profile', async () => {
+    ;(getEmployeeEditData as Mock).mockResolvedValue({ data: { employee: { employee_id: 'e1', status: 'Former' } } })
+
+    await expect(EditEmployeePage({ params: Promise.resolve({ employee_id: 'e1' }) })).rejects.toThrow('NEXT_REDIRECT /employees/e1')
+  })
+
+  // Right to work moved to the profile's own tab; an old link lands there.
+  it('sends an old right to work link to the profile tab', async () => {
+    await expect(
+      EditEmployeePage({ params: Promise.resolve({ employee_id: 'e1' }), searchParams: Promise.resolve({ tab: 'right_to_work' }) }),
+    ).rejects.toThrow('NEXT_REDIRECT /employees/e1?tab=right_to_work')
+    expect(getEmployeeEditData).not.toHaveBeenCalled()
   })
 })

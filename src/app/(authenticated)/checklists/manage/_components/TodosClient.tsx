@@ -21,11 +21,10 @@ import {
 } from '@/ds'
 import { formatDateInLondon } from '@/lib/dateUtils'
 import { listTodos, createTodo, completeTodo, cancelTodo, type TodoView } from '@/app/actions/checklists-todos'
-import { checklistsManageLayout } from '../../_shared/nav'
+import { useChecklistsManageLayout } from './ChecklistsManageAccess'
 import { CHECKLIST_TODO_STATUS } from '../../_shared/status-ui'
 
 /** This tab's page chrome: the same title, subtitle and tabs in every state. */
-const LAYOUT = checklistsManageLayout('todos')
 
 const DEPARTMENT_OPTIONS = [
   { value: '', label: 'No department' },
@@ -51,6 +50,7 @@ interface TodosClientProps {
 }
 
 export function TodosClient({ initial, error }: TodosClientProps) {
+  const LAYOUT = useChecklistsManageLayout('todos')
   const router = useRouter()
   const [todos, setTodos] = useState<TodoView[]>(initial)
   const [showClosed, setShowClosed] = useState(false)

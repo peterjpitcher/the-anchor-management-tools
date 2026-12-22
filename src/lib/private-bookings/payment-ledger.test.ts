@@ -4,7 +4,7 @@ import { readBookingPaymentLedger, readBookingPaymentLedgers } from './payment-l
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 
-function database(options: { treatment?: string; invoiceError?: boolean; bookingError?: boolean; paymentError?: boolean; invoiceMissing?: boolean; supplementary?: boolean; voidExtra?: boolean; creditedExtra?: boolean } = {}) {
+function database(options: { treatment?: string; invoiceError?: boolean; bookingError?: boolean; paymentError?: boolean; invoiceMissing?: boolean; supplementary?: boolean; voidExtra?: boolean; creditedExtra?: boolean; missingInvoiceFor?: string } = {}) {
   const from = vi.fn((table: string) => ({
     select: vi.fn(() => ({
       in: vi.fn(async (_column: string, ids: string[]) => {
@@ -17,7 +17,7 @@ function database(options: { treatment?: string; invoiceError?: boolean; booking
           error: options.paymentError ? { message: 'unavailable' } : null,
         }
         if (table === 'private_booking_invoices') return { data: ids.flatMap(id => [{ booking_id: id, invoice_id: `invoice-${id}`, kind: 'original' }, ...(options.supplementary ? [{ booking_id: id, invoice_id: `extra-${id}`, kind: 'supplementary' }] : [])]), error: null }
-        if (table === 'invoices') return { data: options.invoiceMissing ? [] : ids.map(id => ({ id, status: id.startsWith('extra-') && options.voidExtra ? 'void' : 'partially_paid', deleted_at: null, total_amount: id.startsWith('extra-') ? 700 : 1014.8, paid_amount: id.startsWith('extra-') ? 664.8 : 1014.8, credits: id.startsWith('extra-') && options.creditedExtra ? [{ status: 'issued', amount_inc_vat: 20 }, { status: 'draft', amount_inc_vat: 99 }] : [] })), error: null }
+        if (table === 'invoices') return { data: options.invoiceMissing ? [] : ids.filter(id => id !== `invoice-${options.missingInvoiceFor}`).map(id => ({ id, status: id.startsWith('extra-') && options.voidExtra ? 'void' : 'partially_paid', deleted_at: null, total_amount: id.startsWith('extra-') ? 700 : 1014.8, paid_amount: id.startsWith('extra-') ? 664.8 : 1014.8, credits: id.startsWith('extra-') && options.creditedExtra ? [{ status: 'issued', amount_inc_vat: 20 }, { status: 'draft', amount_inc_vat: 99 }] : [] })), error: null }
         return {
           data: ids.flatMap(id => [
             { id: `copy-${id}`, invoice_id: id, amount: 100, source_kind: 'booking_payment' },
@@ -66,6 +66,14 @@ describe('linked booking payment ledger', () => {
   it('fails closed when a linked invoice is missing', async () => {
     database({ invoiceMissing: true })
     await expect(readBookingPaymentLedger('booking')).rejects.toThrow('missing or withdrawn')
+  })
+
+  it('flags a broken invoice link on that booking only, so one bad link no longer breaks a list', async () => {
+    database({ missingInvoiceFor: 'bad' })
+    const ledgers = await readBookingPaymentLedgers(['good', 'bad'])
+    expect(ledgers.get('good')?.linkError).toBeNull()
+    expect(ledgers.get('good')?.eventPaidTotal).toBe(1014.8)
+    expect(ledgers.get('bad')?.linkError).toMatch('missing or withdrawn')
   })
 
   it.each(['bookingError', 'paymentError', 'invoiceError'] as const)('fails closed on %s', async key => {

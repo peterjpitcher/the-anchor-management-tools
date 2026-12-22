@@ -2180,10 +2180,100 @@
     "name": "endDate",
     "type": "string",
     "optional": true
+   },
+   {
+    "name": "limit",
+    "type": "number",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Recent changes to one employee record, newest first: by default the last 30 days. `limit`\ncaps the rows read (the profile's Recent Changes panel asks for five).",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeAttachmentsPage",
+  "module": "employee-profile",
+  "export": "getEmployeeAttachmentsPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older documents on an employee record, for \"Show older documents\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeHolidaysTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeHolidaysTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Holidays tab: the dated leave rows (for the totals and the year list), the allowance, and\nthe requests for the current holiday year. The requests for another year come from\ngetLeaveRequests when that year is chosen.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeNotesPage",
+  "module": "employee-profile",
+  "export": "getEmployeeNotesPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older notes on an employee record, for \"Show older notes\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeePayTabData",
+  "module": "employee-profile",
+  "export": "getEmployeePayTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Pay tab: the pay settings, the rate overrides and today's rate, read side by side so nothing\nwaits on anything else. Today's rate comes from getHourlyRate, the one shared rate rule.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeReliabilityTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeReliabilityTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Reliability tab: the employee's reliability scores and recent events.",
   "readOnly": true
  },
  {
@@ -2272,6 +2362,31 @@
    "NoteFormState": "type NoteFormState = {\n  type: 'success' | 'error';\n  message: string;\n  errors?: {\n    general?: string[];\n    note_text?: string[];\n    employee_id?: string[];\n  } | null;\n} | null;"
   },
   "doc": "Note Actions",
+  "readOnly": false
+ },
+ {
+  "name": "employeeActions.createEmployeeWithSetup",
+  "module": "employeeActions",
+  "export": "createEmployeeWithSetup",
+  "params": [
+   {
+    "name": "employeeForm",
+    "type": "FormData",
+    "optional": false
+   },
+   {
+    "name": "setup",
+    "type": "NewEmployeeSetupInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "NewEmployeeSetupInput": "interface NewEmployeeSetupInput {\n  contacts: Array<{\n    priority: 'Primary' | 'Secondary'\n    name: string\n    relationship: string | null\n    phone_number: string | null\n    mobile_number: string | null\n    address: string | null\n  }>\n  rightToWork: {\n    document_type: RightToWorkDocumentType\n    check_method: RightToWorkCheckMethod\n    document_reference: string | null\n    document_details: string | null\n    verification_date: string\n    document_expiry_date: string | null\n    follow_up_date: string | null\n  } | null\n  checklist: NewEmployeeChecklistField[]\n}",
+   "RightToWorkDocumentType": "type RightToWorkDocumentType = 'Passport' | 'Biometric Residence Permit' | 'Share Code' | 'Other' | 'List A' | 'List B'",
+   "RightToWorkCheckMethod": "type RightToWorkCheckMethod = 'manual' | 'online' | 'digital'",
+   "NewEmployeeChecklistField": "type NewEmployeeChecklistField =\n  | 'private_whatsapp_added'\n  | 'team_whatsapp_added'\n  | 'till_system_setup'\n  | 'training_flow_setup'"
+  },
+  "doc": "The New Employee page's save: creates the employee, then adds their emergency contacts, right to\nwork check and office checklist ticks, one after another on the server, with one permission check\nand one revalidate. Each step writes the same audit row as its own action does. The sections are\nchecked before the employee is created, so a bad value never leaves a half-made record; a step\nthat fails after that (a server fault) is returned in followUpErrors and the employee is kept.\nA right to work scan is uploaded by the browser afterwards (it needs the employee's id).",
   "readOnly": false
  },
  {
@@ -2703,6 +2818,21 @@
   "readOnly": true
  },
  {
+  "name": "employeeInvite.getPendingOnboardingInvites",
+  "module": "employeeInvite",
+  "export": "getPendingOnboardingInvites",
+  "params": [
+   {
+    "name": "employeeIds",
+    "type": "string[]",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The latest unused onboarding invite for each of these employees, so the roster and the profile\ncan say when it was sent and when it runs out. Someone with no entry has no pending link.\nRead-only.",
+  "readOnly": true
+ },
+ {
   "name": "employeeInvite.inviteEmployee",
   "module": "employeeInvite",
   "export": "inviteEmployee",
@@ -2894,6 +3024,29 @@
   },
   "doc": "",
   "readOnly": true
+ },
+ {
+  "name": "employeeRehire.rehireEmployee",
+  "module": "employeeRehire",
+  "export": "rehireEmployee",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "input",
+    "type": "RehireEmployeeInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "RehireEmployeeInput": "type RehireEmployeeInput = {\n  /** Their new first day, YYYY-MM-DD. */\n  employmentStartDate: string\n  /** Onboarding sends them through the onboarding link again; Active puts them straight back on. */\n  status: RehireEmployeeStatus\n  /** A new job title, when the role has changed. Left out, the old title stays. */\n  jobTitle?: string\n}",
+   "RehireEmployeeStatus": "type RehireEmployeeStatus = 'Onboarding' | 'Active'"
+  },
+  "doc": "Bring a Former employee back. The record (and its email address, which must be unique) is\nreused, so their history stays in one place instead of a second record being needed.\n\nWhat changes: the status (Onboarding or Active), a new start date, the old last working day\ncleared and, if given, a new job title. What does not come back: their old system permissions.\nMarking them as Former deleted their roles and their login, and access is granted fresh by\nwhoever manages users, so nobody gets back more than they need by accident.",
+  "readOnly": false
  },
  {
   "name": "employeeSeparation.beginEmployeeSeparation",
@@ -3909,6 +4062,21 @@
   "readOnly": false
  },
  {
+  "name": "event-transfer-targets.getEventTransferTargets",
+  "module": "event-transfer-targets",
+  "export": "getEventTransferTargets",
+  "params": [
+   {
+    "name": "excludeEventId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The nights a booking can be moved to (BK-028): today's and later events in London, oldest\nfirst, leaving out cancelled and draft ones, and the event the booking is on. Read only when\nthe move dialog opens, and only the columns it shows. The move itself checks again, so a\nnight that fills or closes meanwhile is still refused there.",
+  "readOnly": true
+ },
+ {
   "name": "events.addEventBookingGuests",
   "module": "events",
   "export": "addEventBookingGuests",
@@ -4519,6 +4687,21 @@
   "typeRefs": {},
   "doc": "Export all user data for GDPR compliance",
   "readOnly": false
+ },
+ {
+  "name": "gdpr.previewGuestErasure",
+  "module": "gdpr",
+  "export": "previewGuestErasure",
+  "params": [
+   {
+    "name": "subjectIdentifier",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Read-only: what an erasure for this identifier would reach, so the screen can show the\nresolved guest and their record counts before anyone confirms. Super admins only, like the\nerasure itself. Changes nothing.",
+  "readOnly": true
  },
  {
   "name": "import-messages.importMissedMessages",
@@ -5851,6 +6034,21 @@
   "readOnly": false
  },
  {
+  "name": "marketing-contact-dedupe.findExistingBusinessContactEmails",
+  "module": "marketing-contact-dedupe",
+  "export": "findExistingBusinessContactEmails",
+  "params": [
+   {
+    "name": "input",
+    "type": "unknown",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Which of a CSV's addresses are already business contacts, so the import preview can flag\nthem before anything is written.\n\nReplaces paging through the whole contact list from the browser (which stopped at 5,000 and\nswallowed errors). `business_contacts.email` is stored trimmed and lower-cased (the\n`business_contacts_email_normalised` check constraint), so the addresses are normalised the\nsame way and matched with chunked `in` filters on the unique `email` index.\n\nGated on marketing:create, the permission `importBusinessContacts` checks: only someone who\nmay run the import needs the preview. Returns only addresses the caller sent in.",
+  "readOnly": true
+ },
+ {
   "name": "marketing-contacts.createBusinessContact",
   "module": "marketing-contacts",
   "export": "createBusinessContact",
@@ -6343,6 +6541,11 @@
     "name": "id",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
+    "optional": false
    }
   ],
   "typeRefs": {},
@@ -6357,6 +6560,11 @@
    {
     "name": "id",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -6377,6 +6585,11 @@
    {
     "name": "flag",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "enabled",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -8466,11 +8679,6 @@
     "name": "month",
     "type": "number",
     "optional": false
-   },
-   {
-    "name": "payOutsideRota",
-    "type": "boolean",
-    "optional": true
    }
   ],
   "typeRefs": {},
@@ -9110,29 +9318,12 @@
    },
    {
     "name": "variant",
-    "type": "'detail' | 'edit' | 'items' | 'messages'",
+    "type": "'detail' | 'edit' | 'messages'",
     "optional": true
    }
   ],
   "typeRefs": {},
   "doc": "Get single private booking by ID",
-  "readOnly": true
- },
- {
-  "name": "privateBookingActions.getPrivateBookings",
-  "module": "privateBookingActions",
-  "export": "getPrivateBookings",
-  "params": [
-   {
-    "name": "filters",
-    "type": "{\n  status?: BookingStatus\n  fromDate?: string\n  toDate?: string\n  customerId?: string\n}",
-    "optional": true
-   }
-  ],
-  "typeRefs": {
-   "BookingStatus": "type BookingStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'"
-  },
-  "doc": "Get all private bookings with optional filtering (this should use PrivateBookingService.getBookings)",
   "readOnly": true
  },
  {
@@ -10201,11 +10392,14 @@
   "params": [
    {
     "name": "{\n  field,\n  value,\n}",
-    "type": "{\n  field: 'sms_notifications' | 'email_notifications'\n  value: boolean\n}",
+    "type": "{\n  field: NotificationField\n  value: boolean\n}",
     "optional": false
    }
   ],
-  "typeRefs": {},
+  "typeRefs": {
+   "NotificationField": "type NotificationField = (typeof NOTIFICATION_FIELDS)[number]",
+   "NOTIFICATION_FIELDS": "const NOTIFICATION_FIELDS = ['sms_notifications', 'email_notifications'] as const"
+  },
   "doc": "",
   "readOnly": false
  },
@@ -14193,7 +14387,7 @@
   "export": "getOpenSessions",
   "params": [],
   "typeRefs": {},
-  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------",
+  "doc": "---------------------------------------------------------------------------\nGet currently clocked-in sessions (for the FOH display)\n---------------------------------------------------------------------------\nWho is clocked in now, for the signed-in front-of-house screens and checklists. Needs a signed-in\nuser: as a server action it is callable from any browser. The public kiosk page reads the same\nlist on the server through loadOpenSessions, so nothing about it crosses to a signed-out caller.",
   "readOnly": true
  },
  {

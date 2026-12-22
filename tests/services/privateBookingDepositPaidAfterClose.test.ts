@@ -158,3 +158,60 @@ describe('a PayPal deposit captured for a closed private booking', () => {
     expect(alertMoneyNeedsAPerson).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * Bookings review, 19 December 2026: an open booking whose PayPal capture does not match the
+ * deposit made finalizeDepositPayment throw, so the webhook answered 500 and PayPal retried for days,
+ * and a redelivery after the deposit was recorded threw too if the figure had since changed.
+ */
+describe('a PayPal deposit that does not match an open private booking', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('is left for a manager, on the booking trail, without throwing or recording it as the deposit', async () => {
+    seed({ status: 'draft', cancelled_at: null })
+
+    const result = await finalizeDepositPayment({
+      bookingId: BOOKING,
+      amount: 200,
+      method: 'paypal',
+      paypalCaptureId: 'CAPTURE-WRONG',
+    })
+
+    expect(result).toEqual({ success: true, needsReview: true })
+    const [booking] = db.rows('private_bookings')
+    expect(booking.deposit_paid_date).toBeNull()
+    expect(booking.status).toBe('draft')
+    expect(db.rows('private_booking_audit')).toEqual([
+      expect.objectContaining({ booking_id: BOOKING, action: 'deposit_amount_mismatch' }),
+    ])
+    expect(alertMoneyNeedsAPerson).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'amount_mismatch', onceKey: 'money-alert:private_bookings:amount_mismatch:CAPTURE-WRONG' }),
+    )
+  })
+
+  it('answers "already recorded" before comparing amounts, so a redelivery is a quiet success', async () => {
+    seed({ status: 'confirmed', cancelled_at: null, deposit_paid_date: '2026-10-01T10:00:00.000Z', deposit_amount: 300 })
+
+    const result = await finalizeDepositPayment({
+      bookingId: BOOKING,
+      amount: 250,
+      method: 'paypal',
+      paypalCaptureId: 'CAPTURE-1',
+    })
+
+    expect(result).toEqual({ success: true, alreadyRecorded: true })
+    expect(alertMoneyNeedsAPerson).not.toHaveBeenCalled()
+  })
+
+  it('still refuses a wrong amount recorded by hand, with no capture behind it', async () => {
+    seed({ status: 'draft', cancelled_at: null })
+
+    await expect(
+      finalizeDepositPayment({ bookingId: BOOKING, amount: 200, method: 'cash' }),
+    ).rejects.toThrow(/must be exactly £250.00/)
+  })
+})
+

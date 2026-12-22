@@ -11,6 +11,7 @@ import {
   isPayPalOrderNotFoundError,
 } from '@/lib/paypal'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
+import { paypalAmountsMatch } from '@/lib/payments/paypal-capture-checks'
 import { loadPayPalPayerPrefill } from '@/lib/payments/paypal-payer-prefill'
 import { logger } from '@/lib/logger'
 import { EVENT_CAPTURE_PENDING_STATUS, isEventCapturePendingPayment } from '@/lib/events/payment-awaiting-decision'
@@ -87,10 +88,6 @@ function parseIsoDate(value: string | null | undefined): Date | null {
 /** The payment link is a guest link: always the guest host, whatever appBaseUrl the caller passed. */
 function resolveBaseUrl(): string {
   return getGuestAppUrl()
-}
-
-function amountsMatch(left: number, right: number): boolean {
-  return Math.abs(Number(left.toFixed(2)) - Number(right.toFixed(2))) < 0.01
 }
 
 /**
@@ -500,7 +497,7 @@ async function createEventPayPalOrderFromPreview(
       if (
         isReusablePayPalOrder(remote) &&
         remoteAmount !== null &&
-        amountsMatch(remoteAmount, preview.totalAmount) &&
+        paypalAmountsMatch(remoteAmount, preview.totalAmount) &&
         remoteCurrency === preview.currency.toUpperCase() &&
         remoteCustomId === `event_booking:${preview.bookingId}`
       ) {
@@ -707,7 +704,7 @@ async function captureEventPayPalOrderFromPreview(
   const orderCustomId = extractOrderCustomId(order)
   if (
     orderAmount === null ||
-    !amountsMatch(orderAmount, preview.totalAmount) ||
+    !paypalAmountsMatch(orderAmount, preview.totalAmount) ||
     orderCurrency !== preview.currency.toUpperCase() ||
     orderCustomId !== `event_booking:${preview.bookingId}`
   ) {
@@ -745,7 +742,7 @@ async function captureEventPayPalOrderFromPreview(
     capturedAmount = Number(capture.amount)
     capturedCurrency = (capture.currency || preview.currency).toUpperCase()
     const mismatchReason =
-      !captureId || !Number.isFinite(capturedAmount) || !amountsMatch(capturedAmount, preview.totalAmount)
+      !captureId || !Number.isFinite(capturedAmount) || !paypalAmountsMatch(capturedAmount, preview.totalAmount)
         ? 'capture_amount_mismatch'
         : capture.customId && capture.customId !== `event_booking:${preview.bookingId}`
           ? 'capture_reference_mismatch'

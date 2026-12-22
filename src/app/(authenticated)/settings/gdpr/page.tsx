@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { exportUserData, exportGuestData, deleteUserData } from '@/app/actions/gdpr'
+import { exportUserData, exportGuestData, deleteUserData, previewGuestErasure } from '@/app/actions/gdpr'
+import type { ErasurePreview } from '@/app/actions/gdpr'
 import { Alert, Button, Card, CardBody, CardHeader, Icon, Input, Modal, PageLayout, toast } from '@/ds'
 
 export default function GDPRSettingsPage() {
@@ -9,7 +10,12 @@ export default function GDPRSettingsPage() {
   const [guestIdentifier, setGuestIdentifier] = useState('')
   const [isExportingGuest, setIsExportingGuest] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [deleteEmail, setDeleteEmail] = useState('')
+  const [erasureIdentifier, setErasureIdentifier] = useState('')
+  const [isPreviewing, setIsPreviewing] = useState(false)
+  const [erasurePreview, setErasurePreview] = useState<ErasurePreview | null>(null)
+  const [confirmIdentifier, setConfirmIdentifier] = useState('')
+  // The identifier the preview was made for: confirmation and erasure use this, never the live box.
+  const [previewedIdentifier, setPreviewedIdentifier] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
 
   const downloadJson = (data: string, fileName: string, mimeType: string | undefined) => {
@@ -73,31 +79,66 @@ export default function GDPRSettingsPage() {
   const closeDeleteConfirm = () => {
     if (isDeleting) return
     setShowDeleteConfirm(false)
-    setDeleteEmail('')
+    setErasurePreview(null)
+    setConfirmIdentifier('')
   }
 
+  // Step one: look the guest up and show who and what an erasure would reach. Changes nothing.
+  const handlePreviewErasure = async () => {
+    const identifier = erasureIdentifier.trim()
+    if (!identifier) {
+      toast.error('Enter the guest\'s email address, phone number or record id')
+      return
+    }
+    setIsPreviewing(true)
+    try {
+      const result = await previewGuestErasure(identifier)
+      if ('error' in result) {
+        toast.error(result.error)
+        return
+      }
+      setPreviewedIdentifier(identifier)
+      setErasurePreview(result.preview)
+      setConfirmIdentifier('')
+      setShowDeleteConfirm(true)
+    } catch {
+      toast.error('Failed to look up the guest')
+    } finally {
+      setIsPreviewing(false)
+    }
+  }
+
+  const confirmationMatches =
+    previewedIdentifier !== '' &&
+    confirmIdentifier.trim().toLowerCase() === previewedIdentifier.toLowerCase() &&
+    confirmIdentifier.trim() !== ''
+
+  // Step two: erase, only once the identifier has been typed again.
   const handleDeleteData = async () => {
-    if (!deleteEmail) {
-      toast.error('Please enter your email to confirm')
+    if (!confirmationMatches) {
+      toast.error('Type the same email address, phone number or record id again to confirm')
       return
     }
 
     setIsDeleting(true)
     try {
-      const result = await deleteUserData(deleteEmail)
-      
+      const result = await deleteUserData(previewedIdentifier)
+
       if (result.error) {
         toast.error(result.error)
         return
       }
-      
+
       if (result.success) {
-        toast.success(result.message || 'Deletion request submitted')
+        toast.success(result.message || 'The guest\'s data has been erased')
         setShowDeleteConfirm(false)
-        setDeleteEmail('')
+        setErasurePreview(null)
+        setConfirmIdentifier('')
+        setPreviewedIdentifier('')
+        setErasureIdentifier('')
       }
     } catch (error) {
-      toast.error('Failed to process deletion request')
+      toast.error('Failed to erase the guest\'s data')
     } finally {
       setIsDeleting(false)
     }
@@ -159,21 +200,34 @@ export default function GDPRSettingsPage() {
         </CardBody>
       </Card>
 
-      {/* Data Deletion Card */}
+      {/* Erasure (right to be forgotten). Super admins only: the server checks. */}
       <Card>
-        <CardHeader title="Delete Your Data" />
+        <CardHeader title="Erase a Guest's Data" />
         <CardBody className="space-y-4">
           <p className="max-w-xl text-sm text-text-muted">
-            Permanently delete all your personal data from our system.
-            This action cannot be undone.
+            Permanently erase a guest&apos;s personal data when they ask to be forgotten. Enter the
+            email address, phone number or record id they are known by. You will see who it matches
+            and how many records it reaches before anything is erased. This cannot be undone.
           </p>
-          <Button
-            variant="danger"
-            onClick={() => setShowDeleteConfirm(true)}
-            icon={<Icon name="trash" size={16} />}
+          <form
+            className="flex max-w-xl flex-col gap-3 sm:flex-row sm:items-end"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void handlePreviewErasure()
+            }}
           >
-            Request Data Deletion
-          </Button>
+            <div className="flex-1">
+              <Input
+                label="Guest email, phone or record id"
+                value={erasureIdentifier}
+                onChange={(e) => setErasureIdentifier(e.target.value)}
+                placeholder="guest@example.com or 07700 900123"
+              />
+            </div>
+            <Button type="submit" variant="danger" loading={isPreviewing} icon={<Icon name="trash" size={16} />}>
+              Find Guest to Erase
+            </Button>
+          </form>
         </CardBody>
       </Card>
 
@@ -181,20 +235,44 @@ export default function GDPRSettingsPage() {
       <Modal
         open={showDeleteConfirm}
         onClose={closeDeleteConfirm}
-        title="Request Data Deletion"
-        description="Enter your email address to confirm. This cannot be undone."
+        title="Erase this guest's data?"
+        description="Check the records below, then type the same email address, phone number or record id again. This cannot be undone."
         width="sm"
         footer={
           <>
             <Button type="button" variant="secondary" onClick={closeDeleteConfirm} disabled={isDeleting}>
               Cancel
             </Button>
-            <Button type="submit" form="gdpr-delete-form" variant="danger" loading={isDeleting}>
-              Request Deletion
+            <Button
+              type="submit"
+              form="gdpr-delete-form"
+              variant="danger"
+              loading={isDeleting}
+              disabled={!confirmationMatches}
+            >
+              Erase Data
             </Button>
           </>
         }
       >
+        {erasurePreview ? (
+          <div className="mb-4 space-y-2 text-sm text-text">
+            <p>
+              <span className="font-medium">Matches:</span>{' '}
+              {erasurePreview.customers.length > 0
+                ? erasurePreview.customers.map((customer) => customer.name).join(', ')
+                : 'No guest records'}
+              {erasurePreview.hasStaffProfile ? ' (and a staff login)' : ''}
+            </p>
+            <ul className="list-disc list-inside text-text-muted">
+              {Object.entries(erasurePreview.counts).map(([key, count]) => (
+                <li key={key}>
+                  {key.replace(/([A-Z])/g, ' $1').toLowerCase()}: {count}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <form
           id="gdpr-delete-form"
           onSubmit={(event) => {
@@ -203,11 +281,10 @@ export default function GDPRSettingsPage() {
           }}
         >
           <Input
-            type="email"
-            label="Your email address"
-            value={deleteEmail}
-            onChange={(e) => setDeleteEmail(e.target.value)}
-            placeholder="your@email.com"
+            label="Type the email, phone or record id again"
+            value={confirmIdentifier}
+            onChange={(e) => setConfirmIdentifier(e.target.value)}
+            autoComplete="off"
           />
         </form>
       </Modal>

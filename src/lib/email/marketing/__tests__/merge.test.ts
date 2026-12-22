@@ -34,6 +34,7 @@ const CONTENT = {
         ],
       },
     },
+    { type: 'footer', data: { unsubscribe_url: '%%unsubscribe%%', reason_for_contact: 'You booked a table with us.', year: '2026' } },
   ],
 } as unknown as MarketingContent
 

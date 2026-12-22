@@ -683,8 +683,9 @@ export async function getPayrollMonthData(year: number, month: number, knownPeri
         : takeLinkedSessionForShift(shift.id) ??
           takeBestUnlinkedSession(shift.employee_id, shift.shift_date, shift.start_time);
 
-    // Pay sticks to rota times: time clocked before the rota start or after its end,
-    // and an unpaid break, is not paid unless a manager has agreed it.
+    // Until a manager approves a clock-in, pay sticks to rota times: time clocked before
+    // the rota start or after its end, and an unpaid break, is not counted. Approving the
+    // clock-in (time clock page, or saving its times here) pays the approved times.
     const clockedHours = session
       ? calculateActualPaidHours(session.clock_in_at as string, (session.clock_out_at as string | null) ?? null) ?? null
       : null;
@@ -1342,7 +1343,6 @@ export async function updatePayrollRowTimes(
   clockOutTime: string | null, // HH:MM local or null
   year: number,
   month: number,
-  payOutsideRota?: boolean,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const canApprove = await checkUserPermission('payroll', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
@@ -1384,15 +1384,17 @@ export async function updatePayrollRowTimes(
 
   if (!result.success) return result;
 
-  // Saving times on the payroll screen is a manager checking them, so the clock-in counts
-  // as checked. The "pay time outside rota" choice is only written when the form sends it.
+  // Saving times on the payroll screen is a manager checking and agreeing them, so the
+  // clock-in counts as checked and the saved times are what gets paid, as they are when a
+  // manager approves a clock-in on the time clock page. A clock-in saved with no clock-out
+  // has no finish time to agree, so it stays unchecked until the clock-out is in and checked.
   const savedSessionId = sessionId ?? (result.data as { id?: string } | undefined)?.id ?? null;
-  if (savedSessionId) {
+  if (savedSessionId && clockOutTime !== null) {
     const { error: reviewError } = await supabase
       .from('timeclock_sessions')
       .update({
         is_reviewed: true,
-        ...(payOutsideRota !== undefined ? { pay_outside_rota: payOutsideRota } : {}),
+        pay_outside_rota: true,
       })
       .eq('id', savedSessionId);
     if (reviewError) {

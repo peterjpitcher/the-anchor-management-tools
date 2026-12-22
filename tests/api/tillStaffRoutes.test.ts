@@ -273,6 +273,22 @@ describe('GET /api/till/staff', () => {
     ])
   })
 
+  it('leaves out, rather than sending, a current employee with no name, so the till keeps the rest', async () => {
+    staffTables({
+      employees: {
+        data: [
+          employees[0],
+          { ...employees[0], employee_id: '00000000-0000-4000-8000-000000000099', first_name: null, preferred_name: '  ', last_name: 'Onboarding' },
+        ],
+        error: null,
+      },
+    })
+
+    const body = await (await getStaff(getRequest())).json()
+
+    expect(body.data.staff.map((member: { employee_id: string }) => member.employee_id)).toEqual([employees[0].employee_id])
+  })
+
   it('reads only current statuses and never selects contact or pay columns', async () => {
     staffTables()
     await getStaff(getRequest())

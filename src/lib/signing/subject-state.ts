@@ -1,6 +1,6 @@
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { hasLeft } from '@/lib/employees/current-staff'
-import { effectiveWaiverStatus } from '@/lib/private-bookings/waiver-status'
+import { effectiveWaiverStatus, type WaiverRuleInput } from '@/lib/private-bookings/waiver-status'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isStaffRecordedAcceptance } from './contract-acceptance'
 import type { SigningDocumentRow } from './types'
@@ -27,7 +27,7 @@ export async function findSubjectClosure(
   const bookingClosure = async (bookingId: string, forWaiver: boolean, forContract = false): Promise<string | null> => {
     const { data, error } = await admin
       .from('private_bookings')
-      .select('status, waiver_status, outside_food, contract_acceptance_method')
+      .select('status, waiver_status, outside_food, contract_acceptance_method, items:private_booking_items(item_type, package:catering_packages(requires_waiver))')
       .eq('id', bookingId)
       .maybeSingle()
     if (error) throw new Error(`Could not read the booking: ${error.message}`)
@@ -41,7 +41,7 @@ export async function findSubjectClosure(
     }
     if (forWaiver && data.waiver_status === 'signed') return 'The waiver was recorded as signed by staff'
     // Staff unticked "Outside food" after the agreement went out: there is nothing left to sign.
-    if (forWaiver && effectiveWaiverStatus(data) === 'not_required') return 'The booking no longer has outside food'
+    if (forWaiver && effectiveWaiverStatus(data as WaiverRuleInput) === 'not_required') return 'The booking no longer has outside food'
     return null
   }
 

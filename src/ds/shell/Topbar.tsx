@@ -1,18 +1,16 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { Icon } from '@/ds/icons'
 import { Avatar } from '@/ds/primitives/Avatar'
 
 interface TopbarProps {
-  onMenuOpen?: () => void
   fohMode?: boolean
   userName?: string
   onSignOut?: () => void
   isSigningOut?: boolean
 }
 
-export function Topbar({ onMenuOpen, fohMode = false, userName, onSignOut, isSigningOut }: TopbarProps) {
+export function Topbar({ fohMode = false, userName, onSignOut, isSigningOut }: TopbarProps) {
   const [avatarOpen, setAvatarOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
@@ -44,18 +42,8 @@ export function Topbar({ onMenuOpen, fohMode = false, userName, onSignOut, isSig
     // `shell:`, not `md:`, so this fallback topbar hands over at the same width
     // the sidebar takes over at. They disagreeing is what opened the no-nav gap.
     <header className={`sticky top-0 z-10 h-topbar flex items-center px-4 shell:px-6 bg-surface border-b border-border ${!fohMode ? 'shell:hidden' : ''}`}>
-      {/* Mobile hamburger — only when sidebar is available (onMenuOpen provided) */}
-      {onMenuOpen && (
-        <button
-          type="button"
-          className="shrink-0 p-1.5 -ml-1 mr-2 rounded-default hover:bg-surface-hover transition-colors focus-visible:outline-hidden focus-visible:shadow-ring"
-          onClick={onMenuOpen}
-          aria-label="Open menu"
-        >
-          <Icon name="menu" size={20} className="text-text" />
-        </button>
-      )}
-
+      {/* No menu button here: with a sidebar, AppShell renders MobileTopbar (which has one)
+          instead of this bar, so this bar only ever shows where there is no menu to open. */}
       {/* FOH mode: show venue name */}
       {fohMode && (
         <div className="flex-1">

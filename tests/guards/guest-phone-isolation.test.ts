@@ -23,7 +23,6 @@ const MESSAGE_PATHS = [
   'src/lib/twilio.ts',
   'src/lib/event-marketing-links.ts',
   'src/lib/event-promotion-validation.ts',
-  'src/lib/manual-review-campaign-safety.ts',
   'src/lib/events/event-payments.ts',
   'src/lib/events/reschedule-notifications.ts',
   'src/lib/events/waitlist-offers.ts',

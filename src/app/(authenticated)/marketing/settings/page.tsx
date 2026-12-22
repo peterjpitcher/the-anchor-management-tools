@@ -11,10 +11,13 @@ import { MarketingSettingsClient } from './MarketingSettingsClient'
 export const dynamic = 'force-dynamic'
 
 export default async function MarketingSettingsPage() {
-  const canManage = await checkUserPermission('marketing', 'manage')
+  // One wave: getMarketingSettings authorises itself (marketing view), so starting it
+  // alongside the manage check exposes nothing, and nothing renders until the check passes.
+  const [canManage, settingsResult] = await Promise.all([
+    checkUserPermission('marketing', 'manage'),
+    getMarketingSettings(),
+  ])
   if (!canManage) redirect('/unauthorized')
-
-  const settingsResult = await getMarketingSettings()
 
   if (settingsResult.error || !settingsResult.data) {
     return (

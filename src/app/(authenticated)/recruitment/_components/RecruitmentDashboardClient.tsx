@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import {
   Alert,
   Badge,
@@ -101,683 +102,62 @@ import {
 import { RECRUITMENT_LAYOUT } from '../_shared/layout'
 import { formatDateTimeInLondon, getTodayIsoDate } from '@/lib/dateUtils'
 import { RecruitmentOfferPanel } from '@/components/features/signing/RecruitmentOfferPanel'
-
-type Props = {
-  initialData: any
-  permissions: {
-    canCreate: boolean
-    canEdit: boolean
-    canManage: boolean
-    canSend: boolean
-    canDelete: boolean
-    canExport?: boolean
-  }
-}
-
-const statusOptions = [
-  'new',
-  'ai_screened',
-  'shortlisted',
-  'interview_invited',
-  'interview_scheduled',
-  'interviewed',
-  'trial_offered',
-  'trial_scheduled',
-  'trial_completed',
-  'offered',
-  'hired',
-  'talent_pool',
-  'rejected',
-  'withdrawn',
-  'on_hold',
-]
-
-const completedApplicationStatuses = new Set([
-  'hired',
-  'talent_pool',
-  'rejected',
-  'withdrawn',
-  'declined_duplicate',
-])
-
-const pipelineStatusOrder = statusOptions.filter(status => !completedApplicationStatuses.has(status))
-
-const DECISION_CONFIG: Record<'reject'|'offer'|'decline_duplicate'|'withdraw'|'hold', { confirm: string; template: 'rejection'|'offer'|'already_considered' | null; danger?: boolean }> = {
-  reject: { confirm: 'Reject Candidate', template: 'rejection', danger: true },
-  offer: { confirm: 'Make Offer', template: 'offer' },
-  decline_duplicate: { confirm: 'Decline (Already Considered)', template: 'already_considered' },
-  withdraw: { confirm: 'Mark Withdrawn', template: null },
-  hold: { confirm: 'Put on Hold', template: null },
-}
-
-/** Small words stay lower case inside a Title Case label ("Put on Hold", "Back to Roles"). */
-const TITLE_CASE_SMALL_WORDS = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'])
-
-/** A stored value such as "trial_completed" as a Title Case label ("Trial Completed"). */
-function titleCase(value: string | null | undefined): string {
-  return String(value ?? '')
-    .replaceAll('_', ' ')
-    .split(' ')
-    .filter(Boolean)
-    .map((word, index) => (
-      index > 0 && TITLE_CASE_SMALL_WORDS.has(word.toLowerCase())
-        ? word.toLowerCase()
-        : word.charAt(0).toUpperCase() + word.slice(1)
-    ))
-    .join(' ')
-}
-
-/** "Mark Trial Completed" back to "Mark trial completed", for the notes the action bar saves. */
-function sentenceCase(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase()
-}
-
-/** The small uppercase label over a group of facts, matching the DS field labels. */
-const SUB_LABEL = 'text-xs font-medium uppercase tracking-wider text-text-muted'
-const DECISION_STATUSES = ['rejected', 'offered', 'declined_duplicate', 'withdrawn', 'on_hold']
-
-const DEFAULT_SLOT_DURATION_MS = 2 * 60 * 60 * 1000
-const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => ({
-  value: String(index).padStart(2, '0'),
-  label: `${index % 12 || 12}${index < 12 ? 'am' : 'pm'}`,
-}))
-const MINUTE_OPTIONS = ['00', '15', '30', '45']
-
-type SlotDateTimeParts = {
-  date: string
-  hour: string
-  minute: string
-}
-
-const emptySlotDateTime: SlotDateTimeParts = { date: '', hour: '', minute: '' }
-
-/**
- * Named after the question each tab answers, not after the shape of the data it
- * holds. "Who is this person", "where are we up to", "what did we say to them",
- * "what do we think". Actions live in the drawer's action bar, not in a tab.
- */
-const DRAWER_TABS = [
-  { id: 'candidate', label: 'Candidate' },
-  { id: 'progress', label: 'Progress' },
-  { id: 'messages', label: 'Messages' },
-  { id: 'notes', label: 'Notes' },
-] as const
-
-const DASHBOARD_TABS = ['pipeline', 'applications', 'postings', 'schedule', 'talent', 'templates', 'communications'] as const
-type DashboardTab = (typeof DASHBOARD_TABS)[number]
-
-/** The icon beside each figure in the action-item row, by item id. */
-const ACTION_ITEM_ICONS: Record<string, IconName> = {
-  new: 'fileText',
-  fast_track: 'checkCircle',
-  manual_review: 'alertTriangle',
-  awaiting_booking: 'mail',
-  appointments: 'clock',
-}
-
-type DrawerTab = (typeof DRAWER_TABS)[number]['id']
-
-function calendarSyncLabel(status: string | null | undefined) {
-  switch (status) {
-    case 'synced':
-      return 'synced'
-    case 'ics_fallback':
-      return 'email invite only'
-    case 'failed':
-      return 'sync failed'
-    case 'pending':
-      return 'syncing…'
-    default:
-      return status || 'not synced'
-  }
-}
-
-function rtwLabel(status: string | null | undefined) {
-  switch (status) {
-    case 'verified':
-      return 'verified'
-    case 'pending':
-      return 'pending'
-    case 'failed':
-      return 'failed'
-    default:
-      return 'not checked'
-  }
-}
-
-function formatDateTime(value: string | null | undefined) {
-  if (!value) return 'Not set'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Not set'
-  return formatDateTimeInLondon(date, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-}
-
-function formatSlotDateTime(value: string | null | undefined) {
-  if (!value) return 'Not set'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Not set'
-  return new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Europe/London',
-  }).format(date)
-}
-
-function formatTimeOnly(value: string | null | undefined) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Europe/London',
-  }).format(date)
-}
-
-// Builds a slot option label: London-pinned start, end time, and location, so two
-// same-day slots of different lengths are distinguishable in the dropdown.
-function formatSlotOptionLabel(slot: { starts_at: string; ends_at?: string | null; location?: string | null }) {
-  const end = formatTimeOnly(slot.ends_at)
-  const window = end ? `${formatSlotDateTime(slot.starts_at)}–${end}` : formatSlotDateTime(slot.starts_at)
-  return `${window} · ${slot.location || 'The Anchor'}`
-}
-
-
-function toTime(value: string | null | undefined): number {
-  if (!value) return 0
-  const time = new Date(value).getTime()
-  return Number.isNaN(time) ? 0 : time
-}
-
-function candidateName(candidate: any) {
-  return [candidate?.first_name, candidate?.last_name].filter(Boolean).join(' ') || candidate?.email || 'Candidate'
-}
-
-function roleTitle(application: any) {
-  return application?.job_posting?.title || 'Talent pool'
-}
-
-function scoreTone(score: number | null | undefined) {
-  return RECRUITMENT_SCORE_TONE[recruitmentScoreBand(score)]
-}
-
-function scoreLabel(score: number | null | undefined) {
-  return RECRUITMENT_SCORE_LABEL[recruitmentScoreBand(score)]
-}
-
-function scoreText(score: number | null | undefined) {
-  return typeof score === 'number' ? `${scoreLabel(score)} ${score}` : scoreLabel(score)
-}
-
-function statusLabel(status: string | null | undefined) {
-  return status ? status.replaceAll('_', ' ') : 'unknown'
-}
-
-function recruitmentNextActionHint(status: string, interviewInviteSent: boolean) {
-  switch (status) {
-    case 'new':
-    case 'ai_screened':
-      return 'Review, then shortlist, reject, or send an interview booking link.'
-    case 'shortlisted':
-      return interviewInviteSent ? 'Interview invite has been sent. Wait for booking or resend only if needed.' : 'Send an interview booking link when ready.'
-    case 'interview_invited':
-      return 'Waiting for the candidate to book an interview. Resend the link only if needed.'
-    case 'interview_scheduled':
-      return 'After the interview, mark them interviewed.'
-    case 'interviewed':
-      return 'Book a trial shift around the rota, make an offer, or reject.'
-    case 'trial_offered':
-      return 'Book the trial shift around the rota. They get the time, what to wear and a calendar invite.'
-    case 'trial_scheduled':
-      return 'After the trial, mark it completed.'
-    case 'trial_completed':
-      return 'Decide whether to make an offer or reject.'
-    case 'offered':
-      return 'Create the employee invite when they accept.'
-    case 'hired':
-      return 'Candidate is hired.'
-    case 'rejected':
-      return 'Candidate has been rejected.'
-    case 'withdrawn':
-      return 'Candidate has withdrawn.'
-    default:
-      return 'Use the next action that matches the latest candidate conversation.'
-  }
-}
-
-/**
- * One thing a member of staff can do to a candidate from the drawer's action bar.
- * The bar is stage-driven: `drawerStageActions` returns them in priority order and
- * the first two are promoted to primary and secondary, the rest fall into the
- * overflow menu. Everything is derived from the application's status so the next
- * step is always on screen, whichever tab is open.
- */
-type DrawerActionSpec =
-  | { kind: 'status'; label: string; status: string; note: string }
-  | { kind: 'decision'; label: string; decision: 'reject' | 'offer' | 'decline_duplicate' | 'withdraw' | 'hold'; danger?: boolean }
-  | { kind: 'booking'; label: string; bookingType: 'interview' | 'trial_shift' }
-  | { kind: 'goto'; label: string; tab: DrawerTab }
-  | { kind: 'hire'; label: string }
-
-type DrawerStageContext = {
-  status: string
-  canEdit: boolean
-  canManage: boolean
-  canSendInterviewLink: boolean
-  canScheduleInterview: boolean
-  canScheduleTrial: boolean
-  interviewInviteSent: boolean
-  canCreateEmployeeInvite: boolean
-}
-
-function drawerStageActions(ctx: DrawerStageContext): DrawerActionSpec[] {
-  const reject: DrawerActionSpec | false = ctx.canEdit && { kind: 'decision', label: 'Reject', decision: 'reject', danger: true }
-  const offer: DrawerActionSpec | false = ctx.canManage && { kind: 'decision', label: 'Make Offer', decision: 'offer' }
-  const interviewLink: DrawerActionSpec | false = ctx.canSendInterviewLink && {
-    kind: 'booking',
-    label: ctx.interviewInviteSent ? 'Resend Interview Booking Link' : 'Send Interview Booking Link',
-    bookingType: 'interview',
-  }
-  const bookInterview: DrawerActionSpec | false = ctx.canScheduleInterview && { kind: 'goto', label: 'Book Interview Directly', tab: 'progress' }
-  const bookTrial: DrawerActionSpec | false = ctx.canScheduleTrial && { kind: 'goto', label: 'Book Trial Directly', tab: 'progress' }
-  // The saved note keeps its original sentence-case wording ("Mark interviewed from the
-  // action bar"), whatever the button reads.
-  const status = (label: string, next: string): DrawerActionSpec | false => ctx.canEdit && {
-    kind: 'status', label, status: next, note: `${sentenceCase(label)} from the action bar`,
-  }
-
-  let ordered: Array<DrawerActionSpec | false> = []
-  switch (ctx.status) {
-    case 'new':
-    case 'ai_screened':
-      ordered = [status('Shortlist', 'shortlisted'), reject, interviewLink]
-      break
-    case 'shortlisted':
-      ordered = [interviewLink, bookInterview, reject]
-      break
-    case 'interview_invited':
-      ordered = [bookInterview, interviewLink, reject]
-      break
-    case 'interview_scheduled':
-      ordered = [{ kind: 'goto', label: 'Record Interview Outcome', tab: 'progress' }, status('Mark Interviewed', 'interviewed'), reject]
-      break
-    // Trials are assigned by staff around the rota, never chosen by the candidate,
-    // so there is no trial booking link. Scheduling one emails the confirmation.
-    case 'interviewed':
-      ordered = [bookTrial, offer, reject]
-      break
-    case 'trial_offered':
-      ordered = [bookTrial, reject]
-      break
-    case 'trial_scheduled':
-      ordered = [{ kind: 'goto', label: 'Record Trial Outcome', tab: 'progress' }, status('Mark Trial Completed', 'trial_completed'), reject]
-      break
-    case 'trial_completed':
-      ordered = [offer, reject]
-      break
-    case 'offered':
-      ordered = [
-        ctx.canCreateEmployeeInvite && { kind: 'hire', label: 'Create Employee Invite' },
-        status('Mark Hired', 'hired'),
-      ]
-      break
-    case 'hired':
-      ordered = []
-      break
-    case 'on_hold':
-      ordered = [status('Reopen as Shortlisted', 'shortlisted'), reject]
-      break
-    case 'talent_pool':
-      ordered = [status('Reopen as Shortlisted', 'shortlisted')]
-      break
-    case 'rejected':
-    case 'withdrawn':
-    case 'declined_duplicate':
-      ordered = [status('Reopen as Shortlisted', 'shortlisted')]
-      break
-    default:
-      ordered = [interviewLink, reject]
-      break
-  }
-  return ordered.filter(Boolean) as DrawerActionSpec[]
-}
-
-function scoreRowClass(score: number | null | undefined) {
-  return RECRUITMENT_SCORE_ROW_CLASS[recruitmentScoreBand(score)]
-}
-
-function textList(value: unknown) {
-  if (!Array.isArray(value) || value.length === 0) return '-'
-  return value.map(item => String(item)).join(', ')
-}
-
-function asStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.map(item => String(item).trim()).filter(Boolean)
-}
-
-function extractedDataError(candidate: any): string | null {
-  const data = candidate?.extracted_data
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
-  const value = (data as { extraction_error?: unknown }).extraction_error
-  return typeof value === 'string' && value.trim() ? value.trim() : null
-}
-
-function extractedProfile(candidate: any): Record<string, unknown> | null {
-  const data = candidate?.extracted_data
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
-  if ('extraction_error' in data) return null
-  return data as Record<string, unknown>
-}
-
-function profileArray(candidate: any, key: string): string[] {
-  const profile = extractedProfile(candidate)
-  return asStringArray(profile?.[key])
-}
-
-function profileSummary(candidate: any): string | null {
-  const profile = extractedProfile(candidate)
-  const summary = candidate?.cv_summary ?? profile?.experience_summary
-  return typeof summary === 'string' && summary.trim() ? summary.trim() : null
-}
-
-function roleFitSummary(candidate: any): string {
-  const roleFit = extractedProfile(candidate)?.role_fit
-  if (!roleFit || typeof roleFit !== 'object' || Array.isArray(roleFit)) return '-'
-
-  return Object.entries(roleFit)
-    .filter(([, value]) => value === 'strong' || value === 'possible')
-    .map(([role, value]) => `${role.replaceAll('_', ' ')}: ${String(value)}`)
-    .join(', ') || '-'
-}
-
-function cvExtractionMessage(candidate: any): string | null {
-  if (!candidate?.cv_file_path) return null
-  const status = candidate.cv_extraction_status
-  const error = extractedDataError(candidate)
-
-  if (status === 'done' && !error) return null
-  if (status === 'no_cv') return null
-  if (status === 'pending') return 'CV extraction is still pending.'
-  if (status === 'unsupported' || status === 'failed') {
-    const detail = String(error ?? status).replace(/\.+$/, '')
-    return `CV text extraction failed: ${detail}. Add details manually or upload a clearer PDF, DOC, DOCX, TXT, RTF or ODT CV.`
-  }
-  if (error) return `CV AI extraction failed: ${error}`
-  return null
-}
-
-function todayLocalDateTime(value: string | null | undefined) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60 * 1000)
-  return local.toISOString().slice(0, 16)
-}
-
-function dateTimeLocalToParts(value: string | null | undefined): SlotDateTimeParts {
-  const localValue = todayLocalDateTime(value)
-  if (!localValue) return emptySlotDateTime
-  const [date, time] = localValue.split('T')
-  const [hour, minute] = (time ?? '').split(':')
-  return { date: date ?? '', hour: hour ?? '', minute: minute ?? '' }
-}
-
-function partsToDateTimeLocal(value: SlotDateTimeParts) {
-  if (!value.date || !value.hour || !value.minute) return ''
-  return `${value.date}T${value.hour}:${value.minute}`
-}
-
-function addDurationToDateTimeParts(value: SlotDateTimeParts, durationMs: number) {
-  const localValue = partsToDateTimeLocal(value)
-  if (!localValue) return emptySlotDateTime
-  const date = new Date(localValue)
-  if (Number.isNaN(date.getTime())) return emptySlotDateTime
-  return dateTimeLocalToParts(new Date(date.getTime() + durationMs).toISOString())
-}
-
-function dateInputValue(value: string | null | undefined) {
-  return value ? value.slice(0, 10) : ''
-}
-
-function formatDateOnly(value: string | null | undefined) {
-  if (!value) return 'Not set'
-  const date = new Date(`${value.slice(0, 10)}T12:00:00Z`)
-  if (Number.isNaN(date.getTime())) return 'Not set'
-  return new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'medium',
-    timeZone: 'Europe/London',
-  }).format(date)
-}
-
-function isPastClosingDate(value: string | null | undefined) {
-  if (!value) return false
-  return value.slice(0, 10) < getTodayIsoDate()
-}
-
-function postingVisibilityText(posting: any) {
-  if (isPastClosingDate(posting.application_closing_date)) return 'Expired'
-  return posting.is_public ? 'Public' : 'Private'
-}
-
-function SlotDateTimeInput({
-  label,
-  name,
-  initialValue,
-  value,
-  onChange,
-}: {
-  label: string
-  name: string
-  initialValue?: string | null
-  value?: SlotDateTimeParts
-  onChange?: (value: SlotDateTimeParts) => void
-}) {
-  const [internalValue, setInternalValue] = useState(() => dateTimeLocalToParts(initialValue))
-  const currentValue = value ?? internalValue
-
-  useEffect(() => {
-    if (!value) setInternalValue(dateTimeLocalToParts(initialValue))
-  }, [initialValue, value])
-
-  function update(part: keyof SlotDateTimeParts, nextValue: string) {
-    const next = { ...currentValue, [part]: nextValue }
-    if (onChange) {
-      onChange(next)
-    } else {
-      setInternalValue(next)
-    }
-  }
-
-  // Three controls read as one field: the Fieldset's legend names the group, each control its own.
-  return (
-    <Fieldset legend={label}>
-      <input type="hidden" name={name} value={partsToDateTimeLocal(currentValue)} />
-      <div className="grid grid-cols-[minmax(0,1fr)_86px_86px] gap-2">
-        <Input
-          aria-label={`${label} date`}
-          type="date"
-          value={currentValue.date}
-          onChange={(event) => update('date', event.currentTarget.value)}
-          required
-        />
-        <Select
-          aria-label={`${label} hour`}
-          value={currentValue.hour}
-          onChange={(event) => update('hour', event.currentTarget.value)}
-          required
-        >
-          <option value="" disabled>Hour</option>
-          {HOUR_OPTIONS.map((hour) => (
-            <option key={hour.value} value={hour.value}>{hour.label}</option>
-          ))}
-        </Select>
-        <Select
-          aria-label={`${label} minute`}
-          value={currentValue.minute}
-          onChange={(event) => update('minute', event.currentTarget.value)}
-          required
-        >
-          <option value="" disabled>Minute</option>
-          {MINUTE_OPTIONS.map((minute) => (
-            <option key={minute} value={minute}>{minute}</option>
-          ))}
-        </Select>
-      </div>
-    </Fieldset>
-  )
-}
-
-function ActionStateMessage({ state }: { state: any }) {
-  if (!state) return null
-  return (
-    <p className={`text-xs ${state.success ? 'text-success-fg' : 'text-danger-fg'}`}>
-      {state.success ? state.message || 'Saved.' : state.error}
-    </p>
-  )
-}
-
-function SubmitButton({
-  children,
-  variant = 'primary',
-  disabled = false,
-  form,
-  loading,
-}: {
-  children: React.ReactNode
-  variant?: 'primary' | 'secondary' | 'danger'
-  disabled?: boolean
-  /** The id of the form it submits, when it sits outside it (a Modal footer). */
-  form?: string
-  loading?: boolean
-}) {
-  return (
-    <Button type="submit" size="sm" variant={variant} disabled={disabled} form={form} loading={loading}>
-      {children}
-    </Button>
-  )
-}
-
-/** `warning`: it was done, but staff must read this (the hire's welcome email may have gone). */
-type RecruitmentActionResult = { success?: boolean; message?: string; error?: string; warning?: string } | null | void
-type RecruitmentFormAction = (formData: FormData) => Promise<RecruitmentActionResult>
-
-function ActionFeedbackForm({
-  action,
-  children,
-  className,
-  id,
-  confirmTitle,
-  confirmMessage,
-  confirmLabel = 'Confirm',
-  cancelLabel,
-  confirmTone = 'primary',
-  successMessage = 'Done.',
-  onSuccess,
-  onPendingChange,
-}: {
-  action: RecruitmentFormAction
-  children: React.ReactNode
-  className?: string
-  /** Lets a submit button outside the form (a Modal footer) submit it with `form={id}`. */
-  id?: string
-  confirmTitle?: string
-  confirmMessage?: string
-  /** The confirm button's words: "Delete" for a delete, "Cancel <Thing>" for a cancellation. */
-  confirmLabel?: string
-  /** The dismiss button's words, "Keep <Thing>" beside a "Cancel <Thing>" confirm. */
-  cancelLabel?: string
-  /** The confirm button's colour: danger only for destructive actions (cancel, delete, erase). */
-  confirmTone?: 'primary' | 'danger'
-  successMessage?: string
-  onSuccess?: () => void
-  /** For a submit button outside the form, which the form's disabled fieldset cannot reach. */
-  onPendingChange?: (pending: boolean) => void
-}) {
-  const [pending, setPending] = useState(false)
-  const [state, setState] = useState<{ success?: string; error?: string } | null>(null)
-  const [confirmData, setConfirmData] = useState<FormData | null>(null)
-
-  function changePending(next: boolean): void {
-    setPending(next)
-    onPendingChange?.(next)
-  }
-
-  async function run(formData: FormData): Promise<void> {
-    changePending(true)
-    setState(null)
-    try {
-      const result = await action(formData)
-      if (result && 'error' in result && result.error) {
-        setState({ error: result.error })
-        return
-      }
-      // Done, but not cleanly: onSuccess may close the dialog this form sits in, which would
-      // take a message under the form with it, so the warning goes in a toast that outlives it.
-      if (result && 'warning' in result && result.warning) {
-        toast.warning(result.warning, { duration: 10000 })
-        onSuccess?.()
-        return
-      }
-      setState({ success: result && 'message' in result && result.message ? result.message : successMessage })
-      onSuccess?.()
-    } catch (error) {
-      setState({ error: error instanceof Error ? error.message : 'Action failed.' })
-    } finally {
-      changePending(false)
-    }
-  }
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
-    event.preventDefault()
-    // A submit button outside the form is not disabled by the fieldset, so a second press
-    // while the first is still running is ignored here.
-    if (pending) return
-    const formData = new FormData(event.currentTarget)
-    if (confirmMessage) {
-      setConfirmData(formData)
-      return
-    }
-    void run(formData)
-  }
-
-  return (
-    <>
-      <form id={id} onSubmit={handleSubmit} className={className}>
-        {/* Disable all controls while the action is in flight to prevent double-submit.
-            display:contents keeps the fieldset out of the layout so the form's own
-            flex/grid classes still apply to the children. */}
-        <fieldset disabled={pending} className="contents">
-          {children}
-        </fieldset>
-        {pending && <p className="flex items-center gap-1.5 text-xs text-text-muted"><Spinner size="sm" />Working…</p>}
-        {state?.error && <p className="text-xs text-danger-fg">{state.error}</p>}
-        {state?.success && <p className="text-xs text-success-fg">{state.success}</p>}
-      </form>
-      <ConfirmDialog
-        open={Boolean(confirmData)}
-        onClose={() => setConfirmData(null)}
-        onConfirm={async () => {
-          if (!confirmData) return
-          await run(confirmData)
-          setConfirmData(null)
-        }}
-        title={confirmTitle ?? 'Confirm Action'}
-        message={confirmMessage}
-        confirmLabel={confirmLabel}
-        cancelLabel={cancelLabel}
-        tone={confirmTone}
-      />
-    </>
-  )
-}
+import {
+  Props,
+  statusOptions,
+  completedApplicationStatuses,
+  pipelineStatusOrder,
+  DECISION_CONFIG,
+  titleCase,
+  SUB_LABEL,
+  DEFAULT_SLOT_DURATION_MS,
+  SlotDateTimeParts,
+  emptySlotDateTime,
+  DRAWER_TABS,
+  DashboardTab,
+  ACTION_ITEM_ICONS,
+  DrawerTab,
+  calendarSyncLabel,
+  rtwLabel,
+  formatDateTime,
+  formatSlotDateTime,
+  formatSlotOptionLabel,
+  toTime,
+  candidateName,
+  roleTitle,
+  scoreTone,
+  scoreText,
+  statusLabel,
+  recruitmentNextActionHint,
+  DrawerActionSpec,
+  drawerStageActions,
+  scoreRowClass,
+  textList,
+  asStringArray,
+  extractedProfile,
+  profileArray,
+  profileSummary,
+  roleFitSummary,
+  cvExtractionMessage,
+  todayLocalDateTime,
+  addDurationToDateTimeParts,
+  formatDateOnly,
+  postingVisibilityText,
+  SlotDateTimeInput,
+  ActionStateMessage,
+  SubmitButton,
+  RecruitmentFormAction,
+  ActionFeedbackForm,
+} from './recruitment-shared'
+
+// Tabs and overlays split out of this file, loaded only when opened.
+const RecruitmentTemplatesTab = dynamic(() => import('./RecruitmentTemplatesTab'), { loading: () => <PageLoading inline /> })
+const RecruitmentCommunicationsTab = dynamic(() => import('./RecruitmentCommunicationsTab'), { loading: () => <PageLoading inline /> })
+const RecruitmentCommunicationDrawer = dynamic(() => import('./RecruitmentCommunicationDrawer'))
+const RecruitmentPostingDrawer = dynamic(() => import('./RecruitmentPostingDrawer'))
+const RecruitmentSlotDrawer = dynamic(() => import('./RecruitmentSlotDrawer'))
+const RecruitmentAppointmentDrawer = dynamic(() => import('./RecruitmentAppointmentDrawer'))
+const RecruitmentTalentDrawer = dynamic(() => import('./RecruitmentTalentDrawer'))
 
 export default function RecruitmentDashboardClient({ initialData, permissions }: Props) {
   const router = useRouter()
@@ -843,25 +223,30 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
   const [talentSourceFilter, setTalentSourceFilter] = useState('')
   const [talentLoading, setTalentLoading] = useState(false)
   const talentSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const statusFormAction = transitionRecruitmentStatusAction as unknown as (formData: FormData) => Promise<void>
-  const bookingInviteFormAction = issueRecruitmentBookingInviteAction as unknown as (formData: FormData) => Promise<void>
-  const hireFormAction = inviteRecruitmentCandidateAsEmployeeAction as unknown as (formData: FormData) => Promise<void>
-  const erasureFormAction = eraseRecruitmentCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const rescoreFormAction = rescoreRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const matchFormAction = matchRecruitmentCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const outcomeFormAction = recordRecruitmentAppointmentOutcomeAction as unknown as (formData: FormData) => Promise<void>
-  const bulkFormAction = bulkRecruitmentApplicationsAction as unknown as (formData: FormData) => Promise<void>
-  const archiveApplicationFormAction = archiveRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const restoreApplicationFormAction = restoreRecruitmentApplicationAction as unknown as (formData: FormData) => Promise<void>
-  const cancelSlotFormAction = cancelRecruitmentSlotAction as unknown as (formData: FormData) => Promise<void>
-  const restoreSlotFormAction = restoreRecruitmentSlotAction as unknown as (formData: FormData) => Promise<void>
-  const cancelAppointmentFormAction = cancelRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const rescheduleAppointmentFormAction = rescheduleRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const scheduleInterviewFormAction = scheduleRecruitmentInterviewForCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const scheduleTrialFormAction = scheduleRecruitmentTrialForCandidateAction as unknown as (formData: FormData) => Promise<void>
-  const archiveAppointmentFormAction = archiveRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const restoreAppointmentFormAction = restoreRecruitmentAppointmentAction as unknown as (formData: FormData) => Promise<void>
-  const retryCommunicationFormAction = retryRecruitmentCommunicationAction as unknown as (formData: FormData) => Promise<void>
+  const statusFormAction: RecruitmentFormAction = transitionRecruitmentStatusAction
+  const bookingInviteFormAction: RecruitmentFormAction = issueRecruitmentBookingInviteAction
+  const hireFormAction: RecruitmentFormAction = inviteRecruitmentCandidateAsEmployeeAction
+  const erasureFormAction: RecruitmentFormAction = eraseRecruitmentCandidateAction
+  const rescoreFormAction: RecruitmentFormAction = rescoreRecruitmentApplicationAction
+  const matchFormAction: RecruitmentFormAction = matchRecruitmentCandidateAction
+  const outcomeFormAction: RecruitmentFormAction = recordRecruitmentAppointmentOutcomeAction
+  // A plain <form action> drops the result, so a refusal is shown in a toast here.
+  const submitOutcomeForm = async (formData: FormData): Promise<void> => {
+    const result = await recordRecruitmentAppointmentOutcomeAction(formData)
+    if (!result.success) toast.error(result.error)
+  }
+  const bulkFormAction: RecruitmentFormAction = bulkRecruitmentApplicationsAction
+  const archiveApplicationFormAction: RecruitmentFormAction = archiveRecruitmentApplicationAction
+  const restoreApplicationFormAction: RecruitmentFormAction = restoreRecruitmentApplicationAction
+  const cancelSlotFormAction: RecruitmentFormAction = cancelRecruitmentSlotAction
+  const restoreSlotFormAction: RecruitmentFormAction = restoreRecruitmentSlotAction
+  const cancelAppointmentFormAction: RecruitmentFormAction = cancelRecruitmentAppointmentAction
+  const rescheduleAppointmentFormAction: RecruitmentFormAction = rescheduleRecruitmentAppointmentAction
+  const scheduleInterviewFormAction: RecruitmentFormAction = scheduleRecruitmentInterviewForCandidateAction
+  const scheduleTrialFormAction: RecruitmentFormAction = scheduleRecruitmentTrialForCandidateAction
+  const archiveAppointmentFormAction: RecruitmentFormAction = archiveRecruitmentAppointmentAction
+  const restoreAppointmentFormAction: RecruitmentFormAction = restoreRecruitmentAppointmentAction
+  const retryCommunicationFormAction: RecruitmentFormAction = retryRecruitmentCommunicationAction
   const cvRetryFormAction = (formData: FormData) => retryRecruitmentCvExtractionAction(null, formData)
 
   const applications = initialData.applications ?? []
@@ -2076,7 +1461,7 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
                                     {awaitingOutcome ? 'Record Outcome' : 'Manage'}
                                   </summary>
                                   <div className="mt-2 space-y-3 border-t border-border pt-3">
-                                    <form action={outcomeFormAction} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <form action={submitOutcomeForm} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                       <input type="hidden" name="appointment_id" value={apt.id} />
                                       <Field label="Outcome">
                                         <Select name="status" defaultValue={apt.status}>
@@ -2661,138 +2046,19 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
                 {postings.length === 0 && <Empty size="sm" title="No postings yet" />}
             </Card>
 
-            <Drawer
-              open={postingDrawerOpen && Boolean(selectedPosting)}
-              onClose={() => setPostingDrawerOpen(false)}
-              title={selectedPosting ? selectedPosting.title : 'Posting Detail'}
-              width="min(760px, 100vw)"
-            >
-              {selectedPosting && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
-                    <div>
-                      <p className={SUB_LABEL}>Status</p>
-                      <p className="text-text-strong">{selectedPosting.status}</p>
-                    </div>
-                    <div>
-                      <p className={SUB_LABEL}>Visibility</p>
-                      <p className="text-text-strong">{postingVisibilityText(selectedPosting)}</p>
-                    </div>
-                    <div>
-                      <p className={SUB_LABEL}>Version</p>
-                      <p className="text-text-strong">v{selectedPosting.version}</p>
-                    </div>
-                    <div>
-                      <p className={SUB_LABEL}>Openings</p>
-                      <p className="text-text-strong">{selectedPosting.positions_available ?? 1}</p>
-                    </div>
-                    <div>
-                      <p className={SUB_LABEL}>Closes</p>
-                      <p className="text-text-strong">{formatDateOnly(selectedPosting.application_closing_date)}</p>
-                    </div>
-                  </div>
-
-                  {permissions.canEdit ? (
-                    <form action={postingUpdateAction} className="space-y-3">
-                      <input type="hidden" name="id" value={selectedPosting.id} />
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <Field label="Job title">
-                          <Input name="title" defaultValue={selectedPosting.title} required />
-                        </Field>
-                        <Field label="Website slug" hint="Used by the website URL and application form.">
-                          <Input name="slug" defaultValue={selectedPosting.slug} required />
-                        </Field>
-                        <Field label="Role type">
-                          <Select name="role_type" defaultValue={selectedPosting.role_type}>
-                            <option value="bar">Bar</option>
-                            <option value="kitchen">Kitchen</option>
-                            <option value="either">Either</option>
-                            <option value="management">Management</option>
-                            <option value="other">Other</option>
-                          </Select>
-                        </Field>
-                        <Field label="Employment type">
-                          <Select name="employment_type" defaultValue={selectedPosting.employment_type}>
-                            <option value="full_time">Full time</option>
-                            <option value="part_time">Part time</option>
-                            <option value="casual">Casual</option>
-                          </Select>
-                        </Field>
-                        <Field label="Status" hint="Only open and public postings show on the website.">
-                          <Select name="status" defaultValue={selectedPosting.status}>
-                            <option value="draft">Draft</option>
-                            <option value="open">Open</option>
-                            <option value="closed">Closed</option>
-                            <option value="archived">Archived</option>
-                          </Select>
-                        </Field>
-                        <Field label="Positions available">
-                          <Input
-                            name="positions_available"
-                            type="number"
-                            min="1"
-                            defaultValue={selectedPosting.positions_available ?? 1}
-                          />
-                        </Field>
-                        <Field label="Application closing date" hint="The last date applicants can apply. After this date it drops off the website.">
-                          <Input
-                            name="application_closing_date"
-                            type="date"
-                            defaultValue={dateInputValue(selectedPosting.application_closing_date)}
-                          />
-                        </Field>
-                      </div>
-                      <Field label="Website description">
-                        <Textarea name="description" defaultValue={selectedPosting.description} required rows={5} />
-                      </Field>
-                      <Field label="Website requirements">
-                        <Textarea name="requirements" defaultValue={selectedPosting.requirements} required rows={5} />
-                      </Field>
-                      <Field label="AI scoring notes" hint="Internal guidance only. Applicants do not see this.">
-                        <Textarea
-                          name="ai_scoring_notes"
-                          defaultValue={selectedPosting.ai_scoring_notes ?? ''}
-                          rows={5}
-                        />
-                      </Field>
-                      <Checkbox name="is_public" defaultChecked={selectedPosting.is_public === true} label="Public on website" />
-                      <input type="hidden" name="is_public" value="false" />
-                      <FormFooter start={<ActionStateMessage state={postingUpdateState} />}>
-                        <SubmitButton>Save Changes</SubmitButton>
-                      </FormFooter>
-                    </form>
-                  ) : (
-                    <div className="space-y-3 text-sm text-text">
-                      <div>
-                        <p className={SUB_LABEL}>Description</p>
-                        <p className="whitespace-pre-wrap">{selectedPosting.description}</p>
-                      </div>
-                      <div>
-                        <p className={SUB_LABEL}>Requirements</p>
-                        <p className="whitespace-pre-wrap">{selectedPosting.requirements}</p>
-                      </div>
-                      {selectedPosting.ai_scoring_notes && (
-                        <div>
-                          <p className={SUB_LABEL}>AI scoring notes</p>
-                          <p className="whitespace-pre-wrap">{selectedPosting.ai_scoring_notes}</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {permissions.canCreate && (
-                    <form action={postingDuplicateAction} className="border-t border-border pt-4">
-                      <input type="hidden" name="id" value={selectedPosting.id} />
-                      <div className="flex flex-wrap items-center gap-3">
-                        <SubmitButton variant="secondary">Duplicate Posting</SubmitButton>
-                        <ActionStateMessage state={postingDuplicateState} />
-                      </div>
-                      <p className="mt-2 text-xs text-text-muted">Creates a private draft copy with a new slug.</p>
-                    </form>
-                  )}
-                </div>
-              )}
-            </Drawer>
+            {selectedPostingId && (
+              <RecruitmentPostingDrawer
+                permissions={permissions}
+                postingDrawerOpen={postingDrawerOpen}
+                postingDuplicateAction={postingDuplicateAction}
+                postingDuplicateState={postingDuplicateState}
+                postingUpdateAction={postingUpdateAction}
+                postingUpdateState={postingUpdateState}
+                postings={postings}
+                selectedPosting={selectedPosting}
+                setPostingDrawerOpen={setPostingDrawerOpen}
+              />
+            )}
 
             {permissions.canCreate && (
               <Card>
@@ -3015,264 +2281,38 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
           </div>
         )}
 
-        <Drawer
-          open={slotDrawerOpen && Boolean(selectedSlot)}
-          onClose={() => setSlotDrawerOpen(false)}
-          title={selectedSlot ? `${titleCase(selectedSlot.type)} Slot` : 'Slot'}
-          width="min(620px, 100vw)"
-        >
-          {selectedSlot && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div>
-                  <p className={SUB_LABEL}>When</p>
-                  <p>{formatDateTime(selectedSlot.starts_at)}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>Status</p>
-                  <p>{selectedSlot.archived_at ? 'archived' : selectedSlot.status}</p>
-                </div>
-              </div>
-              {permissions.canEdit && !selectedSlot.archived_at && selectedSlot.status === 'open' && (
-                <form action={slotUpdateAction} className="space-y-3">
-                  <input type="hidden" name="slot_id" value={selectedSlot.id} />
-                  <Field label="Type">
-                    <Select name="type" defaultValue={selectedSlot.type}>
-                      <option value="interview">Interview</option>
-                      <option value="trial_shift">Trial shift</option>
-                    </Select>
-                  </Field>
-                  <SlotDateTimeInput name="starts_at" label="Starts" initialValue={selectedSlot.starts_at} />
-                  <SlotDateTimeInput name="ends_at" label="Ends" initialValue={selectedSlot.ends_at} />
-                  <Field label="Location">
-                    <Input name="location" defaultValue={selectedSlot.location} />
-                  </Field>
-                  <FormFooter start={<ActionStateMessage state={slotUpdateState} />}>
-                    <SubmitButton>Save Changes</SubmitButton>
-                  </FormFooter>
-                </form>
-              )}
-              {!selectedSlot.archived_at && selectedSlot.status === 'booked' && (
-                <Alert
-                  tone="info"
-                  actions={selectedSlotAppointment ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setSlotDrawerOpen(false)
-                        openAppointmentDetail(selectedSlotAppointment)
-                      }}
-                    >
-                      Manage Booking
-                    </Button>
-                  ) : undefined}
-                >
-                  This slot is booked. Reschedule or cancel the appointment before changing the slot.
-                </Alert>
-              )}
-              {permissions.canEdit && !selectedSlot.archived_at && selectedSlot.status === 'open' && (
-                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-                  <ActionFeedbackForm
-                    action={cancelSlotFormAction}
-                    confirmTitle="Delete Slot"
-                    confirmTone="danger"
-                    confirmMessage="Delete this slot? It will no longer be available for booking."
-                    confirmLabel="Delete"
-                    successMessage="Slot deleted."
-                    onSuccess={() => {
-                      setSlotDrawerOpen(false)
-                      router.refresh()
-                    }}
-                  >
-                    <input type="hidden" name="slot_id" value={selectedSlot.id} />
-                    <SubmitButton variant="danger">Delete</SubmitButton>
-                  </ActionFeedbackForm>
-                </div>
-              )}
-              {permissions.canEdit && selectedSlot.archived_at && (
-                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-                  <ActionFeedbackForm
-                    action={restoreSlotFormAction}
-                    confirmTitle="Restore Slot"
-                    confirmMessage="Restore this slot?"
-                    confirmLabel="Restore"
-                    successMessage="Slot restored."
-                    onSuccess={() => router.refresh()}
-                  >
-                    <input type="hidden" name="slot_id" value={selectedSlot.id} />
-                    <SubmitButton variant="secondary">Restore</SubmitButton>
-                  </ActionFeedbackForm>
-                </div>
-              )}
-            </div>
-          )}
-        </Drawer>
+        {selectedSlotId && (
+          <RecruitmentSlotDrawer
+            cancelSlotFormAction={cancelSlotFormAction}
+            openAppointmentDetail={openAppointmentDetail}
+            permissions={permissions}
+            restoreSlotFormAction={restoreSlotFormAction}
+            selectedSlot={selectedSlot}
+            selectedSlotAppointment={selectedSlotAppointment}
+            setSlotDrawerOpen={setSlotDrawerOpen}
+            slotDrawerOpen={slotDrawerOpen}
+            slotUpdateAction={slotUpdateAction}
+            slotUpdateState={slotUpdateState}
+          />
+        )}
 
-        <Drawer
-          open={appointmentDrawerOpen && Boolean(selectedAppointment)}
-          onClose={() => setAppointmentDrawerOpen(false)}
-          title={selectedAppointment ? candidateName(selectedAppointment.candidate) : 'Appointment'}
-          width="min(760px, 100vw)"
-        >
-          {selectedAppointment && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-                <div>
-                  <p className={SUB_LABEL}>Type</p>
-                  <p>{selectedAppointment.type?.replaceAll('_', ' ')}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>When</p>
-                  <p>{formatDateTime(selectedAppointment.scheduled_start)}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>Status</p>
-                  <p>{selectedAppointment.archived_at ? 'archived' : selectedAppointment.status}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>Calendar</p>
-                  <p>{selectedAppointment.calendar_sync_status}</p>
-                </div>
-              </div>
-
-              {permissions.canEdit && (
-                <form action={outcomeFormAction} className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                  <input type="hidden" name="appointment_id" value={selectedAppointment.id} />
-                  <Field label="Outcome">
-                    <Select name="status" defaultValue={selectedAppointment.status}>
-                      <option value="scheduled">Scheduled</option>
-                      <option value="completed">Completed</option>
-                      <option value="no_show">No-show</option>
-                      <option value="cancelled">Cancelled</option>
-                    </Select>
-                  </Field>
-                  <Field label="Rating">
-                    <Select name="outcome_rating" defaultValue={selectedAppointment.outcome_rating ?? ''}>
-                      <option value="">Rating</option>
-                      <option value="1">1</option>
-                      <option value="2">2</option>
-                      <option value="3">3</option>
-                      <option value="4">4</option>
-                      <option value="5">5</option>
-                    </Select>
-                  </Field>
-                  <div className="flex items-end md:h-full">
-                    <div className="flex h-input-h items-center">
-                      <Checkbox name="meal_provided" defaultChecked={selectedAppointment.meal_provided === true} label="Meal provided" />
-                    </div>
-                  </div>
-                  <div className="md:col-span-4">
-                    <Field label="Notes">
-                      <Textarea name="outcome" defaultValue={selectedAppointment.outcome ?? ''} rows={3} />
-                    </Field>
-                  </div>
-                  <FormFooter className="md:col-span-4">
-                    <SubmitButton>Save Outcome</SubmitButton>
-                  </FormFooter>
-                </form>
-              )}
-
-              {permissions.canEdit && (
-                <form action={scorecardAction} className="space-y-3 border-t border-border pt-4">
-                  <input type="hidden" name="appointment_id" value={selectedAppointment.id} />
-                  <p className={SUB_LABEL}>Scorecard</p>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                    {['experience', 'attitude', 'availability'].map(label => (
-                      <div key={label} className="space-y-2">
-                        <Field label={`${titleCase(label)} rating`}>
-                          <Select name={`${label}_rating`} defaultValue="">
-                            <option value="">-</option>
-                            <option value="1">1</option>
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                            <option value="4">4</option>
-                            <option value="5">5</option>
-                          </Select>
-                        </Field>
-                        <Textarea name={`${label}_notes`} placeholder="Notes" aria-label={`${titleCase(label)} notes`} rows={2} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <Field label="Overall rating">
-                      <Select name="overall_rating" defaultValue="">
-                        <option value="">-</option>
-                        <option value="1">1</option>
-                        <option value="2">2</option>
-                        <option value="3">3</option>
-                        <option value="4">4</option>
-                        <option value="5">5</option>
-                      </Select>
-                    </Field>
-                    <Field label="Recommendation">
-                      <Select name="recommendation" defaultValue="no_decision">
-                        <option value="no_decision">No decision</option>
-                        <option value="hire">Hire</option>
-                        <option value="hold">Hold</option>
-                        <option value="reject">Reject</option>
-                        <option value="rebook">Rebook</option>
-                      </Select>
-                    </Field>
-                  </div>
-                  <Textarea name="comments" label="Comments" placeholder="Scorecard comments" rows={3} />
-                  <FormFooter start={<ActionStateMessage state={scorecardState} />}>
-                    <SubmitButton variant="secondary">Save Scorecard</SubmitButton>
-                  </FormFooter>
-                </form>
-              )}
-
-              <div className="space-y-2">
-                <p className={SUB_LABEL}>Scorecards</p>
-                {scorecards.filter((scorecard: any) => scorecard.appointment_id === selectedAppointment.id).map((scorecard: any) => (
-                  <Card key={scorecard.id} variant="secondary" padding="sm">
-                    <p className="text-sm font-medium">{scorecard.recommendation?.replaceAll('_', ' ')} · {scorecard.overall_rating ?? '-'}/5</p>
-                    <p className="mt-1 whitespace-pre-wrap text-sm text-text-muted">{scorecard.comments || 'No comments'}</p>
-                  </Card>
-                ))}
-              </div>
-
-              {permissions.canEdit && (
-                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-                  <ActionFeedbackForm action={rescheduleAppointmentFormAction} className="flex flex-wrap gap-2" successMessage="Appointment rescheduled.">
-                    <input type="hidden" name="appointment_id" value={selectedAppointment.id} />
-                    <Select name="slot_id" className="w-56" aria-label="Reschedule slot">
-                      {slots.filter((slot: any) => !slot.archived_at && slot.status === 'open' && slot.type === selectedAppointment.type).map((slot: any) => (
-                        <option key={slot.id} value={slot.id}>{formatDateTime(slot.starts_at)}</option>
-                      ))}
-                    </Select>
-                    <SubmitButton variant="secondary">Reschedule</SubmitButton>
-                  </ActionFeedbackForm>
-                  <ActionFeedbackForm
-                    action={cancelAppointmentFormAction}
-                    className="flex flex-wrap gap-2"
-                    confirmTitle="Cancel Appointment"
-                    confirmTone="danger"
-                    confirmMessage="Cancel this appointment and notify the candidate if configured?"
-                    confirmLabel="Cancel Appointment"
-                    cancelLabel="Keep Appointment"
-                    successMessage="Appointment cancelled."
-                  >
-                    <input type="hidden" name="appointment_id" value={selectedAppointment.id} />
-                    <Input name="reason" placeholder="Cancel reason" aria-label="Cancel reason" className="w-44" />
-                    <SubmitButton variant="secondary">Cancel Appointment</SubmitButton>
-                  </ActionFeedbackForm>
-                  <ActionFeedbackForm
-                    action={selectedAppointment.archived_at ? restoreAppointmentFormAction : archiveAppointmentFormAction}
-                    confirmTitle={selectedAppointment.archived_at ? 'Restore Appointment' : 'Archive Appointment'}
-                    confirmMessage={selectedAppointment.archived_at ? 'Restore this appointment?' : 'Archive this appointment?'}
-                    confirmLabel={selectedAppointment.archived_at ? 'Restore' : 'Archive'}
-                    successMessage={selectedAppointment.archived_at ? 'Appointment restored.' : 'Appointment archived.'}
-                  >
-                    <input type="hidden" name="appointment_id" value={selectedAppointment.id} />
-                    <SubmitButton variant="secondary">{selectedAppointment.archived_at ? 'Restore' : 'Archive'}</SubmitButton>
-                  </ActionFeedbackForm>
-                </div>
-              )}
-            </div>
-          )}
-        </Drawer>
+        {selectedAppointmentId && (
+          <RecruitmentAppointmentDrawer
+            appointmentDrawerOpen={appointmentDrawerOpen}
+            archiveAppointmentFormAction={archiveAppointmentFormAction}
+            cancelAppointmentFormAction={cancelAppointmentFormAction}
+            permissions={permissions}
+            rescheduleAppointmentFormAction={rescheduleAppointmentFormAction}
+            restoreAppointmentFormAction={restoreAppointmentFormAction}
+            scorecardAction={scorecardAction}
+            scorecardState={scorecardState}
+            scorecards={scorecards}
+            selectedAppointment={selectedAppointment}
+            setAppointmentDrawerOpen={setAppointmentDrawerOpen}
+            slots={slots}
+            submitOutcomeForm={submitOutcomeForm}
+          />
+        )}
 
         {activeTab === 'talent' && (
             <Card>
@@ -3385,7 +2425,7 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
                           )}
                         </TableCell>
                         <TableCell className="align-top">
-                          {permissions.canDelete && !candidate.anonymised_at ? (
+                          {permissions.canDelete && permissions.isSuperAdmin && !candidate.anonymised_at ? (
                             <ActionFeedbackForm
                               action={erasureFormAction}
                               className="flex gap-2"
@@ -3422,305 +2462,49 @@ export default function RecruitmentDashboardClient({ initialData, permissions }:
             </Card>
         )}
 
-        <Drawer
-          open={talentDrawerOpen && Boolean(selectedTalentCandidate)}
-          onClose={() => setTalentDrawerOpen(false)}
-          title={selectedTalentCandidate ? candidateName(selectedTalentCandidate) : 'Candidate'}
-          width="min(760px, 100vw)"
-        >
-          {selectedTalentCandidate && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-3">
-                  <div>
-                    <p className={SUB_LABEL}>Candidate</p>
-                    <p className="text-base font-semibold text-text-strong">{candidateName(selectedTalentCandidate)}</p>
-                    <p className="text-sm text-text-muted">{selectedTalentCandidate.email || 'No email'}</p>
-                    <p className="text-sm text-text-muted">{selectedTalentCandidate.phone_e164 || selectedTalentCandidate.phone || 'No phone'}</p>
-                  </div>
-                  <div>
-                    <p className={SUB_LABEL}>CV</p>
-                    <p className="text-sm text-text">{selectedTalentCandidate.cv_extraction_status?.replaceAll('_', ' ') ?? 'no cv'}</p>
-                    <p className="mt-1 text-sm text-text-muted">{profileSummary(selectedTalentCandidate) ?? 'No AI profile summary.'}</p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedTalentCandidate.cv_file_path && (
-                      <Button type="button" size="sm" variant="secondary" onClick={() => openCv(selectedTalentCandidate.id)}>
-                        Open CV
-                      </Button>
-                    )}
-                    {permissions.canManage && selectedTalentCandidate.cv_file_path && (
-                      <ActionFeedbackForm action={cvRetryFormAction} successMessage="CV retry queued.">
-                        <input type="hidden" name="candidate_id" value={selectedTalentCandidate.id} />
-                        <SubmitButton variant="secondary">Retry CV</SubmitButton>
-                      </ActionFeedbackForm>
-                    )}
-                  </div>
-                  {permissions.canManage && (
-                    <ActionFeedbackForm action={matchFormAction} className="flex flex-wrap gap-2" successMessage="Candidate matched.">
-                      <input type="hidden" name="candidate_id" value={selectedTalentCandidate.id} />
-                      <Select name="job_posting_id" className="w-56" aria-label="Posting to match">
-                        {postings.map((posting: any) => (
-                          <option key={posting.id} value={posting.id}>{posting.title}</option>
-                        ))}
-                      </Select>
-                      <SubmitButton variant="secondary">Match to Posting</SubmitButton>
-                    </ActionFeedbackForm>
-                  )}
-                </div>
-
-                <form action={candidateUpdateAction} className="space-y-3">
-                  <input type="hidden" name="candidate_id" value={selectedTalentCandidate.id} />
-                  <p className={SUB_LABEL}>Profile</p>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="First name">
-                      <Input name="first_name" defaultValue={selectedTalentCandidate.first_name ?? ''} placeholder="First name" />
-                    </Field>
-                    <Field label="Last name">
-                      <Input name="last_name" defaultValue={selectedTalentCandidate.last_name ?? ''} placeholder="Last name" />
-                    </Field>
-                  </div>
-                  <Field label="Email">
-                    <Input name="email" defaultValue={selectedTalentCandidate.email ?? ''} placeholder="Email" />
-                  </Field>
-                  <Field label="Phone">
-                    <Input name="phone" defaultValue={selectedTalentCandidate.phone ?? ''} placeholder="Phone" />
-                  </Field>
-                  <Field label="Phone E164">
-                    <Input name="phone_e164" defaultValue={selectedTalentCandidate.phone_e164 ?? ''} placeholder="Phone E164" />
-                  </Field>
-                  <Field label="Location">
-                    <Input name="location" defaultValue={selectedTalentCandidate.location ?? ''} placeholder="Location" />
-                  </Field>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="Right to work">
-                      <Select name="right_to_work_status" defaultValue={selectedTalentCandidate.right_to_work_status ?? 'not_checked'}>
-                        <option value="not_checked">Not checked</option>
-                        <option value="pending">Pending</option>
-                        <option value="verified">Verified</option>
-                        <option value="failed">Failed</option>
-                      </Select>
-                    </Field>
-                    <Field label="Document type">
-                      <Select name="right_to_work_document_type" defaultValue={selectedTalentCandidate.right_to_work_document_type ?? ''}>
-                        <option value="">Not set</option>
-                        <option value="Passport">Passport</option>
-                        <option value="Biometric Residence Permit">Biometric Residence Permit</option>
-                        <option value="Share Code">Share Code</option>
-                        <option value="List A">List A</option>
-                        <option value="List B">List B</option>
-                        <option value="Other">Other</option>
-                      </Select>
-                    </Field>
-                  </div>
-                  <Field label="Right to work checked at">
-                    <Input name="right_to_work_checked_at" type="datetime-local" defaultValue={todayLocalDateTime(selectedTalentCandidate.right_to_work_checked_at)} />
-                  </Field>
-                  <Field label="Recruitment notes">
-                    <Textarea name="notes" defaultValue={selectedTalentCandidate.notes ?? ''} placeholder="Recruitment notes" rows={3} />
-                  </Field>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <Checkbox name="sms_consent" defaultChecked={selectedTalentCandidate.sms_consent === true} label="SMS consent" />
-                    <Checkbox name="future_recruitment_consent" defaultChecked={selectedTalentCandidate.future_recruitment_consent === true} label="Future recruitment consent" />
-                  </div>
-                  <FormFooter start={<ActionStateMessage state={candidateUpdateState} />}>
-                    <SubmitButton>Save Changes</SubmitButton>
-                  </FormFooter>
-                </form>
-              </div>
-
-              {permissions.canDelete && !selectedTalentCandidate.anonymised_at && (
-                <ActionFeedbackForm
-                  action={erasureFormAction}
-                  className="flex flex-wrap gap-2 border-t border-border pt-4"
-                  confirmTitle="Erase Candidate"
-                  confirmTone="danger"
-                  confirmMessage="This permanently anonymises the candidate record. Continue?"
-                  confirmLabel="Erase"
-                  successMessage="Candidate erased."
-                >
-                  <input type="hidden" name="candidate_id" value={selectedTalentCandidate.id} />
-                  <Input name="reason" placeholder="Erasure reason" aria-label="Erasure reason" className="w-64" />
-                  <SubmitButton variant="danger">Erase</SubmitButton>
-                </ActionFeedbackForm>
-              )}
-            </div>
-          )}
-        </Drawer>
+        {selectedTalentCandidateId && (
+          <RecruitmentTalentDrawer
+            candidateUpdateAction={candidateUpdateAction}
+            candidateUpdateState={candidateUpdateState}
+            cvRetryFormAction={cvRetryFormAction}
+            erasureFormAction={erasureFormAction}
+            matchFormAction={matchFormAction}
+            openCv={openCv}
+            permissions={permissions}
+            postings={postings}
+            selectedTalentCandidate={selectedTalentCandidate}
+            setTalentDrawerOpen={setTalentDrawerOpen}
+            talentDrawerOpen={talentDrawerOpen}
+          />
+        )}
 
         {activeTab === 'templates' && (
-            <Card>
-              <CardHeader title="Email Templates" />
-              <CardBody className="space-y-4">
-                {templates.length === 0 && (
-                  <Empty size="sm" title="No templates yet" />
-                )}
-                {templates.map((template: any) => (
-                  <Card key={template.id} variant="secondary">
-                  <form action={templateAction}>
-                    <input type="hidden" name="id" value={template.id} />
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                      <Field label="Type">
-                        <Select name="type" defaultValue={template.type}>
-                          <option value="interview_invite">Interview invite</option>
-                          <option value="concerns_follow_up">Concerns follow-up</option>
-                          <option value="trial_invite">Trial invite</option>
-                          <option value="rejection">Rejection</option>
-                          <option value="already_considered">Already considered</option>
-                          <option value="offer">Offer</option>
-                          <option value="interview_confirmation">Interview confirmation</option>
-                          <option value="trial_confirmation">Trial confirmation</option>
-                          <option value="reminder">Reminder</option>
-                          <option value="manager_alert">Manager alert</option>
-                        </Select>
-                      </Field>
-                      <Field label="Subject" className="md:col-span-3">
-                        <Input name="subject" defaultValue={template.subject} />
-                      </Field>
-                      <div className="md:col-span-4">
-                        <Field label="Body">
-                          <Textarea name="body" defaultValue={template.body} rows={6} />
-                        </Field>
-                      </div>
-                      <Checkbox name="is_active" defaultChecked={template.is_active === true} label="Active" />
-                      <input type="hidden" name="is_active" value="false" />
-                      <FormFooter
-                        className="md:col-span-4"
-                        start={
-                          <span className="flex flex-wrap items-center gap-3">
-                            <Badge tone={RECRUITMENT_TEMPLATE_TONE[template.is_active ? 'active' : 'inactive']}>{template.is_active ? 'active' : 'inactive'}</Badge>
-                            <span className="text-xs text-text-muted">Updated {formatDateTime(template.updated_at)}</span>
-                          </span>
-                        }
-                      >
-                        {permissions.canManage && <SubmitButton>Save Changes</SubmitButton>}
-                      </FormFooter>
-                    </div>
-                  </form>
-                  </Card>
-                ))}
-                <ActionStateMessage state={templateState} />
-              </CardBody>
-            </Card>
+          <RecruitmentTemplatesTab
+            templates={templates}
+            templateAction={templateAction}
+            templateState={templateState}
+            canManage={permissions.canManage}
+          />
         )}
 
         {activeTab === 'communications' && (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <Card>
-              <CardHeader title="Recent Communications" />
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Channel</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Subject</TableHead>
-                      <TableHead>Sent</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredCommunications.map((communication: any) => (
-                      <TableRow key={communication.id}>
-                        <TableCell>
-                          <Button type="button" variant="link" className="whitespace-normal text-left" onClick={() => openCommunicationDetail(communication)}>
-                            {communication.type?.replaceAll('_', ' ')}
-                          </Button>
-                        </TableCell>
-                        <TableCell>{communication.channel}</TableCell>
-                        <TableCell>
-                          <Badge tone={messageDeliveryStatusTone(communication.delivery_status)}>
-                            {messageDeliveryStatusLabel(communication.delivery_status)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          <p className="max-w-md truncate">{communication.subject || communication.final_body}</p>
-                        </TableCell>
-                        <TableCell>{formatDateTime(communication.sent_at || communication.created_at)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                {filteredCommunications.length === 0 && (
-                  <Empty size="sm" title="No communications yet" />
-                )}
-            </Card>
-
-            <Card>
-              <CardHeader title="AI Runs" />
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Operation</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Model</TableHead>
-                      <TableHead>Cost</TableHead>
-                      <TableHead>When</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {aiRuns.map((run: any) => (
-                      <TableRow key={run.id}>
-                        <TableCell>{run.operation?.replaceAll('_', ' ')}</TableCell>
-                        <TableCell>{run.status}</TableCell>
-                        <TableCell>{run.model}</TableCell>
-                        <TableCell>GBP {Number(run.cost ?? 0).toFixed(4)}</TableCell>
-                        <TableCell>{formatDateTime(run.created_at)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                {aiRuns.length === 0 && <Empty size="sm" title="No AI runs yet" />}
-            </Card>
-          </div>
+          <RecruitmentCommunicationsTab
+            filteredCommunications={filteredCommunications}
+            aiRuns={aiRuns}
+            openCommunicationDetail={openCommunicationDetail}
+          />
         )}
 
-        <Drawer
-          open={communicationDrawerOpen && Boolean(selectedCommunication)}
-          onClose={() => setCommunicationDrawerOpen(false)}
-          title={selectedCommunication ? titleCase(selectedCommunication.type) : 'Communication'}
-          width="min(720px, 100vw)"
-        >
-          {selectedCommunication && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-                <div>
-                  <p className={SUB_LABEL}>Channel</p>
-                  <p>{selectedCommunication.channel}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>Status</p>
-                  <Badge tone={messageDeliveryStatusTone(selectedCommunication.delivery_status)}>
-                    {messageDeliveryStatusLabel(selectedCommunication.delivery_status)}
-                  </Badge>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>Provider</p>
-                  <p>{selectedCommunication.provider || '-'}</p>
-                </div>
-                <div>
-                  <p className={SUB_LABEL}>When</p>
-                  <p>{formatDateTime(selectedCommunication.sent_at || selectedCommunication.created_at)}</p>
-                </div>
-              </div>
-              <div>
-                <p className={SUB_LABEL}>Subject</p>
-                <p className="text-sm text-text-strong">{selectedCommunication.subject || '-'}</p>
-              </div>
-              <div>
-                <p className={SUB_LABEL}>Body</p>
-                <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-sm border border-border bg-surface-2 p-3 text-sm text-text">
-                  {selectedCommunication.final_body}
-                </pre>
-              </div>
-              {permissions.canSend && (
-                <ActionFeedbackForm action={retryCommunicationFormAction} successMessage="Communication retry queued.">
-                  <input type="hidden" name="communication_id" value={selectedCommunication.id} />
-                  <SubmitButton variant="secondary">Retry Send</SubmitButton>
-                </ActionFeedbackForm>
-              )}
-            </div>
-          )}
-        </Drawer>
+        {/* Mounted once a communication has been opened, so its code loads only then. */}
+        {selectedCommunicationId && (
+          <RecruitmentCommunicationDrawer
+            open={communicationDrawerOpen && Boolean(selectedCommunication)}
+            onClose={() => setCommunicationDrawerOpen(false)}
+            selectedCommunication={selectedCommunication}
+            canSend={permissions.canSend}
+            retryCommunicationFormAction={retryCommunicationFormAction}
+          />
+        )}
     </PageLayout>
   )
 }

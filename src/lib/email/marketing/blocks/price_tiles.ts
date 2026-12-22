@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS, FONT_SERIF } from './shared'
 
 /**
  * Three cards with a gold top accent, each carrying a label, a price and a short note.
@@ -47,12 +48,12 @@ export const priceTiles = defineBlock<PriceTilesData>({
 ${data.tiles
   .map(
     (tile) =>
-      `<td width="170" valign="top" bgcolor="${GUEST.surface}" class="stack" style="width:170px;background-color:${GUEST.surface};border-top:3px solid ${GUEST.gold};border-right:1px solid ${GUEST.border};border-bottom:1px solid ${GUEST.border};border-left:1px solid ${GUEST.border};padding:18px 16px" align="center"><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}">${escapeEmailText(tile.label)}</div><div style="font-family:'DM Serif Display',Georgia,'Times New Roman',serif;font-size:30px;line-height:38px;color:${GUEST.green};padding-top:6px">${escapeEmailText(tile.price)}</div><div style="font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:${GUEST.textMuted}">${escapeEmailText(tile.note)}</div></td>`,
+      `<td width="170" valign="top" bgcolor="${GUEST.surface}" class="stack" style="width:170px;background-color:${GUEST.surface};border-top:3px solid ${GUEST.gold};border-right:1px solid ${GUEST.border};border-bottom:1px solid ${GUEST.border};border-left:1px solid ${GUEST.border};padding:18px 16px" align="center"><div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;color:${GUEST.accentText}">${escapeEmailText(tile.label)}</div><div style="font-family:${FONT_SERIF};font-size:30px;line-height:38px;color:${GUEST.green};padding-top:6px">${escapeEmailText(tile.price)}</div><div style="font-family:${FONT_SANS};font-size:12px;line-height:18px;color:${GUEST.textMuted}">${escapeEmailText(tile.note)}</div></td>`,
   )
   .join('\n<td width="13" style="width:13px;font-size:0;line-height:0">&nbsp;</td>\n')}
 </tr></tbody></table>
 </td></tr>
-<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:16px 32px 0;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;line-height:23px;mso-line-height-rule:exactly;color:${GUEST.textMuted}">${escapeEmailText(data.footnote)}</td></tr>
+<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:16px 32px 0;font-family:${FONT_SANS};font-size:14px;line-height:23px;mso-line-height-rule:exactly;color:${GUEST.textMuted}">${escapeEmailText(data.footnote)}</td></tr>
 <tr><td height="26" bgcolor="${GUEST.cream}" style="height:26px;background-color:${GUEST.cream};font-size:0;line-height:0">&nbsp;</td></tr>
 `,
   text: (data) =>

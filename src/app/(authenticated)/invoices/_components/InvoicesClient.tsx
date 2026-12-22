@@ -398,7 +398,7 @@ export default function InvoicesClient({
                   </TableHeader>
                   <TableBody>
                     {initialInvoices.map((inv) => (
-                      <TableRow key={inv.id} onClick={() => router.push(`/invoices/${inv.id}`)}>
+                      <TableRow key={inv.id} href={`/invoices/${inv.id}`}>
                         <TableCell>
                           <div className="font-medium text-xs font-mono">{inv.invoice_number}</div>
                           {inv.reference && <div className="text-xs text-text-muted">{inv.reference}</div>}

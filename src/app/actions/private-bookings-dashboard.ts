@@ -5,6 +5,20 @@ import type { PrivateBookingWithDetails, BookingStatus } from '@/types/private-b
 import { PrivateBookingService } from '@/services/private-bookings'
 import { PermissionService } from '@/services/permission'
 import { getErrorMessage } from '@/lib/errors';
+import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
+import { applyPrivateBookingPricingVisibility, canViewPrivateBookingPricing } from '@/lib/private-bookings/pricing-visibility'
+
+/**
+ * The private_bookings actions this user holds that matter to the list. Each check is a cached
+ * lookup (PermissionService), and super_admin passes every one.
+ */
+async function loadListActions(userId: string): Promise<Set<string>> {
+  const names = ['view', 'manage', 'view_pricing'] as const
+  const results = await Promise.all(
+    names.map((action) => PermissionService.checkUserPermission('private_bookings', action, userId)),
+  )
+  return new Set(names.filter((_, index) => results[index]))
+}
 
 interface FetchOptions {
   /** 'active' is a draft or confirmed booking (the list's default); 'all' includes cancelled. */
@@ -43,8 +57,10 @@ export async function fetchPrivateBookings(options: FetchOptions) {
     return { error: 'Authentication required' }
   }
 
-  const canView = await PermissionService.checkUserPermission('private_bookings', 'view', user.id)
-  if (!canView) {
+  // The same rule as the page: view or manage (it used to be view only here, so a manage-only
+  // user passed the page and was then refused the rows).
+  const actions = await loadListActions(user.id)
+  if (!hasPrivateBookingPermission(actions, 'view')) {
     return { error: 'You do not have permission to view private bookings' }
   }
 
@@ -52,7 +68,8 @@ export async function fetchPrivateBookings(options: FetchOptions) {
     const { data, totalCount, attentionCount } = await PrivateBookingService.fetchPrivateBookings(options);
     return {
       success: true as const,
-      data: data,
+      // Staff without view_pricing never receive the money (owner decision, 19 December 2026).
+      data: applyPrivateBookingPricingVisibility(data, canViewPrivateBookingPricing(actions)),
       totalCount: totalCount,
       /** Every booking waiting on staff or a manager, across all pages; null when it could not be worked out. */
       attentionCount,
@@ -70,8 +87,7 @@ export async function fetchPrivateBookingsForCalendar() {
     return { error: 'Authentication required' }
   }
 
-  const canView = await PermissionService.checkUserPermission('private_bookings', 'view', user.id)
-  if (!canView) {
+  if (!hasPrivateBookingPermission(await loadListActions(user.id), 'view')) {
     return { error: 'You do not have permission to view private bookings' }
   }
 

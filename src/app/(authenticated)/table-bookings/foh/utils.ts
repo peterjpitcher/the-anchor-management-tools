@@ -1,7 +1,7 @@
 import { fromZonedTime } from 'date-fns-tz'
-import { formatDateInLondon, formatTime12Hour, formatTimeInLondon } from '@/lib/dateUtils'
+import { formatDateInLondon, formatTime12Hour, formatTimeInLondon, toLocalIsoDate } from '@/lib/dateUtils'
+import { matchesPhoneSearch } from '@/lib/phone/search-match'
 import {
-  getTableBookingStatusBadgeClasses,
   getTableBookingStatusBlockClasses,
   getTableBookingStatusLabel,
   getTableBookingVisualState,
@@ -46,10 +46,6 @@ export function formatBookingWindow(start?: string | null, end?: string | null, 
   const endLabel = formatFohInstant(end)
   if (startLabel && endLabel) return `${startLabel} - ${endLabel}`
   return fallbackTime ? formatFohClock(fallbackTime) : 'Time unknown'
-}
-
-export function statusBadgeClass(status?: string | null): string {
-  return getTableBookingStatusBadgeClasses(status)
 }
 
 export function statusBlockClass(status?: string | null): string {
@@ -288,25 +284,9 @@ export function formatEventOptionDateTime(event: FohEventOption): string {
   return day(event.date)
 }
 
+/** Today's date in London (YYYY-MM-DD); the one helper in dateUtils, under the name FOH uses. */
 export function getLondonDateIso(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/London',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-    .formatToParts(now)
-    .reduce<Record<string, string>>((acc, part) => {
-      if (part.type !== 'literal') {
-        acc[part.type] = part.value
-      }
-      return acc
-    }, {})
-
-  const year = parts.year || '1970'
-  const month = parts.month || '01'
-  const day = parts.day || '01'
-  return `${year}-${month}-${day}`
+  return toLocalIsoDate(now)
 }
 
 /**
@@ -919,7 +899,8 @@ export type FohSearchResult = {
 }
 
 /**
- * Bookings for the day shown whose guest name or booking reference contains what was typed. A
+ * Bookings for the day shown whose guest name or booking reference contains what was typed, or
+ * whose guest's phone number matches a number typed as the guest says it. A
  * booking joined across tables is listed once, on its first table. No-shows are included so a
  * guest who turns up late can be found and put back.
  */
@@ -931,7 +912,10 @@ export function searchFohBookings(schedule: FohScheduleResponse['data'] | null, 
   const consider = (booking: FohBooking, laneTableId: string | null, laneTableName: string | null) => {
     if (results.has(booking.id) || booking.is_private_block) return
     const haystack = `${booking.guest_name || ''} ${booking.booking_reference || ''}`.toLowerCase()
-    if (haystack.includes(needle)) results.set(booking.id, { booking, laneTableId, laneTableName })
+    // An 07 number matches the stored +44 one, as on the BOH list (BK-180).
+    if (haystack.includes(needle) || matchesPhoneSearch(query, [booking.guest_phone])) {
+      results.set(booking.id, { booking, laneTableId, laneTableName })
+    }
   }
   for (const lane of schedule.lanes) {
     for (const booking of lane.bookings) consider(booking, lane.table_id, lane.table_name)

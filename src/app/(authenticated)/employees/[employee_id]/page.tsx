@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { formatDate, getTodayIsoDate } from '@/lib/dateUtils'
 import { calculateAge, calculateLengthOfService } from '@/lib/employeeUtils'
@@ -5,6 +6,13 @@ import { Alert, Badge, Card, CardBody, CardHeader, DescriptionList, PageLayout, 
 import { EmployeeDetailTabs } from './_components/EmployeeDetailTabs'
 import { EmployeeHeaderActions } from './_components/EmployeeHeaderActions'
 import { QuickAddNoteSheet } from './_components/QuickAddNoteSheet'
+import {
+  LazyEmployeeHolidaysTab,
+  LazyEmployeePayTab,
+  LazyEmployeeReliabilityTab,
+  LazyEmployeeSigningTab,
+  LazyEmployeeTillTab,
+} from './_components/LazyEmployeeTabs'
 import { EMPLOYEES_BACK_TO_LIST } from '../_shared/nav'
 import { employeePageTitle } from '../_shared/employee-title'
 import { employmentStatusLabel, employmentStatusTone } from '../_shared/status-ui'
@@ -18,21 +26,11 @@ import HealthRecordsTab from '@/components/features/employees/HealthRecordsTab'
 import RightToWorkTab from '@/components/features/employees/RightToWorkTab'
 import OnboardingChecklistTab from '@/components/features/employees/OnboardingChecklistTab'
 import { EmployeeAuditTrail } from '@/components/features/employees/EmployeeAuditTrail'
-import { EmployeeRecentChanges } from '@/components/features/employees/EmployeeRecentChanges'
+import { EmployeeRecentChanges, EmployeeRecentChangesFallback } from '@/components/features/employees/EmployeeRecentChanges'
 import { getEmployeeDetailData } from '@/app/actions/employeeDetails'
-import EmployeePayTab from '@/components/features/employees/EmployeePayTab'
-import EmployeeHolidaysTab from '@/components/features/employees/EmployeeHolidaysTab'
-import EmployeeReliabilityTab from '@/components/features/employees/EmployeeReliabilityTab'
-import { getEmployeePaySettings, getEmployeeRateOverrides } from '@/app/actions/pay-bands'
-import { getHourlyRate } from '@/lib/rota/pay-calculator'
-import { getEmployeeLeaveDays, getLeaveRequests } from '@/app/actions/leave'
-import { loadRotaSettings } from '@/lib/rota/settings-loader'
-import { checkUserPermission } from '@/app/actions/rbac'
-import { getEmployeeReliabilityData } from '@/services/employee-reliability'
-import { EmployeeSigningTab } from '@/components/features/signing/EmployeeSigningTab'
-import { getSigningDocumentsForSubject } from '@/app/actions/signing'
-import EmployeeTillTab from '@/components/features/employees/EmployeeTillTab'
-import { getTillStaffAccess } from '@/app/actions/till-staff-access'
+import { rightToWorkExpiryAlert, rightToWorkExpiryFlag } from '@/lib/employees/right-to-work-expiry'
+import { getPendingOnboardingInvites } from '@/app/actions/employeeInvite'
+import { describeInviteStatus, isInviteExpired } from '@/lib/employees/invite-status'
 
 export const dynamic = 'force-dynamic'
 // Sending a document for signature renders its PDF in a headless browser, in a server action
@@ -53,25 +51,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     notFound()
   }
 
-  const [
-    result,
-    paySettingsResult,
-    rateOverridesResult,
-    leaveRequestsResult,
-    leaveDaysResult,
-    rotaSettings,
-    hasLeaveCreatePermission,
-    reliabilityData,
-  ] = await Promise.all([
-    getEmployeeDetailData(employeeId),
-    getEmployeePaySettings(employeeId),
-    getEmployeeRateOverrides(employeeId),
-    getLeaveRequests({ employeeId }),
-    getEmployeeLeaveDays(employeeId),
-    loadRotaSettings(),
-    checkUserPermission('leave', 'create'),
-    getEmployeeReliabilityData(employeeId),
-  ])
+  // The record and the viewer's permissions come first: getEmployeeDetailData checks employees
+  // view before it reads anything. The heavier tabs (Pay, Holidays, Signing, Till, Reliability)
+  // are not read here at all; each loads its own data when it is opened.
+  const result = await getEmployeeDetailData(employeeId)
 
   if (result.unauthorized) {
     redirect('/unauthorized')
@@ -90,7 +73,9 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     financialDetails,
     healthRecord,
     notes,
+    notesHasMore,
     attachments,
+    attachmentsHasMore,
     attachmentCategories,
     emergencyContacts,
     rightToWork,
@@ -101,30 +86,9 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     redacted,
   } = result.data
 
-  const paySettings = paySettingsResult.success ? paySettingsResult.data : null
-  const rateOverrides = rateOverridesResult.success ? rateOverridesResult.data : []
-  const leaveRequests = leaveRequestsResult.success ? leaveRequestsResult.data : []
-  const leaveDays = leaveDaysResult.success ? leaveDaysResult.data : []
-  // A failed load is shown on its tab as an error, never as an empty list of rates or holidays.
-  // The Holidays tab also needs the pay settings, which hold the employee's own allowance.
-  const paySettingsError = paySettingsResult.success ? null : paySettingsResult.error
-  const payLoadError = paySettingsError ?? (rateOverridesResult.success ? null : rateOverridesResult.error)
-  const holidaysLoadError =
-    (leaveRequestsResult.success ? null : leaveRequestsResult.error) ??
-    (leaveDaysResult.success ? null : leaveDaysResult.error) ??
-    paySettingsError
-
-  // Resolve current rate for display (today's date in London timezone)
-  const today = getTodayIsoDate()
-  const [currentRateResult, signingResult, tillAccessResult] = await Promise.all([
-    getHourlyRate(employeeId, today),
-    getSigningDocumentsForSubject('employee', employeeId),
-    // The Till tab is for whoever may edit employees, the same permission the save checks.
-    permissions.canEdit ? getTillStaffAccess(employeeId) : Promise.resolve(null),
-  ])
-  // A failed read is shown as an error on the Pay tab, never as the age-band rate in its place.
-  const currentRate = currentRateResult.success ? currentRateResult.data : null
-  const currentRateError = currentRateResult.success ? null : currentRateResult.error
+  // Only an Onboarding record has an invite worth describing.
+  const invitesResult = employee.status === 'Onboarding' ? await getPendingOnboardingInvites([employeeId]) : null
+  const pendingInvite = invitesResult?.data[employeeId] ?? null
 
   const attachmentCategoryMap = attachmentCategories.reduce<Record<string, string>>((acc, category) => {
     acc[category.category_id] = category.category_name
@@ -135,18 +99,19 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
   // A former employee's record is history: no new holiday, pay changes or documents to sign.
   // The leave and pay actions refuse them on the server as well.
   const isFormer = employee.status === 'Former'
-  const canCreateLeave = hasLeaveCreatePermission && !isFormer
+  // Former records are read-only (business rule): every section's edit controls go, except notes.
+  const canEditRecord = permissions.canEdit && !isFormer
   // The record's name (preferred, then legal in brackets), or the email address before onboarding.
   const headerName = employeePageTitle(employee)
   const age = calculateAge(employee.date_of_birth ?? null)
 
-  // Missing values fall back to the DS dash; the rest keep their own "N/A" or "No".
+  // Missing values fall back to the DS dash (null); a keyholder answer is always Yes or No.
   const phoneValue = (value: string | null | undefined) =>
     value ? (
       <a href={`tel:${value}`} className="text-primary hover:underline">
         {value}
       </a>
-    ) : 'N/A'
+    ) : null
 
   const detailItems = [
     {
@@ -169,15 +134,15 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       label: 'Employment Status',
       value: <Badge tone={employmentStatusTone(employee.status)}>{employmentStatusLabel(employee.status)}</Badge>,
     },
-    { key: 'first_shift_date', label: 'First Shift Date', value: employee.first_shift_date ? formatDate(employee.first_shift_date) : 'N/A' },
-    { key: 'employment_start_date', label: 'Start Date', value: employee.employment_start_date ? formatDate(employee.employment_start_date) : 'N/A' },
-    { key: 'employment_end_date', label: 'End Date', value: employee.employment_end_date ? formatDate(employee.employment_end_date) : 'N/A' },
+    { key: 'first_shift_date', label: 'First Shift Date', value: employee.first_shift_date ? formatDate(employee.first_shift_date) : null },
+    { key: 'employment_start_date', label: 'Start Date', value: employee.employment_start_date ? formatDate(employee.employment_start_date) : null },
+    { key: 'employment_end_date', label: 'End Date', value: employee.employment_end_date ? formatDate(employee.employment_end_date) : null },
     {
       key: 'date_of_birth',
       label: 'Date of Birth',
       value: employee.date_of_birth
         ? `${formatDate(employee.date_of_birth)}${age === null ? '' : ` (${age} years old)`}`
-        : 'N/A',
+        : null,
     },
     // Only for a worker under 18, or while a parent or guardian is on the record.
     ...(typeof age === 'number' && age < 18 || employee.guardian_name || employee.guardian_email
@@ -188,10 +153,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       : []),
     { key: 'phone_number', label: 'Telephone', value: phoneValue(employee.phone_number) },
     { key: 'mobile_number', label: 'Mobile', value: phoneValue(employee.mobile_number) },
-    { key: 'post_code', label: 'Post Code', value: employee.post_code || 'N/A' },
-    { key: 'uniform_preference', label: 'Uniform Preference', value: employee.uniform_preference || 'N/A' },
+    { key: 'post_code', label: 'Post Code', value: employee.post_code || null },
+    { key: 'uniform_preference', label: 'Uniform Preference', value: employee.uniform_preference || null },
     { key: 'keyholder_status', label: 'Keyholder', value: employee.keyholder_status ? 'Yes' : 'No' },
-    { key: 'address', label: 'Address', value: employee.address || 'N/A', span: 2 as const },
+    { key: 'address', label: 'Address', value: employee.address || null, span: 2 as const },
   ]
 
   // Each item checks the fields themselves, not just that a row exists: a saved row with a blank
@@ -211,6 +176,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
     ...(!employee.post_code ? ['Post code'] : []),
     ...(!employee.mobile_number && !employee.phone_number ? ['Telephone/mobile number'] : []),
   ]
+
+  // An ended or soon-ending permission to work is flagged here, not only on its tab.
+  const rightToWorkExpiry = isFormer || loadErrors.rightToWork ? null : rightToWorkExpiryFlag(rightToWork, getTodayIsoDate())
+  const rightToWorkExpiryNotice = rightToWorkExpiry ? rightToWorkExpiryAlert(rightToWorkExpiry) : null
 
   // A section that failed to load says so on its tab, not as an empty one.
   const sectionError = (message: string | undefined) =>
@@ -235,7 +204,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <FinancialDetailsTab
           employeeId={employee.employee_id}
           financialDetails={financialDetails}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           redacted={redacted.financial}
           loadError={loadErrors.financial ?? null}
         />
@@ -248,7 +217,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <HealthRecordsTab
           employeeId={employee.employee_id}
           healthRecord={healthRecord}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           redacted={redacted.health}
           loadError={loadErrors.health ?? null}
         />
@@ -261,7 +230,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <EmergencyContactsTab
           employeeId={employee.employee_id}
           contacts={emergencyContacts}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
         />
       )
     },
@@ -272,10 +241,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         <RightToWorkTab
           employeeId={employee.employee_id}
           rightToWork={rightToWork}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           canViewDocuments={permissions.canViewDocuments}
-          canUploadDocuments={permissions.canUploadDocuments}
-          canDeleteDocuments={permissions.canDeleteDocuments}
+          canUploadDocuments={permissions.canUploadDocuments && !isFormer}
+          canDeleteDocuments={permissions.canDeleteDocuments && !isFormer}
           documentWithheld={redacted.rightToWorkDocument && rightToWork !== null}
         />
       )
@@ -286,7 +255,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       content: (
         <OnboardingChecklistTab
           employeeId={employee.employee_id}
-          canEdit={permissions.canEdit}
+          canEdit={canEditRecord}
           rightToWorkNoticeAt={onboardingAnswers.rightToWorkNotice?.answeredAt ?? null}
           answersLoadError={loadErrors.onboardingAnswers ?? null}
         />
@@ -296,16 +265,14 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'signing',
       label: 'Signing',
       content: (
-        <EmployeeSigningTab
+        <LazyEmployeeSigningTab
           employeeId={employee.employee_id}
           isUnder18={typeof age === 'number' ? age < 18 : null}
           hasEmail={Boolean(employee.email_address)}
           guardianName={employee.guardian_name}
           guardianEmail={employee.guardian_email}
           isKeyholder={employee.keyholder_status === true}
-          documents={signingResult.data ?? []}
           canSend={permissions.canEdit && !isFormer}
-          loadError={signingResult.error ?? null}
           closedReason={isFormer ? 'They no longer work here, so nothing new can be sent for signature. Anything still waiting to be signed is withdrawn.' : null}
         />
       )
@@ -314,15 +281,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'pay',
       label: 'Pay',
       content: (
-        <EmployeePayTab
+        <LazyEmployeePayTab
           employeeId={employee.employee_id}
           canEdit={permissions.canEdit && !isFormer}
-          initialPaySettings={paySettings}
-          initialOverrides={rateOverrides}
-          currentRate={currentRate}
-          currentRateError={currentRateError}
           readOnlyReason={isFormer && permissions.canEdit ? 'They no longer work here, so their pay can no longer be changed.' : null}
-          loadError={payLoadError}
         />
       )
     },
@@ -330,43 +292,27 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
       key: 'holidays',
       label: 'Holidays',
       content: (
-        <EmployeeHolidaysTab
+        <LazyEmployeeHolidaysTab
           employeeId={employee.employee_id}
-          canCreateLeave={canCreateLeave}
-          leaveRequests={leaveRequests}
-          leaveDays={leaveDays}
-          paySettings={paySettings}
-          // Only the holiday fields: the full settings carry manager and accountant
-          // email addresses that must not be serialised to the browser.
-          rotaSettings={{
-            holidayYearStartMonth: rotaSettings.holidayYearStartMonth,
-            holidayYearStartDay: rotaSettings.holidayYearStartDay,
-            defaultHolidayDays: rotaSettings.defaultHolidayDays,
-          }}
-          loadError={holidaysLoadError}
+          isFormer={isFormer}
           onboardingTimeOff={onboardingAnswers.bookedTimeOff}
         />
       )
     },
-    ...(tillAccessResult
+    // The Till tab is for whoever may edit employees, the same permission the save checks.
+    ...(permissions.canEdit
       ? [
           {
             key: 'till',
             label: 'Till',
-            content: (
-              <EmployeeTillTab
-                employeeId={employee.employee_id}
-                settings={tillAccessResult.data ?? null}
-                loadError={tillAccessResult.error ?? null}
-              />
-            ),
+            content: <LazyEmployeeTillTab employeeId={employee.employee_id} />,
           },
         ]
       : []),
     {
       key: 'reliability',
       label: 'Reliability',
-      content: <EmployeeReliabilityTab reliability={reliabilityData} />
+      content: <LazyEmployeeReliabilityTab employeeId={employee.employee_id} />
     }
   ]
 
@@ -385,6 +331,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         separationShiftPolicy={employee.separation_shift_policy ?? null}
         canEdit={permissions.canEdit}
         canDelete={permissions.canDelete}
+        hasLogin={Boolean(employee.auth_user_id)}
       />
     ),
   }
@@ -413,8 +360,23 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
           </Card>
 
           {isOnboarding && (
-            <Alert tone="info" title="Onboarding in progress">
-              This employee has been invited but has not yet completed their profile. Use the &ldquo;Resend Invite&rdquo; button to send them a new invite link.
+            // Only says they were invited when there is an unused invite link on record.
+            <Alert
+              tone={pendingInvite && !isInviteExpired(pendingInvite) ? 'info' : 'warning'}
+              title="Onboarding in progress"
+            >
+              {pendingInvite
+                ? `${describeInviteStatus(pendingInvite)}. They have not yet completed their profile.`
+                : 'They have not yet completed their profile, and there is no unused invite link on record.'}{' '}
+              {pendingInvite && !isInviteExpired(pendingInvite)
+                ? 'Use Resend Invite if the email has gone astray.'
+                : 'Use Resend Invite to send them a new link.'}
+            </Alert>
+          )}
+
+          {isFormer && (
+            <Alert tone="info" title="Read-only record">
+              They no longer work here, so this record can no longer be changed. You can still add notes.
             </Alert>
           )}
 
@@ -435,6 +397,12 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
             </Alert>
           )}
 
+          {rightToWorkExpiryNotice && (
+            <Alert tone={rightToWorkExpiryNotice.tone} title={rightToWorkExpiryNotice.title}>
+              {rightToWorkExpiryNotice.message}
+            </Alert>
+          )}
+
           <EmployeeDetailTabs tabs={tabs} />
 
           <Card>
@@ -446,7 +414,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                 </div>
               )}
 
-              {sectionError(loadErrors.notes) ?? <EmployeeNotesList notes={notes} />}
+              {sectionError(loadErrors.notes) ?? <EmployeeNotesList employeeId={employee.employee_id} notes={notes} hasMore={notesHasMore} />}
             </CardBody>
           </Card>
 
@@ -467,15 +435,16 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
                   employeeId={employee.employee_id}
                   attachments={attachments}
                   categoryLookup={attachmentCategoryMap}
-                  canDelete={permissions.canDeleteDocuments}
+                  canDelete={permissions.canDeleteDocuments && !isFormer}
+                  hasMore={attachmentsHasMore}
                 />
               ) : (
                 <p className="text-sm text-text-muted">
-                  Document visibility requires `employees:view_documents`.
+                  Ask a manager if you need to see this employee&rsquo;s documents.
                 </p>
               )}
 
-              {permissions.canUploadDocuments && (
+              {permissions.canUploadDocuments && !isFormer && (
                 <div className="border-t border-border pt-4">
                   <AddEmployeeAttachmentForm
                     employeeId={employee.employee_id}
@@ -488,6 +457,7 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
         </div>
 
         <div className="min-w-0 space-y-6">
+          {/* The same notes array as the Notes card, so it is sent to the browser once. */}
           <EmployeeAuditTrail
             employeeId={employee.employee_id}
             employeeName={headerName}
@@ -497,7 +467,10 @@ export default async function EmployeeDetailPage({ params }: EmployeeDetailPageP
             loadError={loadErrors.auditLogs ?? null}
           />
 
-          <EmployeeRecentChanges employeeId={employee.employee_id} />
+          {/* Loads on the server and streams in, so the rest of the page does not wait for it. */}
+          <Suspense fallback={<EmployeeRecentChangesFallback />}>
+            <EmployeeRecentChanges employeeId={employee.employee_id} />
+          </Suspense>
         </div>
       </div>
     </PageLayout>

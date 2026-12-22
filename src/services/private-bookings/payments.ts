@@ -40,6 +40,7 @@ import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts';
 import { refundDueByIso } from '@/lib/private-bookings/refund-due';
+import { paypalAmountsMatch } from '@/lib/payments/paypal-capture-checks';
 
 type SupabaseClientLike = Awaited<ReturnType<typeof createClient>> | ReturnType<typeof createAdminClient> | any
 
@@ -60,6 +61,11 @@ type FinalizeDepositPaymentResult = {
    * recorded it, and a guest paying online, are told so rather than "confirmed" (review BK-005).
    */
   confirmationBlocked?: boolean
+  /**
+   * True when PayPal took an amount that does not match what the booking owes. Nothing was
+   * recorded as the deposit and the booking did not change; a manager has been told.
+   */
+  needsReview?: boolean
   /** Why it stayed a draft, in words staff can act on. */
   confirmationBlockedReasons?: string[]
   /**
@@ -519,6 +525,52 @@ async function recordDepositPaidAfterClose(
   return { success: true, paidAfterClose: true, ...(recorded ? {} : { alreadyRecorded: true }) }
 }
 
+/**
+ * A PayPal capture that does not match what the open booking owes. Not recorded as the deposit
+ * (that would lock the wrong figure and confirm the booking); kept on the booking's audit trail
+ * and sent to a manager to refund the difference or correct the booking. Never throws.
+ */
+async function recordMismatchedCaptureForReview(
+  db: SupabaseClientLike,
+  booking: { id: string; status?: string | null },
+  payment: { amount: number; requiredDepositAmount: number; paypalCaptureId: string; method: string },
+): Promise<FinalizeDepositPaymentResult> {
+  const bookingId = booking.id
+  logger.error('Private booking PayPal deposit does not match what the booking owes; left for review', {
+    error: new Error('private_booking_deposit_amount_mismatch'),
+    metadata: { bookingId, amount: payment.amount, requiredDepositAmount: payment.requiredDepositAmount, captureId: payment.paypalCaptureId },
+  })
+  try {
+    const { error } = await db.from('private_booking_audit').insert({
+      booking_id: bookingId,
+      action: 'deposit_amount_mismatch',
+      performed_by: null,
+      metadata: {
+        paypal_capture_id: payment.paypalCaptureId,
+        captured_amount: payment.amount,
+        owed_amount: payment.requiredDepositAmount,
+        method: payment.method,
+      },
+    })
+    if (error) throw new Error(error.message)
+  } catch (auditFailure) {
+    logger.error('Failed to audit a mismatched private hire deposit', {
+      error: auditFailure instanceof Error ? auditFailure : new Error(String(auditFailure)),
+      metadata: { bookingId },
+    })
+  }
+  await alertMoneyNeedsAPerson(createAdminClient(), {
+    domain: 'private_bookings',
+    bookingId,
+    kind: 'amount_mismatch',
+    onceKey: `money-alert:private_bookings:amount_mismatch:${payment.paypalCaptureId}`,
+    title: `A private hire deposit of ${formatPounds(payment.amount)} does not match the booking`,
+    summary: `PayPal took ${formatPounds(payment.amount)} for this private booking, which owes a ${formatPounds(payment.requiredDepositAmount)} deposit, so it was not recorded as the deposit and the booking has not changed. Refund the difference, or correct the booking and record the deposit by hand.`,
+    context: { Captured: formatPounds(payment.amount), Owed: formatPounds(payment.requiredDepositAmount), 'PayPal capture': payment.paypalCaptureId },
+  })
+  return { success: true, needsReview: true }
+}
+
 async function finalizeDepositPaymentWithClient(
   db: SupabaseClientLike,
   input: FinalizeDepositPaymentInput,
@@ -556,11 +608,24 @@ async function finalizeDepositPaymentWithClient(
     throw new Error('Cannot record a deposit on a cancelled or completed booking');
   }
 
+  // Already recorded first: a redelivered webhook or a second sweep must be a quiet success even if
+  // the booking's figure has changed since, not a mismatch error that PayPal retries for days.
+  if (booking.deposit_paid_date) {
+    return { success: true, alreadyRecorded: true }
+  }
+
   const requiredDepositAmount = toNumber(booking.deposit_amount, amount)
+  const amountMismatch = requiredDepositAmount <= 0 || !paypalAmountsMatch(amount, requiredDepositAmount)
+  if (amountMismatch && paypalCaptureId) {
+    // PayPal has already taken this money. Throwing left it unrecorded and made the webhook answer
+    // 500, so PayPal kept retrying for days. Leave the booking as it is, put the payment on its
+    // trail, and tell a manager once per capture.
+    return recordMismatchedCaptureForReview(db, booking, { amount, requiredDepositAmount, paypalCaptureId, method })
+  }
   if (requiredDepositAmount <= 0) {
     throw new Error('No deposit is required for this booking');
   }
-  if (Math.abs(amount - requiredDepositAmount) > 0.01) {
+  if (amountMismatch) {
     logger.error('Private booking deposit amount mismatch during finalization', {
       metadata: { bookingId, amount, requiredDepositAmount, method }
     })
@@ -569,10 +634,6 @@ async function finalizeDepositPaymentWithClient(
     )
   }
   const recordedAmount = amount
-
-  if (booking.deposit_paid_date) {
-    return { success: true, alreadyRecorded: true }
-  }
 
   // SOP §6/§18/§28 and owner decisions D24 and D25: gate the draft→confirmed
   // flip on space conflicts, a room being booked, a guest count, the capacity

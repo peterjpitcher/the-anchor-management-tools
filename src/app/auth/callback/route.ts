@@ -1,6 +1,14 @@
-import { safeRedirectPath } from '@/lib/portal/next-path'
 import { createClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
+import { safeRedirectPath } from '@/lib/portal/next-path'
+
+/**
+ * Where to go after the code exchange: a path on this site only. `next` comes from the link, so
+ * `//evil.example`, `/%2F%2Fevil.example` and the like fall back to the default.
+ */
+function resolveRedirectPath(path: string | null | undefined) {
+  return safeRedirectPath(path, '/events')
+}
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
@@ -31,6 +39,6 @@ export async function GET(request: Request) {
     }
   }
 
-  const redirectPath = safeRedirectPath(nextParam, '/events')
+  const redirectPath = resolveRedirectPath(nextParam)
   return NextResponse.redirect(new URL(redirectPath, requestUrl.origin))
-} 
+}

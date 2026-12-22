@@ -8,15 +8,15 @@ import { NewCampaignClient } from './NewCampaignClient'
 export const dynamic = 'force-dynamic'
 
 export default async function NewMarketingCampaignPage() {
-  const [canView, canCreate, canSend] = await Promise.all([
+  // One wave: the tag read authorises itself (marketing view), so starting it alongside the
+  // checks exposes nothing, and nothing renders until both checks have passed.
+  const [canView, canCreate, canSend, tagsResult] = await Promise.all([
     checkUserPermission('marketing', 'view'),
     checkUserPermission('marketing', 'create'),
     checkUserPermission('marketing', 'send'),
+    listMarketingTags(),
   ])
-  if (!canView) redirect('/unauthorized')
-  if (!canCreate) redirect('/unauthorized')
-
-  const tagsResult = await listMarketingTags()
+  if (!canView || !canCreate) redirect('/unauthorized')
 
   return <NewCampaignClient tags={tagsResult.data ?? []} canSend={canSend} />
 }

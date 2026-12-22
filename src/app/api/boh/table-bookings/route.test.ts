@@ -32,6 +32,7 @@ vi.mock('@/lib/foh/api-auth', () => ({
 }))
 
 import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
+import { loadBohBookingsList } from '@/lib/table-bookings/boh-list'
 import { GET } from './route'
 
 describe('GET /api/boh/table-bookings', () => {
@@ -134,6 +135,63 @@ describe('GET /api/boh/table-bookings', () => {
       expect(response.status).toBe(403)
       expect(requireBohTableBookingPermission).toHaveBeenCalledWith('view')
       expect(calls).toHaveLength(0)
+    })
+  })
+
+  describe('one read for the full list', () => {
+    it('reads the deposit-review flag and the table assignments in the main select, with no id lists', async () => {
+      tableBookingRows = [
+        {
+          id: 'a', booking_date: '2026-09-25', booking_time: '18:00', party_size: 4, status: 'confirmed',
+          deposit_review_needed_at: '2026-09-20T10:00:00Z',
+          assignments: [{ table_id: 't1', start_datetime: '2026-09-25T17:00:00Z', end_datetime: '2026-09-25T18:30:00Z' }],
+        },
+        { id: 'b', booking_date: '2026-09-25', booking_time: '19:00', party_size: 2, status: 'confirmed', deposit_review_needed_at: null, assignments: [] },
+      ]
+
+      const body = await (await GET(new NextRequest('http://localhost/api/boh/table-bookings?date=2026-09-25'))).json()
+
+      const bookingSelects = calls.filter((call) => call.table === 'table_bookings' && call.method === 'select')
+      expect(bookingSelects).toHaveLength(1)
+      expect(String(bookingSelects[0].args[0])).toContain('deposit_review_needed_at')
+      expect(String(bookingSelects[0].args[0])).toContain('booking_table_assignments(')
+      // No second table_bookings read and no assignments read keyed on a list of booking ids.
+      expect(calls.some((call) => call.table === 'booking_table_assignments')).toBe(false)
+      expect(calls.some((call) => call.table === 'table_bookings' && call.method === 'in')).toBe(false)
+      expect(calls.some((call) => call.table === 'table_bookings' && call.method === 'range')).toBe(true)
+
+      expect(body.data.truncated).toBe(false)
+      const byId = new Map(body.data.bookings.map((row: { id: string }) => [row.id, row]))
+      expect((byId.get('a') as { deposit_review_needed: boolean }).deposit_review_needed).toBe(true)
+      expect((byId.get('b') as { deposit_review_needed: boolean }).deposit_review_needed).toBe(false)
+    })
+
+    it('stops at the row cap and says the list is cut off', async () => {
+      tableBookingRows = ['a', 'b', 'c'].map((id, index) => ({
+        id, booking_date: '2026-09-25', booking_time: `1${index}:00`, party_size: 2, status: 'confirmed',
+      }))
+
+      const result = await loadBohBookingsList(
+        { from: (table: string) => makeChain(table) },
+        { view: 'month', date: '2026-09-25', cap: 2 }
+      )
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.data.truncated).toBe(true)
+      expect(result.data.bookings).toHaveLength(2)
+      expect(result.data.total).toBe(2)
+    })
+
+    it('is not cut off at exactly the cap', async () => {
+      tableBookingRows = ['a', 'b'].map((id) => ({ id, booking_date: '2026-09-25', booking_time: '18:00', party_size: 2, status: 'confirmed' }))
+
+      const result = await loadBohBookingsList(
+        { from: (table: string) => makeChain(table) },
+        { view: 'month', date: '2026-09-25', cap: 2 }
+      )
+
+      expect(result.ok && result.data.truncated).toBe(false)
     })
   })
 })

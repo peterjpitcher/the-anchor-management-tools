@@ -9,7 +9,7 @@ import { formatDateTime12Hour } from '@/lib/dateUtils'
 import { FohDepositActions } from './FohDepositActions'
 import {
   formatGbp,
-  getTableBookingDepositBadgeClasses,
+  getTableBookingDepositBadgeTone,
   getTableBookingDepositState,
 } from '@/lib/table-bookings/ui'
 import type {
@@ -22,7 +22,6 @@ import {
   formatLifecycleTime,
   getBookingVisualLabel,
   getBookingVisualState,
-  statusBadgeClass,
   postBookingAction,
   getFohTimeChangeBlocker,
   getFohPanelActions,
@@ -31,6 +30,7 @@ import {
 import type { FohPanelNotice, FohRunAction } from '../hooks/useFohBookingActions'
 import { staffCancellationBody } from '@/lib/table-bookings/staff-cancellation'
 import { FohCancelBookingConfirm } from './FohCancelBookingConfirm'
+import { TableBookingStatusBadge } from '@/components/features/table-bookings/TableBookingStatusBadge'
 
 type FohBookingDetailModalProps = {
   selectedBookingContext: SelectedBookingContext | null
@@ -154,9 +154,9 @@ export const FohBookingDetailModal = React.memo(function FohBookingDetailModal(p
             <p className="text-sm font-semibold text-text">
               {selectedBooking.booking_reference || selectedBooking.id.slice(0, 8)}
             </p>
-            <Badge className={statusBadgeClass(selectedBookingVisualState)}>
+            <TableBookingStatusBadge state={selectedBookingVisualState}>
               {selectedBookingVisualLabel}
-            </Badge>
+            </TableBookingStatusBadge>
           </div>
           <p className="mt-1 text-sm text-text">
             {selectedBooking.guest_name ? `${selectedBooking.guest_name} · ` : ''}
@@ -231,7 +231,7 @@ export const FohBookingDetailModal = React.memo(function FohBookingDetailModal(p
             </p>
           )}
           {selectedBookingDeposit.kind !== 'none' && (
-            <Badge className={cn('mt-2', getTableBookingDepositBadgeClasses(selectedBookingDeposit.kind))}>
+            <Badge tone={getTableBookingDepositBadgeTone(selectedBookingDeposit.kind)} className="mt-2">
               {selectedBookingDeposit.label}
               {selectedBookingDeposit.amount != null ? ` · ${formatGbp(selectedBookingDeposit.amount)}` : ''}
               {selectedBookingDeposit.methodLabel ? ` · ${selectedBookingDeposit.methodLabel}` : ''}
@@ -281,9 +281,9 @@ export const FohBookingDetailModal = React.memo(function FohBookingDetailModal(p
         )}
 
         {selectedBookingIsEventOnly && (
-          <div className="rounded-md border border-info-border bg-info-soft px-3 py-2 text-xs text-info-fg">
+          <Alert tone="info" size="sm" role="status">
             Manage this event booking from the event attendees list.
-          </div>
+          </Alert>
         )}
 
         {canEdit && !selectedBooking.is_private_block && !selectedBookingIsEventOnly && (
@@ -510,6 +510,12 @@ function BookingActions(props: {
     onOpenChangeTime,
     timeChangeBlocker,
   } = props
+  // A walkout is a party that sat down and left without paying.
+  const walkoutVisualState = getBookingVisualState(selectedBooking)
+  const selectedBookingCanFlagWalkout =
+    Boolean(selectedBooking.seated_at || selectedBooking.left_at)
+    || walkoutVisualState === 'seated'
+    || walkoutVisualState === 'left'
 
   const busy = Boolean(bookingActionInFlight)
   const canLockTable =
@@ -666,18 +672,22 @@ function BookingActions(props: {
               {showCancelBookingConfirmation ? 'Cancel selected' : 'Cancel booking'}
             </Button>
           )}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              onOpenWalkoutModal(selectedBooking.id)
-            }}
-            className={cn(ACTION_BUTTON_CLASS, DANGER_OUTLINE_CLASS)}
-          >
-            {bookingActionInFlight === 'walkout' ? 'Saving...' : 'Flag walkout'}
-          </Button>
+          {/* A walkout is a party that sat down and left without paying, so it is offered only
+              once the party has been seated. */}
+          {selectedBookingCanFlagWalkout && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                onOpenWalkoutModal(selectedBooking.id)
+              }}
+              className={cn(ACTION_BUTTON_CLASS, DANGER_OUTLINE_CLASS)}
+            >
+              {bookingActionInFlight === 'walkout' ? 'Saving...' : 'Flag walkout'}
+            </Button>
+          )}
         </div>
       )}
 

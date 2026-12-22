@@ -22,6 +22,7 @@ export type EventPaymentAlertKind =
   | 'paid_booking_not_payable'
   | 'reconcile_failed'
   | 'refund_failed'
+  | 'captured_not_matching'
 
 const REASON_TEXT: Record<string, string> = {
   capacity_unavailable_after_capture: 'its places were taken by another guest after the payment hold ran out',
@@ -33,6 +34,8 @@ const REASON_TEXT: Record<string, string> = {
   booking_not_found: 'the booking could not be found',
   event_full: 'the event is full',
   not_bookable: 'the event is cancelled or not open',
+  capture_amount_mismatch: 'the amount taken does not match what the booking owes',
+  capture_reference_mismatch: 'the PayPal order names a different booking',
 }
 
 function reasonText(reason: string | null | undefined): string {
@@ -68,6 +71,11 @@ function describe(input: EventPaymentAlertInput, eventName: string | null): { ti
       return {
         title: 'An event ticket payment could not be checked',
         summary: `The payment check for ${on} failed${input.reason ? `: ${input.reason}` : ''}. It is retried every run, but check the payment in PayPal if this repeats.`,
+      }
+    case 'captured_not_matching':
+      return {
+        title: `PayPal took ${amount} for an event booking that it does not match`,
+        summary: `PayPal took ${amount} for ${on}, but ${reasonText(input.reason)}, so nothing was recorded or confirmed. Check the payment in PayPal: refund it, or correct the booking and record it by hand.`,
       }
     case 'refund_failed':
       return {

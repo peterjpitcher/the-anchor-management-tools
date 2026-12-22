@@ -19,38 +19,44 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
   if (!auth.ok) return auth.response
   const { id } = await context.params
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Invalid booking' }, { status: 400 })
-  const { data, error } = await auth.supabase.from('table_bookings').select('*').eq('id', id).maybeSingle()
+  const { data, error } = await auth.supabase.from('table_bookings')
+    .select('christmas_course_counts, booking_type, booking_date, booking_period_answer')
+    .eq('id', id).maybeSingle()
   if (error || !data) return NextResponse.json({ error: 'Could not load course choices' }, { status: 404 })
   const courseCounts: number[] | null = data.christmas_course_counts ?? null
   const isChristmas = data.booking_type === 'christmas' || Boolean(courseCounts)
 
+  // The seat names, the staff limit and the deadline do not depend on each other, so they are read
+  // together (review of 19 December 2026).
+  const [coversResult, staffMaxParty, deadlineResult] = await Promise.all([
+    courseCounts
+      ? auth.supabase.from('booking_preorder_covers').select('ordinal, guest_name').eq('table_booking_id', id)
+      : Promise.resolve(null),
+    // Never throws: an unreadable setting answers the default the booking functions use.
+    isChristmas ? readStaffPartyLimit(auth.supabase, { christmas: true }) : Promise.resolve(null),
+    isChristmas
+      ? readChristmasDeadline(auth.supabase, data.booking_date).then(
+          (value) => ({ ok: true as const, value }),
+          (deadlineError: unknown) => ({ ok: false as const, deadlineError }),
+        )
+      : Promise.resolve({ ok: true as const, value: 'none' as const }),
+  ])
+
   let seatNames: Array<string | null> = []
-  if (courseCounts) {
-    const { data: covers, error: coversError } = await auth.supabase
-      .from('booking_preorder_covers')
-      .select('ordinal, guest_name')
-      .eq('table_booking_id', id)
-    if (coversError) return NextResponse.json({ error: 'Could not load course choices' }, { status: 500 })
-    const names = new Map((covers ?? []).map((cover) => [cover.ordinal, cover.guest_name?.trim() || null]))
+  if (courseCounts && coversResult) {
+    if (coversResult.error) return NextResponse.json({ error: 'Could not load course choices' }, { status: 500 })
+    const names = new Map((coversResult.data ?? []).map((cover) => [cover.ordinal, cover.guest_name?.trim() || null]))
     seatNames = courseCounts.map((_, index) => names.get(index + 1) ?? null)
   }
 
-  let deadline: 'open' | 'closed' | 'none' = 'none'
-  let canChangeLate = false
-  let staffMaxParty: number | null = null
-  if (isChristmas) {
-    // Never throws: an unreadable setting answers the default the booking functions use.
-    staffMaxParty = await readStaffPartyLimit(auth.supabase, { christmas: true })
-    try {
-      deadline = await readChristmasDeadline(auth.supabase, data.booking_date)
-    } catch (deadlineError) {
-      if (deadlineError instanceof ChristmasCourseValidationError) {
-        return NextResponse.json({ error: deadlineError.message }, { status: 500 })
-      }
-      throw deadlineError
+  if (!deadlineResult.ok) {
+    if (deadlineResult.deadlineError instanceof ChristmasCourseValidationError) {
+      return NextResponse.json({ error: deadlineResult.deadlineError.message }, { status: 500 })
     }
-    if (deadline === 'closed') canChangeLate = await tableBookingsManagerCheck(auth)()
+    throw deadlineResult.deadlineError
   }
+  const deadline: 'open' | 'closed' | 'none' = deadlineResult.value
+  const canChangeLate = isChristmas && deadline === 'closed' ? await tableBookingsManagerCheck(auth)() : false
 
   return NextResponse.json({
     course_counts: courseCounts,

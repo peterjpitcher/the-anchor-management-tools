@@ -58,6 +58,18 @@ export async function loadPrivateBookingEmailTimeline(
   audits: PrivateBookingAuditWithUser[]
 ): Promise<PrivateBookingAuditWithUser[]> {
   const { rows } = await loadPrivateBookingEmails(bookingId)
+  return buildPrivateBookingEmailTimeline(bookingId, rows, audits)
+}
+
+/**
+ * The timeline entries for emails already read, so a caller can read the emails alongside the
+ * booking instead of after it.
+ */
+export function buildPrivateBookingEmailTimeline(
+  bookingId: string,
+  rows: PrivateBookingEmailRow[],
+  audits: PrivateBookingAuditWithUser[]
+): PrivateBookingAuditWithUser[] {
   const alreadyOnTimeline = new Set(
     audits
       .map((entry) => (entry.metadata as Record<string, unknown> | undefined)?.email_message_id)

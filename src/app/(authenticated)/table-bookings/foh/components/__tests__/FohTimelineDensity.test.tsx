@@ -58,7 +58,7 @@ function renderTimeline(options: { bookings?: FohBooking[]; nowPct?: number | nu
       zoom={options.zoom}
       sensors={[]}
       activeDragData={null}
-      pointerPosition={null}
+      pointerStore={{ subscribe: () => () => {}, get: () => null }}
       liveSnapTime={null}
       isOutOfBounds={false}
       pendingMove={null}

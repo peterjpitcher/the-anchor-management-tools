@@ -65,7 +65,7 @@ function createBuilder(response: { data: unknown; error: unknown }) {
     then?: Promise<{ data: unknown; error: unknown }>['then']
   } = {} as any
 
-  for (const method of ['select', 'eq', 'not', 'lte', 'limit', 'update', 'is', 'or']) {
+  for (const method of ['select', 'eq', 'not', 'lte', 'limit', 'update', 'is', 'or', 'order']) {
     builder[method] = vi.fn(() => builder)
   }
 
@@ -137,6 +137,10 @@ describe('table booking deposit timeout cron', () => {
     expect(status).toBe(200)
     expect(payload).toEqual({ cancelled: 0 })
     expect(selectBuilder.lte).toHaveBeenCalledWith('hold_expires_at', '2026-07-24T11:50:00.000Z')
+    // A hold already flagged for a person is not asked about every five minutes, and the oldest
+    // holds go first.
+    expect(selectBuilder.is).toHaveBeenCalledWith('deposit_review_needed_at', null)
+    expect(selectBuilder.order).toHaveBeenCalledWith('hold_expires_at', { ascending: true })
     // One read of the bookings; the run recorder's own row in cron_job_runs is not the job's work.
     const tablesTouched = vi.mocked(supabase.from).mock.calls.map(([table]) => table).filter((table) => table !== 'cron_job_runs')
     expect(tablesTouched).toEqual(['table_bookings'])

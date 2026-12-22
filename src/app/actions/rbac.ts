@@ -35,6 +35,21 @@ async function requirePermission(moduleName: ModuleName, action: ActionType): Pr
   return { user, admin };
 }
 
+/**
+ * The user id a permission check may use. These are exported server actions, so the browser can
+ * call them with any userId. When there is a signed-in user, only their own id is honoured: a
+ * different id is ignored and the session user is checked instead. With no session (a cron or an
+ * API-key route calling server-side with the id it resolved itself) the given id is used as before;
+ * the answer is only ever a yes or no and grants nothing.
+ */
+async function resolveCheckedUserId(userId: string): Promise<string> {
+  const { user } = await getCurrentUser();
+  if (user && user.id !== userId) {
+    return user.id;
+  }
+  return userId;
+}
+
 export async function getUserPermissions(userId?: string) {
   try {
     const { user } = await getCurrentUser();
@@ -67,7 +82,7 @@ export async function getPermissionStatus(
   userId?: string
 ): Promise<PermissionCheckStatus> {
   if (userId) {
-    return PermissionService.getPermissionStatus(moduleName, action, userId);
+    return PermissionService.getPermissionStatus(moduleName, action, await resolveCheckedUserId(userId));
   }
 
   const { user, error } = await getCurrentUser();
@@ -88,10 +103,10 @@ export async function checkUserPermission(
   action: ActionType,
   userId?: string
 ): Promise<boolean> {
-  // When userId is provided, skip the auth lookup to avoid duplicate getUser() calls
-  // in code paths where the caller has already resolved the authenticated user.
+  // getCurrentUser is cached per server render, so a caller that has already resolved the user
+  // usually pays nothing extra here; a client-supplied id for someone else is never honoured.
   if (userId) {
-    return await PermissionService.checkUserPermission(moduleName, action, userId);
+    return await PermissionService.checkUserPermission(moduleName, action, await resolveCheckedUserId(userId));
   }
 
   const { user } = await getCurrentUser();
@@ -328,22 +343,37 @@ export async function assignPermissionsToRole(roleId: string, permissionIds: str
 
     const { user } = permission;
     const dedupedPermissionIds = Array.from(new Set(permissionIds));
-    const [actingPermissions, allPermissions] = await Promise.all([
-      PermissionService.getUserPermissions(user.id),
+    const [allPermissions, currentRolePermissions] = await Promise.all([
       PermissionService.getAllPermissions(),
+      PermissionService.getRolePermissions(roleId),
     ]);
-    const actingPermissionKeys = new Set(
-      actingPermissions.map((item) => `${item.module_name}:${item.action}`)
-    );
     const permissionRowsById = new Map(allPermissions.map((item) => [item.id, item]));
-    const unauthorizedPermission = dedupedPermissionIds.find((permissionId) => {
-      const row = permissionRowsById.get(permissionId);
-      if (!row) return true;
-      return !actingPermissionKeys.has(`${row.module_name}:${row.action}`);
-    });
+    const currentPermissionIds = new Set(
+      (currentRolePermissions as Array<{ permission_id?: string | null }>)
+        .map((row) => row.permission_id)
+        .filter((id): id is string => Boolean(id))
+    );
 
-    if (unauthorizedPermission) {
-      return { error: 'You cannot grant permissions that you do not already hold' };
+    if (dedupedPermissionIds.some((permissionId) => !permissionRowsById.has(permissionId))) {
+      return { error: 'Unknown permission' };
+    }
+
+    // Only permissions being added need the caller to hold them; keeping or removing what the
+    // role already has does not. Super admins hold everything (same rule as getPermissionStatus).
+    const addedPermissionIds = dedupedPermissionIds.filter((permissionId) => !currentPermissionIds.has(permissionId));
+    if (addedPermissionIds.length > 0) {
+      const statuses = await Promise.all(
+        addedPermissionIds.map((permissionId) => {
+          const row = permissionRowsById.get(permissionId)!;
+          return PermissionService.getPermissionStatus(row.module_name as ModuleName, row.action as ActionType, user.id);
+        })
+      );
+      if (statuses.includes('unavailable')) {
+        return { error: 'Failed to verify permissions' };
+      }
+      if (statuses.some((status) => status !== 'allowed')) {
+        return { error: 'You cannot grant permissions that you do not already hold' };
+      }
     }
 
     const { oldPermissions, newPermissions } = await PermissionService.assignPermissionsToRole(roleId, dedupedPermissionIds);
@@ -376,17 +406,110 @@ export async function assignPermissionsToRole(roleId: string, permissionIds: str
   }
 }
 
-export async function assignRolesToUser(userId: string, roleIds: string[]) {
+function isSystemRole(role: Role | undefined): boolean {
+  return Boolean(role && (role.is_system || role.name === 'super_admin'));
+}
+
+/**
+ * The rules for changing someone's roles, beyond users:manage_roles:
+ * - only a super admin may add or remove a system role (super_admin above all);
+ * - nobody may remove their own super_admin role;
+ * - the last super_admin cannot lose the role.
+ * Returns an error to show, or null when the change may go ahead. A failed lookup refuses.
+ */
+async function checkRoleAssignmentAllowed({
+  admin,
+  actingUserId,
+  targetUserId,
+  requestedRoleIds,
+  allRoles,
+}: {
+  admin: ReturnType<typeof createAdminClient>;
+  actingUserId: string;
+  targetUserId: string;
+  requestedRoleIds: string[];
+  allRoles: Role[];
+}): Promise<{ error: string } | null> {
+  const roleRowsById = new Map(allRoles.map((role) => [role.id, role]));
+  if (requestedRoleIds.some((roleId) => !roleRowsById.has(roleId))) {
+    return { error: 'Unknown role' };
+  }
+
+  const { data: existingRows, error: existingError } = await admin
+    .from('user_roles')
+    .select('role_id')
+    .eq('user_id', targetUserId);
+  if (existingError) {
+    console.error('Error loading existing user roles:', existingError);
+    return { error: 'Failed to load existing roles' };
+  }
+
+  const currentRoleIds = new Set(
+    ((existingRows ?? []) as Array<{ role_id: string | null }>)
+      .map((row) => row.role_id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const requested = new Set(requestedRoleIds);
+  const added = requestedRoleIds.filter((roleId) => !currentRoleIds.has(roleId));
+  const removed = Array.from(currentRoleIds).filter((roleId) => !requested.has(roleId));
+  const changedSystemRoles = [...added, ...removed].filter((roleId) => isSystemRole(roleRowsById.get(roleId)));
+
+  if (changedSystemRoles.length > 0) {
+    let actingIsSuperAdmin: boolean;
+    try {
+      actingIsSuperAdmin = await PermissionService.isSuperAdmin(actingUserId);
+    } catch {
+      return { error: 'Failed to verify permissions' };
+    }
+    if (!actingIsSuperAdmin) {
+      return { error: 'Only a super admin can add or remove system roles' };
+    }
+  }
+
+  const superAdminRole = allRoles.find((role) => role.name === 'super_admin');
+  if (superAdminRole && removed.includes(superAdminRole.id)) {
+    if (targetUserId === actingUserId) {
+      return { error: 'You cannot remove your own super admin role' };
+    }
+
+    const { count, error: countError } = await admin
+      .from('user_roles')
+      .select('user_id', { count: 'exact', head: true })
+      .eq('role_id', superAdminRole.id);
+    if (countError || typeof count !== 'number') {
+      console.error('Error counting super admins:', countError);
+      return { error: 'Failed to verify permissions' };
+    }
+    if (count <= 1) {
+      return { error: 'You cannot remove the last super admin' };
+    }
+  }
+
+  return null;
+}
+
+export async function assignRolesToUser(userId: string, roleIds: string[]): Promise<{ success?: boolean; error?: string }> {
   try {
     const permission = await requirePermission('users', 'manage_roles');
     if ('error' in permission) {
       return { error: permission.error };
     }
 
-    const { user } = permission;
+    const { user, admin } = permission;
+
+    const allRoles = await PermissionService.getAllRoles();
+    const guard = await checkRoleAssignmentAllowed({
+      admin,
+      actingUserId: user.id,
+      targetUserId: userId,
+      requestedRoleIds: Array.from(new Set(roleIds)),
+      allRoles,
+    });
+    if (guard) {
+      return guard;
+    }
 
     const { oldRoles, newRoles } = await PermissionService.assignRolesToUser(userId, roleIds, user.id);
-    const allRoles = await PermissionService.getAllRoles();
     const roleRowsById = new Map(allRoles.map((role) => [role.id, role]));
     const roleName = (roleId: string) => roleRowsById.get(roleId)?.name ?? 'unknown';
     const oldRoleIds = oldRoles.map((record: any) => record.role_id).filter(Boolean);

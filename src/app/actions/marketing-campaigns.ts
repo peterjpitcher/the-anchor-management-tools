@@ -144,6 +144,9 @@ const createSchema = z.object({
 
 const updateSchema = createSchema.partial()
 
+const campaignIdSchema = z.string().uuid()
+const INVALID_CAMPAIGN_ID = 'Invalid campaign id'
+
 const scheduleSchema = z.object({
   scheduledFor: z.string().datetime({ offset: true }),
 })
@@ -189,7 +192,11 @@ export async function getMarketingCampaign(id: string): Promise<ActionResult<Mar
     const context = await authorise('view')
     if ('error' in context) return { error: context.error }
 
-    const campaign = await getCampaign(id)
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    const campaign = await getCampaign(validId)
     if (!campaign) return { error: 'Campaign not found' }
 
     return { success: true, data: campaign }
@@ -206,7 +213,11 @@ export async function getMarketingCampaignStats(
     const context = await authorise('view')
     if ('error' in context) return { error: context.error }
 
-    return { success: true, data: await getCampaignStats(id) }
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    return { success: true, data: await getCampaignStats(validId) }
   } catch (error) {
     console.error('Failed to load marketing campaign stats:', error)
     return { error: failureMessage(error, 'Failed to load campaign results') }
@@ -258,7 +269,11 @@ export async function getMarketingCampaignAudienceDrift(
     const context = await authorise('view')
     if ('error' in context) return { error: context.error }
 
-    return { success: true, data: await getCampaignAudienceDrift(id) }
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    return { success: true, data: await getCampaignAudienceDrift(validId) }
   } catch (error) {
     console.error('Failed to load marketing campaign audience drift:', error)
     return { error: failureMessage(error, 'Failed to check the audience') }
@@ -290,10 +305,14 @@ export async function listMarketingCampaignRecipients(
     const context = await authorise('view')
     if ('error' in context) return { error: context.error }
 
+    const parsedId = campaignIdSchema.safeParse(campaignId)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
     const parsed = recipientsSchema.safeParse(input ?? {})
     if (!parsed.success) return { error: parsed.error.errors[0]?.message ?? 'Invalid filters' }
 
-    return { success: true, data: await listRecipients(campaignId, parsed.data) }
+    return { success: true, data: await listRecipients(validId, parsed.data) }
   } catch (error) {
     console.error('Failed to list marketing campaign recipients:', error)
     return { error: failureMessage(error, 'Failed to load recipients') }
@@ -368,11 +387,15 @@ export async function updateMarketingCampaign(
     const context = await authorise('edit')
     if ('error' in context) return { error: context.error }
 
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
     const parsed = updateSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.errors[0]?.message ?? 'Invalid campaign' }
 
     const campaign = await updateCampaign(
-      id,
+      validId,
       { ...parsed.data, lifecycle: parsed.data.lifecycle as CampaignInput['lifecycle'] },
       context.user.id,
     )
@@ -382,12 +405,12 @@ export async function updateMarketingCampaign(
       user_email: context.user.email,
       operation_type: 'update',
       resource_type: 'marketing_campaign',
-      resource_id: id,
+      resource_id: validId,
       operation_status: 'success',
       additional_info: { fields: Object.keys(parsed.data) },
     })
 
-    revalidateCampaigns(id)
+    revalidateCampaigns(validId)
     return { success: true, data: campaign }
   } catch (error) {
     console.error('Failed to update marketing campaign:', error)
@@ -410,11 +433,15 @@ export async function scheduleMarketingCampaign(
     const context = await authorise('send')
     if ('error' in context) return { error: context.error }
 
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
     const parsed = scheduleSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.errors[0]?.message ?? 'Invalid schedule' }
 
     const { campaign, approvedRecipientCount } = await scheduleCampaign(
-      id,
+      validId,
       parsed.data.scheduledFor,
       context.user.id,
     )
@@ -424,7 +451,7 @@ export async function scheduleMarketingCampaign(
       user_email: context.user.email,
       operation_type: 'update',
       resource_type: 'marketing_campaign',
-      resource_id: id,
+      resource_id: validId,
       operation_status: 'success',
       additional_info: {
         change: 'schedule',
@@ -434,7 +461,7 @@ export async function scheduleMarketingCampaign(
       },
     })
 
-    revalidateCampaigns(id)
+    revalidateCampaigns(validId)
     return { success: true, data: campaign }
   } catch (error) {
     console.error('Failed to schedule marketing campaign:', error)
@@ -447,19 +474,23 @@ export async function pauseMarketingCampaign(id: string): Promise<ActionResult<M
     const context = await authorise('send')
     if ('error' in context) return { error: context.error }
 
-    const campaign = await pauseCampaign(id, context.user.id)
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    const campaign = await pauseCampaign(validId, context.user.id)
 
     await logAuditEvent({
       user_id: context.user.id,
       user_email: context.user.email,
       operation_type: 'update',
       resource_type: 'marketing_campaign',
-      resource_id: id,
+      resource_id: validId,
       operation_status: 'success',
       additional_info: { change: 'pause' },
     })
 
-    revalidateCampaigns(id)
+    revalidateCampaigns(validId)
     return { success: true, data: campaign }
   } catch (error) {
     console.error('Failed to pause marketing campaign:', error)
@@ -472,19 +503,23 @@ export async function resumeMarketingCampaign(id: string): Promise<ActionResult<
     const context = await authorise('send')
     if ('error' in context) return { error: context.error }
 
-    const campaign = await resumeCampaign(id, context.user.id)
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    const campaign = await resumeCampaign(validId, context.user.id)
 
     await logAuditEvent({
       user_id: context.user.id,
       user_email: context.user.email,
       operation_type: 'update',
       resource_type: 'marketing_campaign',
-      resource_id: id,
+      resource_id: validId,
       operation_status: 'success',
       additional_info: { change: 'resume' },
     })
 
-    revalidateCampaigns(id)
+    revalidateCampaigns(validId)
     return { success: true, data: campaign }
   } catch (error) {
     console.error('Failed to resume marketing campaign:', error)
@@ -497,19 +532,23 @@ export async function cancelMarketingCampaign(id: string): Promise<ActionResult<
     const context = await authorise('send')
     if ('error' in context) return { error: context.error }
 
-    const { campaign, cancelledRecipients } = await cancelCampaign(id, context.user.id)
+    const parsedId = campaignIdSchema.safeParse(id)
+    if (!parsedId.success) return { error: INVALID_CAMPAIGN_ID }
+    const validId = parsedId.data
+
+    const { campaign, cancelledRecipients } = await cancelCampaign(validId, context.user.id)
 
     await logAuditEvent({
       user_id: context.user.id,
       user_email: context.user.email,
       operation_type: 'update',
       resource_type: 'marketing_campaign',
-      resource_id: id,
+      resource_id: validId,
       operation_status: 'success',
       additional_info: { change: 'cancel', cancelled_recipients: cancelledRecipients },
     })
 
-    revalidateCampaigns(id)
+    revalidateCampaigns(validId)
     return { success: true, data: campaign }
   } catch (error) {
     console.error('Failed to cancel marketing campaign:', error)
@@ -638,8 +677,7 @@ export async function updateMarketingSettings(input: unknown): Promise<ActionRes
     const parsed = settingsSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.errors[0]?.message ?? 'Invalid settings' }
 
-    const before = await getSettings()
-    const settings = await updateSettings(parsed.data, context.user.id)
+    const { previous: before, settings } = await updateSettings(parsed.data, context.user.id)
 
     await logAuditEvent({
       user_id: context.user.id,

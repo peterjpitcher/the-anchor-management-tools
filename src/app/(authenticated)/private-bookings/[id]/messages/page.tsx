@@ -1,4 +1,5 @@
 import { notFound, redirect } from 'next/navigation'
+import { hasPrivateBookingPermission } from '@/lib/private-bookings/permissions'
 import { getCurrentUserModuleActions } from '@/app/actions/rbac'
 import { getPrivateBooking } from '@/app/actions/privateBookingActions'
 import PrivateBookingMessagesClient from './PrivateBookingMessagesClient'
@@ -32,7 +33,7 @@ export default async function PrivateBookingMessagesPage({ params }: PageProps) 
   }
 
   const actions = new Set(permissionsResult.actions)
-  const canView = actions.has('view') || actions.has('manage')
+  const canView = hasPrivateBookingPermission(actions, 'view')
   const canSendSms = actions.has('send') || actions.has('manage')
 
   if (!canView) {
