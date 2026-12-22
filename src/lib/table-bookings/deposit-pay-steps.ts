@@ -219,10 +219,30 @@ export function normaliseDepositPayBlockedReason(reason: string | undefined): st
 }
 
 /**
- * A pay link that could not be opened. Always logged at error level, because a warning is easy to
- * lose and this is the point a guest gives up. Recorded against the booking when the token still
- * names one; a link whose token is unknown has no booking or customer to hang a row on, so the log
- * line is all there is.
+ * Reasons that are the guest's link, not a fault of ours: an old, used, expired or made-up link,
+ * a booking already paid or cancelled, a hold that ran out, or too many tries. These are logged as
+ * warnings so they stay out of Sentry (bots probing `/g/<anything>/table-payment` were raising
+ * "issues" there), and are still recorded against the booking. Every other reason, including one
+ * we do not recognise, is logged as an error.
+ */
+const GUEST_SIDE_BLOCKED_REASONS = new Set([
+  'invalid_token',
+  'token_used',
+  'token_expired',
+  'booking_not_pending_payment',
+  'hold_expired',
+  'rate_limited',
+])
+
+export function isGuestSideDepositPayBlockedReason(reason: string): boolean {
+  return GUEST_SIDE_BLOCKED_REASONS.has(reason)
+}
+
+/**
+ * A pay link that could not be opened. A guest-side reason (see above) is logged as a warning;
+ * anything that points at a fault of ours is logged at error level, so it reaches Sentry. Recorded
+ * against the booking when the token still names one; a link whose token is unknown has no booking
+ * or customer to hang a row on, so the log line is all there is.
  *
  * `throttleHeaders` is for the one branch the page serves before its own rate limit (the
  * `?state=blocked` redirect): the record is skipped once that address has been hit too often.
@@ -236,10 +256,16 @@ export function reportDepositPayLinkBlocked(input: {
   throttleHeaders?: { get(name: string): string | null }
 }): void {
   const reason = normaliseDepositPayBlockedReason(input.reason)
-  logger.error('Table deposit pay link was blocked', {
-    error: new Error(`deposit_pay_link_blocked_${reason}`),
-    metadata: { reason, decidedBy: input.decidedBy },
-  })
+  if (isGuestSideDepositPayBlockedReason(reason)) {
+    logger.warn('Table deposit pay link was blocked', {
+      metadata: { reason, decidedBy: input.decidedBy },
+    })
+  } else {
+    logger.error('Table deposit pay link was blocked', {
+      error: new Error(`deposit_pay_link_blocked_${reason}`),
+      metadata: { reason, decidedBy: input.decidedBy },
+    })
+  }
   if (!input.record) return
 
   afterDepositPayResponse(async () => {

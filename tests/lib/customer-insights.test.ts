@@ -5,6 +5,11 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(),
 }))
 
+// Outside a Next request there is no data cache, so the cache wrapper just calls through.
+vi.mock('next/cache', () => ({
+  unstable_cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+}))
+
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   buildCustomerInsightsSnapshot,
@@ -30,7 +35,7 @@ class MockSupabaseQuery {
   private selectOptions: { count?: 'exact'; head?: boolean } | undefined
 
   constructor(
-    private readonly table: string,
+    readonly table: string,
     private readonly rows: Row[],
     private readonly shouldFail: boolean
   ) {}
@@ -70,7 +75,17 @@ class MockSupabaseQuery {
     return this
   }
 
+  readonly orderedBy: string[] = []
+
+  order(column: string, _options?: unknown) {
+    this.orderedBy.push(column)
+    return this
+  }
+
+  rangedWithoutOrder = false
+
   range(from: number, to: number) {
+    if (this.orderedBy.length === 0) this.rangedWithoutOrder = true
     this.rangeFrom = from
     this.rangeTo = to
     return Promise.resolve(this.execute())
@@ -159,8 +174,12 @@ class MockSupabaseClient {
     private readonly failingTables: Set<string>
   ) {}
 
+  readonly queries: MockSupabaseQuery[] = []
+
   from(table: string) {
-    return new MockSupabaseQuery(table, this.dataset[table] || [], this.failingTables.has(table))
+    const query = new MockSupabaseQuery(table, this.dataset[table] || [], this.failingTables.has(table))
+    this.queries.push(query)
+    return query
   }
 }
 
@@ -381,5 +400,35 @@ describe('customer-insights analytics', () => {
       'SMS health metrics are temporarily unavailable.',
       'Customer engagement scoring metrics are temporarily unavailable.',
     ])
+  })
+
+  it('matches test names as whole words, leaves placeholders out of the total and orders every paged read', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-02-18T12:00:00.000Z'))
+
+    const dataset: Dataset = {
+      customers: [
+        { id: 'cust-1', first_name: 'Alice', last_name: 'Stone', created_at: '2026-02-12T00:00:00.000Z' },
+        { id: 'cust-seed', first_name: 'Sam', last_name: 'Seedhouse', created_at: '2026-02-12T00:00:00.000Z' },
+        { id: 'cust-test', first_name: 'Test', last_name: 'Customer', created_at: '2026-02-13T00:00:00.000Z' },
+        { id: 'cust-walkin', first_name: 'Walk-in', last_name: 'Guest', is_placeholder: true, created_at: '2026-02-13T00:00:00.000Z' },
+      ],
+      bookings: [
+        { customer_id: 'cust-walkin', created_at: '2026-02-14T09:00:00.000Z' },
+        { customer_id: 'cust-seed', created_at: '2026-02-14T09:00:00.000Z' },
+      ],
+    }
+
+    const client = new MockSupabaseClient(dataset, new Set())
+    mockedCreateAdminClient.mockReturnValue(client)
+
+    const snapshot = await loadCustomerInsightsSnapshot({ window: '30d' })
+
+    // Alice and Sam Seedhouse; not the test record, not the walk-in placeholder.
+    expect(snapshot.kpis.total_customers).toBe(2)
+    expect(snapshot.kpis.new_customers).toBe(2)
+    // The placeholder's booking is not activity.
+    expect(snapshot.booking_mix.total_bookings).toBe(1)
+    expect(client.queries.filter((query) => query.rangedWithoutOrder).map((query) => query.table)).toEqual([])
   })
 })

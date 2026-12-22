@@ -1,6 +1,8 @@
+'use client'
+
 import { useState } from 'react'
 import Papa from 'papaparse'
-import { Badge, Button, Card, CardBody, CardHeader, DataTable, Empty, FileButton, FormFooter, Icon, toast } from '@/ds'
+import { Alert, Badge, Button, Card, CardBody, CardHeader, DataTable, Empty, FileButton, FormFooter, Icon, toast } from '@/ds'
 import { Customer } from '@/types/database'
 import { cn, formatPhoneForStorage } from '@/lib/utils'
 import {
@@ -17,25 +19,51 @@ export interface CustomerImportOutcome {
   created?: number
   /** Rows the server refused (invalid, duplicate in file, or already on record) */
   skipped?: number
+  /** The server's breakdown of `skipped`, when it gives one. */
+  skippedInvalid?: number
+  skippedDuplicateInFile?: number
+  skippedExisting?: number
   error?: string
 }
 
 interface CustomerImportProps {
   onImportComplete: (customers: Omit<Customer, 'id' | 'created_at'>[]) => Promise<CustomerImportOutcome>
   onCancel: () => void
-  existingCustomers: Customer[]
+  /** Called from the result screen once an import has written customers. Defaults to onCancel. */
+  onFinished?: () => void
+  /**
+   * @deprecated Ignored. The list only ever held one page of customers, so the preview marked
+   * rows Valid that the server then skipped. The server checks every customer on record.
+   */
+  existingCustomers?: Customer[]
 }
 
 const REQUIRED_HEADERS = ['first_name', 'mobile_number']
 
 interface ParsedCustomer {
+  /** The row's position in the file (1 = the first row under the headers): the stable key. */
+  rowNumber: number
   first_name: string
   last_name?: string
   email?: string
   mobile_number: string
+  /** What the file said, shown when it could not be read as a phone number. */
+  rawMobile: string
   isValid: boolean
   isDuplicate?: boolean
   errors: string[]
+}
+
+interface ImportResult {
+  created: number
+  /** Rows the preview flagged and never sent. */
+  notSent: number
+  skippedExisting: number
+  skippedDuplicateInFile: number
+  skippedInvalid: number
+  /** Rows the server skipped without saying why (an older action result). */
+  skippedOther: number
+  total: number
 }
 
 function rowStatus(row: ParsedCustomer): CustomerImportRowStatus {
@@ -43,10 +71,88 @@ function rowStatus(row: ParsedCustomer): CustomerImportRowStatus {
   return row.isDuplicate ? 'duplicate' : 'invalid'
 }
 
-export function CustomerImport({ onImportComplete, onCancel, existingCustomers }: CustomerImportProps) {
+function normalizePhoneNumber(number: string): string {
+  return formatPhoneForStorage(number, { defaultCountryCode: '44' })
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+interface RawRow {
+  first_name?: string
+  last_name?: string
+  email?: string
+  mobile_number?: string
+}
+
+/**
+ * Checks every row of the file. Each phone is normalised once and counted in a Map, so the
+ * in-file duplicate check is linear rather than comparing every row with every other.
+ *
+ * Customers already on record are not checked here: the screen only ever had one page of them,
+ * so the check was wrong for everyone else. The server skips them on import and says how many.
+ */
+export function validateCustomerRows(rows: RawRow[]): ParsedCustomer[] {
+  const normalised = rows.map((row) => {
+    const raw = row.mobile_number?.trim()
+    if (!raw) return { phone: '', phoneError: false }
+    try {
+      return { phone: normalizePhoneNumber(raw), phoneError: false }
+    } catch {
+      return { phone: '', phoneError: true }
+    }
+  })
+
+  const phoneCounts = new Map<string, number>()
+  for (const { phone } of normalised) {
+    if (phone) phoneCounts.set(phone, (phoneCounts.get(phone) ?? 0) + 1)
+  }
+
+  return rows.map((row, index) => {
+    const errors: string[] = []
+    let isDuplicate = false
+    const { phone, phoneError } = normalised[index]
+
+    if (!row.first_name?.trim()) {
+      errors.push('First name is required')
+    }
+
+    if (phoneError) {
+      errors.push('Invalid phone number format')
+    } else if (!phone) {
+      errors.push('Mobile number is required')
+    } else if ((phoneCounts.get(phone) ?? 0) > 1) {
+      errors.push('Duplicate mobile number within this file')
+      isDuplicate = true
+    }
+
+    const email = row.email?.trim() ?? ''
+    if (email && !EMAIL_PATTERN.test(email.toLowerCase())) {
+      errors.push('Invalid email address')
+    }
+
+    return {
+      rowNumber: index + 1,
+      first_name: row.first_name?.trim() ?? '',
+      last_name: row.last_name?.trim(),
+      email: email ? email.toLowerCase() : undefined,
+      mobile_number: phone,
+      rawMobile: row.mobile_number?.trim() ?? '',
+      isValid: errors.length === 0,
+      isDuplicate,
+      errors,
+    }
+  })
+}
+
+function plural(n: number, word: string): string {
+  return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
+}
+
+export function CustomerImport({ onImportComplete, onCancel, onFinished }: CustomerImportProps) {
   const [parsedData, setParsedData] = useState<ParsedCustomer[]>([])
   const [isPreviewMode, setIsPreviewMode] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
+  const [result, setResult] = useState<ImportResult | null>(null)
 
   const downloadTemplate = () => {
     const headers = ['first_name', 'last_name', 'email', 'mobile_number']
@@ -64,81 +170,7 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
-  }
-
-  const normalizePhoneNumber = (number: string): string => {
-    return formatPhoneForStorage(number, {
-      defaultCountryCode: '44'
-    })
-  }
-
-  const validateCustomer = (customer: Partial<Customer>, allCustomersInFile: Partial<Customer>[]): { errors: string[], customer: ParsedCustomer } => {
-    const errors: string[] = []
-    let isDuplicate = false
-    
-    if (!customer.first_name?.trim()) {
-      errors.push('First name is required')
-    }
-
-    let formattedNumber = ''
-    if (customer.mobile_number) {
-      try {
-        formattedNumber = normalizePhoneNumber(customer.mobile_number)
-      } catch {
-        errors.push('Invalid phone number format')
-      }
-    }
-    if (!formattedNumber) {
-      errors.push('Mobile number is required')
-    } else {
-      const isDuplicateInFile =
-        allCustomersInFile.filter((c) => {
-          if (!c.mobile_number) return false
-          try {
-            return normalizePhoneNumber(c.mobile_number) === formattedNumber
-          } catch {
-            return false
-          }
-        }).length > 1
-      const isDuplicateInDb = existingCustomers.some((c) => {
-        if (!c.mobile_number) return false
-        try {
-          return normalizePhoneNumber(c.mobile_number) === formattedNumber
-        } catch {
-          return false
-        }
-      })
-
-      if (isDuplicateInFile) {
-        errors.push('Duplicate mobile number within this file')
-        isDuplicate = true
-      }
-      if (isDuplicateInDb) {
-        errors.push('Mobile number already exists in the database')
-        isDuplicate = true
-      }
-    }
-
-    const email = customer.email?.trim() ?? ''
-    if (email) {
-      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-      if (!emailPattern.test(email.toLowerCase())) {
-        errors.push('Invalid email address')
-      }
-    }
-
-    return {
-      errors,
-      customer: {
-        first_name: customer.first_name?.trim() ?? '',
-        last_name: customer.last_name?.trim(),
-        email: email ? email.toLowerCase() : undefined,
-        mobile_number: formattedNumber,
-        isValid: errors.length === 0,
-        isDuplicate,
-        errors: [], // This will be populated later
-      }
-    }
+    window.URL.revokeObjectURL(url)
   }
 
   // FileButton clears its input after every pick, so the same file can be picked again.
@@ -184,21 +216,10 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
           return
         }
 
-        const fileCustomers: Partial<Customer>[] = rows.map(row => ({
-          first_name: row.first_name,
-          last_name: row.last_name,
-          email: row.email,
-          mobile_number: row.mobile_number,
-        }))
-
-        const validatedCustomers = fileCustomers.map(c => {
-          const { errors, customer } = validateCustomer(c, fileCustomers)
-          customer.errors = errors
-          customer.isValid = errors.length === 0
-          return customer
-        })
+        const validatedCustomers = validateCustomerRows(rows)
 
         setParsedData(validatedCustomers)
+        setResult(null)
         setIsPreviewMode(true)
       },
       error: (error) => {
@@ -209,14 +230,13 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
   }
 
   const handleImport = async () => {
-    setIsImporting(true)
     const validCustomers = parsedData.filter(c => c.isValid)
     if (validCustomers.length === 0) {
-      toast.error("No valid customers to import.")
-      setIsImporting(false)
+      toast.error('No valid customers to import.')
       return
     }
 
+    setIsImporting(true)
     try {
       const customersToImport = validCustomers.map(({ first_name, last_name, email, mobile_number }) => ({
         first_name,
@@ -226,33 +246,37 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
       }))
       const outcome = await onImportComplete(customersToImport)
 
-      if (!outcome.success) {
+      if (!outcome?.success) {
         // Stay on the preview so the file can be corrected and retried.
-        toast.error(outcome.error || 'Failed to import customers')
+        toast.error(outcome?.error || 'Failed to import customers')
         return
       }
 
-      const created = outcome.created ?? 0
-      // Rows we never sent (failed the preview checks) plus rows the server
-      // refused, so the message accounts for every row in the file.
-      const skipped = parsedData.length - validCustomers.length + (outcome.skipped ?? 0)
-
-      if (created === 0) {
-        toast.error(`No customers imported. All ${parsedData.length} rows were skipped.`)
-        return
-      }
-
-      if (skipped > 0) {
-        toast.success(`Imported ${created} of ${parsedData.length} rows, ${skipped} skipped.`)
-      } else {
-        toast.success(`Imported ${created} customer${created === 1 ? '' : 's'}.`)
-      }
+      const skippedExisting = outcome.skippedExisting ?? 0
+      const skippedDuplicateInFile = outcome.skippedDuplicateInFile ?? 0
+      const skippedInvalid = outcome.skippedInvalid ?? 0
+      const explained = skippedExisting + skippedDuplicateInFile + skippedInvalid
+      setResult({
+        created: outcome.created ?? 0,
+        notSent: parsedData.length - validCustomers.length,
+        skippedExisting,
+        skippedDuplicateInFile,
+        skippedInvalid,
+        skippedOther: Math.max(0, (outcome.skipped ?? explained) - explained),
+        total: parsedData.length,
+      })
     } catch (error) {
       console.error('Error importing customers:', error)
       toast.error('Failed to import customers')
     } finally {
       setIsImporting(false)
     }
+  }
+
+  const startAgain = () => {
+    setParsedData([])
+    setResult(null)
+    setIsPreviewMode(false)
   }
 
   const handleClose = () => {
@@ -263,12 +287,68 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
 
   const validCount = parsedData.filter(c => c.isValid).length
 
-  const statusBadge = (c: ParsedCustomer) => {
+  // The reasons are printed, not hidden in a hover title, so they show on a phone and are read out.
+  const statusCell = (c: ParsedCustomer) => {
     const status = rowStatus(c)
     return (
-      <Badge tone={CUSTOMER_IMPORT_ROW_TONE[status]} title={status === 'valid' ? undefined : (c.errors || []).join(', ')}>
-        {CUSTOMER_IMPORT_ROW_LABEL[status]}
-      </Badge>
+      <div className="space-y-1">
+        <Badge tone={CUSTOMER_IMPORT_ROW_TONE[status]}>{CUSTOMER_IMPORT_ROW_LABEL[status]}</Badge>
+        {c.errors.length > 0 && (
+          <ul className={cn('text-xs', status === 'duplicate' ? 'text-warning-fg' : 'text-danger-fg')}>
+            {c.errors.map((error) => (
+              <li key={error}>{error}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )
+  }
+
+  const phoneText = (c: ParsedCustomer) => c.mobile_number || c.rawMobile || '-'
+
+  if (result) {
+    const skippedLines = [
+      result.skippedExisting > 0 && `${plural(result.skippedExisting, 'customer')} already on record`,
+      result.skippedDuplicateInFile > 0 && `${plural(result.skippedDuplicateInFile, 'duplicate')} within the file`,
+      result.skippedInvalid > 0 && `${plural(result.skippedInvalid, 'row')} the server could not accept`,
+      result.skippedOther > 0 && `${plural(result.skippedOther, 'row')} skipped by the server`,
+      result.notSent > 0 && `${plural(result.notSent, 'row')} flagged in the preview and not sent`,
+    ].filter((line): line is string => Boolean(line))
+
+    return (
+      <>
+        <Card>
+          <CardHeader title="Import Complete" subtitle={`${plural(result.total, 'row')} in the file`} />
+          <CardBody className="space-y-4">
+            <Alert
+              tone={result.created > 0 ? 'success' : 'warning'}
+              title={result.created > 0 ? `Imported ${plural(result.created, 'customer')}` : 'No customers imported'}
+              role="status"
+            >
+              {skippedLines.length > 0 ? (
+                <>
+                  <p>Skipped:</p>
+                  <ul className="list-disc pl-5">
+                    {skippedLines.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p>Every row was imported.</p>
+              )}
+            </Alert>
+          </CardBody>
+        </Card>
+        <FormFooter>
+          <Button variant="secondary" onClick={startAgain}>
+            Import Another File
+          </Button>
+          <Button variant="primary" onClick={onFinished ?? onCancel}>
+            View Customers
+          </Button>
+        </FormFooter>
+      </>
     )
   }
 
@@ -280,8 +360,8 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
           title={isPreviewMode ? 'Preview Import' : 'CSV File'}
           subtitle={
             isPreviewMode
-              ? 'Review the data before importing: invalid rows are skipped'
-              : 'Columns: first_name, last_name, email, mobile_number'
+              ? 'Review the data before importing: invalid rows are skipped, and so are customers already on record'
+              : 'Columns: first_name, last_name, email, mobile_number. Customers already on record are skipped on import'
           }
           action={
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -308,23 +388,27 @@ export function CustomerImport({ onImportComplete, onCancel, existingCustomers }
         {isPreviewMode ? (
           <DataTable<ParsedCustomer>
             data={parsedData}
-            getRowKey={(row: ParsedCustomer) => parsedData.indexOf(row)}
+            getRowKey={(row: ParsedCustomer) => row.rowNumber}
             emptyMessage="No rows to preview"
             bordered={false}
             className="max-shell:p-4"
             columns={[
-              { key: 'first_name', header: 'First Name', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{c.first_name}</span> },
+              { key: 'row', header: 'Row', cell: (c: ParsedCustomer) => <span className="text-sm text-text-muted">{c.rowNumber}</span> },
+              { key: 'first_name', header: 'First Name', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{c.first_name || '-'}</span> },
               { key: 'last_name', header: 'Last Name', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{c.last_name || '-'}</span> },
               { key: 'email', header: 'Email', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{c.email || '-'}</span> },
-              { key: 'mobile_number', header: 'Mobile Number', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{c.mobile_number}</span> },
-              { key: 'status', header: 'Status', cell: statusBadge },
+              { key: 'mobile_number', header: 'Mobile Number', cell: (c: ParsedCustomer) => <span className="text-sm text-text">{phoneText(c)}</span> },
+              { key: 'status', header: 'Status', cell: statusCell },
             ]}
             renderMobileCard={(c: ParsedCustomer) => (
               <div className={cn('p-3', CUSTOMER_IMPORT_ROW_TINT[rowStatus(c)])}>
-                <div className="font-medium text-sm">{c.first_name} {c.last_name || '-'}</div>
-                <div className="text-sm text-text-muted">{c.mobile_number}</div>
+                <div className="font-medium text-sm">
+                  <span className="text-text-muted">Row {c.rowNumber}: </span>
+                  {c.first_name || '-'} {c.last_name || ''}
+                </div>
+                <div className="text-sm text-text-muted">{phoneText(c)}</div>
                 {c.email && <div className="text-sm text-text-muted">{c.email}</div>}
-                <div className="mt-2">{statusBadge(c)}</div>
+                <div className="mt-2">{statusCell(c)}</div>
               </div>
             )}
           />

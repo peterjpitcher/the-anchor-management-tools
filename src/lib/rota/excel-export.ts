@@ -34,6 +34,10 @@ export type PayrollRow = {
   // meaning. (The portal shows a different "uplift" quantity — premiumHours ×
   // (effectiveRate − baseRate) — under a different name; do not conflate them.)
   premiumPay?: number | null;
+  // Pay sticks to rota times. Optional so snapshots frozen before it still read.
+  clockedHours?: number | null;   // clock-in to clock-out, before holding to the rota
+  payOutsideRota?: boolean;       // a manager agreed to pay clocked time outside the rota
+  sessionReviewed?: boolean | null; // the clock-in has been checked by a manager
 };
 
 /**

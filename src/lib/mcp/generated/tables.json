@@ -19690,6 +19690,10 @@
     "type": "string | null"
    },
    {
+    "name": "pay_outside_rota",
+    "type": "boolean"
+   },
+   {
     "name": "premium_end_at",
     "type": "string | null"
    },

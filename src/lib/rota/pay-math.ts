@@ -415,3 +415,84 @@ export function resolveShiftWindowInstants(
 
   return { startAt, endAt, premiumStartAt, premiumEndAt };
 }
+
+// ---------------------------------------------------------------------------
+// Pay sticks to rota times (owner decision, 19 December 2026)
+// ---------------------------------------------------------------------------
+
+export type RotaShiftTimes = {
+  shift_date: string;
+  start_time: string;
+  end_time: string;
+  unpaid_break_minutes: number;
+  is_overnight: boolean;
+};
+
+export type PaidInterval = {
+  /** Start of the paid time (clock-in, or the rota start if they clocked in early). */
+  paidStartAt: Date;
+  /** End of the paid time (clock-out, or the rota end if they clocked out late). */
+  paidEndAt: Date;
+  /** Paid hours, 2dp. Never more than the rota's own paid hours. */
+  paidHours: number;
+  /** True when clocked time outside the rota, or an unpaid break, was not paid. */
+  trimmed: boolean;
+};
+
+/**
+ * The paid part of a worked session.
+ *
+ * Staff are paid for their rota times, not for when they happen to clock in or out: a
+ * clock-in before the rota start is paid from the rota start, a clock-out after the rota
+ * end is paid to the rota end, and the paid hours are capped at the rota's paid hours, so
+ * an unpaid break taken without clocking out is not paid either. Someone who arrives late
+ * or leaves early is paid only for the time they were clocked in.
+ *
+ * Paid in full, as clocked, when there is no rota shift to hold it to (unrostered work,
+ * which payroll flags and a manager checks) or when a manager has agreed the extra time
+ * (`payOutsideRota`). Returns null while the session is still open.
+ */
+export function rotaBoundedPaidInterval(
+  clockInAt: string,
+  clockOutAt: string | null,
+  shift: RotaShiftTimes | null,
+  payOutsideRota: boolean,
+): PaidInterval | null {
+  if (!clockOutAt) return null;
+  const clockIn = new Date(clockInAt);
+  const clockOut = new Date(clockOutAt);
+  const clockedHours = calculateActualPaidHours(clockInAt, clockOutAt) ?? 0;
+
+  if (!shift || payOutsideRota) {
+    return { paidStartAt: clockIn, paidEndAt: clockOut, paidHours: clockedHours, trimmed: false };
+  }
+
+  const { startAt, endAt } = resolveShiftWindowInstants(
+    shift.shift_date,
+    shift.start_time,
+    shift.end_time,
+    shift.is_overnight,
+    null,
+    null,
+  );
+  const paidStartAt = clockIn > startAt ? clockIn : startAt;
+  const paidEndAt = clockOut < endAt ? clockOut : endAt;
+  const insideHours = paidEndAt > paidStartAt
+    ? Math.round(((paidEndAt.getTime() - paidStartAt.getTime()) / 3_600_000) * 100) / 100
+    : 0;
+  const rotaPaidHours = calculatePaidHours(
+    shift.start_time,
+    shift.end_time,
+    shift.unpaid_break_minutes,
+    shift.is_overnight,
+  );
+  const paidHours = Math.min(insideHours, rotaPaidHours);
+
+  return {
+    paidStartAt: paidEndAt > paidStartAt ? paidStartAt : clockIn,
+    paidEndAt: paidEndAt > paidStartAt ? paidEndAt : clockIn,
+    paidHours,
+    // A minute either side is rounding, not unpaid time worth flagging.
+    trimmed: clockedHours - paidHours > 1 / 60,
+  };
+}

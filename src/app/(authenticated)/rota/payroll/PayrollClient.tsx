@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   CardBody,
   CardHeader,
   ConfirmDialog,
@@ -226,6 +227,7 @@ export default function PayrollClient({
   const [editingRow, setEditingRow] = useState<PayrollRow | null>(null);
   const [editClockIn, setEditClockIn] = useState('');
   const [editClockOut, setEditClockOut] = useState('');
+  const [editPayOutsideRota, setEditPayOutsideRota] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<PayrollRow | null>(null);
 
@@ -237,12 +239,17 @@ export default function PayrollClient({
     setEditingRow(row);
     setEditClockIn(row.actualStart ?? '');
     setEditClockOut(row.actualEnd ?? '');
+    setEditPayOutsideRota(row.payOutsideRota === true);
   };
 
   const handleSaveEdit = async (row: PayrollRow) => {
     if (!editClockIn) { toast.error('Clock-in time is required'); return; }
     setEditSaving(true);
-    const result = await updatePayrollRowTimes(row.sessionId, row.employeeId, row.date, editClockIn, editClockOut || null, year, month);
+    const result = await updatePayrollRowTimes(
+      row.sessionId, row.employeeId, row.date, editClockIn, editClockOut || null, year, month,
+      // Only a rota shift holds pay to its times, so only its rows send the choice.
+      row.shiftId ? editPayOutsideRota : undefined,
+    );
     setEditSaving(false);
     if (!result.success) { toast.error(result.error); return; }
     setEditingRow(null);
@@ -724,6 +731,15 @@ export default function PayrollClient({
                 hint={plannedHint(editingRow, 'end')}
               />
             </div>
+            {editingRow.shiftId && (
+              <Checkbox
+                label="Pay time outside rota hours"
+                description="Pay is held to the rota times. Tick this only if you agreed they could start early, finish late or work through their break."
+                checked={editPayOutsideRota}
+                onChange={setEditPayOutsideRota}
+              />
+            )}
+            <p className="text-xs text-text-muted">Saving marks this clock-in as checked.</p>
           </div>
         )}
       </Modal>

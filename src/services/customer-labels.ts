@@ -1,4 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { fetchAllRows } from '@/lib/supabase/paged-read';
+import { logger } from '@/lib/logger';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -13,7 +15,6 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 const NEW_CUSTOMER_LABEL_NAME = 'New Customer';
 const NEW_CUSTOMER_WINDOW_DAYS = 30;
 
-const PAGE_SIZE = 1000;
 /** Ids travel in the query string, so keep each delete batch small. */
 const DELETE_CHUNK_SIZE = 100;
 
@@ -27,27 +28,13 @@ export type ApplyLabelsResult = {
   applied: AppliedLabelSummary[];
   /** "New Customer" assignments removed because the customer is no longer new */
   expiredNewCustomer: number;
+  /**
+   * True when rebuild_customer_category_stats failed. The labels were still applied, but
+   * against the stats as they stood before this run, so callers must report it rather than
+   * claim a clean run.
+   */
+  statsRebuildFailed: boolean;
 };
-
-type PagedResult<T> = { data: T[] | null; error: { message: string } | null };
-
-async function fetchAllPages<T>(
-  buildQuery: (from: number, to: number) => PromiseLike<PagedResult<T>>
-): Promise<T[]> {
-  const rows: T[] = [];
-
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await buildQuery(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-
-    const page = data ?? [];
-    rows.push(...page);
-
-    if (page.length < PAGE_SIZE) break;
-  }
-
-  return rows;
-}
 
 function resolveRelation<T>(relation: T | T[] | null): T | null {
   if (!relation) return null;
@@ -77,18 +64,21 @@ export class CustomerLabelService {
   static async applyLabelsRetroactively(): Promise<ApplyLabelsResult> {
     const admin = createAdminClient();
 
-    console.warn('Rebuilding customer category stats...');
     // The live function is rebuild_customer_category_stats. This used to call
     // backfill_customer_category_stats, which does not exist, so the step
     // silently failed and the labels were applied against stale stats.
     const { data: rebuiltCount, error: rebuildError } = await admin
       .rpc('rebuild_customer_category_stats');
 
+    // Labels are still applied against the existing stats, but the failure is returned so the
+    // caller can report it instead of claiming a clean run.
+    const statsRebuildFailed = Boolean(rebuildError);
     if (rebuildError) {
-      console.error('Error rebuilding customer category stats:', rebuildError);
-      // Continue anyway - partial data is better than none
+      logger.error('Rebuilding customer category stats failed; applying labels against the previous stats', {
+        error: new Error(rebuildError.message),
+      });
     } else {
-      console.warn(`Rebuilt ${rebuiltCount || 0} customer category stats`);
+      logger.info('Rebuilt customer category stats', { metadata: { count: rebuiltCount ?? 0 } });
     }
 
     // Watermark read from the database clock (assigned_at defaults to now()),
@@ -111,7 +101,7 @@ export class CustomerLabelService {
     );
     const expiredNewCustomer = await CustomerLabelService.expireNewCustomerLabels(admin);
 
-    return { applied, expiredNewCustomer };
+    return { applied, expiredNewCustomer, statsRebuildFailed };
   }
 
   /** Everything auto-assigned after `watermark`, grouped by customer. */
@@ -124,17 +114,20 @@ export class CustomerLabelService {
       label: { name: string } | { name: string }[] | null;
     };
 
-    const rows = await fetchAllPages<AssignmentRow>((from, to) => {
+    const rows = await fetchAllRows<AssignmentRow>((from, to) => {
+      // assigned_at alone is not a stable sort: one RPC call stamps every row it inserts with
+      // the same now(), so id breaks the tie and pages neither overlap nor skip.
       const query = admin
         .from('customer_label_assignments')
         .select('customer_id, label:customer_labels(name)')
         .eq('auto_assigned', true)
         .order('assigned_at', { ascending: true })
+        .order('id', { ascending: true })
         .range(from, to);
 
       // No watermark means the table was empty before this run, so every row is new.
       return watermark ? query.gt('assigned_at', watermark) : query;
-    });
+    }, { label: 'labels applied since watermark' });
 
     const appliedByCustomer = new Map<string, string[]>();
     for (const row of rows) {
@@ -171,14 +164,15 @@ export class CustomerLabelService {
       customer: { created_at: string | null } | { created_at: string | null }[] | null;
     };
 
-    const assignments = await fetchAllPages<AssignmentWithCustomer>((from, to) =>
+    const assignments = await fetchAllRows<AssignmentWithCustomer>((from, to) =>
       admin
         .from('customer_label_assignments')
         .select('customer_id, customer:customers!inner(created_at)')
         .eq('label_id', label.id)
         .eq('auto_assigned', true)
         .order('customer_id', { ascending: true })
-        .range(from, to)
+        .range(from, to),
+      { label: 'New Customer label assignments' }
     );
 
     const cutoffMs = midnightUtcDaysAgoMs(NEW_CUSTOMER_WINDOW_DAYS);
@@ -215,29 +209,5 @@ export class CustomerLabelService {
     }
 
     return removed;
-  }
-
-  static async bulkAssignLabel(labelId: string, customerIds: string[], assignedBy?: string) {
-    const admin = createAdminClient();
-
-    // Prepare bulk insert data
-    const assignments = customerIds.map(customerId => ({
-      customer_id: customerId,
-      label_id: labelId,
-      assigned_by: assignedBy,
-      auto_assigned: false,
-      notes: 'Bulk assigned'
-    }));
-
-    // Insert with conflict handling
-    const { error } = await admin
-      .from('customer_label_assignments')
-      .upsert(assignments, { onConflict: 'customer_id,label_id' });
-
-    if (error) {
-      throw error;
-    }
-
-    return { count: customerIds.length };
   }
 }
