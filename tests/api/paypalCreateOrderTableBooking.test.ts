@@ -173,7 +173,7 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
     // deposit_amount_locked — those are owned by the capture/confirm path.
     expect(mockUpdate).toHaveBeenCalledTimes(1)
     const updatePayload = mockUpdate.mock.calls[0]?.[0]
-    expect(updatePayload).toEqual({ paypal_deposit_order_id: 'ORDER-NO-OVERWRITE' })
+    expect(updatePayload).toEqual({ paypal_deposit_order_id: 'ORDER-NO-OVERWRITE', paypal_deposit_order_closed_at: null, paypal_deposit_checked_at: null })
     expect(updatePayload).not.toHaveProperty('deposit_amount')
     expect(updatePayload).not.toHaveProperty('deposit_amount_locked')
   })
@@ -263,7 +263,7 @@ describe('paypal create-order canonical deposit precedence (walk-in launch)', ()
       // Two updates: invalidation + fresh persistence.
       expect(mockUpdate).toHaveBeenCalledTimes(2)
       expect(mockUpdate.mock.calls[0]?.[0]).toEqual({ paypal_deposit_order_id: null })
-      expect(mockUpdate.mock.calls[1]?.[0]).toEqual({ paypal_deposit_order_id: 'ORDER-FRESH-150' })
+      expect(mockUpdate.mock.calls[1]?.[0]).toEqual({ paypal_deposit_order_id: 'ORDER-FRESH-150', paypal_deposit_order_closed_at: null, paypal_deposit_checked_at: null })
     })
 
     it.each(['VOIDED', 'COMPLETED_BUT_UNKNOWN', 'PAYER_ACTION_REQUIRED'])(
