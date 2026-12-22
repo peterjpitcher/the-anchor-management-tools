@@ -28,6 +28,7 @@ import type {
 import { contentHasMergeTokens, mergeCampaignContent } from '@/lib/email/marketing/merge'
 import { marketingContentSchema } from '@/lib/email/marketing/registry'
 import { renderCampaignHtml } from '@/lib/email/marketing/render'
+import { formatBookingCount, formatEnquiryCount } from '@/lib/email/marketing/conversion-ledger'
 import type { CampaignAudienceDrift } from '@/services/marketing-campaigns'
 import { sampleMergeFieldsFor } from '@/services/marketing-lifecycle'
 import type { MarketingCampaign } from '@/types/marketing'
@@ -215,15 +216,23 @@ export async function CampaignResults({
             />
             <Stat
               label="Bookings"
-              value={stats.engagement.conversions.bookings}
-              hint="Bookings still carrying this campaign's tag"
+              value={formatBookingCount(stats.engagement.conversions)}
+              hint={
+                stats.engagement.conversions.bookedCovers === null
+                  ? 'Each booking counted once, however it was recorded'
+                  : `${stats.engagement.conversions.bookedCovers} covers on active bookings`
+              }
             />
             {/* Shown separately from bookings: a question is not a filled table, and the
                 Christmas call to action produces questions rather than bookings. */}
             <Stat
               label="Enquiries"
-              value={stats.engagement.conversions.enquiries}
-              hint="Enquiry forms completed carrying this campaign's tag"
+              value={formatEnquiryCount(stats.engagement.conversions.enquiries)}
+              hint={
+                stats.engagement.conversions.enquiries === null
+                  ? 'The enquiry records could not be read'
+                  : "Enquiry forms completed carrying this campaign's tag"
+              }
             />
             <Stat
               label="Booking value"
@@ -235,6 +244,21 @@ export async function CampaignResults({
               }
             />
           </StatGrid>
+
+          {stats.engagement.conversions.unavailable.length > 0 ||
+          stats.engagement.conversions.unclassified > 0 ? (
+            <Alert tone="warning" title="Some results could not be counted">
+              {stats.engagement.conversions.unavailable.includes('marketing_conversions')
+                ? 'The enquiry records could not be read, so enquiries show as unavailable. '
+                : ''}
+              {stats.engagement.conversions.unavailable.includes('booking_states')
+                ? 'The current state of the bookings could not be read, so the active count is unknown. '
+                : ''}
+              {stats.engagement.conversions.unclassified > 0
+                ? `${stats.engagement.conversions.unclassified} tagged record(s) were neither a recognised booking nor a recognised enquiry and are not counted.`
+                : ''}
+            </Alert>
+          ) : null}
 
           <p className="text-sm text-text-muted">
             Opens come from the email provider. Clicks come from our own redirector and exclude

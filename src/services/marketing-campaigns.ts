@@ -6,12 +6,12 @@ import {
   classifyMarketingClicks,
   fetchCampaignLinks,
   fetchClicksForLinks,
-  fetchConversionsByUtmCampaign,
-  fetchEnquiryConversionsByUtmCampaign,
+  fetchCampaignConversionReport,
   summariseClicksByRecipient,
   type MarketingCampaignLinkRow,
   type MarketingClickRow,
 } from '@/lib/email/marketing/attribution'
+import { toCampaignConversions } from '@/lib/email/marketing/conversion-ledger'
 import { provisionCampaignLinks } from '@/lib/email/marketing/links'
 import { collectDestinationUrls, renderCampaignText } from '@/lib/email/marketing/render'
 import { resolvePromotedEventId } from '@/lib/email/marketing/promoted-event'
@@ -1186,34 +1186,26 @@ async function fetchClickedRecipientIds(
 }
 
 /**
- * Conversions for a campaign, from our own analytics.
+ * Conversions for a campaign, from our own records (never the email provider).
  *
- *   - `conversions.bookings` counts ANALYTICS EVENTS, which is bookings rather than people,
- *     matched on the campaign's UTM value. Attribution is last-touch and as generous as the
- *     website's own: any booking still carrying our campaign tag counts, whenever it happened.
- *   - `conversions.enquiries` counts MARKETING CONVERSION ROWS on the same UTM value, which is
- *     the enquiry forms the website cannot turn into a booking. Kept separate from bookings
- *     because a campaign that produced twenty questions did not fill twenty tables, and the
- *     first B2B campaign's main call to action is an enquiry form rather than a booking one.
+ * Both stores (`analytics_events` and `marketing_conversions`) are read and typed by the
+ * conversion ledger, so a table booking written to both counts once, a booking is never an
+ * enquiry, and a cancelled booking leaves the active count but stays in the original count.
+ * Bookings and enquiries are reported side by side and never summed (Email 2027 brief, A05).
  */
 async function fetchCampaignConversions(
   supabase: AdminClient,
   campaign: MarketingCampaign,
 ): Promise<Pick<MarketingCampaignEngagement, 'conversions' | 'conversionValue'>> {
-  const utmCampaign = campaignUtmValue(campaign)
-  const [bookings, enquiries] = await Promise.all([
-    fetchConversionsByUtmCampaign(supabase, utmCampaign),
-    fetchEnquiryConversionsByUtmCampaign(supabase, utmCampaign),
-  ])
+  const report = await fetchCampaignConversionReport(supabase, {
+    id: campaign.id,
+    utmCampaign: campaignUtmValue(campaign),
+  })
 
   return {
-    conversions: {
-      bookings: bookings.count,
-      enquiries: enquiries.count,
-      total: bookings.count + enquiries.count,
-    },
-    // Only bookings carry an amount, so the enquiry side never feeds this.
-    conversionValue: bookings.value,
+    conversions: toCampaignConversions(report),
+    // Only bookings still going ahead carry an amount; enquiries never feed this.
+    conversionValue: report.value,
   }
 }
 
