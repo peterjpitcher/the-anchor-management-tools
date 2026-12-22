@@ -521,7 +521,11 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
       // Settled already: a second call answers what the first did. A pending one goes on: with a Stripe
       // refund id it is read again from Stripe; without one the call died before Stripe answered, so it
       // is sent again with the same request id. A failed refund is never sent again under its id.
-      if (refund.stripe_refund_id && refund.status !== 'pending') return ok(refundAnswer(row, refund))
+      // The payment is worked out again first: the write that follows a refund's status may have failed,
+      // and without this every repeat would answer the payment as that failed write left it.
+      if (refund.stripe_refund_id && refund.status !== 'pending') {
+        return ok(refundAnswer(await recomputeRefunded(db, row), refund))
+      }
     } else {
       const { data: others, error: othersError } = await db
         .from('till_bill_payment_refunds')
@@ -625,7 +629,8 @@ async function recomputeRefunded(db: Db, row: BillPaymentRow): Promise<BillPayme
   const changes: Record<string, unknown> = { refunded_pence: refunded, updated_at: now }
   if (fully) {
     changes.state = 'refunded'
-    changes.refunded_at = now
+    // Kept when it is already refunded, so that a repeat call does not move the time.
+    if (row.state !== 'refunded') changes.refunded_at = now
   } else if (row.state === 'refunded') {
     changes.state = 'completed'
     changes.refunded_at = null

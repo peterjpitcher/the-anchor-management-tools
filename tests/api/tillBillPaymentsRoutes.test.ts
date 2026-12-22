@@ -702,6 +702,19 @@ describe('POST .../refund', () => {
       expect(stripe.createStripeRefund).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+      ['succeeded', { state: 'completed', refundedPence: 1250, paymentState: 'refunded' }],
+      ['failed', { state: 'failed', refundedPence: 0, paymentState: 'completed' }],
+    ])('repairs the payment on the next call when its write failed after a refund %s', async (status, expected) => {
+      stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund(status))
+      db.failOn = { table: 'till_bill_payments', action: 'update' }
+      expect((await ask()).status).toBe(500)
+      db.failOn = null
+      expect((await ask()).body.data).toMatchObject(expected)
+      expect(db.tables.till_bill_payments[0]).toMatchObject({ refunded_pence: expected.refundedPence, state: expected.paymentState })
+      expect(stripe.retrieveStripeRefund).toHaveBeenCalledTimes(1)
+    })
+
     it.each(['till_bill_payment_refunds', 'till_bill_payments'])('fails visibly (500) when writing %s fails', async (table) => {
       stripe.retrieveStripeRefund.mockResolvedValueOnce(stripeRefund('succeeded'))
       db.failOn = { table, action: 'update' }
