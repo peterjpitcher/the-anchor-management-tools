@@ -3,8 +3,9 @@ import { onlineBookingClosedReason } from '@/lib/events/bookable'
 import { resolveMovedEventSlug } from '@/lib/events/slug-redirect'
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadEventIdsClosedByWholePubHire } from '@/services/private-bookings/night-clashes';
-import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth';
+import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth';
 import { eventToSchema } from '@/lib/api/schema';
+import { EVENT_DETAIL_COLUMNS } from '@/lib/api/event-columns';
 import { buildEventImageFields } from '@/lib/api/eventImageFields';
 import { buildShortLinkUrl } from '@/lib/short-links/base-url';
 import { isShortLinkVariant } from '@/lib/short-links/variants';
@@ -83,9 +84,9 @@ export async function GET(
     // Check if id is a UUID pattern
     const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.id);
     const lookupById = async (id: string) =>
-      supabase.from('events').select('*').eq('id', id).maybeSingle();
+      supabase.from('events').select(EVENT_DETAIL_COLUMNS).eq('id', id).maybeSingle();
     const lookupBySlug = async (slug: string) =>
-      supabase.from('events').select('*').eq('slug', slug).maybeSingle();
+      supabase.from('events').select(EVENT_DETAIL_COLUMNS).eq('slug', slug).maybeSingle();
 
     let event: Record<string, any> | null = null;
 
@@ -115,56 +116,78 @@ export async function GET(
       return createErrorResponse('Event not found', 'NOT_FOUND', 404, movedTo ? { moved_to: movedTo } : undefined);
     }
 
-    let category: EventCategoryRow | null = null;
-    if (event.category_id) {
-      const { data: categoryRow, error: categoryError } = await supabase
-        .from('event_categories')
-        .select('id, name, description, color, icon, slug')
-        .eq('id', event.category_id)
-        .maybeSingle<EventCategoryRow>();
-
-      if (categoryError) {
-        return createErrorResponse('Failed to load event category', 'DATABASE_ERROR', 500);
-      }
-
-      category = categoryRow ?? null;
+    // A draft is not public yet: answer as if it did not exist, by id or by slug.
+    if (event.event_status === 'draft') {
+      return createErrorResponse('Event not found', 'NOT_FOUND', 404);
     }
 
-    let faqs: EventFaqRow[] = [];
-    const { data: faqRows, error: faqsError } = await supabase
-      .from('event_faqs')
-      .select('id, question, answer, sort_order')
-      .eq('event_id', event.id)
-      .order('sort_order', { ascending: true });
+    const eventId: string = event.id;
 
-    if (faqsError) {
-      console.error('[events:id] failed to load event FAQs', faqsError);
-    } else if (Array.isArray(faqRows)) {
-      faqs = faqRows as EventFaqRow[];
+    // Everything below depends only on the event, so the reads run together rather than one
+    // after another. Each keeps the failure handling it had when they ran in sequence.
+    const [
+      categoryResult,
+      faqsResult,
+      messageTemplatesResult,
+      shortLinksResult,
+      capacityResult,
+      closedByWholePubHire,
+      whatsappGroupLinks,
+      ticketTypes,
+    ] = await Promise.all([
+      event.category_id
+        ? supabase
+            .from('event_categories')
+            .select('id, name, description, color, icon, slug')
+            .eq('id', event.category_id)
+            .maybeSingle<EventCategoryRow>()
+        : Promise.resolve({ data: null, error: null }),
+      supabase
+        .from('event_faqs')
+        .select('id, question, answer, sort_order')
+        .eq('event_id', eventId)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('event_message_templates')
+        .select('template_type, content')
+        .eq('event_id', eventId),
+      supabase
+        .from('short_links')
+        .select('short_code, destination_url, updated_at, metadata')
+        .contains('metadata', { event_id: eventId }),
+      supabase.rpc('get_event_capacity_snapshot_v05', { p_event_ids: [eventId] }),
+      // Owner decision D24: a whole-pub private hire stops ticket sales for an event it overlaps.
+      loadEventIdsClosedByWholePubHire([eventId], supabase),
+      loadWhatsAppGroupLinks(supabase),
+      // Multiple ticket options (feature-flagged). Omit the field entirely when the
+      // flag is off so the website contract is byte-for-byte unchanged pre-launch.
+      loadTicketTypes(supabase, eventId, event),
+    ]);
+
+    if (categoryResult.error) {
+      return createErrorResponse('Failed to load event category', 'DATABASE_ERROR', 500);
+    }
+    const category: EventCategoryRow | null = (categoryResult.data as EventCategoryRow | null) ?? null;
+
+    let faqs: EventFaqRow[] = [];
+    if (faqsResult.error) {
+      console.error('[events:id] failed to load event FAQs', faqsResult.error);
+    } else if (Array.isArray(faqsResult.data)) {
+      faqs = faqsResult.data as EventFaqRow[];
     }
 
     let messageTemplatesRows: EventMessageTemplateRow[] = [];
-    const { data: rawMessageTemplatesRows, error: messageTemplatesError } = await supabase
-      .from('event_message_templates')
-      .select('template_type, content')
-      .eq('event_id', event.id);
-
-    if (messageTemplatesError) {
-      console.error('[events:id] failed to load event message templates', messageTemplatesError);
-    } else if (Array.isArray(rawMessageTemplatesRows)) {
-      messageTemplatesRows = rawMessageTemplatesRows as EventMessageTemplateRow[];
+    if (messageTemplatesResult.error) {
+      console.error('[events:id] failed to load event message templates', messageTemplatesResult.error);
+    } else if (Array.isArray(messageTemplatesResult.data)) {
+      messageTemplatesRows = messageTemplatesResult.data as EventMessageTemplateRow[];
     }
 
     let marketingShortLinks: EventShortLinkRow[] = [];
-    const { data: shortLinksRows, error: shortLinksError } = await supabase
-      .from('short_links')
-      .select('short_code, destination_url, updated_at, metadata')
-      .contains('metadata', { event_id: event.id });
-
-    if (shortLinksError) {
-      console.error('[events:id] failed to load marketing short links', shortLinksError);
-    } else if (Array.isArray(shortLinksRows)) {
-      marketingShortLinks = shortLinksRows as EventShortLinkRow[];
+    if (shortLinksResult.error) {
+      console.error('[events:id] failed to load marketing short links', shortLinksResult.error);
+    } else if (Array.isArray(shortLinksResult.data)) {
+      marketingShortLinks = shortLinksResult.data as EventShortLinkRow[];
     }
 
     const sortedFaqs = [...faqs].sort(
@@ -180,17 +203,11 @@ export async function GET(
     );
 
     const lastUpdated = event.updated_at || event.created_at;
-    const { data: capacityRows, error: capacityError } = await supabase.rpc(
-      'get_event_capacity_snapshot_v05',
-      { p_event_ids: [event.id] }
-    )
+    const { data: capacityRows, error: capacityError } = capacityResult
     if (capacityError || !Array.isArray(capacityRows) || capacityRows.length === 0) {
       return createErrorResponse('Event availability is temporarily unavailable', 'AVAILABILITY_UNAVAILABLE', 503)
     }
     const capacityRow = capacityRows[0] as EventCapacityRow
-    // Owner decision D24: a whole-pub private hire stops ticket sales for an event it overlaps.
-    const closedByWholePubHire = await loadEventIdsClosedByWholePubHire([event.id], supabase)
-    const whatsappGroupLinks = await loadWhatsAppGroupLinks(supabase)
     const whatsappGroupUrl = event.category_id ? whatsappGroupLinks.get(event.category_id) ?? null : null
     const seatsRemaining = capacityRow.seats_remaining
     const seatedRemaining = capacityRow.seated_remaining
@@ -200,18 +217,6 @@ export async function GET(
 
     const price = resolveEventPriceAmount(event)
     const paymentMode = resolveEventPaymentMode(event)
-
-    // Multiple ticket options (feature-flagged). Omit the field entirely when the
-    // flag is off so the website contract is byte-for-byte unchanged pre-launch.
-    let ticketTypes: EventTicketTypeDTO[] | null = null
-    if (eventTicketTypesEnabled() && event.id) {
-      try {
-        const dtos = await loadEventTicketTypeDTOs(supabase, event.id, event)
-        if (dtos.length > 0) ticketTypes = dtos
-      } catch (ticketTypesError) {
-        console.error('[events:id] failed to load ticket types', ticketTypesError)
-      }
-    }
 
     const facebookShortLinkRow = resolveMarketingShortLinkRow(marketingShortLinks, 'facebook');
     const linkInBioShortLinkRow = resolveMarketingShortLinkRow(marketingShortLinks, 'lnk_bio');
@@ -388,7 +393,23 @@ export async function GET(
 }
 
 export async function OPTIONS(request: NextRequest) {
-  return createApiResponse({}, 200);
+  return createCorsPreflightResponse({ request, methods: 'GET, OPTIONS' });
+}
+
+/** Active ticket types, or null when the flag is off, there are none, or they could not be read. */
+async function loadTicketTypes(
+  supabase: ReturnType<typeof createAdminClient>,
+  eventId: string,
+  event: Record<string, any>
+): Promise<EventTicketTypeDTO[] | null> {
+  if (!eventTicketTypesEnabled()) return null
+  try {
+    const dtos = await loadEventTicketTypeDTOs(supabase, eventId, event)
+    return dtos.length > 0 ? dtos : null
+  } catch (ticketTypesError) {
+    console.error('[events:id] failed to load ticket types', ticketTypesError)
+    return null
+  }
 }
 
 function resolveMarketingShortLinkRow(rows: EventShortLinkRow[], channel: string): EventShortLinkRow | null {
