@@ -7,10 +7,11 @@ on:
     branches: [ main ]
 
 # A new push to a pull request cancels that PR's older run, so stale commits stop holding the
-# account's 20 job slots. Runs on main are never cancelled (22 December 2026).
+# account's 20 job slots. Each push to main gets its own group (its run id), so main runs are never
+# cancelled or held back (22 December 2026).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   # The checks that used to run one after another in a single 41 to 55 minute job now run side
