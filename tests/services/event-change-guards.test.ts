@@ -223,7 +223,7 @@ describe('the writes that follow the main event save', () => {
     impact.value = null
   })
 
-  it('returns the saved event with warnings, instead of throwing, when the discount and cutoff writes fail', async () => {
+  it('returns the saved event with warnings, instead of throwing, when the discount, cutoff and checklist writes fail', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { ...current, name: 'Quiz Night Special' }, error: null })
     let slugCheck = false
     let writing = false
@@ -245,12 +245,17 @@ describe('the writes that follow the main event save', () => {
     vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as SupabaseClient)
     vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof createAdminClient>)
 
-    const result = await EventService.updateEvent('event', { name: 'Quiz Night Special', booking_cutoff_at: null })
+    const result = await EventService.updateEvent('event', {
+      name: 'Quiz Night Special',
+      booking_cutoff_at: null,
+      marketing_checklist_enabled: false,
+    })
 
     expect(result).toMatchObject({ name: 'Quiz Night Special' })
     expect(result._warnings).toEqual(expect.arrayContaining([
       expect.stringContaining('online discount could not be saved'),
       expect.stringContaining('booking cutoff could not be saved'),
+      expect.stringContaining('marketing checklist setting could not be saved'),
     ]))
   })
 
