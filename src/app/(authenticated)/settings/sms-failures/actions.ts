@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
@@ -39,6 +40,8 @@ async function loadFailedMessage(admin: ReturnType<typeof createAdminClient>, id
 }
 
 async function retrySmsFailure(messageId: string): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('messaging')
+  if (refusal) return { error: refusal }
   const permission = await requireSmsFailureManage()
   if ('error' in permission) return { error: permission.error }
 
@@ -122,6 +125,8 @@ async function retrySmsFailure(messageId: string): Promise<{ success?: boolean; 
 }
 
 async function dismissSmsFailure(messageId: string): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('messaging')
+  if (refusal) return { error: refusal }
   const permission = await requireSmsFailureManage()
   if ('error' in permission) return { error: permission.error }
 

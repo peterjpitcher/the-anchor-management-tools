@@ -119,6 +119,28 @@ function matchPath(rules: readonly PathRule[], path: string): HandoverModule | n
   return best ? best[1] : null
 }
 
+/**
+ * Guest link pages that take a write, by the segment after `/g/<token>/`. `email-capture` is left
+ * out: it records consent choices, which must always be accepted.
+ */
+const GUEST_PAGE_MODULES: Readonly<Record<string, HandoverModule>> = {
+  'christmas-choice': 'tableBookings', 'confirm-booking': 'tableBookings', 'event-payment': 'events',
+  'manage-booking': 'events', 'no-show-follow-up': 'tableBookings', 'private-feedback': 'privateHire',
+  'sunday-preorder': 'tableBookings', 'table-manage': 'tableBookings', 'table-payment': 'tableBookings',
+  'waitlist-offer': 'events',
+}
+
+export function guestPageModule(path: string): HandoverModule | null {
+  const [root, token, page] = path.split('/').filter(Boolean)
+  return root === 'g' && token && page ? GUEST_PAGE_MODULES[page] ?? null : null
+}
+
+/** API paths only staff and the till call. Every other one can be answering a guest. */
+const STAFF_API = ['/api/boh', '/api/foh', '/api/menu', '/api/menu-management', '/api/rota', '/api/settings', '/api/till', '/api/vouchers']
+
+export const isStaffApi = (path: string): boolean =>
+  STAFF_API.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+
 export const screenModule = (path: string): HandoverModule | null => matchPath(SCREEN_PATHS, path)
 export const apiWriteModule = (path: string): HandoverModule | null => matchPath(API_PATHS, path)
 export const cronModule = (path: string): HandoverModule | null =>

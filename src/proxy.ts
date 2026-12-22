@@ -262,7 +262,10 @@ export async function proxy(request: NextRequest) {
   // refused unless HANDOVER_READ_ONLY names it.
   const handedOver = handoverRequestRefusal(request.method, request.nextUrl.pathname)
   if (handedOver) {
-    return applyNoIndexHeader(NextResponse.json(handedOver.body, { status: handedOver.status }))
+    const { body, status } = handedOver
+    return applyNoIndexHeader(
+      typeof body === 'string' ? new NextResponse(body, { status }) : NextResponse.json(body, { status }),
+    )
   }
 
   const hostname = request.headers.get('host') || ''

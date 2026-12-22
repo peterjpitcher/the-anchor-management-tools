@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin'
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { headers } from 'next/headers'
 import { checkGuestTokenThrottle } from '@/lib/guest/token-throttle'
 import { formatGuestGreeting, getCustomerFirstNameById } from '@/lib/guest/names'
@@ -343,6 +344,8 @@ export default async function TablePaymentPage({ params, searchParams }: TablePa
   const expectedCurrencyForCapture = preview.currency
   async function captureDeposit(captureOrderId: string): Promise<TablePaymentCaptureResult> {
     'use server'
+    const refusal = readOnlyRefusal('tableBookings', 'guest')
+    if (refusal) return { success: false, error: refusal }
     const result = await captureTableDeposit(createAdminClient(), {
       bookingId: bookingIdForCapture,
       orderId: captureOrderId,

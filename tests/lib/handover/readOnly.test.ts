@@ -74,6 +74,11 @@ describe('with a module switched', () => {
     await expect(PermissionService.getPermissionStatus('receipts', 'manage', 'user-1')).resolves.toBe('allowed')
   })
 
+  it('treats a form posted without JavaScript as a change', async () => {
+    mocks.headers.mockResolvedValue(new Headers({ accept: 'text/html', 'content-type': 'multipart/form-data; boundary=x' }))
+    await expect(PermissionService.getPermissionStatus('receipts', 'manage', 'user-1')).resolves.toBe('denied')
+  })
+
   it('treats a call with no request as a change', async () => {
     mocks.headers.mockRejectedValue(new Error('outside a request'))
     await expect(PermissionService.getPermissionStatus('receipts', 'manage', 'user-1')).resolves.toBe('denied')
@@ -139,6 +144,24 @@ describe('requests', () => {
     }
     expect(apiWriteModule('/api/table-bookings/leads/opt-out')).toBeNull()
     expect(handoverRequestRefusal('GET', '/api/business-hours')).toBeNull()
+  })
+
+  it('refuses a guest link write in guest words, and keeps consent choices open', async () => {
+    const paid = await proxy(new NextRequest('https://example.com/g/token/table-manage/action', { method: 'POST' }))
+    expect(paid.status).toBe(503)
+    await expect(paid.text()).resolves.toBe('This can no longer be done on this page. Please contact us.')
+    expect(handoverRequestRefusal('POST', '/g/token/email-capture/action')).toBeNull()
+    expect(handoverRequestRefusal('GET', '/g/token/table-manage/action')).toBeNull()
+  })
+
+  it('accounts for every write route outside the API', () => {
+    const unplaced = routesUnder('src/app')
+      .filter((file) => !file.startsWith(join('src', 'app', 'api')))
+      .filter((file) => /export (async function|const) (POST|PUT|PATCH|DELETE)\b/.test(readFileSync(file, 'utf8')))
+      .map((file) => file.replace('src/app', '').replace('/route.ts', ''))
+      .filter((path) => !handoverRequestRefusal('POST', path))
+    // Signing in, and consent choices.
+    expect(unplaced.sort()).toEqual(['/auth/confirm', '/g/[token]/email-capture/action'])
   })
 
   it('accounts for every scheduled job', () => {

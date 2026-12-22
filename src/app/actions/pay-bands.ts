@@ -77,8 +77,8 @@ const UpdateAgeBandSchema = AgeBandSchema.extend({
 export async function createPayAgeBand(input: z.infer<typeof AgeBandSchema>): Promise<
   { success: true; data: PayAgeBand } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -105,8 +105,8 @@ export async function createPayAgeBand(input: z.infer<typeof AgeBandSchema>): Pr
 export async function updatePayAgeBand(input: z.infer<typeof UpdateAgeBandSchema>): Promise<
   { success: true; data: PayAgeBand } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -187,8 +187,8 @@ const UpdateRateSchema = z.object({
 export async function addPayBandRate(input: z.infer<typeof AddRateSchema>): Promise<
   { success: true; data: PayBandRate } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -217,8 +217,8 @@ export async function addPayBandRate(input: z.infer<typeof AddRateSchema>): Prom
 export async function updatePayBandRate(input: z.infer<typeof UpdateRateSchema>): Promise<
   { success: true; data: PayBandRate } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -303,8 +303,8 @@ const PaySettingsSchema = z.object({
 export async function upsertEmployeePaySettings(input: z.infer<typeof PaySettingsSchema>): Promise<
   { success: true; data: EmployeePaySettings } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('employees', 'edit');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -463,8 +463,8 @@ async function checkRateOverrideAllowed(
 export async function addEmployeeRateOverride(input: z.infer<typeof AddOverrideSchema>): Promise<
   { success: true; data: EmployeeRateOverride } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('employees', 'edit');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -520,8 +520,8 @@ export async function addEmployeeRateOverride(input: z.infer<typeof AddOverrideS
 export async function updateEmployeeRateOverride(input: z.infer<typeof UpdateRateSchema>): Promise<
   { success: true; data: EmployeeRateOverride } | { success: false; error: string }
 > {
-  const refusal = readOnlyRefusal('payroll')
-  if (refusal) return { success: false, error: refusal }
+  const readOnly = readOnlyRefusal('payroll')
+  if (readOnly) return { success: false, error: readOnly }
   const canManage = await checkUserPermission('employees', 'edit');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
