@@ -4062,6 +4062,21 @@
   "readOnly": false
  },
  {
+  "name": "event-transfer-targets.getEventTransferTargets",
+  "module": "event-transfer-targets",
+  "export": "getEventTransferTargets",
+  "params": [
+   {
+    "name": "excludeEventId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The nights a booking can be moved to (BK-028): today's and later events in London, oldest\nfirst, leaving out cancelled and draft ones, and the event the booking is on. Read only when\nthe move dialog opens, and only the columns it shows. The move itself checks again, so a\nnight that fills or closes meanwhile is still refused there.",
+  "readOnly": true
+ },
+ {
   "name": "events.addEventBookingGuests",
   "module": "events",
   "export": "addEventBookingGuests",

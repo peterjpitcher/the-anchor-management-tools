@@ -16,11 +16,23 @@ const KIND_LABEL: Record<EventGuestsNotReached['kind'], string> = {
  * The guests the latest postponement, new date or cancellation notice could not reach by email or
  * text, with their numbers, so staff can ring them (BK-089). Shows nothing when everyone was told.
  */
-export function EventGuestsNotReachedCard({ eventId, bookings }: { eventId: string; bookings: EventBookingRow[] }) {
-  const [result, setResult] = useState<EventGuestsNotReached | null>(null)
-  const [failed, setFailed] = useState(false)
+export type EventGuestsNotReachedResult = Awaited<ReturnType<typeof getEventGuestsNotReached>>
+
+export function EventGuestsNotReachedCard({
+  eventId,
+  bookings,
+  initialResult,
+}: {
+  eventId: string
+  bookings: EventBookingRow[]
+  /** The answer the page read on the server. When given, the card does not read it again on mount. */
+  initialResult?: EventGuestsNotReachedResult
+}) {
+  const [result, setResult] = useState<EventGuestsNotReached | null>(initialResult?.data ?? null)
+  const [failed, setFailed] = useState(Boolean(initialResult?.error))
 
   useEffect(() => {
+    if (initialResult) return
     let live = true
     getEventGuestsNotReached(eventId).then((response) => {
       if (!live) return
@@ -30,7 +42,7 @@ export function EventGuestsNotReachedCard({ eventId, bookings }: { eventId: stri
       if (live) setFailed(true)
     })
     return () => { live = false }
-  }, [eventId])
+  }, [eventId, initialResult])
 
   if (failed) return <Alert tone="warning" size="sm">Could not check which guests were not told about the latest change.</Alert>
   if (!result) return null

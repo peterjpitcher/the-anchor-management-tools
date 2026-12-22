@@ -46,6 +46,8 @@ export function EventFilterPanel({
         <SearchInput
           value={filters.searchTerm}
           onChange={(v) => update({ searchTerm: v })}
+          // One read once typing pauses, not one per key.
+          debounceDelay={300}
           placeholder="Search events..."
           aria-label="Search events"
         />

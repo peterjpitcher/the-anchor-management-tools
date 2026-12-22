@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { Alert, Button, ConfirmDialog, toast } from '@/ds'
 import {
   cancelEvent,
@@ -15,6 +15,12 @@ interface EventLifecycleActionsProps {
   status: string
   /** Called after a change so the page reloads the event. */
   onChanged: () => void
+  /**
+   * `panel` (the default) explains what each action does above its buttons; `header` is just the
+   * buttons, for the event page's header, with any problem shown as a toast. The confirm step,
+   * which says who is affected, is the same in both.
+   */
+  layout?: 'panel' | 'header'
 }
 
 type Pending = { action: 'cancel' | 'postpone'; lines: string[]; allowed: boolean; blockedReason: string | null }
@@ -24,7 +30,7 @@ type Pending = { action: 'cancel' | 'postpone'; lines: string[]; allowed: boolea
  * refunded and what guests are told (BK-026, BK-089; owner decision D8). A cancellation waits 10
  * minutes before anything goes out, and can be undone here until then.
  */
-export function EventLifecycleActions({ eventId, status, onChanged }: EventLifecycleActionsProps) {
+export function EventLifecycleActions({ eventId, status, onChanged, layout = 'panel' }: EventLifecycleActionsProps) {
   const [pending, setPending] = useState<Pending | null>(null)
   const [undoUntil, setUndoUntil] = useState<string | null>(null)
   // A cancelled event whose refunds and messages never got queued: Cancel event finishes it.
@@ -88,6 +94,51 @@ export function EventLifecycleActions({ eventId, status, onChanged }: EventLifec
 
   const title = pending?.action === 'cancel' ? 'Cancel Event' : 'Postpone Event'
 
+  // In the header there is no room for an inline message, so a problem is a toast.
+  useEffect(() => {
+    if (layout === 'header' && error) toast.error(error)
+  }, [layout, error])
+
+  const confirmDialog = (
+    <ConfirmDialog
+      open={pending !== null}
+      onClose={() => setPending(null)}
+      onConfirm={pending?.allowed ? confirm : () => setPending(null)}
+      title={title}
+      message={
+        <div className="space-y-2">
+          {pending?.lines.map((line) => <p key={line}>{line}</p>)}
+          {pending && !pending.allowed && pending.blockedReason && <Alert tone="warning" size="sm">{pending.blockedReason}</Alert>}
+        </div>
+      }
+      confirmLabel={pending?.allowed ? (pending.action === 'cancel' ? 'Cancel Event and Refund' : 'Postpone Event') : 'Close'}
+      cancelLabel="Keep Event"
+      tone={pending?.action === 'cancel' && pending.allowed ? 'danger' : 'primary'}
+    />
+  )
+
+  if (layout === 'header') {
+    return (
+      <>
+        {status === 'cancelled' ? (
+          undoUntil
+            ? <Button type="button" variant="secondary" size="sm" onClick={undo} loading={busy}>Undo Cancellation</Button>
+            : notQueued
+              ? <Button type="button" variant="danger" size="sm" onClick={() => open('cancel')} loading={busy}>Finish Cancelling</Button>
+              : <Button type="button" variant="secondary" size="sm" onClick={checkUndo} loading={busy}>Check Whether It Can Be Undone</Button>
+        ) : (
+          <>
+            {status !== 'postponed' && (
+              <Button type="button" variant="secondary" size="sm" onClick={() => open('postpone')} loading={busy && pending === null}>Postpone Event</Button>
+            )}
+            <Button type="button" variant="danger" size="sm" onClick={() => open('cancel')} loading={busy && pending === null}>Cancel Event</Button>
+          </>
+        )}
+        {confirmDialog}
+      </>
+    )
+  }
+
   return (
     <div className="space-y-3">
       {status === 'cancelled' ? (
@@ -112,21 +163,7 @@ export function EventLifecycleActions({ eventId, status, onChanged }: EventLifec
         </div>
       )}
       {error && <Alert tone="danger" size="sm">{error}</Alert>}
-      <ConfirmDialog
-        open={pending !== null}
-        onClose={() => setPending(null)}
-        onConfirm={pending?.allowed ? confirm : () => setPending(null)}
-        title={title}
-        message={
-          <div className="space-y-2">
-            {pending?.lines.map((line) => <p key={line}>{line}</p>)}
-            {pending && !pending.allowed && pending.blockedReason && <Alert tone="warning" size="sm">{pending.blockedReason}</Alert>}
-          </div>
-        }
-        confirmLabel={pending?.allowed ? (pending.action === 'cancel' ? 'Cancel Event and Refund' : 'Postpone Event') : 'Close'}
-        cancelLabel="Keep Event"
-        tone={pending?.action === 'cancel' && pending.allowed ? 'danger' : 'primary'}
-      />
+      {confirmDialog}
     </div>
   )
 }

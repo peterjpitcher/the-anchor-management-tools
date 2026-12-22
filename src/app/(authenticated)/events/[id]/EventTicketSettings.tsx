@@ -22,9 +22,11 @@ interface Props {
   canManage: boolean
   /** Bookings already made. Once there are any, the payment method is locked (D9). */
   activeBookingCount?: number
+  /** Reloads the event after a save. Without it the whole page is refreshed instead. */
+  onSaved?: () => void | Promise<void>
 }
 
-export function EventTicketSettings({ event, canManage, activeBookingCount = 0 }: Props) {
+export function EventTicketSettings({ event, canManage, activeBookingCount = 0, onSaved }: Props) {
   const router = useRouter()
   const [mode, setMode] = useState(event.payment_mode || 'free')
   const [discountType, setDiscountType] = useState(event.online_discount_type || '')
@@ -67,7 +69,8 @@ export function EventTicketSettings({ event, canManage, activeBookingCount = 0 }
         if (result.error) { setError(result.error); return }
         if (result.warning) toast.warning(result.warning)
         else toast.success('Ticket settings saved')
-        router.refresh()
+        if (onSaved) await onSaved()
+        else router.refresh()
       } catch { setError('Ticket settings could not be saved. Please try again.') }
     })
   }
