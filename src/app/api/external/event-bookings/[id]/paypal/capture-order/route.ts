@@ -9,6 +9,8 @@ import { notifyEventPaymentOutcome } from '@/lib/events/event-payment-notify'
 import { logAuditEvent } from '@/app/actions/audit'
 import { eventPaymentRefusal } from '@/lib/events/event-payment-reasons'
 import { alertEventPaymentNeedsAPerson } from '@/lib/events/payment-alerts'
+import { logger } from '@/lib/logger'
+import { isUuid } from '@/lib/api/query-params'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,16 +26,34 @@ export async function POST(
 
   return withApiAuth(
     async () => {
+      // A booking id that is not a uuid can match nothing; refuse it here, before any capture is
+      // tried, rather than let the database reject it as a server error.
+      if (!isUuid(bookingId)) {
+        return NextResponse.json({ success: false, error: 'Invalid booking id', code: 'VALIDATION_ERROR' }, { status: 400 })
+      }
+
       const parsed = CaptureSchema.safeParse(await request.json().catch(() => null))
       if (!parsed.success) {
         return NextResponse.json({ success: false, error: 'orderId is required', code: 'VALIDATION_ERROR' }, { status: 400 })
       }
 
       const supabase = createAdminClient()
-      const result = await captureEventPayPalOrderByBookingId(supabase, {
-        bookingId,
-        orderId: parsed.data.orderId,
-      })
+      let result: Awaited<ReturnType<typeof captureEventPayPalOrderByBookingId>>
+      try {
+        result = await captureEventPayPalOrderByBookingId(supabase, {
+          bookingId,
+          orderId: parsed.data.orderId,
+        })
+      } catch (error) {
+        // PayPal may already have the money (BK-029), so this is never a bare 500 and never "try
+        // again": the guest is asked to ring before paying a second time. Same answer as the guest
+        // payment link's capture route.
+        logger.error('Website event payment capture failed', {
+          error: error instanceof Error ? error : new Error(String(error)),
+          metadata: { bookingId, orderId: parsed.data.orderId },
+        })
+        return NextResponse.json(eventPaymentRefusal(null, 'capture'), { status: 502 })
+      }
 
       if (result.state === 'confirmed' || result.state === 'already_confirmed') {
         const appBaseUrl = getAppUrl()
