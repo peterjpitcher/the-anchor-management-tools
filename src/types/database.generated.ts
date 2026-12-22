@@ -4974,6 +4974,7 @@ export type Database = {
           default_image_url: string | null
           default_is_free: boolean | null
           default_last_entry_time: string | null
+          default_marketing_checklist_enabled: boolean
           default_payment_mode: string
           default_performer_name: string | null
           default_performer_type: string | null
@@ -5024,6 +5025,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -5073,6 +5075,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -6249,6 +6252,7 @@ export type Database = {
           last_entry_time: string | null
           local_seo_keywords: Json | null
           long_description: string | null
+          marketing_checklist_enabled: boolean | null
           meta_description: string | null
           meta_title: string | null
           name: string
@@ -6322,6 +6326,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name: string
@@ -6394,6 +6399,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name?: string

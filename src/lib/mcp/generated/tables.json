@@ -4952,6 +4952,10 @@
     "type": "string | null"
    },
    {
+    "name": "default_marketing_checklist_enabled",
+    "type": "boolean"
+   },
+   {
     "name": "default_payment_mode",
     "type": "string"
    },
@@ -6122,6 +6126,10 @@
    {
     "name": "long_description",
     "type": "string | null"
+   },
+   {
+    "name": "marketing_checklist_enabled",
+    "type": "boolean | null"
    },
    {
     "name": "meta_description",
