@@ -67,9 +67,11 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps):
   }
 
   // ExpensesClient renders the PageLayout, so the New Expense header action can open its form.
+  // No key from the filters: the client keeps its own filter state and writes it to the address
+  // bar with replaceState, so a save's revalidation re-renders with the new filters in the URL.
+  // Keying on them would remount the client then, throwing away an open form mid-upload.
   return (
     <ExpensesClient
-      key={`${initialFilters.dateFrom ?? ''}|${initialFilters.dateTo ?? ''}|${initialFilters.companySearch ?? ''}`}
       initialExpenses={expensesResult.data ?? []}
       initialFilters={initialFilters}
       canManage={canManage}
