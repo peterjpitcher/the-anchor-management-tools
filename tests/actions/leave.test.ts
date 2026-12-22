@@ -264,6 +264,8 @@ function mockCancelOwnClient(options: {
   }
 
   mockedCreateClient.mockResolvedValue(client)
+  // The worker is resolved, and their request deleted, with the service role.
+  mockedCreateAdminClient.mockReturnValue(client)
   return { client, employeeQuery, deleteQuery }
 }
 

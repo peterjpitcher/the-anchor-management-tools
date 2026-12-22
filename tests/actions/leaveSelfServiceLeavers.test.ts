@@ -12,6 +12,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { cancelOwnLeaveRequest, getLeaveRequests } from '@/app/actions/leave'
 
 const EMPLOYEE_ID = '33333333-3333-4333-8333-333333333333'
@@ -39,6 +40,8 @@ function session() {
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }) },
     from,
   } as never)
+  // The worker is resolved, and a request cancelled, with the service role.
+  vi.mocked(createAdminClient).mockReturnValue({ from } as never)
   return from
 }
 

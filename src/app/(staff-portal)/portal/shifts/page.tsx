@@ -1,13 +1,23 @@
-import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getAppUrl } from '@/lib/env';
 import { redirect } from 'next/navigation';
 import { formatDateInLondon, formatDateTime12Hour, formatTime12Hour, getTodayIsoDate } from '@/lib/dateUtils';
+import { getPayrollMonthForIsoDate } from '@/lib/rota/payroll-periods';
+import { lookupPortalWorker, NOT_LINKED_MESSAGE } from '@/lib/portal/worker';
 import {
-  getOrCreatePayrollPeriodForDateRecord,
-  getOrCreatePayrollPeriodRecord,
-  type PayrollPeriodRecord as PayrollPeriod,
-} from '@/lib/rota/payroll-period-store';
+  PORTAL_SHIFT_COLUMNS,
+  findAdjacentPeriods,
+  groupByDate,
+  isWithinPortalRange,
+  readPayrollPeriod,
+  readPayrollPeriodForDate,
+  splitUpcoming,
+  upcomingWindowEnd,
+  type PortalPeriod as PayrollPeriod,
+} from '@/lib/portal/shifts-data';
+import { listPortalSigningItems } from '@/lib/signing/portal';
+import { SIGNING_OPEN_STATUSES } from '@/lib/signing/types';
+import { TrainingService } from '@/services/training';
 import { generateCalendarToken } from '@/lib/portal/calendar-token';
 import { loadStaffCalendarNotes, staffNotesWindow } from '@/lib/portal/staff-calendar-notes';
 import type { StaffCalendarNotesResult } from '@/lib/portal/staff-calendar-notes';
@@ -33,7 +43,7 @@ import {
   shiftStartInstant,
 } from '@/lib/rota/acceptance-cutoff';
 import { format, parseISO } from 'date-fns';
-import { Alert, Badge, Button, Card, CardBody, CardHeader, Empty, LinkButton, Section } from '@/ds';
+import { Accordion, Alert, Badge, Button, Card, CardBody, CardHeader, Empty, LinkButton, Section } from '@/ds';
 import { StandalonePageHeader } from '@/components/shells/StandaloneShell';
 import { cn } from '@/lib/utils';
 // Department colours are the rota's own, so staff see the same colours as managers.
@@ -49,13 +59,12 @@ import type { ShiftAcceptanceStatus } from '@/app/actions/rota';
 // Rota-facing names only. The pay figures on this page are guidance, not a
 // payslip, so the preferred name is right here; payroll keeps the legal name.
 import { displayName } from '@/lib/employees/display-name';
-import { portalClosedMessage } from '@/lib/employees/current-staff';
 
 export const dynamic = 'force-dynamic';
 
 const PORTAL_SHIFT_MANAGER_ROLE = 'portal_shift_manager';
 
-type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
+type AdminClient = ReturnType<typeof createAdminClient>;
 
 type PortalShift = {
   id: string;
@@ -289,52 +298,6 @@ function parsePeriodParams(params: { year?: string; month?: string }): { year: n
   return { year, month };
 }
 
-async function periodHasPortalData(
-  supabase: SupabaseServerClient,
-  employeeId: string,
-  period: Pick<PayrollPeriod, 'period_start' | 'period_end'>,
-  canViewAllShifts: boolean,
-): Promise<boolean> {
-  let query = supabase
-    .from('rota_published_shifts')
-    .select('*', { count: 'exact', head: true })
-    .gte('shift_date', period.period_start)
-    .lte('shift_date', period.period_end)
-    .eq('status', 'scheduled');
-
-  if (!canViewAllShifts) {
-    query = query.or(`employee_id.eq.${employeeId},is_open_shift.eq.true`);
-  }
-
-  const { count } = await query;
-
-  return Boolean(count && count > 0);
-}
-
-async function findAdjacentPeriod(
-  supabase: SupabaseServerClient,
-  employeeId: string,
-  current: PayrollPeriod,
-  direction: 'previous' | 'next',
-  canViewAllShifts: boolean,
-): Promise<PayrollPeriod | null> {
-  const query = supabase
-    .from('payroll_periods')
-    .select('id, year, month, period_start, period_end')
-    .order('period_start', { ascending: direction === 'next' })
-    .limit(12);
-
-  const { data } = direction === 'previous'
-    ? await query.lt('period_end', current.period_start)
-    : await query.gt('period_start', current.period_end);
-
-  for (const period of (data ?? []) as PayrollPeriod[]) {
-    if (await periodHasPortalData(supabase, employeeId, period, canViewAllShifts)) return period;
-  }
-
-  return null;
-}
-
 type PlannedShiftRow = {
   id: string;
   shift_date: string;
@@ -367,26 +330,39 @@ type SessionRow = {
   pay_outside_rota: boolean | null;
 };
 
-async function buildPeriodSummary(
-  supabase: SupabaseServerClient,
+/** The worker's reviewed, clocked-out sessions in the period up to today, for the pay summary. */
+function loadPeriodSessions(
+  admin: AdminClient,
   employeeId: string,
   period: Pick<PayrollPeriod, 'period_start' | 'period_end'>,
-  rateResolver: RateResolver,
   todayIso: string,
-): Promise<PeriodSummary> {
+) {
+  const actualCutoff = period.period_end < todayIso ? period.period_end : todayIso;
+  return admin
+    .from('timeclock_sessions')
+    .select('work_date, clock_in_at, clock_out_at, linked_shift_id, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at, pay_outside_rota')
+    .eq('employee_id', employeeId)
+    .gte('work_date', period.period_start)
+    .lte('work_date', actualCutoff)
+    .eq('is_reviewed', true)
+    .not('clock_out_at', 'is', null)
+    .order('clock_in_at')
+    .returns<SessionRow[]>();
+}
+
+/**
+ * Planned and worked pay for the period. `shifts` are the worker's own scheduled, non-open
+ * published shifts in the period, already loaded for the page; `sessions` their reviewed sessions.
+ */
+function buildPeriodSummary(
+  shifts: PlannedShiftRow[],
+  sessions: SessionRow[],
+  period: Pick<PayrollPeriod, 'period_start' | 'period_end'>,
+  rateResolver: RateResolver,
+): PeriodSummary {
   const startLabel = format(parseISO(period.period_start), 'd MMM');
   const endLabel = format(parseISO(period.period_end), 'd MMM');
   const periodLabel = `${startLabel} - ${endLabel}`;
-
-  const { data: shifts } = await supabase
-    .from('rota_published_shifts')
-    .select('id, shift_date, start_time, end_time, unpaid_break_minutes, is_overnight, status, is_open_shift, acceptance_status, rate_multiplier, rate_override, premium_reason, premium_start_time, premium_end_time')
-    .eq('employee_id', employeeId)
-    .gte('shift_date', period.period_start)
-    .lte('shift_date', period.period_end)
-    .eq('status', 'scheduled')
-    .eq('is_open_shift', false)
-    .returns<PlannedShiftRow[]>();
 
   // Index published shifts by id so a worked session with no premium of its own
   // can fall back to the premium on the shift it is linked to (decision D4).
@@ -421,18 +397,6 @@ async function buildPeriodSummary(
       plannedPremiumPay += result.premiumHours * (result.effectiveRate - rateInfo.rate);
     }
   }
-
-  const actualCutoff = period.period_end < todayIso ? period.period_end : todayIso;
-  const { data: sessions } = await supabase
-    .from('timeclock_sessions')
-    .select('work_date, clock_in_at, clock_out_at, linked_shift_id, rate_multiplier, rate_override, premium_reason, premium_start_at, premium_end_at, pay_outside_rota')
-    .eq('employee_id', employeeId)
-    .gte('work_date', period.period_start)
-    .lte('work_date', actualCutoff)
-    .eq('is_reviewed', true)
-    .not('clock_out_at', 'is', null)
-    .order('clock_in_at')
-    .returns<SessionRow[]>();
 
   // Which rota shift each session belongs to, matched as payroll matches it: the shift it
   // is linked to, or else this person's shift that day starting within two hours of the
@@ -554,120 +518,247 @@ async function buildPeriodSummary(
   };
 }
 
+type ViewerContext = {
+  employeeId: string;
+  isPortalShiftManager: boolean;
+  now: Date;
+  requestedOpenShiftIds: Set<string>;
+};
+
+/** One shift in a day card: own, another person's (portal shift managers only) or open. */
+function ShiftRow({ shift, viewer }: { shift: PortalShift; viewer: ViewerContext }) {
+  const isOpen = shift.is_open_shift;
+  const isOwnShift = !isOpen && shift.employee_id === viewer.employeeId;
+  const isOtherStaffShift = !isOpen && viewer.isPortalShiftManager && !isOwnShift;
+  const paidHours = calculatePaidHours(shift.start_time, shift.end_time, shift.unpaid_break_minutes, shift.is_overnight);
+  const premiumBadge = premiumBadgeLabel(shift);
+  return (
+    <li className={cn('px-pad-card py-3', isOtherStaffShift && 'bg-surface-2 text-text-muted')}>
+      {/* Wraps so a request form drops below the shift details on a phone. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          {isOpen ? (
+            <p className="mb-1 text-xs font-semibold text-warning-fg">Open shift: you can ask to work it</p>
+          ) : viewer.isPortalShiftManager ? (
+            <p className={`mb-1 text-xs font-semibold ${isOwnShift ? 'text-primary' : 'text-text-muted'}`}>
+              {isOwnShift ? 'You' : shift.employee_name ?? 'Staff member'}
+            </p>
+          ) : null}
+          {shift.name && (
+            <p className={`text-sm font-semibold ${isOtherStaffShift ? 'text-text-muted' : 'text-text'}`}>
+              {shift.name}
+            </p>
+          )}
+          <p className={`text-sm font-medium ${isOtherStaffShift ? 'text-text-muted' : 'text-text'}`}>
+            {formatTime12Hour(shift.start_time)} - {formatTime12Hour(shift.end_time)}
+            {shift.is_overnight ? ' (+1)' : ''}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <Badge size="sm" className={isOtherStaffShift ? undefined : rotaDepartmentClasses(shift.department)}>
+              {shift.department}
+            </Badge>
+            <span className={`text-xs ${isOtherStaffShift ? 'text-text-soft' : 'text-text-muted'}`}>
+              {paidHours.toFixed(1)}h paid
+            </span>
+            {shift.unpaid_break_minutes > 0 && (
+              <span className="text-xs text-text-soft">{shift.unpaid_break_minutes} min break</span>
+            )}
+            {premiumBadge ? (
+              <Badge tone={shiftPremiumTone(isOtherStaffShift)} size="sm">{premiumBadge}</Badge>
+            ) : null}
+          </div>
+          {shift.notes && !isOpen && (
+            <p className={`mt-1 text-xs ${isOtherStaffShift ? 'text-text-soft' : 'text-text-muted'}`}>{shift.notes}</p>
+          )}
+        </div>
+        {isOpen && (
+          <OpenShiftRequestButton shiftId={shift.id} alreadyRequested={viewer.requestedOpenShiftIds.has(shift.id)} />
+        )}
+      </div>
+      {isOwnShift && (
+        <ShiftDecisionControls
+          shiftId={shift.id}
+          acceptanceStatus={shift.acceptance_status}
+          acceptedAt={shift.acceptance_decided_at}
+          autoAcceptReason={shift.auto_accept_reason}
+          autoAcceptDeadline={autoAcceptDeadlineLabel(shift, viewer.now)}
+        />
+      )}
+    </li>
+  );
+}
+
+/** Shifts grouped into one card per day, today's heading highlighted. */
+function DayCards({ shifts, viewer }: { shifts: PortalShift[]; viewer: ViewerContext }) {
+  return (
+    <div className="space-y-3">
+      {groupByDate(shifts).map(({ date, shifts: dayShifts }) => (
+        <Card key={date}>
+          <CardHeader
+            title={isToday(date) || isTomorrow(date) ? dateLabel(date) : formatDate(date)}
+            subtitle={isToday(date) || isTomorrow(date) ? formatDate(date) : undefined}
+            className={DAY_HEADER_CLASSES[isToday(date) ? 'today' : 'other']}
+          />
+          <ul className="divide-y divide-border">
+            {dayShifts.map(shift => <ShiftRow key={shift.id} shift={shift} viewer={viewer} />)}
+          </ul>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/** Documents waiting for a signature, and training due, as one line, or null when there are none. */
+function todoBannerText(documents: number, training: number): string | null {
+  const parts: string[] = [];
+  if (documents > 0) parts.push(`${documents} document${documents === 1 ? '' : 's'} to sign`);
+  if (training > 0) parts.push(`${training} training course${training === 1 ? '' : 's'} due`);
+  return parts.length > 0 ? `You have ${parts.join(' and ')}.` : null;
+}
+
+async function countDocumentsToSign(employeeId: string): Promise<number> {
+  try {
+    const items = await listPortalSigningItems(employeeId);
+    const nowMs = Date.now();
+    return items.filter(item =>
+      item.party.status === 'pending'
+      && SIGNING_OPEN_STATUSES.includes(item.document.status)
+      && new Date(item.document.expires_at).getTime() > nowMs,
+    ).length;
+  } catch {
+    // The banner is a nudge; My Documents gives the full answer.
+    return 0;
+  }
+}
+
+async function countTrainingDue(employeeId: string): Promise<number> {
+  try {
+    const view = await TrainingService.getMyTraining(employeeId);
+    return view.due.length;
+  } catch {
+    return 0;
+  }
+}
+
+const PAGE_TITLE = 'My Shifts';
+
 export default async function MyShiftsPage({
   searchParams,
 }: {
   searchParams: Promise<{ year?: string; month?: string }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/auth/login');
-
-  const { data: employee } = await supabase
-    .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name, status, employment_end_date, calendar_token_version')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .single();
-
-  const closedMessage = employee ? portalClosedMessage(employee) : null;
-  if (!employee || closedMessage) {
+  const found = await lookupPortalWorker();
+  if (found.kind === 'signed_out') redirect('/auth/login');
+  if (found.kind !== 'worker') {
     return (
       <>
-        <StandalonePageHeader title="My Shifts" subtitle="My shifts: your published shifts for this pay period" />
-        <Alert tone="warning">
-          {closedMessage ?? 'Your account is not linked to an employee profile. Please contact your manager.'}
-        </Alert>
+        <StandalonePageHeader title={PAGE_TITLE} subtitle="Your published shifts and pay" />
+        <Alert tone="warning">{found.kind === 'closed' ? found.message : NOT_LINKED_MESSAGE}</Alert>
       </>
     );
   }
+  const { worker, employee } = found;
+  const employeeId = worker.employeeId;
 
-  const today = getTodayIsoDate();
+  // Every read below uses the service role, filtered to this worker's own id (or to published
+  // open shifts). The id comes from the session above, never from the URL.
   const admin = createAdminClient();
-  const { data: userRoles } = await admin
-    .from('user_roles')
-    .select('roles(name)')
-    .eq('user_id', user.id)
-    .returns<UserRoleRow[]>();
-  const isPortalShiftManager = (userRoles ?? [])
-    .map(roleNameFromRow)
-    .includes(PORTAL_SHIFT_MANAGER_ROLE);
+  const today = getTodayIsoDate();
+  const now = new Date();
 
   const resolvedParams = await searchParams;
-  const requestedPeriod = parsePeriodParams(resolvedParams ?? {});
-  const currentPeriod = await getOrCreatePayrollPeriodForDateRecord(today);
-  const period = requestedPeriod
-    ? await getOrCreatePayrollPeriodRecord(requestedPeriod.year, requestedPeriod.month)
-    : currentPeriod;
+  const requestedMonth = parsePeriodParams(resolvedParams ?? {});
+  const currentMonth = getPayrollMonthForIsoDate(today);
+  // A period in the URL is only honoured within a year either side; anything else shows the
+  // current period. The lookups never create payroll period rows.
+  const browsedMonth = requestedMonth && isWithinPortalRange(requestedMonth, currentMonth) ? requestedMonth : null;
 
-  let shiftsQuery = supabase
+  const [userRolesResult, period, currentPeriod] = await Promise.all([
+    admin
+      .from('user_roles')
+      .select('roles(name)')
+      .eq('user_id', worker.userId)
+      .returns<UserRoleRow[]>(),
+    browsedMonth ? readPayrollPeriod(admin, browsedMonth) : readPayrollPeriodForDate(admin, today),
+    browsedMonth ? readPayrollPeriodForDate(admin, today) : Promise.resolve(null),
+  ]);
+  const isPortalShiftManager = (userRolesResult.data ?? [])
+    .map(roleNameFromRow)
+    .includes(PORTAL_SHIFT_MANAGER_ROLE);
+  const thisPeriod = currentPeriod ?? period;
+  const isCurrentView = period.period_start === thisPeriod.period_start;
+
+  // The current view lists the pay period and the Upcoming window (today and the next 28 days,
+  // or to the end of the period if later) from one read; another period lists just itself.
+  const listEnd = isCurrentView ? upcomingWindowEnd(today, period.period_end) : period.period_end;
+  const listStart = period.period_start;
+  const openFrom = listStart > today ? listStart : today;
+
+  let shiftsQuery = admin
     .from('rota_published_shifts')
-    .select('*')
-    .gte('shift_date', period.period_start)
-    .lte('shift_date', period.period_end)
+    .select(PORTAL_SHIFT_COLUMNS)
+    .gte('shift_date', listStart)
+    .lte('shift_date', listEnd)
     .eq('status', 'scheduled')
     .eq('is_open_shift', false);
+  if (!isPortalShiftManager) shiftsQuery = shiftsQuery.eq('employee_id', employeeId);
 
-  if (!isPortalShiftManager) {
-    shiftsQuery = shiftsQuery.eq('employee_id', employee.employee_id);
-  }
-
-  // Venue calendar notes a manager has ticked "Show to staff". Staff cannot read the table
-  // themselves, so this goes through the service-role client, which is safe here because the
-  // visitor is already known to be a signed-in, linked employee and only titles and dates are read.
   const notesWindow = staffNotesWindow(today, period.period_start, period.period_end);
 
   const [
-    previousPeriod,
-    nextPeriod,
+    adjacent,
     shiftsResult,
     openShiftsResult,
     couldntWorkResult,
-    paySettingsResult,
+    rateResolver,
+    sessionsResult,
     staffNotesResult,
+    documentsToSign,
+    trainingDue,
   ] = await Promise.all([
-    findAdjacentPeriod(supabase, employee.employee_id, period, 'previous', isPortalShiftManager),
-    findAdjacentPeriod(supabase, employee.employee_id, period, 'next', isPortalShiftManager),
-    shiftsQuery
-      .order('shift_date')
-      .order('start_time'),
-    supabase
-      .from('rota_published_shifts')
-      .select('*')
-      .eq('is_open_shift', true)
-      .eq('status', 'scheduled')
-      .gte('shift_date', period.period_start)
-      .lte('shift_date', period.period_end)
-      .order('shift_date')
-      .order('start_time'),
-    supabase
+    findAdjacentPeriods(admin, { employeeId, canViewAllShifts: isPortalShiftManager, period, current: currentMonth, today }),
+    shiftsQuery.order('shift_date').order('start_time'),
+    // Open shifts can only be asked for while they are still to come.
+    openFrom > listEnd
+      ? Promise.resolve({ data: [] as PortalShift[], error: null })
+      : admin
+          .from('rota_published_shifts')
+          .select(PORTAL_SHIFT_COLUMNS)
+          .eq('is_open_shift', true)
+          .eq('status', 'scheduled')
+          .gte('shift_date', openFrom)
+          .lte('shift_date', listEnd)
+          .order('shift_date')
+          .order('start_time'),
+    admin
       .from('rota_shifts')
       .select('id, shift_date, sick_reason, created_at')
-      .eq('employee_id', employee.employee_id)
+      .eq('employee_id', employeeId)
       .eq('status', 'sick')
       .gte('shift_date', period.period_start)
       .lte('shift_date', period.period_end)
       .order('shift_date', { ascending: false })
       .limit(31),
-    supabase
-      .from('employee_pay_settings')
-      .select('pay_type')
-      .eq('employee_id', employee.employee_id)
-      .single(),
+    getBatchHourlyRates(employeeId, admin).catch(() => null),
+    loadPeriodSessions(admin, employeeId, period, today),
+    // Venue calendar notes a manager has ticked "Show to staff": titles and dates only.
     notesWindow
       ? loadStaffCalendarNotes(admin, notesWindow)
       : Promise.resolve<StaffCalendarNotesResult>({ ok: true, notes: [] }),
+    countDocumentsToSign(employeeId),
+    // Training is listed for new starters only: it is their first job, and the training view is
+    // too heavy a read to add to every visit to My Shifts. Everyone else has My Training.
+    employee.status === 'Onboarding' ? countTrainingDue(employeeId) : Promise.resolve(0),
   ]);
 
-  const now = new Date();
-  const rawShifts = (shiftsResult.data ?? []) as PortalShift[];
+  const rawShifts = (shiftsResult.data ?? []) as unknown as PortalShift[];
   const employeeNameById = new Map<string, string>();
 
   if (isPortalShiftManager) {
     const shiftEmployeeIds = Array.from(new Set(
       rawShifts
         .map(shift => shift.employee_id)
-        .filter((employeeId): employeeId is string => Boolean(employeeId)),
+        .filter((id): id is string => Boolean(id)),
     ));
 
     if (shiftEmployeeIds.length > 0) {
@@ -702,7 +793,8 @@ export default async function MyShiftsPage({
       };
     })
     .filter(shift => shift.acceptance_status !== 'rejected');
-  const openShifts = (openShiftsResult.data ?? []) as PortalShift[];
+  const openShifts = ((openShiftsResult.data ?? []) as unknown as PortalShift[])
+    .filter(shift => shiftStartInstant(shift.shift_date, shift.start_time).getTime() > now.getTime());
   const couldntWorkRecords = (couldntWorkResult.data ?? []) as CouldntWorkRecord[];
   // A list that failed to load says so instead of looking empty.
   const shiftsFailed = Boolean(shiftsResult.error);
@@ -711,71 +803,116 @@ export default async function MyShiftsPage({
 
   const openShiftIds = openShifts.map(shift => shift.id);
   const { data: openShiftRequests } = openShiftIds.length > 0
-    ? await supabase
+    ? await admin
         .from('rota_open_shift_requests')
         .select('shift_id')
-        .eq('employee_id', employee.employee_id)
+        .eq('employee_id', employeeId)
         .eq('status', 'pending')
         .in('shift_id', openShiftIds)
     : { data: [] as { shift_id: string }[] };
   const requestedOpenShiftIds = new Set((openShiftRequests ?? []).map(request => request.shift_id as string));
 
+  // Pay works from the worker's own shifts inside the pay period, whatever else is listed.
   let currentSummary: PeriodSummary | null = null;
-  const isHourly = !paySettingsResult.data || paySettingsResult.data.pay_type === 'hourly';
-  if (isHourly) {
-    const rateResolver = await getBatchHourlyRates(employee.employee_id);
-    currentSummary = await buildPeriodSummary(supabase, employee.employee_id, period, rateResolver, today);
+  if (rateResolver?.isHourly && !shiftsFailed && !sessionsResult.error) {
+    const ownPeriodShifts = rawShifts.filter(shift =>
+      shift.employee_id === employeeId
+      && shift.shift_date >= period.period_start
+      && shift.shift_date <= period.period_end,
+    ) as unknown as PlannedShiftRow[];
+    currentSummary = buildPeriodSummary(ownPeriodShifts, sessionsResult.data ?? [], period, rateResolver);
   }
 
-  const byDate = shifts.reduce<Record<string, PortalShift[]>>((acc, shift) => {
-    if (!acc[shift.shift_date]) acc[shift.shift_date] = [];
-    acc[shift.shift_date].push(shift);
-    return acc;
-  }, {});
-  const dates = Object.keys(byDate).sort();
+  const viewer: ViewerContext = { employeeId, isPortalShiftManager, now, requestedOpenShiftIds };
+  const periodShifts = shifts.filter(shift => shift.shift_date <= period.period_end);
+  const { upcoming, earlier } = splitUpcoming([...shifts, ...openShifts], today, now);
+  const hasAnyShift = rawShifts.some(shift => shift.employee_id === employeeId);
+  const todoBanner = todoBannerText(documentsToSign, trainingDue);
 
-  // A greeting, so use the name they go by. 'there' keeps "Hi there" readable
-  // when an employee record somehow carries no name at all.
-  const calToken = generateCalendarToken(employee.employee_id, employee.calendar_token_version ?? 0);
-  const feedUrl = `${getAppUrl()}/api/portal/calendar-feed?employee_id=${employee.employee_id}&token=${calToken}`;
+  const calToken = generateCalendarToken(employeeId, employee.calendar_token_version ?? 0);
+  const feedUrl = `${getAppUrl()}/api/portal/calendar-feed?employee_id=${employeeId}&token=${calToken}`;
+
+  const periodNav = (
+    <Card>
+      <CardBody className="flex items-center justify-between gap-3">
+        {adjacent.previous ? (
+          <LinkButton href={periodHref(adjacent.previous)} variant="secondary" size="sm">Previous</LinkButton>
+        ) : (
+          <Button type="button" variant="secondary" size="sm" disabled>Previous</Button>
+        )}
+        <div className="text-center">
+          <p className="text-sm font-semibold text-text">
+            {format(parseISO(period.period_start), 'd MMM')} - {format(parseISO(period.period_end), 'd MMM yyyy')}
+          </p>
+          <p className="text-xs text-text-muted">
+            {format(parseISO(`${period.year}-${String(period.month).padStart(2, '0')}-01`), 'MMMM yyyy')} payroll
+          </p>
+        </div>
+        {adjacent.next ? (
+          <LinkButton href={periodHref(adjacent.next)} variant="secondary" size="sm">Next</LinkButton>
+        ) : (
+          <Button type="button" variant="secondary" size="sm" disabled>Next</Button>
+        )}
+      </CardBody>
+    </Card>
+  );
+
+  const noShiftsYet = (
+    <Card padding="none">
+      <Empty
+        size="sm"
+        icon="calendar"
+        title={hasAnyShift || isPortalShiftManager ? 'Nothing coming up' : 'No shifts yet'}
+        description={hasAnyShift || isPortalShiftManager
+          ? 'No shifts in the next four weeks. Your manager will publish the rota.'
+          : 'Your shifts show here once your manager publishes the rota.'}
+      />
+    </Card>
+  );
 
   return (
     <>
       <StandalonePageHeader
-        title="My Shifts"
-        subtitle={`My shifts: ${isPortalShiftManager ? 'the' : 'your'} published shifts for this pay period`}
+        title={PAGE_TITLE}
+        subtitle={isCurrentView
+          ? `What is coming up, and ${isPortalShiftManager ? 'the' : 'your'} shifts and pay for this pay period`
+          : `${isPortalShiftManager ? 'The' : 'Your'} published shifts and pay for this pay period`}
+        actions={isCurrentView ? undefined : (
+          <LinkButton href="/portal/shifts" variant="secondary" size="sm">Back to Today</LinkButton>
+        )}
       />
 
-      <Card>
-        <CardBody className="flex items-center justify-between gap-3">
-          {previousPeriod ? (
-            <LinkButton href={periodHref(previousPeriod)} variant="secondary" size="sm">
-              Previous
-            </LinkButton>
-          ) : (
-            <Button type="button" variant="secondary" size="sm" disabled>Previous</Button>
-          )}
-
-          <div className="text-center">
-            <p className="text-sm font-semibold text-text">
-              {format(parseISO(period.period_start), 'd MMM')} - {format(parseISO(period.period_end), 'd MMM yyyy')}
-            </p>
-            <p className="text-xs text-text-muted">
-              {format(parseISO(`${period.year}-${String(period.month).padStart(2, '0')}-01`), 'MMMM yyyy')} payroll
-            </p>
+      {todoBanner && (
+        <Alert tone="info" role="status">
+          <p>{todoBanner}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {documentsToSign > 0 && (
+              <LinkButton href="/portal/documents" variant="secondary" size="sm">Open My Documents</LinkButton>
+            )}
+            {trainingDue > 0 && (
+              <LinkButton href="/portal/training" variant="secondary" size="sm">Open My Training</LinkButton>
+            )}
           </div>
+        </Alert>
+      )}
 
-          {nextPeriod ? (
-            <LinkButton href={periodHref(nextPeriod)} variant="secondary" size="sm">
-              Next
-            </LinkButton>
+      {isCurrentView && (
+        <Section
+          title="Upcoming"
+          description="Today and the next four weeks, including open shifts you can ask to work."
+        >
+          {shiftsFailed ? (
+            <Alert tone="danger">Your shifts could not be loaded. Refresh the page to try again.</Alert>
           ) : (
-            <Button type="button" variant="secondary" size="sm" disabled>Next</Button>
+            <>
+              {openShiftsFailed && (
+                <Alert tone="danger">Open shifts could not be loaded. Refresh the page to try again.</Alert>
+              )}
+              {upcoming.length === 0 ? noShiftsYet : <DayCards shifts={upcoming} viewer={viewer} />}
+            </>
           )}
-        </CardBody>
-      </Card>
-
-      {currentSummary && <PaySummaryCard current={currentSummary} />}
+        </Section>
+      )}
 
       <StaffNotesSection
         notes={staffNotesResult.ok ? staffNotesResult.notes : []}
@@ -783,147 +920,50 @@ export default async function MyShiftsPage({
         today={today}
       />
 
-      {shiftsFailed ? (
-        <Alert tone="danger">Your shifts could not be loaded. Refresh the page to try again.</Alert>
-      ) : dates.length === 0 ? (
-        <Card padding="none">
-          <Empty
-            size="sm"
-            icon="calendar"
-            title="No shifts for this period"
-            description="Check another period or wait for your manager to publish the rota."
-          />
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {dates.map(date => (
-            <Card key={date}>
-              <CardHeader
-                title={isToday(date) || isTomorrow(date) ? dateLabel(date) : formatDate(date)}
-                subtitle={isToday(date) || isTomorrow(date) ? formatDate(date) : undefined}
-                className={DAY_HEADER_CLASSES[isToday(date) ? 'today' : 'other']}
-              />
-              <ul className="divide-y divide-border">
-                {byDate[date].map(shift => {
-                  const isOwnShift = shift.employee_id === employee.employee_id;
-                  const isOtherStaffShift = isPortalShiftManager && !isOwnShift;
-                  const paidHours = calculatePaidHours(
-                    shift.start_time,
-                    shift.end_time,
-                    shift.unpaid_break_minutes,
-                    shift.is_overnight,
-                  );
-                  const premiumBadge = premiumBadgeLabel(shift);
-                  return (
-                    <li
-                      key={shift.id}
-                      className={cn('px-pad-card py-3', isOtherStaffShift && 'bg-surface-2 text-text-muted')}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          {isPortalShiftManager && (
-                            <p className={`mb-1 text-xs font-semibold ${isOwnShift ? 'text-primary' : 'text-text-muted'}`}>
-                              {isOwnShift ? 'You' : shift.employee_name ?? 'Staff member'}
-                            </p>
-                          )}
-                          {shift.name && (
-                            <p className={`text-sm font-semibold ${isOtherStaffShift ? 'text-text-muted' : 'text-text'}`}>
-                              {shift.name}
-                            </p>
-                          )}
-                          <p className={`text-sm font-medium ${isOtherStaffShift ? 'text-text-muted' : 'text-text'}`}>
-                            {formatTime12Hour(shift.start_time)} - {formatTime12Hour(shift.end_time)}
-                            {shift.is_overnight ? ' (+1)' : ''}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 mt-1">
-                            <Badge size="sm" className={isOtherStaffShift ? undefined : rotaDepartmentClasses(shift.department)}>
-                              {shift.department}
-                            </Badge>
-                            <span className={`text-xs ${isOtherStaffShift ? 'text-text-soft' : 'text-text-muted'}`}>
-                              {paidHours.toFixed(1)}h paid
-                            </span>
-                            {shift.unpaid_break_minutes > 0 && (
-                              <span className="text-xs text-text-soft">
-                                {shift.unpaid_break_minutes} min break
-                              </span>
-                            )}
-                            {premiumBadge ? (
-                              <Badge tone={shiftPremiumTone(isOtherStaffShift)} size="sm">
-                                {premiumBadge}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          {shift.notes && (
-                            <p className={`mt-1 text-xs ${isOtherStaffShift ? 'text-text-soft' : 'text-text-muted'}`}>
-                              {shift.notes}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      {isOwnShift && (
-                        <ShiftDecisionControls
-                          shiftId={shift.id}
-                          acceptanceStatus={shift.acceptance_status}
-                          acceptedAt={shift.acceptance_decided_at}
-                          autoAcceptReason={shift.auto_accept_reason}
-                          autoAcceptDeadline={autoAcceptDeadlineLabel(shift, now)}
-                        />
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </Card>
-          ))}
-        </div>
-      )}
+      <Section title="Pay Period" description="Your shifts and pay guidance for one pay period at a time.">
+        {periodNav}
+        {currentSummary && <PaySummaryCard current={currentSummary} />}
 
-      <Section
-        title="Open Shifts This Pay Period"
-        description="You can ask to work these shifts. A manager still needs to approve it."
-      >
-        {openShiftsFailed ? (
-          <Alert tone="danger">Open shifts could not be loaded. Refresh the page to try again.</Alert>
-        ) : (
+        {isCurrentView ? (
+          !shiftsFailed && earlier.length > 0 && (
+            <Accordion
+              variant="bordered"
+              size="sm"
+              items={[{
+                key: 'earlier',
+                title: `Earlier this pay period (${earlier.length} shift${earlier.length === 1 ? '' : 's'})`,
+                content: <DayCards shifts={earlier} viewer={viewer} />,
+              }]}
+            />
+          )
+        ) : shiftsFailed ? (
+          <Alert tone="danger">Your shifts could not be loaded. Refresh the page to try again.</Alert>
+        ) : periodShifts.length === 0 ? (
           <Card padding="none">
-            {openShifts.length === 0 ? (
-              <Empty size="sm" title="No open shifts for this period" />
-            ) : (
-              <ul className="divide-y divide-border">
-                {openShifts.map(shift => {
-                  const paidHours = calculatePaidHours(shift.start_time, shift.end_time, shift.unpaid_break_minutes, shift.is_overnight);
-                  const premiumBadge = premiumBadgeLabel(shift);
-                  return (
-                    <li key={shift.id} className="px-pad-card py-3">
-                      {/* Wraps so the request form drops below the shift details on a phone. */}
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-medium text-text">
-                            {formatFullDate(shift.shift_date)} · {formatTime12Hour(shift.start_time)} - {formatTime12Hour(shift.end_time)}
-                            {shift.is_overnight ? ' (+1)' : ''}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 mt-1">
-                            <Badge size="sm" className={rotaDepartmentClasses(shift.department)}>
-                              {shift.department}
-                            </Badge>
-                            <span className="text-xs text-text-muted">{paidHours.toFixed(1)}h paid</span>
-                            {premiumBadge ? (
-                              <Badge tone={shiftPremiumTone(false)} size="sm">
-                                {premiumBadge}
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </div>
-                        <OpenShiftRequestButton shiftId={shift.id} alreadyRequested={requestedOpenShiftIds.has(shift.id)} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <Empty
+              size="sm"
+              icon="calendar"
+              title="No shifts for this period"
+              description="Check another period or wait for your manager to publish the rota."
+            />
           </Card>
+        ) : (
+          <DayCards shifts={periodShifts} viewer={viewer} />
         )}
       </Section>
+
+      {!isCurrentView && (openShifts.length > 0 || openShiftsFailed) && (
+        <Section
+          title="Open Shifts This Pay Period"
+          description="You can ask to work these shifts. A manager still needs to approve it."
+        >
+          {openShiftsFailed ? (
+            <Alert tone="danger">Open shifts could not be loaded. Refresh the page to try again.</Alert>
+          ) : (
+            <DayCards shifts={openShifts} viewer={viewer} />
+          )}
+        </Section>
+      )}
 
       <Section
         title="Couldn't Work"

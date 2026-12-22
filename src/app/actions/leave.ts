@@ -21,7 +21,7 @@ import {
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { logAuditEvent } from '@/app/actions/audit';
 import { displayName } from '@/lib/employees/display-name';
-import { isCurrentStaff } from '@/lib/employees/current-staff';
+import { getPortalWorker } from '@/lib/portal/worker';
 import { loadRotaSettings } from '@/lib/rota/settings-loader';
 import {
   recordHolidayAuditOnly,
@@ -109,38 +109,31 @@ type EmployeeLeaveSettings = {
   holiday_allowance_days?: number | null;
 };
 
-// The employee record of the signed-in user, while they are current staff; null otherwise.
+// The employee record of the signed-in user, while they can use the portal; null otherwise.
 async function currentUserEmployeeId(): Promise<string | null> {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
-  if (!user) return null;
-  const { data, error } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-  if (error) console.error('[leave] Failed to load the employee record for self-service:', error);
-  return data && isCurrentStaff(data) ? data.employee_id : null;
+  try {
+    const worker = await getPortalWorker();
+    return worker?.employeeId ?? null;
+  } catch (error) {
+    console.error('[leave] Failed to load the employee record for self-service:', error);
+    return null;
+  }
 }
 
-// Returns true if the current session user IS the employee identified by employeeId
+// Returns true if the current session user IS the employee identified by employeeId. Resolved by
+// the shared portal resolver (src/lib/portal/worker.ts), so self-service admits exactly who the
+// portal admits: new starters included, and someone on notice whose last working day has passed
+// refused.
 async function isOwnEmployeeRecord(employeeId: string): Promise<boolean> {
-  const supabase = await createClient();
-  const { user } = await getCurrentUser();
-  if (!user) return false;
-  const { data, error } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('employee_id', employeeId)
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-  // A failed read already refuses (no record, no access); log it so a refusal caused by the
-  // database is visible on our side rather than looking like a permissions problem.
-  if (error) console.error('[leave] Failed to check the employee record for self-service:', error);
-  // Someone on notice whose last working day has passed has left, so self-service ends with it.
-  return data !== null && isCurrentStaff(data);
+  try {
+    const worker = await getPortalWorker();
+    return worker !== null && worker.employeeId === employeeId;
+  } catch (error) {
+    // A failed read already refuses (no record, no access); log it so a refusal caused by the
+    // database is visible on our side rather than looking like a permissions problem.
+    console.error('[leave] Failed to check the employee record for self-service:', error);
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -949,29 +942,25 @@ export async function cancelOwnLeaveRequest(
   const parsedRequestId = z.string().uuid().safeParse(requestId);
   if (!parsedRequestId.success) return { success: false, error: 'Only pending holiday requests can be cancelled' };
 
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { user } = await getCurrentUser();
   if (!user) return { success: false, error: 'You must be signed in to cancel a holiday request' };
 
-  const { data: employee, error: employeeError } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-
-  if (employeeError) {
-    console.error('[leave] Failed to load the employee for a cancellation:', {
-      code: employeeError.code,
-      message: employeeError.message,
-    });
+  let worker: Awaited<ReturnType<typeof getPortalWorker>>;
+  try {
+    worker = await getPortalWorker();
+  } catch (employeeError) {
+    console.error('[leave] Failed to load the employee for a cancellation:', employeeError);
     return { success: false, error: 'Could not cancel this holiday request. Please try again.' };
   }
-  if (!employee?.employee_id || !isCurrentStaff(employee)) {
+  if (!worker) {
     return { success: false, error: 'Your account is not linked to an active employee profile' };
   }
+  const employee = { employee_id: worker.employeeId };
 
-  const { data: deletedRequest, error } = await supabase
+  // The service role, filtered to the signed-in worker's own pending request: the worker comes
+  // from the session, never from the browser.
+  const admin = createAdminClient();
+  const { data: deletedRequest, error } = await admin
     .from('leave_requests')
     .delete()
     .eq('id', parsedRequestId.data)

@@ -16,7 +16,7 @@ import { sendEmail } from '@/lib/email/emailService';
 import { formatDate, formatDateInLondon, parseLondonDateTimeLocal } from '@/lib/dateUtils';
 import { hasPremium } from '@/lib/rota/pay-calculator';
 import { clearPayrollApprovalsForDate, payrollApprovalNotClearedWarning } from '@/lib/rota/payroll-approval-invalidation';
-import { isInsideAcceptanceCutoff, isInsideLatePublishGrace } from '@/lib/rota/acceptance-cutoff';
+import { isInsideAcceptanceCutoff, isInsideLatePublishGrace, shiftStartInstant } from '@/lib/rota/acceptance-cutoff';
 import { resolveRotaManagerEmail } from '@/lib/rota/manager-email';
 import {
   buildOpenShiftRequestManagerEmailHtml,
@@ -44,6 +44,7 @@ import { validateShiftRejectionReason } from '@/lib/rota/shift-rejection-validat
 import { settleRotaEmailLogWrite } from '@/lib/rota/email-log';
 import { displayName } from '@/lib/employees/display-name';
 import { isCurrentStaff, isPastLastWorkingDay } from '@/lib/employees/current-staff';
+import { lookupPortalWorker, type PortalWorkerEmployee } from '@/lib/portal/worker';
 import { shiftAfterLastWorkingDayRefusal } from '@/lib/rota/last-working-day-guard';
 import { shiftWithoutRightToWorkRefusal } from '@/lib/rota/right-to-work-guard';
 import { loadRightToWorkVerdicts, loadRightToWorkVerdictsByIds } from '@/lib/employees/right-to-work-loader';
@@ -813,35 +814,17 @@ async function getOpenShiftRequestDayContext(
   }));
 }
 
-type OwnPortalEmployee = {
-  employee_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  preferred_name: string | null;
-  email_address: string | null;
-  status: string;
-  employment_end_date: string | null;
-};
+type OwnPortalEmployee = PortalWorkerEmployee;
 
 /**
- * The signed-in member of staff, or null. Someone on notice whose last working day has
- * passed has left, so the portal's shift actions refuse them as they would a former employee.
+ * The signed-in member of staff, or null. Resolved by the shared portal resolver
+ * (src/lib/portal/worker.ts), so these actions admit exactly who the portal pages admit:
+ * new starters included, and someone on notice whose last working day has passed refused as
+ * a former employee would be.
  */
-async function getOwnPortalEmployee(supabase: Awaited<ReturnType<typeof createClient>>, employeeId?: string): Promise<OwnPortalEmployee | null> {
-  const { user } = await getCurrentUser();
-  if (!user) return null;
-
-  let query = supabase
-    .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name, email_address, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation']);
-
-  if (employeeId) query = query.eq('employee_id', employeeId);
-
-  const { data } = await query.maybeSingle();
-  const employee = data as OwnPortalEmployee | null;
-  return employee && isCurrentStaff(employee) ? employee : null;
+async function getOwnPortalEmployee(): Promise<OwnPortalEmployee | null> {
+  const found = await lookupPortalWorker();
+  return found.kind === 'worker' ? found.employee : null;
 }
 
 async function recordCalendarCancellation(
@@ -2405,84 +2388,6 @@ async function reassignShift(
   return { success: true, data: data as RotaShift };
 }
 
-// ---------------------------------------------------------------------------
-// Get shifts for a specific employee across published weeks
-// ---------------------------------------------------------------------------
-
-async function getEmployeeShifts(
-  employeeId: string,
-  fromDate: string,
-  toDate: string,
-): Promise<{ success: true; data: RotaShift[] } | { success: false; error: string }> {
-  const supabase = await createClient();
-
-  const { user } = await getCurrentUser();
-  if (!user) return { success: false, error: 'Unauthorized' };
-
-  const canView = await checkUserPermission('rota', 'view');
-  if (!canView) {
-    const { data: ownRecord } = await supabase
-      .from('employees')
-      .select('employee_id, status, employment_end_date')
-      .eq('employee_id', employeeId)
-      .eq('auth_user_id', user.id)
-      .in('status', ['Active', 'Started Separation'])
-      .maybeSingle();
-    if (!ownRecord || !isCurrentStaff(ownRecord)) return { success: false, error: 'Permission denied' };
-  }
-
-  // Read from the published snapshot — only what was explicitly published is visible to staff
-  const { data, error } = await supabase
-    .from('rota_published_shifts')
-    .select('*')
-    .eq('employee_id', employeeId)
-    .eq('status', 'scheduled')
-    .or('acceptance_status.is.null,acceptance_status.in.(pending,accepted,auto_accepted)')
-    .gte('shift_date', fromDate)
-    .lte('shift_date', toDate)
-    .order('shift_date')
-    .order('start_time');
-
-  if (error) return { success: false, error: error.message };
-  return { success: true, data: (data ?? []) as RotaShift[] };
-}
-
-// ---------------------------------------------------------------------------
-// Open shifts visible to staff on the portal (published weeks only)
-// ---------------------------------------------------------------------------
-
-async function getOpenShiftsForPortal(
-  fromDate: string,
-  toDate: string,
-): Promise<{ success: true; data: RotaShift[] } | { success: false; error: string }> {
-  const supabase = await createClient();
-
-  const { user } = await getCurrentUser();
-  if (!user) return { success: false, error: 'Unauthorized' };
-
-  const { data: ownRecord } = await supabase
-    .from('employees')
-    .select('employee_id, status, employment_end_date')
-    .eq('auth_user_id', user.id)
-    .in('status', ['Active', 'Started Separation'])
-    .maybeSingle();
-  if (!ownRecord || !isCurrentStaff(ownRecord)) return { success: false, error: 'Permission denied' };
-
-  // Read from the published snapshot — only what was explicitly published is visible to staff
-  const { data, error } = await supabase
-    .from('rota_published_shifts')
-    .select('*')
-    .eq('is_open_shift', true)
-    .eq('status', 'scheduled')
-    .gte('shift_date', fromDate)
-    .lte('shift_date', toDate)
-    .order('shift_date')
-    .order('start_time');
-
-  if (error) return { success: false, error: error.message };
-  return { success: true, data: (data ?? []) as RotaShift[] };
-}
-
 const PortalShiftDecisionSchema = z.object({
   shiftId: z.string().uuid(),
 });
@@ -2497,9 +2402,26 @@ const PortalOpenShiftRequestSchema = z.object({
   note: z.string().max(500).nullable().optional(),
 });
 
+/** Told to someone whose decision lost a race with another decision on the same shift. */
+const SHIFT_DECISION_CHANGED_MESSAGE =
+  'This shift changed while you were looking at it, so nothing was saved. Refresh the page to see where it stands now.';
+
+/**
+ * Narrow an update to the acceptance status the action read, so a decision made in between
+ * (another tab, a manager, the auto-accept cron) is never overwritten. A null status needs
+ * `is null`: `eq` never matches a null.
+ */
+function whereAcceptanceStill<Q extends { eq: (column: string, value: string) => Q; is: (column: string, value: null) => Q }>(
+  query: Q,
+  expected: string | null,
+): Q {
+  return expected === null ? query.is('acceptance_status', null) : query.eq('acceptance_status', expected);
+}
+
 async function setPublishedAndLiveAcceptance(
   shiftId: string,
   employeeId: string,
+  expectedStatus: string | null,
   acceptance: ReturnType<typeof initialAcceptanceForShift> | {
     acceptance_status: ShiftAcceptanceStatus;
     acceptance_decided_at: string;
@@ -2519,15 +2441,19 @@ async function setPublishedAndLiveAcceptance(
     auto_accept_warning_sent_at: acceptance.auto_accept_warning_sent_at ?? null,
   };
 
-  const { data, error: publishedUpdateError } = await admin
-    .from('rota_published_shifts')
-    .update(updatePayload)
-    .eq('id', shiftId)
-    .eq('employee_id', employeeId)
+  const { data, error: publishedUpdateError } = await whereAcceptanceStill(
+    admin
+      .from('rota_published_shifts')
+      .update(updatePayload)
+      .eq('id', shiftId)
+      .eq('employee_id', employeeId),
+    expectedStatus,
+  )
     .select('*')
     .maybeSingle();
 
   if (publishedUpdateError) return { data: null, error: publishedUpdateError.message };
+  // Nothing matched: the shift was read a moment ago, so it has changed since.
   if (!data) return { data: null, error: null };
 
   const { error: liveUpdateError } = await admin
@@ -2553,9 +2479,8 @@ export async function acceptPortalShift(shiftId: string): Promise<
   const parsed = PortalShiftDecisionSchema.safeParse({ shiftId });
   if (!parsed.success) return { success: false, error: 'Invalid shift' };
 
-  const supabase = await createClient();
   const { user } = await getCurrentUser();
-  const employee = await getOwnPortalEmployee(supabase);
+  const employee = await getOwnPortalEmployee();
   if (!employee) return { success: false, error: 'Unauthorized' };
 
   const admin = createAdminClient();
@@ -2600,9 +2525,14 @@ export async function acceptPortalShift(shiftId: string): Promise<
         auto_accept_warning_sent_at: null,
       };
 
-  const updated = await setPublishedAndLiveAcceptance(parsed.data.shiftId, employee.employee_id, nextAcceptance);
+  const updated = await setPublishedAndLiveAcceptance(
+    parsed.data.shiftId,
+    employee.employee_id,
+    (shift.acceptance_status as string | null) ?? null,
+    nextAcceptance,
+  );
   if (updated.error) return { success: false, error: updated.error };
-  if (!updated.data) return { success: false, error: 'Shift not found' };
+  if (!updated.data) return { success: false, error: SHIFT_DECISION_CHANGED_MESSAGE };
 
   void logAuditEvent({
     user_id: user?.id,
@@ -2654,9 +2584,8 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
     return { success: false, error: rejectionReason.error };
   }
 
-  const supabase = await createClient();
   const { user } = await getCurrentUser();
-  const employee = await getOwnPortalEmployee(supabase);
+  const employee = await getOwnPortalEmployee();
   if (!user || !employee) return { success: false, error: 'Unauthorized' };
 
   const admin = createAdminClient();
@@ -2686,7 +2615,7 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
   const withinGrace = isInsideLatePublishGrace(shift as LatePublishGraceShift, now);
 
   if (insideCutoff && !withinGrace) {
-    const updated = await setPublishedAndLiveAcceptance(parsed.data.shiftId, employee.employee_id, {
+    const updated = await setPublishedAndLiveAcceptance(parsed.data.shiftId, employee.employee_id, (shift.acceptance_status as string | null) ?? null, {
       acceptance_status: 'auto_accepted',
       acceptance_decided_at: rejectedAt,
       acceptance_decided_by: employee.employee_id,
@@ -2695,7 +2624,7 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
       auto_accept_warning_sent_at: null,
     });
     if (updated.error) return { success: false, error: updated.error };
-    if (!updated.data) return { success: false, error: 'Shift not found' };
+    if (!updated.data) return { success: false, error: SHIFT_DECISION_CHANGED_MESSAGE };
 
     await recordShiftReliabilityEvent({
       eventType: 'late_shift_rejection_attempt',
@@ -2735,8 +2664,6 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
     };
   }
 
-  await recordCalendarCancellation(admin, shift as Parameters<typeof recordCalendarCancellation>[1], 'Rejected by staff');
-
   const openPayload = {
     employee_id: null,
     is_open_shift: true,
@@ -2749,15 +2676,24 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
     published_at: rejectedAt,
   };
 
-  const { data: updated, error: publishedUpdateError } = await admin
-    .from('rota_published_shifts')
-    .update(openPayload)
-    .eq('id', parsed.data.shiftId)
-    .eq('employee_id', employee.employee_id)
+  const { data: updated, error: publishedUpdateError } = await whereAcceptanceStill(
+    admin
+      .from('rota_published_shifts')
+      .update(openPayload)
+      .eq('id', parsed.data.shiftId)
+      .eq('employee_id', employee.employee_id),
+    (shift.acceptance_status as string | null) ?? null,
+  )
     .select('*')
     .maybeSingle();
 
   if (publishedUpdateError) return { success: false, error: publishedUpdateError.message };
+  // Another decision got in first (accepted in another tab, or auto-accepted). The live rota
+  // is left alone, so the shift stays as that decision left it.
+  if (!updated) return { success: false, error: SHIFT_DECISION_CHANGED_MESSAGE };
+
+  // Only once the shift really is theirs to give up: the calendar feed drops it from their diary.
+  await recordCalendarCancellation(admin, shift as Parameters<typeof recordCalendarCancellation>[1], 'Rejected by staff');
 
   const draftReopened = await settleWrite(
     admin
@@ -2881,9 +2817,8 @@ export async function requestOpenShift(input: z.infer<typeof PortalOpenShiftRequ
   const parsed = PortalOpenShiftRequestSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: 'Invalid shift request' };
 
-  const supabase = await createClient();
   const { user } = await getCurrentUser();
-  const employee = await getOwnPortalEmployee(supabase);
+  const employee = await getOwnPortalEmployee();
   if (!user || !employee) return { success: false, error: 'Unauthorized' };
 
   const admin = createAdminClient();
@@ -2897,6 +2832,11 @@ export async function requestOpenShift(input: z.infer<typeof PortalOpenShiftRequ
 
   if (shiftError) return { success: false, error: shiftError.message };
   if (!shift) return { success: false, error: 'Open shift not found' };
+
+  // A shift that has already started cannot be picked up, so it is never asked for.
+  if (shiftStartInstant(shift.shift_date as string, shift.start_time as string).getTime() <= Date.now()) {
+    return { success: false, error: 'This shift has already started, so it can no longer be requested.' };
+  }
 
   // A manager could not approve it (src/lib/rota/last-working-day-guard.ts), so it is never asked.
   if (isPastLastWorkingDay(employee, shift.shift_date as string)) {
