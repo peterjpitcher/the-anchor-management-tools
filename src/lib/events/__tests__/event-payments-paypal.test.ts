@@ -286,7 +286,38 @@ describe('capturing the PayPal order for an event booking', () => {
 
     const result = await captureEventPayPalOrderByBookingId(db.client, { bookingId: BOOKING, orderId: ORDER })
 
-    expect(result).toEqual({ state: 'blocked', reason: 'capture_amount_mismatch' })
+    expect(result).toMatchObject({ state: 'manual_review', bookingId: BOOKING, paymentId: 'payment-1', reason: 'capture_amount_mismatch' })
+    expect(db.rpcCalls).toHaveLength(0)
+    const update = db.calls.find((call) => call.table === 'payments' && call.action === 'update')
+    expect(update?.payload).toMatchObject({ paypal_capture_id: 'CAPTURE-1', metadata: { capture_status: 'MISMATCH', capture_status_reason: 'capture_amount_mismatch', captured_amount: 8 } })
+    expect(update?.payload).not.toHaveProperty('status')
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringContaining('did not match the booking'),
+      expect.objectContaining({ metadata: expect.objectContaining({ bookingId: BOOKING, captureId: 'CAPTURE-1', capturedAmount: 8 }) }),
+    )
+  })
+
+  it('sends a capture for another booking reference to manual review and keeps the capture id', async () => {
+    const db = database()
+    paypal.getPayPalOrder.mockResolvedValueOnce(paypalOrder())
+    paypal.capturePayPalPayment.mockResolvedValueOnce({ transactionId: 'CAPTURE-1', status: 'COMPLETED', captureStatus: 'COMPLETED', amount: '80.00', currency: 'GBP', customId: 'event_booking:someone-else' })
+
+    const result = await captureEventPayPalOrderByBookingId(db.client, { bookingId: BOOKING, orderId: ORDER })
+
+    expect(result).toMatchObject({ state: 'manual_review', reason: 'capture_reference_mismatch' })
+    expect(db.rpcCalls).toHaveLength(0)
+    const update = db.calls.find((call) => call.table === 'payments' && call.action === 'update')
+    expect(update?.payload).toMatchObject({ paypal_capture_id: 'CAPTURE-1', metadata: { capture_status: 'MISMATCH' } })
+    expect(log.error).toHaveBeenCalled()
+  })
+
+  it('never confirms on a stored mismatched capture when the capture is called again', async () => {
+    const db = database({ payment: { id: 'payment-1', paypal_order_id: ORDER, paypal_capture_id: 'CAPTURE-1', amount: 80, currency: 'GBP', status: 'pending', metadata: { capture_status: 'MISMATCH' } } })
+
+    const result = await captureEventPayPalOrderByBookingId(db.client, { bookingId: BOOKING, orderId: ORDER })
+
+    expect(result).toMatchObject({ state: 'manual_review', reason: 'capture_mismatch_pending_review' })
+    expect(paypal.capturePayPalPayment).not.toHaveBeenCalled()
     expect(db.rpcCalls).toHaveLength(0)
   })
 
