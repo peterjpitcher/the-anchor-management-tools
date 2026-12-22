@@ -1,3 +1,5 @@
+import type { CampaignOutcome } from '@/lib/email/marketing/campaign-outcome'
+
 /**
  * B2B marketing email domain types.
  *
@@ -535,6 +537,13 @@ export interface MarketingCampaignStats {
   }
 
   engagement: MarketingCampaignEngagement
+
+  /**
+   * The explicit outcome (Completed as planned, All excluded, Held, Partial, Failed and the
+   * not-yet-closed states) with the reconciliation of addressed against every status. See
+   * `src/lib/email/marketing/campaign-outcome.ts`.
+   */
+  outcome: CampaignOutcome
 }
 
 /**

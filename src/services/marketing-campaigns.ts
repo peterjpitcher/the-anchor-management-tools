@@ -12,6 +12,7 @@ import {
   type MarketingClickRow,
 } from '@/lib/email/marketing/attribution'
 import { toCampaignConversions } from '@/lib/email/marketing/conversion-ledger'
+import { deriveCampaignOutcome } from '@/lib/email/marketing/campaign-outcome'
 import { provisionCampaignLinks } from '@/lib/email/marketing/links'
 import { collectDestinationUrls, renderCampaignText } from '@/lib/email/marketing/render'
 import { resolvePromotedEventId } from '@/lib/email/marketing/promoted-event'
@@ -1216,7 +1217,7 @@ export type CampaignStatsSubject = Pick<MarketingCampaign, 'id' | 'audienceType'
  * Everything `getCampaignStats` returns except conversions, which cost two further reads per
  * campaign and are not needed by the weekly insights report.
  */
-export type CampaignDeliveryStats = Omit<MarketingCampaignStats, 'engagement'> & {
+export type CampaignDeliveryStats = Omit<MarketingCampaignStats, 'engagement' | 'outcome'> & {
   engagement: ClickEngagement
 }
 
@@ -1311,8 +1312,21 @@ export async function getCampaignStats(id: string): Promise<MarketingCampaignSta
   const stats = (await readCampaignDeliveryStats(supabase, [campaign])).get(id)
   if (!stats) throw new Error('Campaign statistics could not be read')
   const conversions = await fetchCampaignConversions(supabase, campaign)
+  const outcome = deriveCampaignOutcome({
+    campaignStatus: campaign.status,
+    kind: campaign.kind,
+    recipients: stats.recipients,
+    sent: stats.sent,
+    failed: stats.failed,
+    needsReview: stats.needsReview,
+    pending: stats.pending,
+    sendingNow: stats.sendingNow,
+    skipped: stats.skipped,
+    skippedByReason: stats.skippedByReason,
+    approvedForecast: campaign.approvedRecipientCount,
+  })
 
-  return { ...stats, engagement: { ...stats.engagement, ...conversions } }
+  return { ...stats, engagement: { ...stats.engagement, ...conversions }, outcome }
 }
 
 /**

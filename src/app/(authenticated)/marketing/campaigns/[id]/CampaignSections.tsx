@@ -178,6 +178,19 @@ export async function CampaignResults({
 
   return (
     <>
+      {/* The explicit outcome with its counts, so a campaign that sent nobody can never read
+          as a quiet success (Email 2027 brief, A04). */}
+      <Alert
+        tone={stats.outcome.tone}
+        role={stats.outcome.alert ? 'alert' : 'status'}
+        title={`Outcome: ${stats.outcome.label}`}
+      >
+        <p>{stats.outcome.summary}</p>
+        {stats.outcome.alert && (
+          <p className="mt-1">Needs attention: {stats.outcome.alertReasons.join('; ')}.</p>
+        )}
+      </Alert>
+
       <StatGrid columns={4}>
         <Stat label="Recipients" value={stats.recipients} />
         <Stat label="Sent" value={stats.sent} />
