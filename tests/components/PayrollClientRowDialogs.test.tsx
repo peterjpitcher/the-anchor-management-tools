@@ -82,7 +82,8 @@ describe('PayrollClient row dialogs', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
 
     await waitFor(() => {
-      expect(updatePayrollRowTimes).toHaveBeenCalledWith('session-1', 'employee-1', '2026-07-05', '16:00', '23:00', 2026, 7)
+      // A rota row also sends the "pay time outside rota hours" choice (unticked by default).
+      expect(updatePayrollRowTimes).toHaveBeenCalledWith('session-1', 'employee-1', '2026-07-05', '16:00', '23:00', 2026, 7, false)
     })
   })
 

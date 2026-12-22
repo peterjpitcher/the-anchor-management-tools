@@ -85,7 +85,7 @@ describe('Settings and label mutation guards', () => {
     })
 
     const fetchMaybeSingle = vi.fn().mockResolvedValue({
-      data: { id: 'label-1', name: 'VIP', color: '#FFFFFF' },
+      data: { id: '3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a', name: 'VIP', color: '#FFFFFF' },
       error: null,
     })
     const fetchEq = vi.fn().mockReturnValue({ maybeSingle: fetchMaybeSingle })
@@ -108,9 +108,10 @@ describe('Settings and label mutation guards', () => {
       }),
     })
 
-    const result = await updateCustomerLabel('label-1', { name: 'Regular' })
+    const result = await updateCustomerLabel('3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a', { name: 'Regular' })
 
     expect(result).toEqual({ error: 'Customer label not found' })
+    expect(updateMaybeSingle).toHaveBeenCalled()
   })
 
   it('returns api-key-not-found when revoke update affects no rows after prefetch', async () => {

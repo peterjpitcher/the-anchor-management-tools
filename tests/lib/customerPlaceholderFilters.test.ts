@@ -33,7 +33,12 @@ describe('placeholder customers are filtered out', () => {
   })
 
   it('the customer insights treat placeholders as excluded records', () => {
-    expect(source('src/lib/analytics/customer-insights.ts')).toContain("'is_placeholder.eq.true'")
+    const insights = source('src/lib/analytics/customer-insights.ts')
+    // Read as excluded ids, so their bookings are left out too...
+    expect(insights).toContain(".eq('is_placeholder', true)")
+    // ...and kept off the total and the new-customer figures, as the list does.
+    const filtered = customerQueries(insights).filter((chain) => chain.includes(".eq('is_placeholder', false)"))
+    expect(filtered.length).toBeGreaterThanOrEqual(3)
   })
 
   it('anonymising a deleted, erased or merged customer marks it a placeholder', () => {

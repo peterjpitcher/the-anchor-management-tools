@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { formatPhoneForStorage, generatePhoneVariants } from '@/lib/utils'
+import { findOldestCustomerByPhone } from '@/lib/customers/phone-match'
 
 const CustomerLookupQuerySchema = z.object({
   phone: z.string().trim().min(5).max(32),
@@ -187,34 +188,22 @@ async function lookup(
       .filter((value): value is string => Boolean(value))
 
     const supabase = createAdminClient()
-    const { data: canonicalData, error: canonicalError } = await supabase.from('customers')
-      .select('id, first_name, last_name, email, mobile_number, mobile_e164, created_at')
-      .in('mobile_e164', mobileE164Variants)
-      .order('created_at', { ascending: false })
-      .limit(1)
 
-    if (canonicalError) {
+    // The oldest record wins when a number sits on more than one customer, the same rule the
+    // app's own duplicate check uses (findOldestCustomerByPhone). This used to pick the newest,
+    // so the website and the app could name different people for one number.
+    let matchedCustomer: CustomerLookupRow | null
+    try {
+      matchedCustomer = await findOldestCustomerByPhone(supabase, {
+        e164Values: mobileE164Variants,
+        legacyValues: uniqueVariants,
+      })
+    } catch {
       return createErrorResponse('Failed to look up customer', 'DATABASE_ERROR', 500)
     }
 
-    const canonicalCustomer = ((canonicalData || [])[0] || null) as CustomerLookupRow | null
-    if (canonicalCustomer) {
-      return createApiResponse(toLookupPayload(canonicalCustomer, normalizedPhone), 200, NO_STORE, undefined, 'private')
-    }
-
-    const { data: legacyData, error: legacyError } = await supabase.from('customers')
-      .select('id, first_name, last_name, email, mobile_number, mobile_e164, created_at')
-      .in('mobile_number', uniqueVariants)
-      .order('created_at', { ascending: false })
-      .limit(1)
-
-    if (legacyError) {
-      return createErrorResponse('Failed to look up customer', 'DATABASE_ERROR', 500)
-    }
-
-    const legacyCustomer = ((legacyData || [])[0] || null) as CustomerLookupRow | null
-    if (legacyCustomer) {
-      return createApiResponse(toLookupPayload(legacyCustomer, normalizedPhone), 200, NO_STORE, undefined, 'private')
+    if (matchedCustomer) {
+      return createApiResponse(toLookupPayload(matchedCustomer, normalizedPhone), 200, NO_STORE, undefined, 'private')
     }
 
     // Legacy fallback: recover known customer context from older private bookings.

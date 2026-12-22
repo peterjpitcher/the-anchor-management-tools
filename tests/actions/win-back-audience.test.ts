@@ -112,13 +112,13 @@ vi.mock('next/cache', () => ({
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({
-    auth: {
-      getUser: vi.fn(async () => ({
-        data: { user: { id: 'staff-user', email: 'staff@example.com' } },
-        error: null,
-      })),
-    },
+  createClient: vi.fn(async () => ({})),
+}))
+
+vi.mock('@/lib/supabase/current-user', () => ({
+  getCurrentUser: vi.fn(async () => ({
+    user: { id: 'staff-user', email: 'staff@example.com' },
+    error: null,
   })),
 }))
 
@@ -135,22 +135,26 @@ vi.mock('@/app/actions/audit', async (importOriginal) => ({
   logAuditEvent: vi.fn(async () => undefined),
 }))
 
-vi.mock('@/lib/sms/bulk', () => ({
-  sendBulkSms: vi.fn(async () => ({ success: true, sent: 0, failed: 0 })),
-  getSmartFirstName: vi.fn((name: string) => name),
+vi.mock('@/lib/unified-job-queue', () => ({
+  jobQueue: { enqueue: vi.fn() },
 }))
 
 import { sendWinBackCampaign } from '@/app/actions/customers'
-import { sendBulkSms } from '@/lib/sms/bulk'
+import { jobQueue } from '@/lib/unified-job-queue'
+import { checkUserPermission } from '@/app/actions/rbac'
 
-const mockedSendBulkSms = sendBulkSms as unknown as Mock
+const mockedEnqueue = jobQueue.enqueue as unknown as Mock
+const mockedCheckUserPermission = checkUserPermission as unknown as Mock
 
 const MESSAGE = 'We miss you at The Anchor. Pop in this week for a warm welcome.'
 
 describe('sendWinBackCampaign audience paging', () => {
   beforeEach(() => {
-    mockedSendBulkSms.mockClear()
-    mockedSendBulkSms.mockResolvedValue({ success: true, sent: SCORE_ROW_COUNT, failed: 0 })
+    mockedEnqueue.mockReset()
+    let jobCounter = 0
+    mockedEnqueue.mockImplementation(async () => ({ success: true, jobId: `job-${jobCounter++}` }))
+    mockedCheckUserPermission.mockReset()
+    mockedCheckUserPermission.mockResolvedValue(true)
     scoreRanges.length = 0
     readFailure.message = null
   })
@@ -164,10 +168,10 @@ describe('sendWinBackCampaign audience paging', () => {
 
     expect(result.error).toBeUndefined()
     expect(result.count).toBe(SCORE_ROW_COUNT)
-    expect(mockedSendBulkSms).not.toHaveBeenCalled()
+    expect(mockedEnqueue).not.toHaveBeenCalled()
   })
 
-  it('sends to every matching customer, not the first 1,000', async () => {
+  it('queues every matching customer in batches inside the bulk SMS limit', async () => {
     const result = await sendWinBackCampaign({
       inactiveSinceMonths: 1,
       message: MESSAGE,
@@ -175,11 +179,52 @@ describe('sendWinBackCampaign audience paging', () => {
 
     expect(result.error).toBeUndefined()
     expect(result.count).toBe(SCORE_ROW_COUNT)
-    expect(mockedSendBulkSms).toHaveBeenCalledTimes(1)
+    expect(result.queued).toBe(SCORE_ROW_COUNT)
+    expect(mockedEnqueue).toHaveBeenCalledTimes(Math.ceil(SCORE_ROW_COUNT / 50))
 
-    const recipients = mockedSendBulkSms.mock.calls[0][0].customerIds as string[]
+    const recipients = mockedEnqueue.mock.calls.flatMap((call) => {
+      expect(call[0]).toBe('send_bulk_sms')
+      const batch = call[1].customerIds as string[]
+      expect(batch.length).toBeLessThanOrEqual(50)
+      return batch
+    })
     expect(recipients).toHaveLength(SCORE_ROW_COUNT)
     expect(new Set(recipients).size).toBe(SCORE_ROW_COUNT)
+  })
+
+  it('uses the same job keys when the same campaign is sent twice', async () => {
+    await sendWinBackCampaign({ inactiveSinceMonths: 1, message: MESSAGE })
+    const firstKeys = mockedEnqueue.mock.calls.map((call) => call[2].unique)
+    mockedEnqueue.mockClear()
+    await sendWinBackCampaign({ inactiveSinceMonths: 1, message: MESSAGE })
+    const secondKeys = mockedEnqueue.mock.calls.map((call) => call[2].unique)
+
+    expect(firstKeys.length).toBeGreaterThan(0)
+    expect(new Set(firstKeys).size).toBe(firstKeys.length)
+    expect(secondKeys).toEqual(firstKeys)
+  })
+
+  it('leaves out customers with a recorded marketing SMS refusal', async () => {
+    const refusedIndex = 3
+    const original = scoreRows[refusedIndex].customer as Record<string, unknown>
+    scoreRows[refusedIndex].customer = { ...original, marketing_sms_opted_out_at: '2026-01-01T00:00:00Z' }
+    try {
+      const result = await sendWinBackCampaign({ inactiveSinceMonths: 1, message: MESSAGE, dryRun: true })
+      expect(result.count).toBe(SCORE_ROW_COUNT - 1)
+    } finally {
+      scoreRows[refusedIndex].customer = original
+    }
+  })
+
+  it('needs the marketing send permission', async () => {
+    mockedCheckUserPermission.mockImplementation(async (module: string, action: string) =>
+      !(module === 'messages' && action === 'send_marketing')
+    )
+
+    const result = await sendWinBackCampaign({ inactiveSinceMonths: 1, message: MESSAGE, dryRun: true })
+
+    expect(result.error).toBe('Insufficient permissions')
+    expect(mockedCheckUserPermission).toHaveBeenCalledWith('messages', 'send_marketing', 'staff-user')
   })
 
   it('asks for a second page whenever the first one comes back full', async () => {
@@ -198,6 +243,6 @@ describe('sendWinBackCampaign audience paging', () => {
 
     expect(result.error).toBe('Failed to fetch inactive customers')
     expect(result.count).toBeUndefined()
-    expect(mockedSendBulkSms).not.toHaveBeenCalled()
+    expect(mockedEnqueue).not.toHaveBeenCalled()
   })
 })
