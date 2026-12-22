@@ -1,3 +1,4 @@
+import type { ContractOutOfDate } from '@/lib/private-bookings/contract-terms'
 export type BookingStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'
 export type BookingLayout = 'seated' | 'standing' | 'mixed'
 export type FinalDetailsStatus = 'not_requested' | 'requested' | 'complete' | 'incomplete' | 'overdue' | 'manager_reviewed'
@@ -337,6 +338,13 @@ export interface PrivateBookingWithDetails extends PrivateBooking {
    * and must not be shown.
    */
   pricing_hidden?: boolean
+  /**
+   * Only with pricing_hidden: whether the contract the customer holds is out of date, worked out
+   * on the server from the booking before its money was removed (the stripped prices would make
+   * every priced contract look changed). No amounts, only which terms changed. Undefined when
+   * pricing is visible: the page works it out itself then.
+   */
+  contract_stale?: ContractOutOfDate | null
   /**
    * Set by the list query when this booking's invoice link is broken (payment-ledger.ts): its
    * balance cannot be worked out, and the row says so instead of the whole list failing.

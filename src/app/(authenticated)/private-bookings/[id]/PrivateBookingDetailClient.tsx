@@ -716,10 +716,13 @@ export default function PrivateBookingDetailClient({
   // Contract or food agreement still unsigned with the event 14 days away or less. A warning
   // only: the signing panel lower down has the actions.
   // BK-154: a contract sent or accepted before the booking changed no longer says what it says.
-  const contractStale = contractOutOfDate(
-    { ...booking, date_tbd: isDateTbd },
-    items as unknown as ContractTermsItem[],
-  );
+  // Without view_pricing the prices were stripped, so the server worked this out before it did.
+  const contractStale = booking.pricing_hidden === true
+    ? booking.contract_stale ?? null
+    : contractOutOfDate(
+        { ...booking, date_tbd: isDateTbd },
+        items as unknown as ContractTermsItem[],
+      );
   const paperwork = paperworkWarning(
     { ...booking, date_tbd: isDateTbd, contract_out_of_date: contractStale !== null },
     getTodayIsoDate(),
@@ -950,8 +953,8 @@ export default function PrivateBookingDetailClient({
       {pricingVisible && refundOwed > 0 && (
         <Alert tone="warning" title={`Refund owed: ${formatMoney(refundOwed)}`}>
           <p>
-            The cancellation told the guest they&apos;d get {formatMoney(toNumber(booking.refund_due_amount))} back
-            {booking.refund_due_by ? ` by ${formatDateFull(booking.refund_due_by)}` : ''}.
+            Refunds on this booking should total {formatMoney(toNumber(booking.refund_due_amount))}
+            {booking.refund_due_by ? ` by ${formatDateFull(booking.refund_due_by)}` : ''}, as the cancellation promised.
             {refundTotals.totalRefunded > 0 ? ` ${formatMoney(refundTotals.totalRefunded)} has been refunded so far.` : ''}
             {refundTotals.totalPending > 0 ? ` ${formatMoney(refundTotals.totalPending)} is waiting on PayPal.` : ''}
             {depositPaidAfterCancellation ? ' The deposit was paid through PayPal after the booking was cancelled.' : ''}

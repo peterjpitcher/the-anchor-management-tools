@@ -241,6 +241,19 @@ describe('getPrivateBookingCancellationOutcome', () => {
     expect(outcome.refund_amount).toBe(190)
   })
 
+  it('reports the refunds already made, so the refund owed can be measured against every refund', async () => {
+    mockSupabase({
+      booking: { deposit_amount: 250, deposit_paid_date: '2026-01-10', event_date: '2099-06-01' },
+      payments: [],
+      refunds: [{ amount: 100 }],
+    })
+
+    const outcome = await getPrivateBookingCancellationOutcome('booking-part-refunded-100')
+
+    expect(outcome.refund_amount).toBe(142.5)
+    expect(outcome.refunds_already_made).toBe(100)
+  })
+
   it('returns gm_review_required when deposit paid within 30 days (retention is a manager decision, SOP §14)', async () => {
     mockSupabase({
       booking: { deposit_amount: 150, deposit_paid_date: '2026-01-10' },

@@ -8,6 +8,8 @@
  * the browser is a second guard and not the only one. Pure, with no server imports.
  */
 import type { PrivateBookingItem, PrivateBookingWithDetails } from '@/types/private-bookings'
+import { contractOutOfDate, type ContractTermsItem } from '@/lib/private-bookings/contract-terms'
+import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection'
 
 /** True when this set of private_bookings actions may see prices and payments. */
 export function canViewPrivateBookingPricing(actions: Iterable<string>): boolean {
@@ -49,9 +51,21 @@ function stripItem(item: PrivateBookingItem): PrivateBookingItem {
  * requires become 0; the page must not show them (it checks `pricing_hidden`).
  */
 export function stripPrivateBookingMoney<T extends Partial<PrivateBookingWithDetails>>(booking: T): T {
+  // Whether the contract is out of date is read from the real prices, before they go: compared
+  // with the stripped ones, every priced contract would look changed. Only where the items were
+  // loaded (the booking page); without them the price cannot be worked out at all.
+  const contractStale = booking.items
+    ? contractOutOfDate(
+        { ...booking, date_tbd: isBookingDateTbd(booking) },
+        booking.items as unknown as ContractTermsItem[],
+      )
+    : undefined
   const stripped: T = {
     ...booking,
     pricing_hidden: true,
+    ...(contractStale !== undefined ? { contract_stale: contractStale } : {}),
+    // The snapshot of the contract's terms holds its total.
+    contract_terms: booking.contract_terms === undefined ? undefined : null,
     deposit_amount: 0,
     total_amount: 0,
     discount_amount: undefined,

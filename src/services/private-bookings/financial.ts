@@ -54,6 +54,12 @@ export type PrivateBookingCancellationOutcome = {
   deposit_deduction: number
   /** Deposit amount a manager may retain (only set for gm_review_required). */
   max_retainable: number
+  /**
+   * Completed refunds already sent back before this cancellation. refund_amount is net of them,
+   * but refund_due_amount is measured against every completed refund on the booking, so
+   * cancelBooking stores refund_amount plus this as the total the refunds must reach.
+   */
+  refunds_already_made?: number
 }
 
 /**
@@ -197,6 +203,13 @@ export async function getPrivateBookingCancellationOutcome(
   bookingId: string,
 ): Promise<PrivateBookingCancellationOutcome> {
   const totals = await getPrivateBookingPaidTotals(bookingId)
+  const outcome = cancellationOutcomeFromTotals(totals)
+  return { ...outcome, refunds_already_made: totals.refunds_total }
+}
+
+function cancellationOutcomeFromTotals(
+  totals: PrivateBookingPaidTotals,
+): PrivateBookingCancellationOutcome {
 
   if (totals.has_open_dispute) {
     return {

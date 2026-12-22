@@ -2227,8 +2227,14 @@ export async function cancelBooking(
     updated_at: nowIso
   }
   // The refund promised is written with the cancellation itself (BK-065), so the two cannot part.
+  // refund_due_amount is the total the completed refunds on the booking must reach (refundStillOwed
+  // and the refund status read every completed refund), so refunds sent before this cancellation,
+  // which the promised amount is already net of, are added back in.
+  const refundTarget = refundDue
+    ? Math.round((refundDue.amount + Math.max(0, Number(outcome.refunds_already_made ?? 0) || 0)) * 100) / 100
+    : null
   const refundFields = refundDue
-    ? { refund_due_amount: refundDue.amount, refund_due_by: refundDue.dueBy, deposit_refund_status: 'refund_due' }
+    ? { refund_due_amount: refundTarget, refund_due_by: refundDue.dueBy, deposit_refund_status: 'refund_due' }
     : {}
   let { data: updatedBookingRow, error: updateError } = await supabase
     .from('private_bookings')
@@ -2426,7 +2432,7 @@ export async function cancelBooking(
           }
         : {}),
       ...(costsKept ? { costs_kept: variant.costsKept, costs_kept_reason: costsKept.reason.trim() } : {}),
-      ...(refundDue ? { refund_due_amount: refundDue.amount, refund_due_by: refundDue.dueBy } : {}),
+      ...(refundDue ? { refund_promised: refundDue.amount, refund_due_amount: refundTarget, refund_due_by: refundDue.dueBy } : {}),
       ...(invoices.length > 0 ? { invoices: invoices.map((invoice) => ({ id: invoice.invoiceId, result: invoice.result })) } : {}),
     },
   })

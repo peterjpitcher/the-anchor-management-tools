@@ -5,6 +5,7 @@ import {
   stripPrivateBookingMoney,
 } from '@/lib/private-bookings/pricing-visibility'
 import type { PrivateBookingWithDetails } from '@/types/private-bookings'
+import { contractOutOfDate, contractTermsOf, type ContractTermsItem } from '@/lib/private-bookings/contract-terms'
 
 function booking(): PrivateBookingWithDetails {
   return {
@@ -86,5 +87,41 @@ describe('private hire pricing visibility', () => {
     const rows = [booking()]
     expect(applyPrivateBookingPricingVisibility(rows, true)[0].gross_total).toBe(1440)
     expect(applyPrivateBookingPricingVisibility(rows, false)[0].gross_total).toBeUndefined()
+  })
+
+  describe('a contract accepted before the prices were hidden', () => {
+    function withAcceptedContract(): PrivateBookingWithDetails {
+      const b = { ...booking(), guest_count: 40 }
+      return {
+        ...b,
+        contract_sent_at: '2026-12-02T10:00:00Z',
+        contract_accepted_at: '2026-12-03T10:00:00Z',
+        contract_terms: contractTermsOf(b, b.items as unknown as ContractTermsItem[]),
+      }
+    }
+
+    it('is not called out of date because its prices were stripped', () => {
+      const original = withAcceptedContract()
+      expect(contractOutOfDate(original, original.items as unknown as ContractTermsItem[])).toBeNull()
+
+      const stripped = stripPrivateBookingMoney(original)
+
+      // Compared with the stripped prices, the page used to read this as a price change.
+      expect(contractOutOfDate({ ...stripped, contract_terms: original.contract_terms }, stripped.items as unknown as ContractTermsItem[])?.changes).toContain('price')
+      expect(stripped.contract_stale).toBeNull()
+      // The snapshot holds the contract's total, so it does not go to the page.
+      expect(stripped.contract_terms).toBeNull()
+    })
+
+    it('is still called out of date when the booking really changed, without any amount', () => {
+      const stripped = stripPrivateBookingMoney({ ...withAcceptedContract(), guest_count: 55 })
+
+      expect(stripped.contract_stale).toMatchObject({ changes: ['guest numbers'], currentVersion: 1, nextVersion: 2, accepted: true })
+    })
+
+    it('says nothing about the contract where the items were not loaded (the list)', () => {
+      const { items, ...withoutItems } = withAcceptedContract()
+      expect(stripPrivateBookingMoney(withoutItems).contract_stale).toBeUndefined()
+    })
   })
 })
