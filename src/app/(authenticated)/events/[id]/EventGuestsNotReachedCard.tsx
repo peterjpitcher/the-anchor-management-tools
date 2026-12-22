@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Alert } from '@/ds'
 import { getEventGuestsNotReached, type EventGuestsNotReached } from '@/app/actions/event-lifecycle'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import { formatDateTime12Hour } from '@/lib/dateUtils'
 
 const KIND_LABEL: Record<EventGuestsNotReached['kind'], string> = {

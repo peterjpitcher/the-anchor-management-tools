@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Event } from '@/types/database'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 
 const actions = vi.hoisted(() => ({
   recordEventBookingAttendance: vi.fn(),

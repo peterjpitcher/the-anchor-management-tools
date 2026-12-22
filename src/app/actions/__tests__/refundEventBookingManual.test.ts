@@ -163,7 +163,7 @@ describe('refundEventBookingManual', () => {
   it('rejects users without the events manage permission', async () => {
     vi.mocked(checkUserPermission).mockResolvedValue(false)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(result).toEqual({ error: expect.stringContaining('permission') })
@@ -176,7 +176,7 @@ describe('refundEventBookingManual', () => {
       rpc: { get_user_roles: STAFF_ROLES },
     }) as never)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(result).toEqual({ error: 'Only a manager can issue refunds.' })
@@ -193,7 +193,7 @@ describe('refundEventBookingManual', () => {
       rpc: { get_user_roles: MANAGER_ROLES },
     }) as never)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({
       bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01',
       requestId: REQUEST_ID,
@@ -219,7 +219,7 @@ describe('refundEventBookingManual', () => {
       currency: 'GBP',
     })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(processEventRefund).toHaveBeenCalledWith(
@@ -274,7 +274,7 @@ describe('refundEventBookingManual', () => {
       currency: 'GBP',
     })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({
       bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01',
       requestId: REQUEST_ID,
@@ -306,7 +306,7 @@ describe('refundEventBookingManual', () => {
       rpc: { get_user_roles: MANAGER_ROLES },
     }) as never)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(result).toEqual({ error: 'There is nothing left to refund on this booking.' })
@@ -330,7 +330,7 @@ describe('refundEventBookingManual', () => {
       staffWarning,
     })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(result).toMatchObject({
@@ -344,7 +344,7 @@ describe('refundEventBookingManual', () => {
   it('keys two refunds on the same booking apart, so the second is a new refund', async () => {
     mockAuthUser({ id: 'user-1', email: 'boss@the-anchor.pub' })
     vi.mocked(processEventRefund).mockResolvedValue({ status: 'succeeded', amount: 5, currency: 'GBP' })
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
 
     for (const requestId of [REQUEST_ID, '7d3c1a9e-2b4f-4c6d-8e1a-5f9b3c7d2e10']) {
       vi.mocked(createAdminClient).mockReturnValue(createAdminMock({
@@ -360,7 +360,7 @@ describe('refundEventBookingManual', () => {
   })
 
   it('refuses a refund with no request id rather than risk sharing a key', async () => {
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01' } as never)
 
     expect(result).toEqual({ error: 'Please reload the page and try the refund again.' })
@@ -383,7 +383,7 @@ describe('refundEventBookingManual', () => {
     }) as never)
     vi.mocked(recordManualEventRefund).mockResolvedValue({ status: 'succeeded', amount: 45, currency: 'GBP' })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({
       bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID, method: 'cash', reason: 'Handed back',
     })
@@ -409,7 +409,7 @@ describe('refundEventBookingManual', () => {
       rpc: { get_user_roles: MANAGER_ROLES },
     }) as never)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID })
 
     expect(result).toEqual({ error: expect.stringContaining('Record cash or card refund') })
@@ -430,7 +430,7 @@ describe('refundEventBookingManual', () => {
       rpc: { get_user_roles: MANAGER_ROLES },
     }) as never)
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({ bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID, method: 'card_terminal' })
 
     expect(result).toEqual({ error: expect.stringContaining('Nothing on this booking was paid at the bar') })
@@ -452,7 +452,7 @@ describe('refundEventBookingManual', () => {
     }) as never)
     vi.mocked(processEventRefund).mockResolvedValue({ status: 'succeeded', amount: 30, currency: 'GBP' })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     const result = await refundEventBookingManual({
       bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID, amount: 30,
       refundRequestId: 'be6eb145-df8d-4c2b-af9c-6d6f8e8b2c67',
@@ -478,7 +478,7 @@ describe('refundEventBookingManual', () => {
     }) as never)
     vi.mocked(processEventRefund).mockResolvedValue({ status: 'failed', amount: 30, currency: 'GBP' })
 
-    const { refundEventBookingManual } = await import('../events')
+    const { refundEventBookingManual } = await import('../event-booking-payments')
     await refundEventBookingManual({
       bookingId: '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01', requestId: REQUEST_ID, amount: 30,
       refundRequestId: 'be6eb145-df8d-4c2b-af9c-6d6f8e8b2c67',

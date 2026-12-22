@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { Event } from '@/types/database'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -11,14 +11,18 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/contexts/PermissionContext', () => ({ usePermissions: () => ({ hasPermission: () => true }) }))
 vi.mock('@/app/actions/events', () => ({
   getEventById: vi.fn(),
-  decideNoEventRefund: vi.fn(),
+  deleteEvent: vi.fn(),
+}))
+vi.mock('@/app/actions/event-bookings-staff', () => ({
   getEventBookings: vi.fn(),
   updateEventManualBookingSeats: vi.fn(),
   cancelEventManualBooking: vi.fn(),
+}))
+vi.mock('@/app/actions/event-booking-payments', () => ({
+  decideNoEventRefund: vi.fn(),
   getEventBookingRefundInfo: vi.fn(() => new Promise(() => {})),
   markEventBookingPaidManually: vi.fn(),
   getEventBookingDoorCharge: vi.fn(),
-  deleteEvent: vi.fn(),
 }))
 vi.mock('@/app/actions/event-marketing-links', () => ({ regenerateEventMarketingLinks: vi.fn() }))
 vi.mock('@/app/actions/kitchen-load', () => ({ setEventKitchenLoad: vi.fn() }))

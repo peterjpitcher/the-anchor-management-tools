@@ -1,22 +1,22 @@
 import { attachEventCapacity } from '@/lib/events/capacity'
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { settleWrite } from '@/lib/supabase/settle-write';
-import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils';
-import { generateEventMarketingLinks } from '@/app/actions/event-marketing-links';
-import { z } from 'zod';
-import { sendSMS } from '@/lib/twilio';
-import { buildEventCancelledSms, buildRefundNote } from '@/lib/sms/templates';
-import { processEventRefund, type EventRefundResult } from '@/lib/events/manage-booking';
-import { alertEventPaymentNeedsAPerson } from '@/lib/events/payment-alerts';
-import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts';
-import { sendEventBookingCancelledEmail } from '@/lib/email/event-ticket-emails';
-import { logger } from '@/lib/logger';
-import { normalizeEventPricingFields, resolveEventPriceAmount } from '@/lib/events/pricing';
-import { formatEventWhenCompactLondon, resolveEventStartIso } from '@/lib/events/event-when';
-import { buildEventBookingStats } from '@/lib/events/stats';
-import type { CalendarEventRow } from '@/lib/events/calendar-events';
-import { fetchAllRows } from '@/lib/supabase/paged-read';
+import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { settleWrite } from '@/lib/supabase/settle-write'
+import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
+import { generateEventMarketingLinks } from '@/app/actions/event-marketing-links'
+import { z } from 'zod'
+import { sendSMS } from '@/lib/twilio'
+import { buildEventCancelledSms, buildRefundNote } from '@/lib/sms/templates'
+import { processEventRefund, type EventRefundResult } from '@/lib/events/manage-booking'
+import { alertEventPaymentNeedsAPerson } from '@/lib/events/payment-alerts'
+import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts'
+import { sendEventBookingCancelledEmail } from '@/lib/email/event-ticket-emails'
+import { logger } from '@/lib/logger'
+import { normalizeEventPricingFields, resolveEventPriceAmount } from '@/lib/events/pricing'
+import { formatEventWhenCompactLondon, resolveEventStartIso } from '@/lib/events/event-when'
+import { buildEventBookingStats } from '@/lib/events/stats'
+import type { CalendarEventRow } from '@/lib/events/calendar-events'
+import { fetchAllRows } from '@/lib/supabase/paged-read'
 import {
   AUDITED_EVENT_FIELDS,
   assessEventChange,
@@ -28,9 +28,9 @@ import {
   type EventBookingImpact,
   type EventChangeSnapshot,
   type EventPaymentModeValue,
-} from '@/lib/events/event-change-guard';
-import { resolveEventPaymentMode } from '@/lib/events/pricing';
-import { ACCESSIBILITY_NOTES_MAX_LENGTH } from '@/lib/events/field-limits';
+} from '@/lib/events/event-change-guard'
+import { resolveEventPaymentMode } from '@/lib/events/pricing'
+import { ACCESSIBILITY_NOTES_MAX_LENGTH } from '@/lib/events/field-limits'
 
 // Waitlist rows still open when an event is cancelled. These must be values the tables' status
 // checks allow (supabase/migrations/20260420000003_bookings_v05_foundations.sql): the cascade
@@ -1217,22 +1217,6 @@ export class EventService {
     }
 
     return event;
-  }
-
-  static async getEventFAQs(eventId: string) {
-    const supabase = await createClient();
-
-    const { data, error } = await supabase
-      .from('event_faqs')
-      .select('id, event_id, question, answer, sort_order, created_at, updated_at')
-      .eq('event_id', eventId)
-      .order('sort_order', { ascending: true });
-
-    if (error) {
-      logger.error('Error fetching event FAQs', { error: error instanceof Error ? error : new Error(String(error)) });
-      throw new Error('Failed to fetch FAQs');
-    }
-    return data;
   }
 
   static async getEventById(eventId: string) {

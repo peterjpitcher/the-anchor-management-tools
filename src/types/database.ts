@@ -110,16 +110,6 @@ export interface EventChecklistStatus {
   updated_at: string;
 }
 
-export interface EventFAQ {
-  id: string;
-  event_id: string;
-  question: string;
-  answer: string;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
 export type ReceiptTransactionStatus =
   | 'pending'
   | 'completed'

@@ -64,26 +64,6 @@ interface CustomerCategoryStats {
   updated_at: string
 }
 
-export interface CategoryRegular {
-  customer_id: string
-  first_name: string
-  last_name: string
-  mobile_number: string
-  times_attended: number
-  last_attended_date: string
-  days_since_last_visit: number
-}
-
-export interface CrossCategorySuggestion {
-  customer_id: string
-  first_name: string
-  last_name: string
-  mobile_number: string
-  source_times_attended: number
-  source_last_attended: string
-  already_attended_target: boolean
-}
-
 interface CategoryRecentCheckIn {
   customer_id: string
   first_name: string

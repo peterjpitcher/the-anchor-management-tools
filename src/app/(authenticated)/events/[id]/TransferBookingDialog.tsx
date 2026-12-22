@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, ConfirmDialog, Input, PageLoading, Select, toast } from '@/ds'
-import { getEventTransferPreview, transferEventBooking } from '@/app/actions/events'
+import { getEventTransferPreview, transferEventBooking } from '@/app/actions/event-booking-transfer'
 import { getEventTransferTargets, type EventTransferTargetOption } from '@/app/actions/event-transfer-targets'
 import { formatDateInLondon, formatTime12Hour, getTodayIsoDate } from '@/lib/dateUtils'
 

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GuestDetailsModal } from '@/app/(authenticated)/events/[id]/AddGuestDetailsModal'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 
 /*
  * Guests' names, mobiles and answers left the bookings list for this modal (owner request,

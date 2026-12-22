@@ -30,8 +30,10 @@ vi.mock('@/app/actions/rbac', () => ({
 }))
 vi.mock('@/app/actions/events', () => ({
   getEventById: m.getEventById,
-  getEventBookings: m.getEventBookings,
   getEvents: m.getEvents,
+}))
+vi.mock('@/app/actions/event-bookings-staff', () => ({
+  getEventBookings: m.getEventBookings,
 }))
 vi.mock('@/app/actions/eventTicketTypes', () => ({ getEventTicketTypes: m.getEventTicketTypes }))
 vi.mock('@/lib/events/ticket-types', () => ({ eventTicketTypesEnabled: () => true }))

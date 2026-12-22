@@ -3164,6 +3164,244 @@
   "readOnly": false
  },
  {
+  "name": "event-booking-payments.decideNoEventRefund",
+  "module": "event-booking-payments",
+  "export": "decideNoEventRefund",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  requestId: string\n  note: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "A manager decides that a waiting refund request is not refunded (owner decision D7), with a\nreason. Refunding it goes through refundEventBookingManual with the request's id instead.",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-payments.getEventBookingDoorCharge",
+  "module": "event-booking-payments",
+  "export": "getEventBookingDoorCharge",
+  "params": [
+   {
+    "name": "bookingId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The amount Cash Paid or Card Paid would record, shown to staff before they confirm (BK-217),\nand the online price they may give instead: the figure the booking's payment link charges, or\nnull when it is no lower than the door price or cannot be worked out.",
+  "readOnly": true
+ },
+ {
+  "name": "event-booking-payments.getEventBookingRefundInfo",
+  "module": "event-booking-payments",
+  "export": "getEventBookingRefundInfo",
+  "params": [
+   {
+    "name": "bookingId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Refund context for the staff cancel dialog: how much is refundable, a policy\n suggestion, and whether the current user may issue refunds.",
+  "readOnly": true
+ },
+ {
+  "name": "event-booking-payments.markEventBookingPaidManually",
+  "module": "event-booking-payments",
+  "export": "markEventBookingPaidManually",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  method: EventManualPaymentMethod\n  /** Required for a comp: why the booking is free (BK-217). */\n  note?: string\n  /** Required for cash or card: the amount staff confirmed on screen (BK-217). */\n  confirmedAmount?: number\n  /** Cash or card: the door price (default) or the online price the payment link charges. */\n  price?: 'door' | 'online'\n  sendSms?: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "EventManualPaymentMethod": "type EventManualPaymentMethod = 'cash' | 'card_terminal' | 'comp'"
+  },
+  "doc": "",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-payments.refundEventBookingManual",
+  "module": "event-booking-payments",
+  "export": "refundEventBookingManual",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  requestId: string\n  amount?: number\n  reason?: string\n  method?: 'paypal' | 'cash' | 'card_terminal'\n  refundRequestId?: string\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "After-the-fact refund for an event booking (cancelled OR still-confirmed paid\nbookings). Managers only — reuses the cancel flow's refund machinery with a\nstable idempotency key so retries never double-refund.",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-tickets.addEventBookingGuests",
+  "module": "event-booking-tickets",
+  "export": "addEventBookingGuests",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  ticketTypeId?: string\n  quantity: number\n  attendees?: StaffEventAttendeeInput[]\n  settlement: 'cash' | 'card_terminal' | 'comp' | 'none'\n  note?: string\n  expectedAmount?: number\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "StaffEventAttendeeInput": "type StaffEventAttendeeInput = z.infer<typeof staffEventAttendeeInputSchema>",
+   "staffEventAttendeeInputSchema": "const staffEventAttendeeInputSchema = eventAttendeeInputSchema.extend({\n  name: z.string().trim().max(120),\n})"
+  },
+  "doc": "Adds guests to a booking (BK-023 step 2). Checks capacity, adds the seats, the ticket line and\na guest row for each new ticket (a name or answer may follow), and moves the table or shared\nseats. On a paid-in-advance event the new tickets are paid now at the venue, at the full price\n(owner decision D10), or given free with a reason; the amount must match what staff were shown.",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-tickets.changeEventBookingTicketType",
+  "module": "event-booking-tickets",
+  "export": "changeEventBookingTicketType",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  attendeeIds?: string[]\n  fromTicketTypeId?: string\n  quantity?: number\n  toTicketTypeId: string\n  settlement: 'cash' | 'card_terminal' | 'comp' | 'none'\n  note?: string\n  expectedAmount?: number\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Moves tickets to another ticket type (BK-023 step 3). A dearer type is paid now at the venue or\ngiven free with a reason; a cheaper one leaves the difference as a refund request for a manager\n(owner decision D7).",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-tickets.getEventBookingTicketChangeOptions",
+  "module": "event-booking-tickets",
+  "export": "getEventBookingTicketChangeOptions",
+  "params": [
+   {
+    "name": "bookingId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "What the Change tickets dialog offers for a booking (BK-023).",
+  "readOnly": true
+ },
+ {
+  "name": "event-booking-tickets.removeEventBookingGuests",
+  "module": "event-booking-tickets",
+  "export": "removeEventBookingGuests",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  attendeeIds?: string[]\n  ticketTypeId?: string\n  quantity?: number\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Takes guests off a booking (BK-023 step 1): the chosen named guests, or a number of tickets of\none type on a booking without guest rows. Seats, ticket lines, guest rows and the table or\nshared seats change in one transaction. Nothing is refunded here: what the tickets were sold at\nbecomes a refund request for a manager to decide (owner decision D7).",
+  "readOnly": false
+ },
+ {
+  "name": "event-booking-transfer.getEventTransferPreview",
+  "module": "event-booking-transfer",
+  "export": "getEventTransferPreview",
+  "params": [
+   {
+    "name": "bookingId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "targetEventId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "What a move to another night asks (BK-028): the new night's questions for each guest, with the\nanswers already given carried over where a question reads the same.",
+  "readOnly": true
+ },
+ {
+  "name": "event-booking-transfer.transferEventBooking",
+  "module": "event-booking-transfer",
+  "export": "transferEventBooking",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  targetEventId: string\n  answers?: Record<string, Record<string, string>>\n  sendSms?: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Moves a paid or free booking to another night (BK-028, customer bookings review of 24 October\n2026; owner decision D7).\n\nThe whole move is one database transaction, transfer_event_booking_v01: the replacement is\ncreated and confirmed at once with no payment hold, so the guest is never sent \"Complete your\npayment\"; its ticket lines map to the new night's ticket types by name; the guests travel with\ntheir names and phones and the new night's answers; the payments move with the booking; the\noriginal is cancelled with its table; the move is recorded. It used to run as a dozen separate\nwrites that emailed a payment link, lost ticket types (the deferred seat-sum check refused the\nseparate delete of ticket lines) and refused named bookings.\n\nA dearer night is refused. On a cheaper night the difference is not promised in a text: it is a\nrefund request a manager decides, and the manager inbox is told.",
+  "readOnly": false
+ },
+ {
+  "name": "event-bookings-staff.cancelEventManualBooking",
+  "module": "event-bookings-staff",
+  "export": "cancelEventManualBooking",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  sendSms?: boolean\n  refundDecision?: 'none' | 'full' | 'partial'\n  refundAmount?: number\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "",
+  "readOnly": false
+ },
+ {
+  "name": "event-bookings-staff.createEventManualBooking",
+  "module": "event-bookings-staff",
+  "export": "createEventManualBooking",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  eventId: string\n  phone: string\n  seats: number\n  seatingPreference?: 'seated' | 'standing'\n  defaultCountryCode?: string\n  firstName?: string\n  lastName?: string\n  attendeeNames?: string[]\n  ticketSelections?: Array<{ ticketTypeId: string; quantity: number }>\n  attendees?: StaffEventAttendeeInput[]\n  email?: string\n  /** Staff read the guest the marketing notice and they said yes (owner decision D32). */\n  marketingTextsYes?: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "StaffEventAttendeeInput": "type StaffEventAttendeeInput = z.infer<typeof staffEventAttendeeInputSchema>",
+   "staffEventAttendeeInputSchema": "const staffEventAttendeeInputSchema = eventAttendeeInputSchema.extend({\n  name: z.string().trim().max(120),\n})"
+  },
+  "doc": "",
+  "readOnly": false
+ },
+ {
+  "name": "event-bookings-staff.getEventBookings",
+  "module": "event-bookings-staff",
+  "export": "getEventBookings",
+  "params": [
+   {
+    "name": "eventId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "event-bookings-staff.updateEventManualBookingSeats",
+  "module": "event-bookings-staff",
+  "export": "updateEventManualBookingSeats",
+  "params": [
+   {
+    "name": "input",
+    "type": "{\n  bookingId: string\n  seats: number\n  sendSms?: boolean\n}",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "",
+  "readOnly": false
+ },
+ {
   "name": "event-categories.categorizeHistoricalEvents",
   "module": "event-categories",
   "export": "categorizeHistoricalEvents",
@@ -4077,54 +4315,6 @@
   "readOnly": true
  },
  {
-  "name": "events.addEventBookingGuests",
-  "module": "events",
-  "export": "addEventBookingGuests",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  ticketTypeId?: string\n  quantity: number\n  attendees?: StaffEventAttendeeInput[]\n  settlement: 'cash' | 'card_terminal' | 'comp' | 'none'\n  note?: string\n  expectedAmount?: number\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "StaffEventAttendeeInput": "type StaffEventAttendeeInput = z.infer<typeof staffEventAttendeeInputSchema>",
-   "staffEventAttendeeInputSchema": "const staffEventAttendeeInputSchema = eventAttendeeInputSchema.extend({\n  name: z.string().trim().max(120),\n})"
-  },
-  "doc": "Adds guests to a booking (BK-023 step 2). Checks capacity, adds the seats, the ticket line and\na guest row for each new ticket (a name or answer may follow), and moves the table or shared\nseats. On a paid-in-advance event the new tickets are paid now at the venue, at the full price\n(owner decision D10), or given free with a reason; the amount must match what staff were shown.",
-  "readOnly": false
- },
- {
-  "name": "events.cancelEventManualBooking",
-  "module": "events",
-  "export": "cancelEventManualBooking",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  sendSms?: boolean\n  refundDecision?: 'none' | 'full' | 'partial'\n  refundAmount?: number\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "",
-  "readOnly": false
- },
- {
-  "name": "events.changeEventBookingTicketType",
-  "module": "events",
-  "export": "changeEventBookingTicketType",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  attendeeIds?: string[]\n  fromTicketTypeId?: string\n  quantity?: number\n  toTicketTypeId: string\n  settlement: 'cash' | 'card_terminal' | 'comp' | 'none'\n  note?: string\n  expectedAmount?: number\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "Moves tickets to another ticket type (BK-023 step 3). A dearer type is paid now at the venue or\ngiven free with a reason; a cheaper one leaves the difference as a refund request for a manager\n(owner decision D7).",
-  "readOnly": false
- },
- {
   "name": "events.createEvent",
   "module": "events",
   "export": "createEvent",
@@ -4137,39 +4327,6 @@
   ],
   "typeRefs": {},
   "doc": "",
-  "readOnly": false
- },
- {
-  "name": "events.createEventManualBooking",
-  "module": "events",
-  "export": "createEventManualBooking",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  eventId: string\n  phone: string\n  seats: number\n  seatingPreference?: 'seated' | 'standing'\n  defaultCountryCode?: string\n  firstName?: string\n  lastName?: string\n  attendeeNames?: string[]\n  ticketSelections?: Array<{ ticketTypeId: string; quantity: number }>\n  attendees?: StaffEventAttendeeInput[]\n  email?: string\n  /** Staff read the guest the marketing notice and they said yes (owner decision D32). */\n  marketingTextsYes?: boolean\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "StaffEventAttendeeInput": "type StaffEventAttendeeInput = z.infer<typeof staffEventAttendeeInputSchema>",
-   "staffEventAttendeeInputSchema": "const staffEventAttendeeInputSchema = eventAttendeeInputSchema.extend({\n  name: z.string().trim().max(120),\n})"
-  },
-  "doc": "",
-  "readOnly": false
- },
- {
-  "name": "events.decideNoEventRefund",
-  "module": "events",
-  "export": "decideNoEventRefund",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  requestId: string\n  note: string\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "A manager decides that a waiting refund request is not refunded (owner decision D7), with a\nreason. Refunding it goes through refundEventBookingManual with the request's id instead.",
   "readOnly": false
  },
  {
@@ -4186,66 +4343,6 @@
   "typeRefs": {},
   "doc": "",
   "readOnly": false
- },
- {
-  "name": "events.getEventBookingDoorCharge",
-  "module": "events",
-  "export": "getEventBookingDoorCharge",
-  "params": [
-   {
-    "name": "bookingId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "The amount Cash Paid or Card Paid would record, shown to staff before they confirm (BK-217),\nand the online price they may give instead: the figure the booking's payment link charges, or\nnull when it is no lower than the door price or cannot be worked out.",
-  "readOnly": true
- },
- {
-  "name": "events.getEventBookingRefundInfo",
-  "module": "events",
-  "export": "getEventBookingRefundInfo",
-  "params": [
-   {
-    "name": "bookingId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "Refund context for the staff cancel dialog: how much is refundable, a policy\n suggestion, and whether the current user may issue refunds.",
-  "readOnly": true
- },
- {
-  "name": "events.getEventBookings",
-  "module": "events",
-  "export": "getEventBookings",
-  "params": [
-   {
-    "name": "eventId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "",
-  "readOnly": true
- },
- {
-  "name": "events.getEventBookingTicketChangeOptions",
-  "module": "events",
-  "export": "getEventBookingTicketChangeOptions",
-  "params": [
-   {
-    "name": "bookingId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "What the Change tickets dialog offers for a booking (BK-023).",
-  "readOnly": true
  },
  {
   "name": "events.getEventById",
@@ -4278,88 +4375,6 @@
   "readOnly": true
  },
  {
-  "name": "events.getEventTransferPreview",
-  "module": "events",
-  "export": "getEventTransferPreview",
-  "params": [
-   {
-    "name": "bookingId",
-    "type": "string",
-    "optional": false
-   },
-   {
-    "name": "targetEventId",
-    "type": "string",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "What a move to another night asks (BK-028): the new night's questions for each guest, with the\nanswers already given carried over where a question reads the same.",
-  "readOnly": true
- },
- {
-  "name": "events.markEventBookingPaidManually",
-  "module": "events",
-  "export": "markEventBookingPaidManually",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  method: EventManualPaymentMethod\n  /** Required for a comp: why the booking is free (BK-217). */\n  note?: string\n  /** Required for cash or card: the amount staff confirmed on screen (BK-217). */\n  confirmedAmount?: number\n  /** Cash or card: the door price (default) or the online price the payment link charges. */\n  price?: 'door' | 'online'\n  sendSms?: boolean\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "EventManualPaymentMethod": "type EventManualPaymentMethod = 'cash' | 'card_terminal' | 'comp'"
-  },
-  "doc": "",
-  "readOnly": false
- },
- {
-  "name": "events.refundEventBookingManual",
-  "module": "events",
-  "export": "refundEventBookingManual",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  requestId: string\n  amount?: number\n  reason?: string\n  method?: 'paypal' | 'cash' | 'card_terminal'\n  refundRequestId?: string\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "After-the-fact refund for an event booking (cancelled OR still-confirmed paid\nbookings). Managers only — reuses the cancel flow's refund machinery with a\nstable idempotency key so retries never double-refund.",
-  "readOnly": false
- },
- {
-  "name": "events.removeEventBookingGuests",
-  "module": "events",
-  "export": "removeEventBookingGuests",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  attendeeIds?: string[]\n  ticketTypeId?: string\n  quantity?: number\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "Takes guests off a booking (BK-023 step 1): the chosen named guests, or a number of tickets of\none type on a booking without guest rows. Seats, ticket lines, guest rows and the table or\nshared seats change in one transaction. Nothing is refunded here: what the tickets were sold at\nbecomes a refund request for a manager to decide (owner decision D7).",
-  "readOnly": false
- },
- {
-  "name": "events.transferEventBooking",
-  "module": "events",
-  "export": "transferEventBooking",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  targetEventId: string\n  answers?: Record<string, Record<string, string>>\n  sendSms?: boolean\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "Moves a paid or free booking to another night (BK-028, customer bookings review of 24 October\n2026; owner decision D7).\n\nThe whole move is one database transaction, transfer_event_booking_v01: the replacement is\ncreated and confirmed at once with no payment hold, so the guest is never sent \"Complete your\npayment\"; its ticket lines map to the new night's ticket types by name; the guests travel with\ntheir names and phones and the new night's answers; the payments move with the booking; the\noriginal is cancelled with its table; the move is recorded. It used to run as a dozen separate\nwrites that emailed a payment link, lost ticket types (the deferred seat-sum check refused the\nseparate delete of ticket lines) and refused named bookings.\n\nA dearer night is refused. On a cheaper night the difference is not promised in a text: it is a\nrefund request a manager decides, and the manager inbox is told.",
-  "readOnly": false
- },
- {
   "name": "events.updateEvent",
   "module": "events",
   "export": "updateEvent",
@@ -4377,21 +4392,6 @@
   ],
   "typeRefs": {},
   "doc": "─── Update Event ───────────────────────────────────────────────────────────",
-  "readOnly": false
- },
- {
-  "name": "events.updateEventManualBookingSeats",
-  "module": "events",
-  "export": "updateEventManualBookingSeats",
-  "params": [
-   {
-    "name": "input",
-    "type": "{\n  bookingId: string\n  seats: number\n  sendSms?: boolean\n}",
-    "optional": false
-   }
-  ],
-  "typeRefs": {},
-  "doc": "",
   "readOnly": false
  },
  {
