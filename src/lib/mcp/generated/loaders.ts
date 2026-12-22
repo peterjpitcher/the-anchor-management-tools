@@ -183,7 +183,6 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/boh/table-bookings/preorder-totals/route': () => import('@/app/api/boh/table-bookings/preorder-totals/route'),
   'api/bug-report/route': () => import('@/app/api/bug-report/route'),
   'api/business-hours/route': () => import('@/app/api/business-hours/route'),
-  'api/business/amenities/route': () => import('@/app/api/business/amenities/route'),
   'api/business/hours/route': () => import('@/app/api/business/hours/route'),
   'api/business/screening-hours/route': () => import('@/app/api/business/screening-hours/route'),
   'api/cashing-up/online-income/export/route': () => import('@/app/api/cashing-up/online-income/export/route'),
