@@ -1,7 +1,7 @@
 'use client'
 
 import React, { FormEvent, useEffect, useState } from 'react'
-import { Alert, Button, Checkbox, Input, Modal, Select, Textarea } from '@/ds'
+import { Alert, Button, Checkbox, Input, Modal, Radio, Select, Textarea } from '@/ds'
 import { cn } from '@/lib/utils'
 import {
   computeDepositAmount,
@@ -123,10 +123,11 @@ type FohCreateBookingModalProps = {
 // Owner decision D6: this modal is used on the bar iPad, and Headless UI portals it outside the
 // screen's data-touch-targets wrapper, so every control sets the 44px floor itself.
 const FIELD_CLASS = 'min-h-touch'
-const RADIO_LABEL_CLASS = 'flex min-h-touch items-center gap-2 text-xs text-text'
-// The label fills the row, so the whole 44px strip ticks the box, not just the 16px box.
+// DS Checkbox and Radio grow their own label to the 44px touch row on a touch screen; the row
+// keeps that height on a mouse too, so the dialog looks the same on the bar iPad and a desktop.
+const RADIO_ROW_CLASS = 'min-h-touch items-center'
 const CHECKBOX_ROW_CLASS = 'flex items-center gap-2 rounded-md border border-border bg-surface-2 px-3'
-const CHECKBOX_LABEL_CLASS = 'flex min-h-touch flex-1 cursor-pointer items-center text-xs font-medium text-text'
+const CHECKBOX_CLASS = 'min-h-touch flex-1'
 
 /**
  * When Christmas food choices close, from the period setting rather than a fixed 7 (BK-150).
@@ -551,28 +552,24 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
                 <div className="rounded-md border border-border bg-surface px-3 py-2 md:col-span-2">
                   <p className="text-xs font-medium text-text">Ticket type</p>
                   <div className="mt-2 flex flex-wrap gap-4">
-                    <label className={RADIO_LABEL_CLASS}>
-                      <input
-                        type="radio"
-                        name="foh-event-seating-preference"
-                        value="seated"
-                        checked={createForm.seating_preference === 'seated'}
-                        onChange={() => onSetCreateForm((current) => ({ ...current, seating_preference: 'seated' }))}
-                        disabled={(selectedEventOption.seated_remaining ?? 0) <= 0}
-                      />
-                      <span>Seated</span>
-                    </label>
-                    <label className={RADIO_LABEL_CLASS}>
-                      <input
-                        type="radio"
-                        name="foh-event-seating-preference"
-                        value="standing"
-                        checked={createForm.seating_preference === 'standing'}
-                        onChange={() => onSetCreateForm((current) => ({ ...current, seating_preference: 'standing' }))}
-                        disabled={(selectedEventOption.standing_remaining ?? 0) <= 0}
-                      />
-                      <span>Standing</span>
-                    </label>
+                    <Radio
+                      name="foh-event-seating-preference"
+                      value="seated"
+                      label="Seated"
+                      checked={createForm.seating_preference === 'seated'}
+                      onChange={() => onSetCreateForm((current) => ({ ...current, seating_preference: 'seated' }))}
+                      disabled={(selectedEventOption.seated_remaining ?? 0) <= 0}
+                      className={RADIO_ROW_CLASS}
+                    />
+                    <Radio
+                      name="foh-event-seating-preference"
+                      value="standing"
+                      label="Standing"
+                      checked={createForm.seating_preference === 'standing'}
+                      onChange={() => onSetCreateForm((current) => ({ ...current, seating_preference: 'standing' }))}
+                      disabled={(selectedEventOption.standing_remaining ?? 0) <= 0}
+                      className={RADIO_ROW_CLASS}
+                    />
                   </div>
                 </div>
               )}
@@ -678,22 +675,19 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
                   always takes its deposit (BK-106). */}
               {canWaiveDeposit && createForm.purpose !== 'christmas' && (
                 <div className={CHECKBOX_ROW_CLASS}>
-                  <input
+                  <Checkbox
                     id="is-venue-event"
-                    type="checkbox"
+                    label={`Pub Event (remove deposit for ${LARGE_GROUP_DEPOSIT_THRESHOLD}+ group)`}
                     checked={createForm.is_venue_event}
-                    onChange={(e) =>
+                    onChange={(checked) =>
                       onSetCreateForm((prev) => ({
                         ...prev,
-                        is_venue_event: e.target.checked,
-                        waive_deposit: e.target.checked ? false : prev.waive_deposit
+                        is_venue_event: checked,
+                        waive_deposit: checked ? false : prev.waive_deposit
                       }))
                     }
-                    className="h-4 w-4"
+                    className={CHECKBOX_CLASS}
                   />
-                  <label htmlFor="is-venue-event" className={CHECKBOX_LABEL_CLASS}>
-                    Pub Event (remove deposit for {LARGE_GROUP_DEPOSIT_THRESHOLD}+ group)
-                  </label>
                 </div>
               )}
 
@@ -745,21 +739,18 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
 
               {formRequiresDeposit && canWaiveDeposit && (
                 <div className={CHECKBOX_ROW_CLASS}>
-                  <input
+                  <Checkbox
                     id="waive-deposit"
-                    type="checkbox"
+                    label="Waive deposit for this booking"
                     checked={createForm.waive_deposit}
-                    onChange={(e) =>
+                    onChange={(checked) =>
                       onSetCreateForm((prev) => ({
                         ...prev,
-                        waive_deposit: e.target.checked
+                        waive_deposit: checked
                       }))
                     }
-                    className="h-4 w-4"
+                    className={CHECKBOX_CLASS}
                   />
-                  <label htmlFor="waive-deposit" className={CHECKBOX_LABEL_CLASS}>
-                    Waive deposit for this booking
-                  </label>
                 </div>
               )}
 
@@ -767,30 +758,26 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
                 <div className="rounded-md border border-border bg-surface-2 p-3">
                   <p className="text-xs font-medium text-text">Table deposit</p>
                   <div className="mt-2 flex flex-wrap gap-4">
-                    <label className={RADIO_LABEL_CLASS}>
-                      <input
-                        type="radio"
-                        name="foh-sunday-deposit-method"
-                        value="payment_link"
-                        checked={createForm.sunday_deposit_method === 'payment_link'}
-                        onChange={() =>
-                          onSetCreateForm((current) => ({ ...current, sunday_deposit_method: 'payment_link' }))
-                        }
-                      />
-                      <span>Send payment link by text</span>
-                    </label>
-                    <label className={RADIO_LABEL_CLASS}>
-                      <input
-                        type="radio"
-                        name="foh-sunday-deposit-method"
-                        value="cash"
-                        checked={createForm.sunday_deposit_method === 'cash'}
-                        onChange={() =>
-                          onSetCreateForm((current) => ({ ...current, sunday_deposit_method: 'cash' }))
-                        }
-                      />
-                      <span>Cash taken and put in till</span>
-                    </label>
+                    <Radio
+                      name="foh-sunday-deposit-method"
+                      value="payment_link"
+                      label="Send payment link by text"
+                      checked={createForm.sunday_deposit_method === 'payment_link'}
+                      onChange={() =>
+                        onSetCreateForm((current) => ({ ...current, sunday_deposit_method: 'payment_link' }))
+                      }
+                      className={RADIO_ROW_CLASS}
+                    />
+                    <Radio
+                      name="foh-sunday-deposit-method"
+                      value="cash"
+                      label="Cash taken and put in till"
+                      checked={createForm.sunday_deposit_method === 'cash'}
+                      onChange={() =>
+                        onSetCreateForm((current) => ({ ...current, sunday_deposit_method: 'cash' }))
+                      }
+                      className={RADIO_ROW_CLASS}
+                    />
                   </div>
                   <p className="mt-2 text-xs text-text-muted">
                     Deposit amount: {formatGbp(formDepositAmount)} ({formatGbp(LARGE_GROUP_DEPOSIT_PER_PERSON_GBP)} per person).
@@ -804,21 +791,18 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
           {canEdit && createMode === 'booking' && createForm.purpose !== 'event' && (
             <div className="md:col-span-2">
               <div className={CHECKBOX_ROW_CLASS}>
-                <input
+                <Checkbox
                   id="bypass-kitchen-pacing"
-                  type="checkbox"
+                  label="Override kitchen pacing (this window is at capacity)"
                   checked={createForm.bypass_pacing}
-                  onChange={(e) =>
+                  onChange={(checked) =>
                     onSetCreateForm((prev) => ({
                       ...prev,
-                      bypass_pacing: e.target.checked
+                      bypass_pacing: checked
                     }))
                   }
-                  className="h-4 w-4"
+                  className={CHECKBOX_CLASS}
                 />
-                <label htmlFor="bypass-kitchen-pacing" className={CHECKBOX_LABEL_CLASS}>
-                  Override kitchen pacing (this window is at capacity)
-                </label>
               </div>
               <p className="mt-1 text-xs text-text-muted">
                 Only tick this to force a booking into a 30-minute window the kitchen has already filled.
@@ -828,16 +812,18 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
         </div>
 
         {createMode === 'walk_in' && walkInTargetTable && !createForm.outside_seating && (
-          <div className="rounded-md border border-success-border bg-success-soft px-3 py-2 text-xs text-success-fg">
+          <Alert tone="success" size="sm" role="status">
             Walk-in will be moved to <span className="font-semibold">{walkInTargetTable.name}</span> after creation.
-          </div>
+          </Alert>
         )}
 
         {eventOptions.length > 0 && createForm.purpose !== 'event' && (
           <div className="flex flex-wrap items-center gap-x-1 rounded-md border border-info-border bg-info-soft px-3 text-xs text-info-fg">
             Booking for an upcoming event?
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 onSetCreateForm((current) => ({
                   ...current,
@@ -848,10 +834,10 @@ export const FohCreateBookingModal = React.memo(function FohCreateBookingModal(p
                 }))
                 onSetTableEventPromptAcknowledgedEventId(null)
               }}
-              className="inline-flex min-h-touch items-center rounded-sm font-semibold underline hover:no-underline focus-visible:outline-hidden focus-visible:shadow-ring"
+              className="min-h-touch px-1 font-semibold text-info-fg underline hover:no-underline"
             >
               Select event
-            </button>
+            </Button>
           </div>
         )}
 

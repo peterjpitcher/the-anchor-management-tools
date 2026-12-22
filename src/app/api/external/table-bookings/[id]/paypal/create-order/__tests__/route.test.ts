@@ -40,6 +40,7 @@ const { mockCreateSimplePayPalOrder, mockGetPayPalOrder } = vi.hoisted(() => ({
 vi.mock('@/lib/paypal', () => ({
   createInlinePayPalOrder: mockCreateSimplePayPalOrder,
   getPayPalOrder: mockGetPayPalOrder,
+  isPayPalOrderNotFoundError: () => false,
 }));
 
 const { mockLoadPayer } = vi.hoisted(() => ({ mockLoadPayer: vi.fn() }));
@@ -157,6 +158,8 @@ describe('POST /api/external/table-bookings/[id]/paypal/create-order', () => {
     const booking = makeBooking({ paypal_deposit_order_id: 'PAYPAL-EXISTING-456' });
     mockBookingFetch(booking);
     mockGetPayPalOrder.mockResolvedValueOnce({
+      // Reused only while PayPal can still take payment on it.
+      status: 'CREATED',
       purchase_units: [{ amount: { value: '40.00', currency_code: 'GBP' } }],
     });
 

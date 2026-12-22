@@ -444,3 +444,35 @@ describe('useFohDrag', () => {
     })
   })
 })
+
+// The pointer moves on every frame of a drag. It lives in a store the ghost subscribes to, not in
+// state, so a move re-renders only the ghost (review 19 December 2026).
+describe('drag pointer store', () => {
+  it('follows the pointer without re-rendering the screen that owns the drag', () => {
+    const ref = createTimelineRef()
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useFohDrag(ref as React.RefObject<HTMLElement | null>)
+    })
+    const store = result.current.pointerStore
+    const seen: Array<{ x: number; y: number } | null> = []
+    const unsubscribe = store.subscribe(() => seen.push(store.get()))
+
+    act(() => { result.current.onDragStart(makeDragStartEvent(makeBookingData())) })
+    act(() => { result.current.onDragMove(makeDragMoveEvent(makeBookingData(), 100, 50)) })
+    const rendersAfterFirstMove = renders
+    act(() => { result.current.onDragMove(makeDragMoveEvent(makeBookingData(), 120, 50)) })
+    act(() => { result.current.onDragMove(makeDragMoveEvent(makeBookingData(), 140, 50)) })
+
+    // Same snapped time and still in range: no state changed, so no re-render.
+    expect(renders).toBe(rendersAfterFirstMove)
+    expect(seen.length).toBeGreaterThanOrEqual(4)
+    expect(store.get()).not.toBeNull()
+    expect(result.current.pointerStore).toBe(store)
+
+    act(() => { result.current.onDragEnd(makeDragEndEvent(makeBookingData())) })
+    expect(store.get()).toBeNull()
+    unsubscribe()
+  })
+})

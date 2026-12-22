@@ -1,5 +1,3 @@
-'use client'
-
 import {
   Alert,
   Badge,
@@ -23,7 +21,11 @@ import { checklistBandTone } from '../../_shared/status-ui'
 import { DateRangeControl } from './DateRangeControl'
 import { formatPercent } from './format'
 
-/** This tab's page chrome: the same title, subtitle and tabs in every state. */
+/**
+ * This tab's page chrome: the same title, subtitle and tabs in every state. A server component (no
+ * state or handlers); the date range control is the client part. The page sends anyone but a
+ * super-admin to Today, so the full tab row is right here.
+ */
 const LAYOUT = checklistsManageLayout('insights')
 
 interface InsightsClientProps {

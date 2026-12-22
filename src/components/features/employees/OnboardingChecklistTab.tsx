@@ -25,6 +25,27 @@ interface ChecklistItem {
   date?: string | null
 }
 
+type ChecklistProgress = {
+  completed: number
+  total: number
+  percentage: number
+  items: ChecklistItem[]
+}
+
+/** The checklist with one item changed, and its totals worked out again. */
+export function applyChecklistChange(
+  progress: ChecklistProgress,
+  field: string,
+  saved: { completed: boolean; date: string | null },
+): ChecklistProgress {
+  const items = progress.items.map((item) =>
+    item.field === field ? { ...item, completed: saved.completed, date: saved.date } : item,
+  )
+  const completed = items.filter((item) => item.completed).length
+  const total = items.length
+  return { completed, total, percentage: total === 0 ? 0 : Math.round((completed / total) * 100), items }
+}
+
 export default function OnboardingChecklistTab({
   employeeId,
   canEdit,
@@ -33,12 +54,7 @@ export default function OnboardingChecklistTab({
 }: OnboardingChecklistTabProps) {
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState<string | null>(null)
-  const [progress, setProgress] = useState<{
-    completed: number
-    total: number
-    percentage: number
-    items: ChecklistItem[]
-  } | null>(null)
+  const [progress, setProgress] = useState<ChecklistProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -75,8 +91,9 @@ export default function OnboardingChecklistTab({
       const result = await updateOnboardingChecklist(employeeId, field, !currentValue)
 
       if (result.success) {
-        // Reload progress
-        await loadProgress()
+        // Update the one row from the saved result rather than reloading the whole checklist.
+        const saved = result.data ?? { completed: !currentValue, date: null }
+        setProgress((current) => (current ? applyChecklistChange(current, field, saved) : current))
       } else {
         // Show error
         toast.error(result.error || 'Failed to update checklist')

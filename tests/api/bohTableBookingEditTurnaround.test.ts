@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/foh/api-auth', () => ({ requireBohTableBookingPermission: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 vi.mock('@/lib/business-hours/trading-day', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/business-hours/trading-day')>()),
@@ -16,12 +17,14 @@ vi.mock('@/lib/table-bookings/bookings', async (importActual) => ({
 }))
 
 import { requireBohTableBookingPermission } from '@/lib/foh/api-auth'
+import { checkUserPermission } from '@/app/actions/rbac'
 import { PATCH as patchBooking } from '@/app/api/boh/table-bookings/[id]/route'
 
 /**
- * BK-037: the back-office edit rewrote every table assignment to the guest's window on any save,
- * a notes-only one included, which threw away the 15-minute turnaround. It now rewrites them only
- * when the date, the time or the duration changes, and carries the gap to the new window.
+ * BK-037 and the review of 19 December 2026: a notes-only save never touches the tables, and a change
+ * of date, time or duration goes through reschedule_table_booking_v07 in one transaction (pacing,
+ * seasonal period, tables re-picked under the venue lock, turnaround gap carried). The SQL itself is
+ * proven by scripts/testing/table-booking-engine-guards-postgres.py; this file checks the route's use.
  */
 
 // The edit refuses a date that has passed, and these tests move bookings on July 2026 dates, so
@@ -52,14 +55,9 @@ const EXISTING = {
   high_chair_count: 0,
   is_outside_seating: false,
 }
-const ASSIGNMENT = { id: 'assignment-1', start_datetime: '2026-07-20T17:00:00.000Z', end_datetime: '2026-07-20T18:45:00.000Z' }
 
-function setup() {
-  const assignmentSelectEq = vi.fn().mockResolvedValue({ data: [ASSIGNMENT], error: null })
-  const assignmentSelect = vi.fn().mockReturnValue({ eq: assignmentSelectEq })
-  const assignmentUpdateEq = vi.fn().mockResolvedValue({ error: null })
-  const assignmentUpdate = vi.fn().mockReturnValue({ eq: assignmentUpdateEq })
-
+function setup(rpcResult: { data: unknown; error: unknown } = { data: { state: 'updated', high_chairs_granted: 0 }, error: null }) {
+  const assignmentUpdate = vi.fn()
   const bookingUpdate = vi.fn().mockReturnValue({
     eq: vi.fn().mockReturnValue({
       select: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: { id: BOOKING_ID }, error: null }) }),
@@ -68,16 +66,18 @@ function setup() {
   const bookingSelect = vi.fn().mockReturnValue({
     eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: EXISTING, error: null }) }),
   })
+  const rpc = vi.fn().mockResolvedValue(rpcResult)
 
   const supabase = {
     from: vi.fn((table: string) => {
       if (table === 'table_bookings') return { select: bookingSelect, update: bookingUpdate }
-      if (table === 'booking_table_assignments') return { select: assignmentSelect, update: assignmentUpdate }
+      if (table === 'booking_table_assignments') return { update: assignmentUpdate }
       throw new Error(`Unexpected table: ${table}`)
     }),
+    rpc,
   }
   ;(requireBohTableBookingPermission as unknown as Mock).mockResolvedValue({ ok: true, supabase, userId: 'user-1' })
-  return { assignmentSelect, assignmentUpdate }
+  return { assignmentUpdate, bookingUpdate, rpc }
 }
 
 async function save(body: Record<string, unknown>) {
@@ -91,40 +91,86 @@ async function save(body: Record<string, unknown>) {
   )
 }
 
-describe('the back-office edit keeps the table turnaround', () => {
+describe('the back-office edit moves a booking in one database call', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('leaves the table windows alone when only the notes change', async () => {
-    const { assignmentSelect, assignmentUpdate } = setup()
+  it('leaves the tables alone when only the notes change', async () => {
+    const { assignmentUpdate, rpc } = setup()
 
     const response = await save({ internal_notes: 'Regulars, window seat if possible' })
 
     expect(response.status).toBe(200)
-    expect(assignmentSelect).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalledWith('reschedule_table_booking_v07', expect.anything())
     expect(assignmentUpdate).not.toHaveBeenCalled()
   })
 
-  it('carries the 15-minute gap to the new time', async () => {
-    const { assignmentUpdate } = setup()
+  it('moves the time through reschedule_table_booking_v07 and never writes assignments itself', async () => {
+    const { assignmentUpdate, bookingUpdate, rpc } = setup()
 
-    const response = await save({ booking_time: '19:30' })
+    const response = await save({ booking_time: '19:30', internal_notes: 'Moved by phone' })
 
     expect(response.status).toBe(200)
-    expect(assignmentUpdate).toHaveBeenCalledWith({
-      start_datetime: '2026-07-20T18:30:00.000Z',
-      // The guest now ends at 21:00 London (20:00 UTC); the table is held 15 minutes longer.
-      end_datetime: '2026-07-20T20:15:00.000Z',
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', {
+      p_table_booking_id: BOOKING_ID,
+      p_booking_date: '2026-07-20',
+      p_booking_time: '19:30:00',
+      p_duration_minutes: 90,
+      p_start_datetime: '2026-07-20T18:30:00.000Z',
+      p_bypass_cutoff: true,
+      p_bypass_pacing: false,
+      p_actor_id: 'user-1',
     })
+    expect(assignmentUpdate).not.toHaveBeenCalled()
+    // The other fields are saved; the window fields were written by the function, not again here.
+    const written = bookingUpdate.mock.calls[0][0]
+    expect(written).toMatchObject({ internal_notes: 'Moved by phone' })
+    expect(written).not.toHaveProperty('start_datetime')
+    expect(written).not.toHaveProperty('booking_date')
   })
 
-  it('carries the gap through a duration change', async () => {
-    const { assignmentUpdate } = setup()
-
+  it('moves the date through the same call, and a duration change too', async () => {
+    const { rpc } = setup()
+    await save({ booking_date: '2026-07-21' })
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({ p_booking_date: '2026-07-21' }))
+    rpc.mockClear()
     await save({ duration_minutes: 120 })
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({ p_duration_minutes: 120 }))
+  })
 
-    expect(assignmentUpdate).toHaveBeenCalledWith({
-      start_datetime: '2026-07-20T17:00:00.000Z',
-      end_datetime: '2026-07-20T19:15:00.000Z',
-    })
+  it('refuses a move into a different seasonal period with a clear message, and saves nothing else', async () => {
+    const { bookingUpdate } = setup({ data: { state: 'blocked', reason: 'seasonal_period_change' }, error: null })
+
+    const response = await save({ booking_date: '2026-12-02', internal_notes: 'x' })
+
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatch(/different seasonal period/)
+    expect(bookingUpdate).not.toHaveBeenCalled()
+  })
+
+  it('tells staff when the kitchen is full, and lets only a manager override pacing', async () => {
+    setup({ data: { state: 'blocked', reason: 'slot_full' }, error: null })
+    const full = await save({ booking_time: '19:30' })
+    expect(full.status).toBe(409)
+    expect((await full.json()).error).toMatch(/kitchen is full/)
+
+    ;(checkUserPermission as unknown as Mock).mockResolvedValue(false)
+    const refused = await save({ booking_time: '19:30', bypass_pacing: true })
+    expect(refused.status).toBe(403)
+
+    const { rpc } = setup()
+    ;(checkUserPermission as unknown as Mock).mockResolvedValue(true)
+    const allowed = await save({ booking_time: '19:30', bypass_pacing: true })
+    expect(allowed.status).toBe(200)
+    expect(checkUserPermission).toHaveBeenCalledWith('table_bookings', 'manage', 'user-1')
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({ p_bypass_pacing: true }))
+  })
+
+  it('answers 409 when no table is free, and 409 on a lost race or deadlock', async () => {
+    setup({ data: { state: 'blocked', reason: 'no_table' }, error: null })
+    expect((await save({ booking_time: '19:30' })).status).toBe(409)
+    setup({ data: null, error: { code: '40P01', message: 'deadlock detected' } })
+    expect((await save({ booking_time: '19:30' })).status).toBe(409)
+    setup({ data: null, error: { code: '23P01', message: 'table_assignment_overlap' } })
+    expect((await save({ booking_time: '19:30' })).status).toBe(409)
   })
 })

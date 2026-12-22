@@ -33,7 +33,7 @@ import {
   type EmployeePaySettings,
   type EmployeeRateOverride,
 } from '@/app/actions/pay-bands';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateShort, getTodayIsoDate } from '@/lib/dateUtils';
 
 interface EmployeePayTabProps {
   employeeId: string;
@@ -48,15 +48,14 @@ interface EmployeePayTabProps {
   readOnlyReason?: string | null;
   /** Why the pay settings or rate overrides could not be loaded. The tab then says so. */
   loadError?: string | null;
+  /** Called after a save, so the loader can work out the current rate again. */
+  onChanged?: () => void;
 }
 
 function formatRate(rate: number) {
   return `£${rate.toFixed(2)}/hr`;
 }
 
-function formatDate(iso: string) {
-  return formatDateInLondon(iso, { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 const RATE_OVERRIDE_LABELS: Record<RateOverrideState, string> = {
   upcoming: 'Upcoming',
@@ -73,6 +72,7 @@ export default function EmployeePayTab({
   currentRateError,
   readOnlyReason,
   loadError,
+  onChanged,
 }: EmployeePayTabProps) {
   // Pay settings state
   const [payType, setPayType] = useState<'hourly' | 'salaried'>(
@@ -118,6 +118,7 @@ export default function EmployeePayTab({
       }
       toast.success('Pay settings saved');
       setSettingsEditing(false);
+      onChanged?.();
     });
   };
 
@@ -143,6 +144,7 @@ export default function EmployeePayTab({
       setOverrideRate('');
       setOverrideEffectiveFrom('');
       setShowOverrideForm(false);
+      onChanged?.();
     });
   };
 
@@ -178,6 +180,7 @@ export default function EmployeePayTab({
           .sort((a, b) => b.effective_from.localeCompare(a.effective_from))
       );
       setEditingOverrideId(null);
+      onChanged?.();
     });
   };
 
@@ -395,7 +398,7 @@ export default function EmployeePayTab({
                             value={editOverrideEffectiveFrom}
                             onChange={e => setEditOverrideEffectiveFrom(e.target.value)}
                           />
-                        ) : formatDate(ov.effective_from)}
+                        ) : formatDateShort(ov.effective_from)}
                       </TableCell>
                       <TableCell>
                         <Badge tone={RATE_OVERRIDE_TONES[overrideState]} size="sm">

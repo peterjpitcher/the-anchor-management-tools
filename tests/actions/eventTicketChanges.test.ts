@@ -58,18 +58,19 @@ vi.mock('@/lib/supabase/admin', () => ({
     from: () => {
       const chain: Record<string, unknown> = {}
       for (const method of ['select', 'eq', 'in', 'order', 'limit']) chain[method] = () => chain
-      chain.maybeSingle = () => Promise.resolve({ data: { name: 'Child' }, error: null })
+      chain.maybeSingle = () => Promise.resolve({ data: { name: 'Child', event_id: 'event-1' }, error: null })
       return chain
     },
   }),
 }))
 
+import { revalidatePath } from 'next/cache'
+import { decideNoEventRefund } from '@/app/actions/event-booking-payments'
 import {
   addEventBookingGuests,
   changeEventBookingTicketType,
-  decideNoEventRefund,
   removeEventBookingGuests,
-} from '@/app/actions/events'
+} from '@/app/actions/event-booking-tickets'
 
 const BOOKING_ID = '5e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c01'
 const GUEST_ID = '8b3b8e12-ac5a-4f9e-9c69-3a3c5b5e9f34'
@@ -182,5 +183,7 @@ describe('event ticket changes (BK-023)', () => {
     expect(mocks.resolveEventRefundRequestRow).toHaveBeenCalledWith(expect.anything(), {
       requestId: REQUEST_ID, bookingId: BOOKING_ID, status: 'no_refund', amount: 0, resolvedBy: 'manager-1', note: 'Guest swapped seats with a friend',
     })
+    expect(revalidatePath).toHaveBeenCalledWith('/events/event-1')
+    expect(revalidatePath).toHaveBeenCalledWith('/table-bookings/foh')
   })
 })

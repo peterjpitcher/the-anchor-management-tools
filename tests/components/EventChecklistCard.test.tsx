@@ -170,3 +170,37 @@ describe('EventChecklistCard updates', () => {
     expect(getEventChecklist).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('EventChecklistCard with the checklist read on the server', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(cleanup)
+
+  it('shows the server checklist at once and does not read it again on mount', () => {
+    render(
+      <EventChecklistCard
+        eventId="event-1"
+        eventName="Quiz"
+        initialResult={{ success: true, items: [task('Server task')] }}
+      />,
+    )
+
+    expect(screen.getByText('Server task')).toBeInTheDocument()
+    expect(getEventChecklist).not.toHaveBeenCalled()
+  })
+
+  it('shows a failed server read as a failure, not an empty checklist', () => {
+    render(
+      <EventChecklistCard
+        eventId="event-1"
+        eventName="Quiz"
+        initialResult={{ success: false, error: 'Insufficient permissions' }}
+      />,
+    )
+
+    expect(screen.getByText('Insufficient permissions')).toBeInTheDocument()
+    expect(screen.queryByText('All caught up')).not.toBeInTheDocument()
+  })
+})

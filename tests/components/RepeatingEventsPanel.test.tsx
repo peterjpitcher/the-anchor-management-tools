@@ -15,7 +15,8 @@ const actions = vi.hoisted(() => ({
 vi.mock('@/components/providers/SupabaseProvider', () => ({ useSupabase: () => ({ storage: { from: () => ({}) } }) }))
 vi.mock('@/app/actions/event-series', () => actions)
 
-import { RepeatingEventsPanel, seriesToForm, toSeriesInput } from '@/app/(authenticated)/events/_components/RepeatingEventsPanel'
+import { RepeatingEventsPanel } from '@/app/(authenticated)/events/_components/RepeatingEventsPanel'
+import { seriesToForm, toSeriesInput } from '@/app/(authenticated)/events/_components/SeriesDrawer'
 
 const occurrence = (date: string) => ({
   date, startTime: '19:00', endTime: '22:00', startsAt: `${date}T19:00:00.000Z`, endsAt: `${date}T22:00:00.000Z`,

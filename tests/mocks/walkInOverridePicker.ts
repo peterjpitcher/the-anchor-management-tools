@@ -1,8 +1,9 @@
 /**
- * The two database calls the FOH walk-in and super-admin override make since BK-145: the visit
- * length (table_booking_turn_minutes) and the booking function's own table picker
- * (find_table_allocation_candidates). Returns null for any other function, so a test's own rpc
- * mock carries on as before.
+ * The database calls the FOH walk-in and management override make: the visit length
+ * (table_booking_turn_minutes), the booking function's own table picker
+ * (find_table_allocation_candidates, a pre-check), and since the review of 19 December 2026 the
+ * locked assign (assign_walk_in_tables_v01), which here takes the first table. Returns null for any
+ * other function, so a test's own rpc mock carries on as before.
  */
 export const WALK_IN_TURN = { duration_minutes: 120, turnaround_minutes: 15 }
 
@@ -28,6 +29,12 @@ export function walkInOverridePickerRpc(
       })),
       error: null,
     }
+  }
+  if (fn === 'assign_walk_in_tables_v01') {
+    const first = tables[0]
+    return first
+      ? { data: { state: 'assigned', table_ids: [first.id], table_names: [first.name], preferred_tables_applied: false }, error: null }
+      : { data: { state: 'blocked', reason: 'no_table' }, error: null }
   }
   return null
 }

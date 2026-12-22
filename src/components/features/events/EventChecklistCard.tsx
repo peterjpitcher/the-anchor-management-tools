@@ -11,12 +11,31 @@ interface EventChecklistCardProps {
   eventId: string
   eventName: string
   className?: string
+  /**
+   * The checklist the page read on the server. When given, the card shows it straight away
+   * instead of reading it again after it mounts.
+   */
+  initialResult?: EventChecklistResult
 }
 
-export function EventChecklistCard({ eventId, eventName, className }: EventChecklistCardProps) {
-  const [items, setItems] = useState<EventChecklistItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+export type EventChecklistResult = Awaited<ReturnType<typeof getEventChecklist>>
+
+function initialChecklistError(result: EventChecklistResult | undefined): string | null {
+  if (!result) return null
+  return !result.success || !result.items ? result.error || 'Unable to load checklist' : null
+}
+
+export function EventChecklistCard({ eventId, eventName, className, initialResult }: EventChecklistCardProps) {
+  const [items, setItems] = useState<EventChecklistItem[]>(
+    initialResult?.success && initialResult.items ? initialResult.items : [],
+  )
+  const [loading, setLoading] = useState(initialResult === undefined)
+  const [error, setError] = useState<string | null>(initialChecklistError(initialResult))
+  // Skip the first read only for the event the server read it for.
+  const [initialEventId] = useState(initialResult !== undefined ? eventId : null)
+  const [switchedOff, setSwitchedOff] = useState(
+    initialResult?.success === true && initialResult.enabled === false,
+  )
   const pendingTasks = useRef(new Set<string>())
   const [pendingTaskKeys, setPendingTaskKeys] = useState<Set<string>>(new Set())
   const todayIso = getTodayIsoDate()
@@ -31,6 +50,7 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
         setItems([])
       } else {
         setItems(result.items)
+        setSwitchedOff(result.enabled === false)
       }
     } catch (err) {
       console.error('Failed to load event checklist', err)
@@ -42,8 +62,9 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
   }, [eventId])
 
   useEffect(() => {
+    if (initialEventId === eventId) return
     loadChecklist()
-  }, [loadChecklist])
+  }, [loadChecklist, initialEventId, eventId])
 
   const handleToggle = useCallback(async (item: EventChecklistItem) => {
     const pendingKey = `${eventId}:${item.key}`
@@ -167,6 +188,14 @@ export function EventChecklistCard({ eventId, eventName, className }: EventCheck
         <PageLoading inline label="Loading checklist" />
       ) : error ? (
         <Alert tone="danger">{error}</Alert>
+      ) : switchedOff ? (
+        <Empty
+          size="sm"
+          variant="minimal"
+          centered={false}
+          title="Checklist switched off"
+          description="No marketing tasks or reminders for this event. Change it under Edit event, or on its category."
+        />
       ) : (
         <div className="space-y-6">
           <div>

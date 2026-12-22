@@ -11,12 +11,11 @@ import { toDepositRefundOutcome, type DepositRefundOutcome } from '@/lib/table-b
 import { sendTableBookingRescheduledNotificationIfAllowed } from '@/lib/table-bookings/bookings'
 import { resolveStaffCancellation, staffCancellationAuditInfo } from '@/lib/table-bookings/staff-cancellation-auth'
 import { extractServiceWindowRuleErrorMessage } from '@/lib/table-bookings/service-window-guard'
-import { carriedTurnaroundMs } from '@/lib/table-bookings/move-table'
 import { seatedPartyProblem } from '@/lib/table-bookings/staff-status-actions'
 import { expireStripeCheckoutSession, isStripeConfigured } from '@/lib/payments/stripe'
 import { logAuditEvent } from '@/app/actions/audit'
+import { checkUserPermission } from '@/app/actions/rbac'
 import { logger } from '@/lib/logger'
-import type { createAdminClient } from '@/lib/supabase/admin'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/
@@ -35,6 +34,8 @@ const UpdateBookingSchema = z.object({
   allergies: z.array(z.string().min(1).max(100)).max(30).optional(),
   celebration_type: z.string().max(100).nullable().optional(),
   internal_notes: z.string().max(4000).nullable().optional(),
+  // A manager may move a booking into a time the kitchen pacing says is full (table_bookings manage).
+  bypass_pacing: z.boolean().optional(),
 })
 
 // The start sits inside the date's trading day rather than being the date glued to the time: on
@@ -66,39 +67,35 @@ function isAssignmentConflict(error: { code?: string; message?: string } | null 
   return code === '23P01' || message.includes('table_assignment_overlap') || message.includes('table_assignment_private_blocked')
 }
 
-type AssignmentWindow = { id: string; start_datetime: string; end_datetime: string }
-
-/**
- * Puts each table assignment back on the window it held before this edit moved it.
- *
- * The edit moves the assignments first, so a clash stops it before the booking changes. That
- * leaves the opposite gap: when the booking update is then refused (by the kitchen-hours guard,
- * say), the table sits at the new time while the booking keeps the old one. Best effort; a
- * failure is logged, since there is nothing further the request can do about it.
- */
-async function restoreAssignmentWindows(
-  supabase: ReturnType<typeof createAdminClient>,
-  bookingId: string,
-  savedWindows: AssignmentWindow[],
-): Promise<void> {
-  for (const saved of savedWindows) {
-    const { error } = await supabase
-      .from('booking_table_assignments')
-      .update({ start_datetime: saved.start_datetime, end_datetime: saved.end_datetime })
-      .eq('id', saved.id)
-
-    if (error) {
-      logger.error('BOH booking edit: failed to put a table assignment back after the booking update failed', {
-        metadata: {
-          bookingId,
-          assignmentId: saved.id,
-          code: error.code,
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-        },
-      })
-    }
+/** What staff are told when reschedule_table_booking_v07 refuses a move, and the status. */
+function rescheduleRefusal(reason: string | undefined): { message: string; status: number } {
+  switch (reason) {
+    case 'seasonal_period_change':
+      return {
+        message:
+          'That date is in a different seasonal period (such as Christmas), so the deposit terms would change. Cancel this booking and make a new one for the new date.',
+        status: 409,
+      }
+    case 'slot_full':
+      return { message: 'The kitchen is full at that time. Choose another time, or ask a manager to override pacing.', status: 409 }
+    case 'table_unavailable':
+      return { message: 'The current table is not available at the new date or time, and the booking is pinned to it.', status: 409 }
+    case 'no_table':
+      return { message: 'No table is free for this party at the new date or time.', status: 409 }
+    case 'outside_full':
+      return { message: 'The outside tables are full at the new date or time.', status: 409 }
+    case 'cut_off':
+      return { message: 'That time is after last orders for food.', status: 400 }
+    case 'in_past':
+      return { message: 'That time has already passed. Choose a later time.', status: 400 }
+    case 'event_linked':
+      return { message: 'This table is part of an event booking, so it keeps the event\'s date and time.', status: 409 }
+    case 'not_editable':
+      return { message: 'This booking can no longer be changed.', status: 409 }
+    case 'booking_not_found':
+      return { message: 'Booking not found', status: 404 }
+    default:
+      return { message: 'The booking could not be moved to that date and time.', status: 409 }
   }
 }
 
@@ -240,7 +237,6 @@ export async function PATCH(
   }
 
   const nowIso = new Date().toISOString()
-  const isOutsideSeating = existing.is_outside_seating === true
 
   // A re-window is any change to the date, time, or duration. When it happens we
   // must re-check the high-chair cap for the new window (never block — clamp).
@@ -266,84 +262,99 @@ export async function PATCH(
     updated_at: nowIso,
   }
 
-  // Outside bookings hold no INDOOR table, so there are no assignment rows to re-window and
-  // the UPDATE is a safe no-op. Skip it explicitly so the misleading conflict path can never
-  // fire for an outside booking. The outside table they DO hold is re-windowed for us: the
-  // `table_bookings` UPDATE below trips the reconciling trigger from
-  // 20260802000008_outside_reservation_sync.sql. Do not add a bespoke copy of that here.
-  // What each assignment holds now, so the table can be put back exactly if the booking update
-  // below is refused. Read rather than rebuilt from the booking, because an assignment can carry
-  // a turnaround gap that the booking's own window does not.
-  let savedAssignmentWindows: AssignmentWindow[] = []
-
   // The table windows are rewritten only when the guest's window really moves (BK-037): the date,
-  // the time or the duration. A save that changes only notes or the customer used to rewrite them
-  // to the guest's window and throw away the turnaround gap. `windowChanged` above cannot be used
-  // for this: it compares the stored '18:00:00' with the form's '18:00', so it is almost always true.
+  // the time or the duration. A save that changes only notes or the customer must not touch them.
+  // `windowChanged` above cannot be used for this: it compares the stored '18:00:00' with the form's
+  // '18:00', so it is almost always true.
   const guestWindowMoved =
     existing.booking_date !== parsed.data.booking_date ||
     (existing.booking_time ?? '').slice(0, 5) !== parsed.data.booking_time ||
     Number(existing.duration_minutes) !== parsed.data.duration_minutes
 
-  if (!isOutsideSeating && guestWindowMoved) {
-    const { data: currentAssignments, error: currentAssignmentsError } = await auth.supabase
-      .from('booking_table_assignments')
-      .select('id, start_datetime, end_datetime')
-      .eq('table_booking_id', id)
+  const existingHighChairCount = Math.max(0, Number(existing.high_chair_count ?? 0))
+  // Track the count that ends up persisted so the response + audit reflect the
+  // re-granted (possibly clamped) value rather than the stale pre-grant figure.
+  let finalHighChairCount = existingHighChairCount
 
-    if (currentAssignmentsError) {
-      logger.error('BOH booking edit: failed to read table assignments before moving them', {
-        metadata: {
-          bookingId: id,
-          code: currentAssignmentsError.code,
-          message: currentAssignmentsError.message,
-          details: currentAssignmentsError.details,
-          hint: currentAssignmentsError.hint,
-        },
-      })
-      return NextResponse.json({ error: 'Failed to update table assignment window' }, { status: 500 })
+  if (guestWindowMoved) {
+    // One transaction for the whole move (review of 19 December 2026): the same venue lock the
+    // booking functions take, kitchen pacing for the new time, the seasonal period of a new date,
+    // the booking's tables kept when free and re-picked otherwise, the turnaround gap carried and
+    // high chairs re-granted. Staff creation bypasses the last-orders cut-off, so this does too.
+    let bypassPacing = false
+    if (parsed.data.bypass_pacing === true) {
+      let canManage = false
+      try {
+        canManage = await checkUserPermission('table_bookings', 'manage', auth.userId)
+      } catch (permissionError) {
+        logger.error('BOH booking edit: failed to check the manage permission for a pacing override', {
+          error: permissionError instanceof Error ? permissionError : new Error(String(permissionError)),
+          metadata: { bookingId: id },
+        })
+        return NextResponse.json({ error: 'Failed to verify permissions' }, { status: 500 })
+      }
+      if (!canManage) {
+        return NextResponse.json({ error: 'Insufficient permissions to override kitchen pacing' }, { status: 403 })
+      }
+      bypassPacing = true
     }
-    savedAssignmentWindows = (currentAssignments ?? []) as AssignmentWindow[]
 
-    // The gap the table hold carries beyond the guest's old end goes with it to the new window.
-    const previousBookingEndIso = existing.end_datetime
-      ?? (existing.start_datetime && Number(existing.duration_minutes) > 0
-        ? new Date(Date.parse(existing.start_datetime) + Number(existing.duration_minutes) * 60 * 1000).toISOString()
-        : null)
-    const turnaroundMs = previousBookingEndIso
-      ? carriedTurnaroundMs(previousBookingEndIso, savedAssignmentWindows.map((row) => row.end_datetime)) ?? 0
-      : 0
-    const tableEndIso = new Date(Date.parse(window.endIso) + turnaroundMs).toISOString()
+    const { data: moveRaw, error: moveError } = await (auth.supabase as any).rpc('reschedule_table_booking_v07', {
+      p_table_booking_id: id,
+      p_booking_date: parsed.data.booking_date,
+      p_booking_time: `${parsed.data.booking_time.slice(0, 5)}:00`,
+      p_duration_minutes: parsed.data.duration_minutes,
+      p_start_datetime: window.startIso,
+      p_bypass_cutoff: true,
+      p_bypass_pacing: bypassPacing,
+      p_actor_id: auth.userId ?? null,
+    })
 
-    const { error: assignmentError } = await auth.supabase.from('booking_table_assignments')
-      .update({
-        start_datetime: window.startIso,
-        end_datetime: tableEndIso,
-      })
-      .eq('table_booking_id', id)
-
-    if (assignmentError) {
-      if (isAssignmentConflict(assignmentError)) {
+    if (moveError) {
+      // The kitchen is not serving at the new time. Staff get the guard's sentence, which says so.
+      const serviceWindowMessage = extractServiceWindowRuleErrorMessage(moveError)
+      if (serviceWindowMessage) {
+        return NextResponse.json({ error: serviceWindowMessage }, { status: 400 })
+      }
+      if (isAssignmentConflict(moveError) || moveError.code === '40P01') {
         return NextResponse.json(
-          { error: 'The current table is not available at the new date or time.' },
+          { error: 'The table changed while this was being saved. Refresh and try again.' },
           { status: 409 }
         )
       }
-      return NextResponse.json({ error: 'Failed to update table assignment window' }, { status: 500 })
+      logger.error('BOH booking edit: reschedule_table_booking_v07 failed', {
+        metadata: {
+          bookingId: id,
+          code: moveError.code,
+          message: moveError.message,
+          details: moveError.details,
+          hint: moveError.hint,
+        },
+      })
+      return NextResponse.json({ error: 'Failed to update booking' }, { status: 500 })
+    }
+
+    const move = (moveRaw ?? {}) as { state?: string; reason?: string; high_chairs_granted?: number }
+    if (move.state !== 'updated') {
+      const refusal = rescheduleRefusal(move.reason)
+      return NextResponse.json({ error: refusal.message, reason: move.reason ?? null }, { status: refusal.status })
+    }
+    if (typeof move.high_chairs_granted === 'number') {
+      finalHighChairCount = move.high_chairs_granted
     }
   }
 
+  // Everything else on the form. The window fields are written here only when the window did not
+  // move (they are then the values already stored); a move has already written them atomically.
+  const detailsPayload = guestWindowMoved
+    ? (({ booking_date, booking_time, duration_minutes, start_datetime, end_datetime, ...rest }) => rest)(updatePayload)
+    : updatePayload
+
   const { data: updated, error: updateError } = await auth.supabase.from('table_bookings')
-    .update(updatePayload)
+    .update(detailsPayload)
     .eq('id', id)
     .select('id')
     .maybeSingle()
-
-  if (updateError || !updated) {
-    // The assignments already moved to the new window. Put them back so a refused edit leaves
-    // the table and the booking agreeing on the old time.
-    await restoreAssignmentWindows(auth.supabase, id, savedAssignmentWindows)
-  }
 
   if (updateError) {
     // The kitchen is not serving at the new time. Staff get the guard's sentence, which says so.
@@ -354,28 +365,29 @@ export async function PATCH(
     logger.error('BOH booking edit: failed to update booking', {
       metadata: {
         bookingId: id,
+        windowMoved: guestWindowMoved,
         code: updateError.code,
         message: updateError.message,
         details: updateError.details,
         hint: updateError.hint,
       },
     })
-    return NextResponse.json({ error: 'Failed to update booking' }, { status: 500 })
+    return NextResponse.json(
+      {
+        error: guestWindowMoved
+          ? 'The new date and time were saved, but the other changes were not. Check the booking and save them again.'
+          : 'Failed to update booking',
+      },
+      { status: 500 }
+    )
   }
   if (!updated) {
     return NextResponse.json({ error: 'Booking not found' }, { status: 404 })
   }
 
-  // Re-check the high-chair cap for the new window whenever the booking is
-  // re-windowed. This is a direct UPDATE path (it does not route through
-  // move_table_booking_time_v05), so we call reserve_high_chairs to clamp and
-  // re-persist the granted count under the global lock. It never blocks — a booking
-  // whose chairs no longer fit the new window is simply granted fewer.
-  const existingHighChairCount = Math.max(0, Number(existing.high_chair_count ?? 0))
-  // Track the count that ends up persisted so the response + audit reflect the
-  // re-granted (possibly clamped) value rather than the stale pre-grant figure.
-  let finalHighChairCount = existingHighChairCount
-  if (windowChanged && existingHighChairCount > 0) {
+  // A save that did not move the guest's window still re-checks the high-chair cap (idempotent,
+  // never blocks). A move re-granted them inside reschedule_table_booking_v07.
+  if (!guestWindowMoved && windowChanged && existingHighChairCount > 0) {
     const { data: granted, error: reserveError } = await (auth.supabase as any).rpc('reserve_high_chairs', {
       p_booking_id: id,
       p_requested: existingHighChairCount,
@@ -384,9 +396,10 @@ export async function PATCH(
     })
 
     if (reserveError) {
-      // Never fail the edit over a chair re-grant — log and continue with the
-      // window change already persisted (the prior count remains on the row).
-      console.error('[boh-table-booking-edit] Failed to re-grant high chairs for new window:', reserveError)
+      // Never fail the edit over a chair re-grant — log and continue (the prior count remains).
+      logger.error('BOH booking edit: failed to re-grant high chairs', {
+        metadata: { bookingId: id, message: reserveError.message },
+      })
     } else if (typeof granted === 'number') {
       finalHighChairCount = granted
     }

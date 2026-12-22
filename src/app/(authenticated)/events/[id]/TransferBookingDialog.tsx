@@ -1,19 +1,42 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Alert, ConfirmDialog, Input, PageLoading, Select, toast } from '@/ds'
-import { getEventTransferPreview, transferEventBooking } from '@/app/actions/events'
+import { getEventTransferPreview, transferEventBooking } from '@/app/actions/event-booking-transfer'
+import { getEventTransferTargets, type EventTransferTargetOption } from '@/app/actions/event-transfer-targets'
+import { formatDateInLondon, formatTime12Hour, getTodayIsoDate } from '@/lib/dateUtils'
 
-export interface TransferTarget {
+/** The booking being moved, and the event it is on now (never offered as the new night). */
+export interface TransferRequest {
   bookingId: string
-  targetEventId: string
-  targetLabel: string
+  eventId: string
 }
 
 interface TransferBookingDialogProps {
-  target: TransferTarget | null
+  request: TransferRequest | null
   onClose: () => void
   onDone: () => Promise<void> | void
+}
+
+/** "Quiz Night on 3 Jan 2027 7:30pm": how a night reads in the picker and the confirmation. */
+export function describeTransferTarget(target: Pick<EventTransferTargetOption, 'name' | 'date' | 'time'>): string {
+  return `${target.name} on ${formatDateInLondon(target.date)}${target.time ? ` ${formatTime12Hour(target.time)}` : ''}`
+}
+
+/**
+ * The nights a booking may move to: today or later, not cancelled or draft, and not its own
+ * event. The server reads the same set; this keeps the rule if a stale list is on screen.
+ */
+export function filterTransferTargets(
+  targets: EventTransferTargetOption[],
+  currentEventId: string,
+  todayIso: string = getTodayIsoDate(),
+): EventTransferTargetOption[] {
+  return targets.filter((candidate) => {
+    if (candidate.id === currentEventId) return false
+    if (['cancelled', 'draft'].includes(String(candidate.event_status || ''))) return false
+    return String(candidate.date || '') >= todayIso
+  })
 }
 
 type Preview = Extract<Awaited<ReturnType<typeof getEventTransferPreview>>, { success: true }>['data']
@@ -41,20 +64,60 @@ const REASON_TEXT: Record<string, string> = {
  * required answer may be left to follow, as on any staff booking. The move itself is one database
  * transaction; a cheaper night leaves the difference for a manager to decide (owner decision D7).
  */
-export function TransferBookingDialog({ target, onClose, onDone }: TransferBookingDialogProps) {
+export function TransferBookingDialog({ request, onClose, onDone }: TransferBookingDialogProps) {
+  // The nights to choose from, read when the dialog opens rather than with the page (they are
+  // only needed here, and only the columns the picker shows).
+  const [targets, setTargets] = useState<EventTransferTargetOption[] | null>(null)
+  const [targetsError, setTargetsError] = useState<string | null>(null)
+  const [targetEventId, setTargetEventId] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [answers, setAnswers] = useState<Record<string, Record<string, string>>>({})
 
+  const bookingId = request?.bookingId ?? null
+  const currentEventId = request?.eventId ?? null
+
+  useEffect(() => {
+    setTargetEventId('')
+    setTargets(null)
+    setTargetsError(null)
+    if (!bookingId || !currentEventId) return
+    let cancelled = false
+    getEventTransferTargets(currentEventId)
+      .then((result) => {
+        if (cancelled) return
+        if ('error' in result && result.error) {
+          setTargetsError(result.error)
+          setTargets([])
+          return
+        }
+        setTargets(filterTransferTargets(result.data ?? [], currentEventId))
+      })
+      .catch(() => {
+        if (cancelled) return
+        setTargetsError('Could not load the other nights. Close this and try again.')
+        setTargets([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bookingId, currentEventId])
+
+  const selectedTarget = useMemo(
+    () => targets?.find((candidate) => candidate.id === targetEventId) ?? null,
+    [targets, targetEventId],
+  )
+  const targetLabel = selectedTarget ? describeTransferTarget(selectedTarget) : 'the new night'
+
   useEffect(() => {
     setPreview(null)
     setLoadError(null)
     setAnswers({})
-    if (!target) return
+    if (!bookingId || !targetEventId) return
     let cancelled = false
     setLoading(true)
-    getEventTransferPreview(target.bookingId, target.targetEventId)
+    getEventTransferPreview(bookingId, targetEventId)
       .then((result) => {
         if (cancelled) return
         if ('error' in result) {
@@ -73,20 +136,21 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
     return () => {
       cancelled = true
     }
-  }, [target])
+  }, [bookingId, targetEventId])
 
   const setAnswer = (guestId: string, questionId: string, value: string): void => {
     setAnswers((current) => ({ ...current, [guestId]: { ...(current[guestId] ?? {}), [questionId]: value } }))
   }
 
   const handleConfirm = async (): Promise<void> => {
-    if (!target) return
+    if (!bookingId) return
+    if (!targetEventId) throw new Error('Choose the night to move the booking to.')
     const cleaned: Record<string, Record<string, string>> = {}
     for (const [guestId, byQuestion] of Object.entries(answers)) {
       const kept = Object.fromEntries(Object.entries(byQuestion).filter(([, value]) => value.trim() !== ''))
       if (Object.keys(kept).length > 0) cleaned[guestId] = kept
     }
-    const result = await transferEventBooking({ bookingId: target.bookingId, targetEventId: target.targetEventId, answers: cleaned })
+    const result = await transferEventBooking({ bookingId, targetEventId, answers: cleaned })
     if ('error' in result) throw new Error(result.error)
     if (result.data.state === 'blocked') {
       throw new Error(REASON_TEXT[result.data.reason ?? ''] ?? `The booking could not be moved (${result.data.reason ?? 'unknown reason'}).`)
@@ -95,7 +159,7 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
     const toFollow = Number(result.data.answers_to_follow ?? 0)
     toast.success(
       [
-        `Booking moved to ${target.targetLabel}.`,
+        `Booking moved to ${targetLabel}.`,
         overpayment > 0
           ? `The new night costs £${overpayment.toFixed(2)} less: that refund is waiting for a manager to decide.`
           : null,
@@ -108,10 +172,14 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
 
   const questions = preview?.questions ?? []
   const guests = preview?.guests ?? []
+  const targetOptions = [
+    { value: '', label: targets === null ? 'Loading nights…' : targets.length === 0 ? 'No other nights to move to' : 'Choose a night' },
+    ...(targets ?? []).map((candidate) => ({ value: candidate.id, label: describeTransferTarget(candidate) })),
+  ]
 
   return (
     <ConfirmDialog
-      open={target !== null}
+      open={request !== null}
       onClose={onClose}
       onConfirm={handleConfirm}
       title="Move booking to another night"
@@ -119,13 +187,22 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
       confirmLabel="Move booking"
       loading={loading}
       message={
-        loading ? (
-          <PageLoading inline label="Loading the new night" className="py-4" />
-        ) : (
+        <div className="space-y-3">
+          <Select
+            label="Move to"
+            value={targetEventId}
+            onChange={(e) => setTargetEventId(e.target.value)}
+            options={targetOptions}
+            disabled={targets === null || targets.length === 0}
+          />
+          {targetsError && <Alert tone="warning" size="sm">{targetsError}</Alert>}
+          {loading ? (
+            <PageLoading inline label="Loading the new night" className="py-4" />
+          ) : (
           <div className="space-y-3">
             <p className="text-sm text-text">
-              Moving to {target?.targetLabel}. The guest keeps what they paid and is not asked to pay again. A dearer
-              night is refused; on a cheaper one the difference waits for a manager.
+              {selectedTarget ? `Moving to ${targetLabel}. ` : ''}The guest keeps what they paid and is not asked to pay
+              again. A dearer night is refused; on a cheaper one the difference waits for a manager.
             </p>
             {loadError && <Alert tone="warning" size="sm">{loadError}</Alert>}
             {guests.length > 0 && questions.length > 0 && (
@@ -164,7 +241,8 @@ export function TransferBookingDialog({ target, onClose, onDone }: TransferBooki
               </div>
             )}
           </div>
-        )
+          )}
+        </div>
       }
     />
   )

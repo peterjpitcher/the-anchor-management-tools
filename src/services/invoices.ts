@@ -1,4 +1,3 @@
-import { invoiceBalanceDue, invoiceIssuedCreditTotal } from '@/lib/invoices/balance'
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { calculateInvoiceTotals } from '@/lib/invoiceCalculations';
@@ -413,11 +412,16 @@ export class InvoiceService {
       .order('display_order', { ascending: true, foreignTable: 'invoice_line_items' })
       .eq('id', invoiceId)
       .is('deleted_at', null)
-      .single();
+      .maybeSingle();
 
     if (error) {
       console.error('Error fetching invoice:', error);
       throw new Error('Failed to fetch invoice');
+    }
+
+    // Not found (or deleted) is not an error: the caller shows a not-found page for it.
+    if (!invoice) {
+      return null;
     }
 
     const today = getTodayIsoDate();
@@ -473,7 +477,15 @@ export class InvoiceService {
     return items as LineItemCatalogItem[];
   }
 
+  /**
+   * Moves an invoice between non-payment statuses (draft, sent, overdue, written off). Paid and
+   * part-paid are set only by recording a payment, and void only through voidInvoice.
+   */
   static async updateInvoiceStatus(invoiceId: string, newStatus: InvoiceStatus) {
+    if (newStatus === 'paid' || newStatus === 'partially_paid' || newStatus === 'void') {
+      throw new Error('Payment statuses and void have their own flows')
+    }
+
     const supabase = await createClient();
     
     // Get current invoice for old status and remaining credited charges.
@@ -501,10 +513,6 @@ export class InvoiceService {
       updated_at: new Date().toISOString()
     };
 
-    if (newStatus === 'paid') {
-      updates.paid_amount = Math.max(0, Number(currentInvoice.total_amount) - invoiceIssuedCreditTotal(currentInvoice));
-    }
-
     const { data: updatedInvoice, error: updateError } = await supabase
       .from('invoices')
       .update(updates)
@@ -521,50 +529,6 @@ export class InvoiceService {
 
     if (!updatedInvoice) {
       throw new Error('Invoice status changed before update completed');
-    }
-
-    // Marking an invoice paid used to set paid_amount and stop there, leaving no
-    // payment record behind it. Most of the app reads paid_amount, but the client
-    // statement rebuilds what a customer has paid from payment records, so it lost
-    // the money entirely: Barons Pubs' statement demanded GBP 2,878.13 they had
-    // already settled, shown as over 90 days overdue. Recording the payment keeps
-    // the two views of the same money in agreement.
-    if (newStatus === 'paid') {
-      const { data: existingPayments, error: existingPaymentsError } = await supabase
-        .from('invoice_payments')
-        .select('amount')
-        .eq('invoice_id', invoiceId);
-
-      if (existingPaymentsError) {
-        console.error('Error loading existing invoice payments:', existingPaymentsError);
-      } else {
-        // Only the shortfall, so an invoice settled by part-payments and then
-        // marked paid records the remainder rather than the whole total again.
-        const alreadyRecorded = (existingPayments || []).reduce(
-          (sum, payment) => sum + Number(payment.amount || 0),
-          0
-        );
-        const shortfall =
-          invoiceBalanceDue({ ...currentInvoice, paid_amount: alreadyRecorded });
-
-        if (shortfall > 0) {
-          const { error: paymentInsertError } = await supabase.from('invoice_payments').insert({
-            invoice_id: invoiceId,
-            payment_date: new Date().toISOString().slice(0, 10),
-            amount: shortfall,
-            payment_method: null,
-            reference: null,
-            notes: 'Recorded automatically when the invoice was marked paid.',
-          });
-
-          if (paymentInsertError) {
-            // The status change has already committed and is the source of truth
-            // for what is owed, so this must not fail the operation. It is loud
-            // because a missing row puts the statement back out of step.
-            console.error('Failed to record payment for invoice marked paid:', paymentInsertError);
-          }
-        }
-      }
     }
 
     return { updatedInvoice, oldStatus: currentInvoice.status };

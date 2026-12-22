@@ -34,6 +34,7 @@ import { DishExpandedRow, type DishListItem, type IngredientSummary, type Recipe
 import { DishDrawer } from './_components/DishDrawer';
 import {
   listMenuDishes,
+  listMenuIngredients,
   updateDishPrice,
   toggleDishActive,
   deleteMenuDish,
@@ -298,19 +299,25 @@ export default function MenuDishesPage(): React.ReactElement {
 
   const loadSupportData = useCallback(async () => {
     try {
+      // The drawer's pickers need only the ingredient fields, not which dishes use each one.
       const [ingredientRes, recipeRes, menuRes] = await Promise.all([
-        fetch('/api/menu-management/ingredients').then((r) => r.json()),
+        listMenuIngredients({ includeUsage: false }),
         fetch('/api/menu-management/recipes?summary=1').then((r) => r.json()),
         fetch('/api/menu-management/menus').then((r) => r.json()),
       ]);
 
+      const loadErrors = [ingredientRes.error, recipeRes?.error, menuRes?.error].filter(Boolean);
+      if (loadErrors.length > 0) {
+        toast.error(`Could not load everything the dish editor needs: ${loadErrors[0]}`);
+      }
+
       setIngredients(
-        ((ingredientRes.data ?? []) as Record<string, unknown>[]).map((i) => ({
+        ((ingredientRes.data ?? []) as unknown as Record<string, unknown>[]).map((i) => ({
           id: i.id as string,
           name: i.name as string,
           default_unit: (i.default_unit as string) || 'portion',
           latest_unit_cost: i.latest_unit_cost != null ? Number(i.latest_unit_cost) : null,
-          latest_pack_cost: i.latest_pack_cost != null ? Number(i.latest_pack_cost ?? i.pack_cost) : null,
+          latest_pack_cost: i.latest_pack_cost != null ? Number(i.latest_pack_cost) : null,
           portions_per_pack: (i.portions_per_pack as number) ?? null,
           is_active: (i.is_active as boolean) !== false,
         }))
@@ -330,6 +337,7 @@ export default function MenuDishesPage(): React.ReactElement {
       setMenus((menuRes.data ?? []) as MenuSummary[]);
     } catch (err) {
       console.error('loadSupportData error:', err);
+      toast.error('Could not load the ingredients, recipes and menus for the dish editor');
     }
   }, []);
 
@@ -558,7 +566,7 @@ export default function MenuDishesPage(): React.ReactElement {
             <StatusToggleCell
               isActive={dish.is_active}
               entityName={dish.name}
-              onToggle={() => toggleDishActive(dish.id)}
+              onToggle={() => toggleDishActive(dish.id, !dish.is_active)}
               onToggled={() => void loadDishes()}
             />
           ) : (

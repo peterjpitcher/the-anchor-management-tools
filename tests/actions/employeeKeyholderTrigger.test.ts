@@ -2,6 +2,10 @@
 // Ticking keyholder on an employee never sends the keyholder agreement: it is manual, from the
 // Signing tab (owner decision, 12 December 2026). Under 18 is still refused before anything is saved.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { getTodayIsoDate } from '@/lib/dateUtils'
+
+// Old enough to work here (16), too young to hold keys: 17 on today's London date.
+const SEVENTEEN_YEAR_OLD_DOB = `${Number(getTodayIsoDate().slice(0, 4)) - 17}${getTodayIsoDate().slice(4)}`
 
 const mocks = vi.hoisted(() => ({
   permission: vi.fn(),
@@ -87,7 +91,7 @@ describe('ticking keyholder on an existing employee', () => {
   })
 
   it('refuses the tick for someone under 18 and saves nothing', async () => {
-    const result = await updateEmployee(null, form({ keyholder_status: 'true', date_of_birth: '2011-03-01' }))
+    const result = await updateEmployee(null, form({ keyholder_status: 'true', date_of_birth: SEVENTEEN_YEAR_OLD_DOB }))
     expect(result).toMatchObject({ type: 'error', message: 'Keyholders must be 18 or over.' })
     expect(mocks.update).not.toHaveBeenCalled()
     expect(mocks.sendKeyholder).not.toHaveBeenCalled()
@@ -118,8 +122,14 @@ describe('adding a keyholder', () => {
     expect(result).toEqual({ type: 'success', message: 'Employee created successfully.', employeeId: ID })
   })
 
+  it('refuses an unreadable date of birth rather than skipping the under-18 check', async () => {
+    const result = await addEmployee(null, form({ keyholder_status: 'true', date_of_birth: '2011-02-30' }))
+    expect(result).toMatchObject({ type: 'error' })
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
   it('refuses a new keyholder under 18 before creating anyone', async () => {
-    const result = await addEmployee(null, form({ keyholder_status: 'true', date_of_birth: '2011-03-01' }))
+    const result = await addEmployee(null, form({ keyholder_status: 'true', date_of_birth: SEVENTEEN_YEAR_OLD_DOB }))
     expect(result).toMatchObject({ type: 'error', message: 'Keyholders must be 18 or over.' })
     expect(mocks.create).not.toHaveBeenCalled()
   })

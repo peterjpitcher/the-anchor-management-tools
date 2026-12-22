@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RefundBookingDialog } from '@/app/(authenticated)/events/[id]/RefundBookingDialog'
-import { getEventBookingRefundInfo, refundEventBookingManual, type EventBookingRow } from '@/app/actions/events'
+import { type EventBookingRow } from '@/app/actions/event-bookings-staff'
+import { getEventBookingRefundInfo, refundEventBookingManual } from '@/app/actions/event-booking-payments'
 
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock('@/ds', async (importOriginal) => {
   return { ...actual, toast }
 })
 
-vi.mock('@/app/actions/events', () => ({
+vi.mock('@/app/actions/event-booking-payments', () => ({
   getEventBookingRefundInfo: vi.fn(),
   refundEventBookingManual: vi.fn(),
 }))

@@ -1,9 +1,9 @@
 'use client'
 
-import { useActionState, useCallback, useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useActionState, useEffect, useRef, useState, useTransition } from 'react'
 import type { EmployeeAttachment } from '@/types/database'
 import { deleteEmployeeAttachment, getAttachmentSignedUrl } from '@/app/actions/employeeActions'
+import { getEmployeeAttachmentsPage } from '@/app/actions/employee-profile'
 import { formatBytes } from '@/lib/utils'
 import { formatDateInLondon } from '@/lib/dateUtils'
 import { Alert, Button, Empty, Icon, IconButton, Modal, toast } from '@/ds'
@@ -14,6 +14,8 @@ interface EmployeeAttachmentsListProps {
   attachments: EmployeeAttachment[]
   categoryLookup: Record<string, string>
   canDelete: boolean
+  /** Whether there are older documents than these (the page loads the newest ones only). */
+  hasMore?: boolean
 }
 
 function DeleteAttachmentButton({
@@ -21,28 +23,30 @@ function DeleteAttachmentButton({
   attachmentId,
   storagePath,
   attachmentName,
-  onDeleted
+  onDeleted,
 }: {
   employeeId: string
   attachmentId: string
   storagePath: string
   attachmentName: string
-  onDeleted: () => void
+  /** Drops a document loaded with "Show older documents", which the page refresh does not hold. */
+  onDeleted?: (attachmentId: string) => void
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [state, dispatch, pending] = useActionState(deleteEmployeeAttachment, null)
   const formId = `delete-attachment-${attachmentId}`
-  // Handle each success result once, so a re-render cannot run the refresh again.
+  // Handle each success result once. The action revalidates the employee page, which drops
+  // the deleted document from the list, so there is nothing to refresh here.
   const handledState = useRef<typeof state>(null)
 
   useEffect(() => {
     if (state?.type === 'success' && handledState.current !== state) {
       handledState.current = state
       setIsOpen(false)
-      onDeleted()
+      onDeleted?.(attachmentId)
     }
     // An error is shown inline in the dialog.
-  }, [state, onDeleted])
+  }, [state, onDeleted, attachmentId])
 
   if (!storagePath) {
     return null
@@ -95,15 +99,50 @@ function DeleteAttachmentButton({
 
 export default function EmployeeAttachmentsList({
   employeeId,
-  attachments,
+  attachments: newestAttachments,
   categoryLookup,
-  canDelete
+  canDelete,
+  hasMore = false,
 }: EmployeeAttachmentsListProps) {
-  const router = useRouter()
+  const [olderAttachments, setOlderAttachments] = useState<EmployeeAttachment[]>([])
+  const [moreToLoad, setMoreToLoad] = useState<boolean | null>(null)
+  const [loadingMore, startLoadingMore] = useTransition()
+  // When the page sends a new first page (a document added or removed), the older pages loaded
+  // so far no longer join up with it, so they are dropped and loaded again from the new end.
+  const [pageBase, setPageBase] = useState(newestAttachments)
+  if (pageBase !== newestAttachments) {
+    setPageBase(newestAttachments)
+    setOlderAttachments([])
+    setMoreToLoad(null)
+  }
+  const newestIds = new Set(newestAttachments.map((attachment) => attachment.attachment_id))
+  const attachments = [
+    ...newestAttachments,
+    ...olderAttachments.filter((attachment) => !newestIds.has(attachment.attachment_id)),
+  ]
+  const showMore = moreToLoad ?? hasMore
+
+  const loadOlder = () => {
+    startLoadingMore(async () => {
+      try {
+        const result = await getEmployeeAttachmentsPage(employeeId, attachments.length)
+        if (result.error || !result.data) {
+          toast.error(result.error ?? 'The older documents could not be loaded. Please try again.')
+          return
+        }
+        const page = result.data
+        setOlderAttachments((prev) => [...prev, ...page.attachments])
+        setMoreToLoad(page.hasMore)
+      } catch {
+        toast.error('The older documents could not be loaded. Please try again.')
+      }
+    })
+  }
+
+  const dropOlder = (attachmentId: string) =>
+    setOlderAttachments((prev) => prev.filter((attachment) => attachment.attachment_id !== attachmentId))
   const [downloading, setDownloading] = useState<string | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)
-
-  const refresh = useCallback(() => router.refresh(), [router])
 
   const handleDownload = async (attachment: EmployeeAttachment) => {
     setDownloading(attachment.attachment_id)
@@ -146,60 +185,69 @@ export default function EmployeeAttachmentsList({
   }
 
   return (
-    <ul role="list" className="divide-y divide-border">
-      {attachments.map((attachment) => {
-        const categoryName = attachment.category_id ? categoryLookup[attachment.category_id] : 'Uncategorized'
-        return (
-          <li key={attachment.attachment_id} className="py-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center space-x-3">
-                <Icon name="paperclip" size={20} className="flex-shrink-0 text-text-subtle" />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-text">{attachment.file_name}</p>
-                  <p className="truncate text-xs text-text-muted">
-                    {categoryName} • {formatBytes(attachment.file_size_bytes || 0)} •{' '}
-                    {formatDateInLondon(attachment.uploaded_at)}
-                  </p>
+    <div>
+      <ul role="list" className="divide-y divide-border">
+        {attachments.map((attachment) => {
+          const categoryName = attachment.category_id ? categoryLookup[attachment.category_id] : 'Uncategorized'
+          return (
+            <li key={attachment.attachment_id} className="py-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center space-x-3">
+                  <Icon name="paperclip" size={20} className="flex-shrink-0 text-text-subtle" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-text">{attachment.file_name}</p>
+                    <p className="truncate text-xs text-text-muted">
+                      {categoryName} • {formatBytes(attachment.file_size_bytes || 0)} •{' '}
+                      {formatDateInLondon(attachment.uploaded_at)}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-shrink-0 items-center space-x-2">
-                {isViewable(attachment.mime_type) && (
+                <div className="flex flex-shrink-0 items-center space-x-2">
+                  {isViewable(attachment.mime_type) && (
+                    <IconButton
+                      type="button"
+                      size="md"
+                      onClick={() => handleView(attachment)}
+                      className="text-text-muted hover:text-text"
+                      disabled={viewing === attachment.attachment_id}
+                      label={`View ${attachment.file_name}`}
+                      icon={<Icon name="eye" size={20} />}
+                    />
+                  )}
                   <IconButton
                     type="button"
                     size="md"
-                    onClick={() => handleView(attachment)}
+                    onClick={() => handleDownload(attachment)}
                     className="text-text-muted hover:text-text"
-                    disabled={viewing === attachment.attachment_id}
-                    label={`View ${attachment.file_name}`}
-                    icon={<Icon name="eye" size={20} />}
+                    disabled={downloading === attachment.attachment_id}
+                    label={`Download ${attachment.file_name}`}
+                    icon={<Icon name="download" size={20} />}
                   />
-                )}
-                <IconButton
-                  type="button"
-                  size="md"
-                  onClick={() => handleDownload(attachment)}
-                  className="text-text-muted hover:text-text"
-                  disabled={downloading === attachment.attachment_id}
-                  label={`Download ${attachment.file_name}`}
-                  icon={<Icon name="download" size={20} />}
-                />
-                {canDelete && attachment.storage_path && (
-                  <DeleteAttachmentButton
-                    employeeId={employeeId}
-                    attachmentId={attachment.attachment_id}
-                    storagePath={attachment.storage_path}
-                    attachmentName={attachment.file_name ?? 'Attachment'}
-                    onDeleted={refresh}
-                  />
-                )}
+                  {canDelete && attachment.storage_path && (
+                    <DeleteAttachmentButton
+                      employeeId={employeeId}
+                      attachmentId={attachment.attachment_id}
+                      storagePath={attachment.storage_path}
+                      attachmentName={attachment.file_name ?? 'Attachment'}
+                      onDeleted={dropOlder}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-            {attachment.description && (
-              <p className="mt-2 text-sm text-text-muted">{attachment.description}</p>
-            )}
-          </li>
-        )
-      })}
-    </ul>
+              {attachment.description && (
+                <p className="mt-2 text-sm text-text-muted">{attachment.description}</p>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {showMore && (
+        <div className="flex justify-center pt-2">
+          <Button type="button" variant="secondary" size="sm" onClick={loadOlder} loading={loadingMore}>
+            Show older documents
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }

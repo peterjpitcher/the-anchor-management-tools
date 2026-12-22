@@ -79,7 +79,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-import { transferEventBooking } from '@/app/actions/events'
+import { transferEventBooking } from '@/app/actions/event-booking-transfer'
 
 describe('transferEventBooking (BK-028)', () => {
   beforeEach(() => {
@@ -103,11 +103,27 @@ describe('transferEventBooking (BK-028)', () => {
     expect(result).toMatchObject({ success: true, data: { state: 'transferred', new_booking_id: NEW_ID, overpayment: 0 } })
     expect(mocks.alertEventRefundRequest).not.toHaveBeenCalled()
     expect(mocks.sendTransferredEmail).toHaveBeenCalledTimes(1)
+    // Email first (BK-167, D14): the email went, so no text as well.
+    expect(mocks.sendSMS).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ data: { sms_sent: false } })
+  })
+
+  it('texts the guest only when no email goes', async () => {
+    mocks.rpc.mockResolvedValue({ data: { state: 'transferred', new_booking_id: NEW_ID, paid_total: 80, target_amount: 80, overpayment: 0, refund_request_id: null, answers_to_follow: 0 }, error: null })
+    mocks.sendTransferredEmail.mockResolvedValue({ success: false, error: 'provider down' })
+
+    const result = await transferEventBooking({ bookingId: BOOKING_ID, targetEventId: TARGET_ID })
+
+    expect(mocks.sendTransferredEmail).toHaveBeenCalledTimes(1)
+    expect(mocks.sendSMS).toHaveBeenCalledTimes(1)
     expect(String(mocks.sendSMS.mock.calls[0]?.[1])).not.toMatch(/pay|owe/i)
+    expect(result).toMatchObject({ data: { sms_sent: true }, meta: { sms: { success: true } } })
   })
 
   it('hands an overpayment to a manager and does not promise the guest an amount owed', async () => {
     mocks.rpc.mockResolvedValue({ data: { state: 'transferred', new_booking_id: NEW_ID, paid_total: 80, target_amount: 60, overpayment: 20, refund_request_id: 'request-1' }, error: null })
+    // No email address on file, so the text carries the news.
+    mocks.sendTransferredEmail.mockResolvedValue({ success: false, skipped: true })
 
     const result = await transferEventBooking({ bookingId: BOOKING_ID, targetEventId: TARGET_ID })
 

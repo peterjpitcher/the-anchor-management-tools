@@ -6,5 +6,5 @@ interface Props {
 
 export default async function ContractPage({ params }: Props) {
   const { id } = await params
-  redirect(`/api/private-bookings/contract?bookingId=${id}`)
+  redirect(`/api/private-bookings/contract?bookingId=${encodeURIComponent(id)}`)
 }

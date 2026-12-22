@@ -92,7 +92,7 @@ function isNotACodePath(rawCode: string | undefined | null): boolean {
 
 function tooManyMisses(): NextResponse {
   return new NextResponse(
-    'Too many links that do not exist have been opened from your connection. Please try again in an hour, or call us on 01753 682707.',
+    `Too many links that do not exist have been opened from your connection. Please try again in an hour, or call us on ${GUEST_CONTACT.phoneDisplay}.`,
     { status: 429, headers: { 'Retry-After': '3600', 'Content-Type': 'text/plain; charset=utf-8' } }
   )
 }

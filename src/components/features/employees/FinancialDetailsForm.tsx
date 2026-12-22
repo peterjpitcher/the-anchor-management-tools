@@ -23,7 +23,7 @@ export default function FinancialDetailsForm({ employeeId, financialDetails, can
     if (state?.type !== 'success' || handledState.current === state) return;
     handledState.current = state;
     toast.success(state.message || 'Financial details updated successfully.');
-    router.push(`/employees/${employeeId}`);
+    router.push(`/employees/${employeeId}?tab=financial`);
   }, [state, router, employeeId]);
 
   // onSubmit rather than a form action: a React 19 form action resets the form after every

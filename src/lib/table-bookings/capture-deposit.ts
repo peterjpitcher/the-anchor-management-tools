@@ -1,10 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
-import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, getPayPalOrder } from '@/lib/paypal'
+import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, getPayPalOrder, isPayPalOrderAlreadyCapturedError } from '@/lib/paypal'
+import { checkPayPalCapture, readAlreadyCapturedOrder } from '@/lib/payments/paypal-capture-checks'
+import { HOLD_GRACE_MS, isLapsedHold, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
 import { describePayPalError, type PayPalErrorDetail } from '@/lib/paypal-error-detail'
-import { getCanonicalDeposit } from '@/lib/table-bookings/deposit'
 import { alertTableDepositNeedsAPerson } from '@/lib/table-bookings/deposit-alerts'
 import { isClosedTableBookingStatus, settleDepositOnClosedBooking } from '@/lib/table-bookings/late-deposit'
 import {
@@ -12,10 +13,15 @@ import {
   extractPayPalOrderAmountGbp,
   getPayPalDepositCaptureBlockReason,
   parsePayPalAmountGbp,
-  payPalAmountsMatch,
   sendTableBookingDepositCapturedNotifications,
   type PayPalDepositCaptureBlockReason,
 } from '@/lib/table-bookings/paypal-deposit'
+import {
+  expectedTableDepositGbp,
+  reconcileTableDepositOrder,
+  TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS,
+  type TableDepositOrderBooking,
+} from '@/lib/table-bookings/paypal-deposit-reconcile'
 
 /**
  * Takes a table deposit through PayPal: the one capture path for table bookings (BK-129,
@@ -100,6 +106,46 @@ function auditFailure(bookingId: string, operationType: string, info: Record<str
   })
 }
 
+/**
+ * A deposit taken on a lapsed hold whose tables have since gone, or could not be checked. Recorded
+ * through the reconciliation path, which leaves the booking unconfirmed, flags it "deposit to
+ * check" and tells a person. The guest is told the team knows, never to pay again.
+ */
+async function recordLapsedHoldCaptureForReview(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: { bookingId: string; orderId: string; captureId: string | null; amountGbp: number; source: string },
+): Promise<CaptureTableDepositResult> {
+  try {
+    const { data: fresh, error } = await supabase
+      .from('table_bookings')
+      .select(TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS)
+      .eq('id', input.bookingId)
+      .maybeSingle()
+    if (!error && fresh) {
+      const result = await reconcileTableDepositOrder(supabase, fresh as TableDepositOrderBooking, { source: input.source })
+      if (result.outcome === 'recorded') return { ok: true, alreadyRecorded: true, confirmationChannel: null }
+      if (result.outcome === 'needs_attention' || result.outcome === 'closed_booking' || result.outcome === 'already_recorded') {
+        return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
+      }
+    }
+  } catch (error) {
+    logger.error('Could not record a deposit taken on a lapsed hold', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { bookingId: input.bookingId, orderId: input.orderId },
+    })
+  }
+  await alertTableDepositNeedsAPerson(supabase, {
+    bookingId: input.bookingId,
+    kind: 'capture_not_recorded',
+    amountGbp: input.amountGbp,
+    orderId: input.orderId,
+    captureId: input.captureId,
+    detail: 'its hold had run out and its tables could not be confirmed',
+    source: input.source,
+  })
+  return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
+}
+
 export async function captureTableDeposit(
   supabase: SupabaseClient<any, 'public', any>,
   input: CaptureTableDepositInput,
@@ -137,24 +183,19 @@ export async function captureTableDeposit(
       return { ok: false, code: 'ORDER_MISMATCH' }
     }
 
-    const blockReason = getPayPalDepositCaptureBlockReason(booking)
+    // A guest still inside PayPal when the hold ends may pay within the same grace the timeout cron
+    // waits, but only while the booking's tables are still free: a lapsed hold no longer holds them.
+    const now = new Date()
+    const blockReason = getPayPalDepositCaptureBlockReason(booking, now, { graceMs: HOLD_GRACE_MS })
     if (blockReason) {
       return { ok: false, code: 'NOT_PAYABLE', blockReason }
     }
+    const paidOnLapsedHold = isLapsedHold(booking, now)
+    if (paidOnLapsedHold && (await lapsedHoldTablesStillFree(supabase, bookingId, now)) !== true) {
+      return { ok: false, code: 'NOT_PAYABLE', blockReason: 'hold_expired' }
+    }
 
-    const expectedAmount = Number(
-      getCanonicalDeposit({
-        party_size: Math.max(1, Number(booking.party_size || 1)),
-        deposit_amount: booking.deposit_amount ?? null,
-        deposit_amount_locked: booking.deposit_amount_locked ?? null,
-        status: booking.status ?? null,
-        payment_status: booking.payment_status ?? null,
-        deposit_waived: booking.deposit_waived ?? null,
-        // Christmas bookings owe a deposit at any party size; the amount must match the order.
-        booking_type: booking.booking_type ?? null,
-        christmas_diner_count: booking.christmas_diner_count ?? null,
-      }).toFixed(2),
-    )
+    const expectedAmount = expectedTableDepositGbp(booking)
 
     let orderAmount: number | null
     try {
@@ -167,7 +208,10 @@ export async function captureTableDeposit(
       return { ok: false, code: 'PAYPAL_ORDER_LOOKUP_FAILED', detail: { paypal: describePayPalError(error) } }
     }
 
-    if (orderAmount === null || !payPalAmountsMatch(orderAmount, expectedAmount)) {
+    if (orderAmount === null || !checkPayPalCapture(
+      { customId: null, currency: 'GBP', amountValue: orderAmount },
+      { bookingId, expectedGbp: expectedAmount, requireCustomId: false },
+    ).ok) {
       auditFailure(bookingId, 'payment.capture_amount_mismatch', {
         orderId,
         orderAmount,
@@ -181,11 +225,19 @@ export async function captureTableDeposit(
     try {
       capture = await capturePayPalPayment(orderId, input.currency ?? PAYPAL_DEFAULT_CURRENCY)
     } catch (error) {
+      // Already captured: a double submit, or a retry after a dropped connection. The money is in
+      // PayPal, so carry on with the order's completed capture rather than telling a paid guest it
+      // failed.
+      const recovered = isPayPalOrderAlreadyCapturedError(error) ? await readAlreadyCapturedOrder(orderId) : null
+      if (recovered) {
+        capture = recovered
+      } else {
       auditFailure(bookingId, 'payment.capture_failed', {
         orderId,
         error: error instanceof Error ? error.message : String(error),
       })
       return { ok: false, code: 'CAPTURE_FAILED', detail: { paypal: describePayPalError(error) } }
+      }
     }
     captureId = capture.transactionId ?? null
 
@@ -273,7 +325,11 @@ export async function captureTableDeposit(
       return { ok: false, code: 'CAPTURED_AMOUNT_UNVERIFIED' }
     }
 
-    if (!payPalAmountsMatch(capturedAmountGbp, expectedAmount)) {
+    if (!checkPayPalCapture(
+      // capturePayPalPayment has already refused any other currency than the one asked for.
+      { customId: capture.customId ?? null, currency: capture.currency ?? input.currency ?? PAYPAL_DEFAULT_CURRENCY, amountValue: capturedAmountGbp },
+      { bookingId, expectedGbp: expectedAmount, requireCustomId: false },
+    ).ok) {
       auditFailure(bookingId, 'payment.capture_amount_mismatch', {
         orderId,
         transactionId: captureId,
@@ -293,9 +349,23 @@ export async function captureTableDeposit(
       return { ok: false, code: 'CAPTURED_AMOUNT_MISMATCH' }
     }
 
+    // A lapsed hold does not hold its tables, so another booking may have taken them while the guest
+    // was in PayPal. Check again now the money is taken; if they have gone (or cannot be checked),
+    // record the payment through the reconciliation path, which flags it for a person and never
+    // confirms onto a taken table. This narrows the gap to the moment between this read and the
+    // write below; the reconciliation sweep applies the same check to anything recorded later.
+    if (paidOnLapsedHold && (await lapsedHoldTablesStillFree(supabase, bookingId, new Date())) !== true) {
+      return recordLapsedHoldCaptureForReview(supabase, { bookingId, orderId, captureId, amountGbp: capturedAmountGbp, source })
+    }
+
     const { data: updated, error: updateError } = await supabase
       .from('table_bookings')
-      .update(buildPayPalDepositCompletedUpdate({ captureId: capture.transactionId, lockedAmountGbp: capturedAmountGbp }))
+      .update(buildPayPalDepositCompletedUpdate({
+        captureId: capture.transactionId,
+        lockedAmountGbp: capturedAmountGbp,
+        // When PayPal took it, not when this write ran.
+        capturedAtIso: capture.createTime ?? undefined,
+      }))
       .eq('id', bookingId)
       .eq('paypal_deposit_order_id', orderId)
       .is('paypal_deposit_capture_id', null)
@@ -309,7 +379,16 @@ export async function captureTableDeposit(
     // recorded on it and refunded in full, and the manager is told. The guest is still told the
     // team has been notified, which is now true.
     if (!updateError && !updated && captureId) {
-      const { data: current } = await supabase.from('table_bookings').select('status').eq('id', bookingId).maybeSingle()
+      const { data: current } = await supabase
+        .from('table_bookings')
+        .select('status, paypal_deposit_capture_id')
+        .eq('id', bookingId)
+        .maybeSingle()
+      // The webhook (or the sweep) recorded this same capture first: that is a success, not money
+      // lost, so no alert and no "it failed" for a guest who has paid.
+      if (current?.paypal_deposit_capture_id && current.paypal_deposit_capture_id === captureId) {
+        return { ok: true, alreadyRecorded: true, confirmationChannel: null }
+      }
       if (isClosedTableBookingStatus(current?.status)) {
         await settleDepositOnClosedBooking(supabase, {
           bookingId,
@@ -379,3 +458,4 @@ async function captureNotRecorded(
   })
   return { ok: false, code: 'CAPTURED_BOOKING_UPDATE_FAILED' }
 }
+

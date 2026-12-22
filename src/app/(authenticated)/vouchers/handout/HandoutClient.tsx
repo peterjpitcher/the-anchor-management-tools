@@ -62,7 +62,7 @@ export function HandoutClient({ context, prefillNumber }: HandoutClientProps) {
   const [matches, setMatches] = useState<StockPick[]>([])
   const [searching, setSearching] = useState(false)
   const [selected, setSelected] = useState<StockPick | null>(null)
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(newIdempotencyKey())
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(newIdempotencyKey)
 
   const [bookers, setBookers] = useState<EventBookerChip[]>([])
   const [customerQuery, setCustomerQuery] = useState('')

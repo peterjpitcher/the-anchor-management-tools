@@ -51,7 +51,6 @@ import {
   fetchPrivateBookingsForCalendar,
   getBookingById,
   getBookingByIdForEdit,
-  getBookingByIdForItems,
   getBookingByIdForMessages,
   getVenueSpaces,
   getVenueSpacesForManagement,
@@ -82,7 +81,6 @@ export class PrivateBookingService {
   static fetchPrivateBookingsForCalendar = fetchPrivateBookingsForCalendar;
   static getBookingById = getBookingById;
   static getBookingByIdForEdit = getBookingByIdForEdit;
-  static getBookingByIdForItems = getBookingByIdForItems;
   static getBookingByIdForMessages = getBookingByIdForMessages;
   static getVenueSpaces = getVenueSpaces;
   static getVenueSpacesForManagement = getVenueSpacesForManagement;

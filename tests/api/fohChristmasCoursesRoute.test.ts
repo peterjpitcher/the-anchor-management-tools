@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   policy: null as Record<string, unknown> | null,
   canManage: false,
   settings: {} as Record<string, number>,
+  bookingColumns: [] as string[],
 }))
 
 vi.mock('@/lib/foh/api-auth', () => ({
@@ -15,7 +16,8 @@ vi.mock('@/lib/foh/api-auth', () => ({
     userId: 'user-1',
     supabase: {
       from: (table: string) => ({
-        select: () => ({
+        select: (columns: string) => ({
+          ...(table === 'table_bookings' ? (state.bookingColumns.push(columns), {}) : {}),
           eq: (_column: string, value: string) =>
             table === 'booking_preorder_covers'
               ? Promise.resolve({ data: state.covers, error: null })
@@ -109,5 +111,14 @@ describe('GET /api/foh/bookings/[id]/christmas-courses', () => {
     expect(
       await read({ booking_type: 'christmas', booking_period_answer: true, christmas_course_counts: [1, 1, 1, 1] }),
     ).toMatchObject({ deadline: 'closed', can_change_late: true })
+  })
+})
+
+
+describe('GET /api/foh/bookings/[id]/christmas-courses reads only what it uses', () => {
+  it('names its columns instead of select(*)', async () => {
+    state.bookingColumns = []
+    await read({ booking_type: 'christmas', booking_period_answer: true, christmas_course_counts: [2, 3] })
+    expect(state.bookingColumns).toEqual(['christmas_course_counts, booking_type, booking_date, booking_period_answer'])
   })
 })

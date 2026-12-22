@@ -52,6 +52,41 @@ export function getDefaultPayrollPeriodDates(year: number, month: number): {
   };
 }
 
+function shiftIsoDay(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return isoDate(d);
+}
+
+/**
+ * The dates for a payroll month being created for the first time. Periods must join up with no
+ * gap and no overlap, because a day between two periods vanishes from the staff portal and from
+ * both months' pay. So a new month starts the day after the previous month ends, and ends the day
+ * before the next month starts, when those months exist; the 25th-to-24th default fills in
+ * whichever side has no neighbour. Returns null when the neighbours leave no room for a period
+ * that ends after it starts (the table's rule), so the caller refuses rather than overlap.
+ */
+export function planNewPayrollPeriodDates(
+  year: number,
+  month: number,
+  previous: { period_end: string } | null,
+  next: { period_start: string } | null,
+): { period_start: string; period_end: string } | null {
+  const defaults = getDefaultPayrollPeriodDates(year, month);
+  const period_start = previous ? shiftIsoDay(previous.period_end, 1) : defaults.period_start;
+  let period_end = next ? shiftIsoDay(next.period_start, -1) : defaults.period_end;
+  // With only a previous neighbour that ended late, the default end may fall before the start:
+  // keep the month a month long instead.
+  if (!next && period_end <= period_start) {
+    const end = new Date(`${period_start}T00:00:00Z`);
+    end.setUTCMonth(end.getUTCMonth() + 1);
+    end.setUTCDate(end.getUTCDate() - 1);
+    period_end = isoDate(end);
+  }
+  if (period_end <= period_start) return null;
+  return { period_start, period_end };
+}
+
 function formatPayrollMonthLabel(year: number, month: number): string {
   return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-GB', {
     month: 'long',

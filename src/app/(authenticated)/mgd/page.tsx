@@ -8,7 +8,10 @@ import { MGD_COLLECTIONS_LAYOUT } from './_shared/nav'
 import { MgdClient } from './_components/MgdClient'
 
 export default async function MgdPage(): Promise<React.ReactElement> {
-  const canView = await checkUserPermission('mgd', 'view')
+  const [canView, canManage] = await Promise.all([
+    checkUserPermission('mgd', 'view'),
+    checkUserPermission('mgd', 'manage'),
+  ])
   if (!canView) {
     redirect('/unauthorized')
   }
@@ -58,6 +61,7 @@ export default async function MgdPage(): Promise<React.ReactElement> {
       initialCollections={initialCollections}
       initialCollectionsError={initialCollectionsError}
       initialReturns={allReturns}
+      canManage={canManage}
     />
   )
 }

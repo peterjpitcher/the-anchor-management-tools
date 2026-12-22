@@ -2,8 +2,9 @@
 
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { isValidIsoDate, shiftIsoDate, whenLondonClockReaches } from '@/lib/dateUtils'
+import { isValidIsoDate, shiftIsoDate } from '@/lib/dateUtils'
 import { logger } from '@/lib/logger'
+import { loadTradingHours, tradingDayBounds } from '@/lib/business-hours/trading-day'
 import { redeemedVoucherPence } from '@/lib/vouchers/discount'
 
 /**
@@ -15,7 +16,9 @@ import { redeemedVoucherPence } from '@/lib/vouchers/discount'
  *   online income view (BK-117);
  * - each private hire on the day, with what was paid for it by PayPal, bank transfer or invoice,
  *   counting its deposit only when the deposit was set against the bill (not held separately);
- * - vouchers redeemed that day, at their face value.
+ * - vouchers redeemed that trading day, at their face value. The trading day follows the opening
+ *   hours (tradingDayBounds): a day whose hours run past midnight keeps the redemptions until its
+ *   close, and the next day starts after it. Midnight to midnight when the hours cannot be read.
  */
 
 export type CashupDayMoney = {
@@ -39,6 +42,22 @@ function pounds(value: unknown): number {
   return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0
 }
 
+/** The trading day's span for voucher redemptions; midnight to midnight when the hours are unreadable. */
+async function redemptionBounds(db: ReturnType<typeof createAdminClient>, date: string) {
+  const previous = shiftIsoDate(date, -1)
+  if (!previous) return null
+  try {
+    const hours = await loadTradingHours(db, [previous, date])
+    return tradingDayBounds(date, { day: hours.get(date), previous: hours.get(previous) })
+  } catch (error) {
+    logger.warn('Opening hours unreadable, so cash-up voucher redemptions use midnight to midnight', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { date },
+    })
+    return tradingDayBounds(date, { day: null, previous: null })
+  }
+}
+
 export async function getCashupDayMoneyAction(
   date: string
 ): Promise<{ success: true; data: CashupDayMoney } | { success: false; error: string }> {
@@ -48,10 +67,9 @@ export async function getCashupDayMoneyAction(
 
   try {
     const db = createAdminClient()
-    const dayStart = whenLondonClockReaches(date, '00:00')
-    const nextDate = shiftIsoDate(date, 1)
-    const dayEnd = nextDate ? whenLondonClockReaches(nextDate, '00:00') : null
-    if (!dayStart || !dayEnd) return { success: false, error: 'Invalid date' }
+    const bounds = await redemptionBounds(db, date)
+    if (!bounds) return { success: false, error: 'Invalid date' }
+    const { start: dayStart, end: dayEnd } = bounds
 
     const [onlineResult, hiresResult, vouchersResult] = await Promise.all([
       db

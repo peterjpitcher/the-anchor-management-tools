@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Card, CardBody, CardHeader, Empty, PageLayout, Segmented, Stat, StatGrid } from '@/ds'
 import { BarChart } from '@/ds/composites/Chart'
 import type { MgdInsightsData, MgdGranularity } from '@/app/actions/mgd'
+import { getMgdQuarter } from '@/lib/mgd/quarterMapping'
 import { MGD_INSIGHTS_LAYOUT } from '../../_shared/nav'
 
 const PERIOD_OPTIONS: Array<{ id: MgdGranularity; label: string }> = [
@@ -17,46 +18,32 @@ function formatCurrency(value: number): string {
   return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(value)
 }
 
-/**
- * Returns the MGD quarter end date for a given periodStart.
- * MGD quarters run: Feb–Apr, May–Jul, Aug–Oct, Nov–Jan
- */
-function getMgdPeriodEnd(periodStart: string, granularity: MgdGranularity): string {
-  const [y, m] = periodStart.split('-').map(Number)
-  if (granularity === 'annually' || granularity === 'all') {
-    return `${y}-12-31`
-  }
-  // quarterly: map month to MGD quarter end
-  switch (m) {
-    case 2:  return `${y}-04-30`  // Feb quarter ends Apr 30
-    case 5:  return `${y}-07-31`  // May quarter ends Jul 31
-    case 8:  return `${y}-10-31`  // Aug quarter ends Oct 31
-    case 11: return `${y + 1}-01-31` // Nov quarter ends Jan 31 next year
-    default: return `${y}-${String(m + 2).padStart(2, '0')}-28` // fallback
-  }
-}
-
 interface MgdInsightsClientProps {
-  initialData: Record<MgdGranularity, MgdInsightsData>
+  initialData: MgdInsightsData
 }
 
 export function MgdInsightsClient({ initialData }: MgdInsightsClientProps): React.ReactElement {
   const router = useRouter()
   const [granularity, setGranularity] = useState<MgdGranularity>('quarterly')
-  const data = initialData[granularity]
+  const bars = initialData.barsByGranularity[granularity] ?? initialData.bars
+  const totals = initialData.totals
+  // Quarterly bars are MGD quarters, each a real return, so a click opens that return. A yearly bar
+  // spans parts of several returns, which the collections page cannot show, so it is not a link.
+  const barsAreReturns = granularity !== 'annually'
 
   function handlePeriodChange(key: string): void {
     setGranularity(key as MgdGranularity)
   }
 
   function handleBarClick(index: number): void {
-    const bar = data.bars[index]
-    if (!bar) return
-    const periodEnd = getMgdPeriodEnd(bar.periodStart, granularity)
-    router.push(`/mgd?from=${bar.periodStart}&to=${periodEnd}`)
+    const bar = bars[index]
+    if (!bar || !barsAreReturns) return
+    const [y, m] = bar.periodStart.split('-').map(Number)
+    const quarter = getMgdQuarter(new Date(y, m - 1, 1))
+    router.push(`/mgd?from=${quarter.periodStart}&to=${quarter.periodEnd}`)
   }
 
-  const chartData = data.bars.map((bar) => ({
+  const chartData = bars.map((bar) => ({
     label: bar.label,
     value: bar.netTake,
   }))
@@ -77,15 +64,15 @@ export function MgdInsightsClient({ initialData }: MgdInsightsClientProps): Reac
       <StatGrid columns={3}>
         <Stat
           label="Total Net Takings"
-          value={formatCurrency(data.totals.totalNetTake)}
+          value={formatCurrency(totals.totalNetTake)}
         />
         <Stat
           label="Total MGD Due (20%)"
-          value={formatCurrency(data.totals.totalMgd)}
+          value={formatCurrency(totals.totalMgd)}
         />
         <Stat
           label="Total VAT on Supplier"
-          value={formatCurrency(data.totals.totalVatOnSupplier)}
+          value={formatCurrency(totals.totalVatOnSupplier)}
         />
       </StatGrid>
 
@@ -98,7 +85,7 @@ export function MgdInsightsClient({ initialData }: MgdInsightsClientProps): Reac
               height={300}
               color="var(--color-chart-1)"
               formatType="shorthandCurrency"
-              onBarClick={handleBarClick}
+              onBarClick={barsAreReturns ? handleBarClick : undefined}
               seriesLabel="Net takings"
               ariaLabel="Net takings over time"
             />

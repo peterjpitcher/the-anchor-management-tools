@@ -41,8 +41,10 @@ function roundMoney(value: number): number {
 }
 
 /**
- * What is still owed: the promised amount less the completed refunds recorded against the booking,
- * or 0. `refunded` is the total of those completed refunds.
+ * What is still owed: refund_due_amount less the completed refunds recorded against the booking,
+ * or 0. `refunded` is the total of ALL those completed refunds, so refund_due_amount is the total
+ * they must reach: cancelBooking stores the refund it promised plus any refunds already sent
+ * before the cancellation (the promise is net of those).
  */
 export function refundStillOwed(booking: RefundOwedFields, refunded: number): number {
   const due = Number(booking.refund_due_amount ?? 0)

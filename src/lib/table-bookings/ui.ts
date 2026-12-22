@@ -143,7 +143,7 @@ export function getTableBookingStatusLabel(state: string | null | undefined): st
   }
 }
 
-type TableBookingStatusTone =
+export type TableBookingStatusTone =
   | 'primary'
   | 'success'
   | 'warning'
@@ -196,7 +196,7 @@ const STATUS_TONE_BLOCK_CLASSES: Record<TableBookingStatusTone, string> = {
   'cat-3': 'border-cat-3/40 bg-cat-3/15 text-cat-3-fg',
 };
 
-function getTableBookingStatusTone(state: string | null | undefined): TableBookingStatusTone {
+export function getTableBookingStatusTone(state: string | null | undefined): TableBookingStatusTone {
   // Own keys only, so a stray state such as "constructor" cannot pick up an Object method.
   if (state && Object.prototype.hasOwnProperty.call(TABLE_BOOKING_STATUS_TONE, state)) {
     return TABLE_BOOKING_STATUS_TONE[state];
@@ -206,6 +206,24 @@ function getTableBookingStatusTone(state: string | null | undefined): TableBooki
 
 export function getTableBookingStatusBadgeClasses(state: string | null | undefined): string {
   return STATUS_TONE_BADGE_CLASSES[getTableBookingStatusTone(state)];
+}
+
+/** The tones DS `Badge` draws itself. */
+export type TableBookingBadgeTone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
+
+/**
+ * Props for a DS `Badge` showing a booking status: `tone` for every status Badge draws itself, and
+ * the category colour as a class for the two tones it has no name for (review states, private
+ * blocks). Spread it: `<Badge {...getTableBookingStatusBadgeProps(state)}>`.
+ */
+export function getTableBookingStatusBadgeProps(
+  state: string | null | undefined,
+): { tone: TableBookingBadgeTone; className?: string } {
+  const tone = getTableBookingStatusTone(state);
+  if (tone === 'cat-2' || tone === 'cat-3') {
+    return { tone: 'neutral', className: STATUS_TONE_BADGE_CLASSES[tone] };
+  }
+  return { tone };
 }
 
 export function getTableBookingStatusBlockClasses(state: string | null | undefined): string {
@@ -315,6 +333,19 @@ const DEPOSIT_BADGE_CLASSES: Record<TableBookingDepositState['kind'], string> = 
 
 export function getTableBookingDepositBadgeClasses(kind: TableBookingDepositState['kind']): string {
   return DEPOSIT_BADGE_CLASSES[kind] ?? DEPOSIT_BADGE_CLASSES.none;
+}
+
+const DEPOSIT_BADGE_TONE: Record<TableBookingDepositState['kind'], TableBookingBadgeTone> = {
+  paid: 'success',
+  pending: 'warning',
+  required: 'info',
+  waived: 'neutral',
+  none: 'neutral',
+};
+
+/** The DS `Badge` tone for a deposit state; the same colours as `getTableBookingDepositBadgeClasses`. */
+export function getTableBookingDepositBadgeTone(kind: TableBookingDepositState['kind']): TableBookingBadgeTone {
+  return DEPOSIT_BADGE_TONE[kind] ?? 'neutral';
 }
 
 export function formatGbp(amount: number): string {

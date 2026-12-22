@@ -47,7 +47,7 @@ vi.mock('@/lib/sms/bulk', () => ({ getSmartFirstName: vi.fn() }))
 vi.mock('@/lib/env', () => ({ getAppUrl: () => 'https://management.example.test' }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 
-import { getEventBookingDoorCharge, markEventBookingPaidManually } from '@/app/actions/events'
+import { getEventBookingDoorCharge, markEventBookingPaidManually } from '@/app/actions/event-booking-payments'
 
 const BOOKING = '2e0e5be9-7f27-4c6b-8f36-0d0f2e2b6c02'
 

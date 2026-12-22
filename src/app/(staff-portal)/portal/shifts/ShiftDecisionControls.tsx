@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button, FormFooter, IconButton, Textarea, toast, Icon } from '@/ds';
+import { Button, FormFooter, Textarea, toast } from '@/ds';
 import { acceptPortalShift, rejectPortalShift, type ShiftAcceptanceStatus } from '@/app/actions/rota';
 import { rotaShiftStatusClasses } from '@/lib/rota/status-ui';
 import { validateShiftRejectionReason } from '@/lib/rota/shift-rejection-validation';
@@ -106,24 +106,24 @@ export default function ShiftDecisionControls({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <IconButton
+            <Button
               type="button"
               variant="primary"
+              size="sm"
               onClick={onAccept}
-              disabled={isPending}
-              label="Accept shift"
-              title="Accept shift"
-              icon={<Icon name="check" size={16} />}
-            />
-            <IconButton
+              loading={isPending}
+            >
+              Accept
+            </Button>
+            <Button
               type="button"
               variant="secondary"
+              size="sm"
               onClick={() => setRejecting(true)}
               disabled={isPending}
-              label="Reject shift"
-              title="Reject shift"
-              icon={<Icon name="x" size={16} />}
-            />
+            >
+              Can&apos;t do it
+            </Button>
           </div>
         </div>
       ) : (

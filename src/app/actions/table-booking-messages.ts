@@ -1,5 +1,6 @@
 'use server'
 
+import { createHash } from 'crypto'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -369,6 +370,9 @@ export async function messageTableBookingGuests(
               template_key: TEMPLATE_KEY,
               trigger_type: 'table_booking_manual_message',
               table_booking_id: r.bookingId,
+              // Each different message is its own send: without a body hash the 14-day duplicate
+              // guard (template + customer + booking) treats a second message as a conflicting retry.
+              stage: createHash('sha256').update(body).digest('hex').slice(0, 16),
             },
           })
           const { code, logFailure } = extractSmsSafetyInfo(res)

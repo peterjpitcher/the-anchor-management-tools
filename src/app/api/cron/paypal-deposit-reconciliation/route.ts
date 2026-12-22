@@ -7,6 +7,7 @@ import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts'
 import { logger } from '@/lib/logger'
 import { finalizeDepositPayment } from '@/services/private-bookings'
 import { withCronRun } from '@/lib/cron/run-recorder'
+import { paypalAmountsMatch, parsePayPalAmountGbp } from '@/lib/payments/paypal-capture-checks'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -20,6 +21,7 @@ type PendingPayPalBooking = {
   status: string | null
   paypal_reconciliation_attempts?: number | null
   paypal_reconciliation_last_error?: string | null
+  paypal_reconciliation_last_checked_at?: string | null
 }
 
 function getOrderAmountCurrency(order: any): string | null {
@@ -233,6 +235,9 @@ async function reconcilePrivateBookingDeposits(request: NextRequest) {
     .not('paypal_deposit_order_id', 'is', null)
     .is('deposit_paid_date', null)
     .in('status', ['draft', 'confirmed', 'cancelled', 'completed'])
+    // Oldest visit first, never-visited first of all, and each visit is stamped below: with no
+    // order, the same twenty stuck rows could come back every run and starve newer ones.
+    .order('paypal_reconciliation_last_checked_at', { ascending: true, nullsFirst: true })
     .limit(20) // Process in batches to stay within function timeout
 
   if (queryError) {
@@ -248,6 +253,17 @@ async function reconcilePrivateBookingDeposits(request: NextRequest) {
   }
 
   const results: Array<{ bookingId: string; outcome: string }> = []
+
+  // Stamp the visit up front, in one write, so a run that dies part-way still moves the queue on.
+  const { error: stampError } = await admin
+    .from('private_bookings')
+    .update({ paypal_reconciliation_last_checked_at: new Date().toISOString() })
+    .in('id', (pendingBookings as PendingPayPalBooking[]).map((booking) => booking.id))
+  if (stampError) {
+    logger.warn('PayPal reconciliation: could not stamp the bookings visited', {
+      metadata: { error: stampError.message },
+    })
+  }
 
   for (const booking of pendingBookings as PendingPayPalBooking[]) {
     const bookingId = booking.id
@@ -380,7 +396,9 @@ async function reconcilePrivateBookingDeposits(request: NextRequest) {
           paypalCaptureId: captureId,
         }, admin)
 
-        if (!finalizeResult.alreadyRecorded) {
+        if (finalizeResult.needsReview) {
+          results.push({ bookingId, outcome: 'amount_mismatch' })
+        } else if (!finalizeResult.alreadyRecorded) {
           await writePayPalReconciliationAudit(admin, {
             operationType: 'paypal_deposit_reconciled',
             bookingId,
@@ -407,6 +425,33 @@ async function reconcilePrivateBookingDeposits(request: NextRequest) {
         // Customer approved but capture never happened — capture now
         try {
           const orderCurrency = getOrderAmountCurrency(order)
+          const orderAmount = parsePayPalAmountGbp(order?.purchase_units?.[0]?.amount?.value ?? null)
+          const owedAmount = Number(booking.deposit_amount ?? 0)
+          // The amount is checked BEFORE anything is taken. If staff changed the deposit after the
+          // guest approved, capturing first took the old figure and left someone to refund it.
+          if (
+            orderCurrency === PAYPAL_DEFAULT_CURRENCY &&
+            (orderAmount === null || !(owedAmount > 0) || !paypalAmountsMatch(orderAmount, owedAmount))
+          ) {
+            logger.error('PayPal reconciliation: approved order no longer matches the deposit; not captured', {
+              metadata: { bookingId, orderId, orderAmount, expectedAmount: owedAmount },
+            })
+            await alertPrivateDeposit(admin, bookingId, 'amount_mismatch', {
+              title: 'A private hire deposit order no longer matches the booking',
+              summary: `The guest approved a deposit of ${orderAmount === null ? 'an unreadable amount' : formatPounds(orderAmount)}, but this private booking now owes ${formatPounds(owedAmount)}. Nothing was taken and the old order was cleared. Send the guest a fresh payment link.`,
+              context: { 'PayPal order': orderId, Approved: orderAmount === null ? null : formatPounds(orderAmount), Owed: formatPounds(owedAmount) },
+            })
+            const cleared = await clearStalePayPalOrder(admin, {
+              bookingId,
+              orderId,
+              orderStatus,
+              reason: 'deposit_amount_changed',
+              auditAction: 'paypal_deposit_order_cleared_amount_mismatch',
+            })
+            results.push({ bookingId, outcome: cleared ? 'amount_mismatch_not_captured' : 'clear_amount_mismatch_failed' })
+            continue
+          }
+
           if (orderCurrency !== PAYPAL_DEFAULT_CURRENCY) {
             logger.error('PayPal reconciliation: currency mismatch before capture', {
               metadata: { bookingId, orderId, orderCurrency, expectedCurrency: PAYPAL_DEFAULT_CURRENCY }
@@ -463,7 +508,9 @@ async function reconcilePrivateBookingDeposits(request: NextRequest) {
             paypalCaptureId: captureResult.transactionId,
           }, admin)
 
-          if (!finalizeResult.alreadyRecorded) {
+          if (finalizeResult.needsReview) {
+          results.push({ bookingId, outcome: 'amount_mismatch' })
+        } else if (!finalizeResult.alreadyRecorded) {
             await writePayPalReconciliationAudit(admin, {
               operationType: 'paypal_deposit_reconciled',
               bookingId,

@@ -1,10 +1,9 @@
 'use client';
 
-import { useState, useTransition } from 'react';
-import toast from 'react-hot-toast';
-import { Button, Modal, ConfirmDialog, Select } from '@/ds';
+import { useCallback, useEffect, useState, useTransition } from 'react';
+import { Button, Modal, ConfirmDialog, Select, toast } from '@/ds';
 import { ModalActions } from '@/ds/compat';
-import { clockIn, clockOut } from '@/app/actions/timeclock';
+import { clockIn, clockOut, getOpenSessions } from '@/app/actions/timeclock';
 import type { OpenSessionSummary } from '@/app/actions/timeclock';
 import { displayName } from '@/lib/employees/display-name';
 import { isStaleServerActionError, reloadStalePage } from '@/lib/foh/stale-page';
@@ -20,6 +19,12 @@ function handleClockActionThrow(error: unknown, label: string): void {
 }
 
 type OpenSession = OpenSessionSummary & { employee_name: string };
+
+/**
+ * How often the badges read who is clocked in. Someone clocking in or out on the kiosk or their
+ * phone otherwise never showed here until the page reloaded.
+ */
+export const FOH_CLOCK_WIDGET_REFRESH_MS = 3 * 60 * 1000;
 
 interface Employee {
   employee_id: string;
@@ -55,6 +60,30 @@ export default function FohClockWidget({ employees, initialSessions }: FohClockW
   const [confirmSession, setConfirmSession] = useState<OpenSession | null>(null);
   const [clockInPending, startClockInTransition] = useTransition();
   const [clockOutPending, startClockOutTransition] = useTransition();
+
+  // Re-read the open sessions when the iPad wakes or the tab comes back, and every few minutes.
+  // A failed read keeps what is shown; clocking itself reports its own errors.
+  const refreshSessions = useCallback(async () => {
+    try {
+      const result = await getOpenSessions();
+      if (result.success) setSessions(result.data as OpenSession[]);
+    } catch {
+      // Kept as it was.
+    }
+  }, []);
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshSessions();
+    };
+    const intervalId = window.setInterval(refreshWhenVisible, FOH_CLOCK_WIDGET_REFRESH_MS);
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [refreshSessions]);
 
   const clockedInIds = new Set(sessions.map(s => s.employee_id));
   const availableEmployees = employees.filter(e => !clockedInIds.has(e.employee_id));

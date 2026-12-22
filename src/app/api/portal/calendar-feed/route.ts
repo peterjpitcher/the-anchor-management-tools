@@ -19,6 +19,8 @@ import { isCurrentStaff } from '@/lib/employees/current-staff'
 
 export const dynamic = 'force-dynamic'
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** "HH:mm:ss" → "HH:mm"; leaves other input untouched. */
 function shortTime(time: string | null): string | null {
   if (!time) return null
@@ -59,21 +61,23 @@ export async function GET(req: NextRequest): Promise<Response> {
   const employeeId = req.nextUrl.searchParams.get('employee_id')
   const token = req.nextUrl.searchParams.get('token')
 
-  if (!employeeId || !token || !verifyCalendarToken(employeeId, token)) {
+  if (!employeeId || !token || !UUID_PATTERN.test(employeeId)) {
     return new Response('Unauthorized', { status: 401 })
   }
 
   const supabase = createAdminClient()
 
-  // Verify employee exists and still has staff portal access.
+  // The link's version lives on the employee row, so the row is read before the token is checked.
+  // An unknown employee answers 401, the same as a wrong token, so the feed does not reveal which
+  // ids exist.
   const { data: employee } = await supabase
     .from('employees')
-    .select('first_name, last_name, preferred_name, status, employment_end_date')
+    .select('first_name, last_name, preferred_name, status, employment_end_date, calendar_token_version')
     .eq('employee_id', employeeId)
     .maybeSingle()
 
-  if (!employee) {
-    return new Response('Not found', { status: 404 })
+  if (!employee || !verifyCalendarToken(employeeId, token, employee.calendar_token_version ?? 0)) {
+    return new Response('Unauthorized', { status: 401 })
   }
   // Someone on notice past their last working day has left, the same as a former employee.
   if (!isCurrentStaff(employee)) {

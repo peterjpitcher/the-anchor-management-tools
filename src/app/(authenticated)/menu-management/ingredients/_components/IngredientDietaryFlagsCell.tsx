@@ -55,7 +55,7 @@ export function IngredientDietaryFlagsCell({
     setError(null);
 
     try {
-      const result = await toggleIngredientDietaryFlag(ingredient.id, flag);
+      const result = await toggleIngredientDietaryFlag(ingredient.id, flag, !exists);
       if (result.error) {
         setOptimisticFlags(previousFlags);
         setError(result.error);

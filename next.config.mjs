@@ -233,8 +233,17 @@ const sentryWrappedConfig = withSentryConfig(nextConfig, {
   // ran out of memory on Vercel's 8 GB machine (SIGKILL, 12 December 2026), blocking every deploy. Retried
   // on 13 December 2026: 5 of 9 production builds were SIGKILLed, so it is off. See docs/claude/integrations.md.
   sourcemaps: { upload: process.env.SENTRY_UPLOAD_SOURCEMAPS === 'true', delete: true },
-  // Drops the SDK's own debug logging from the bundle (the old `disableLogger`).
-  bundleSizeOptimizations: { excludeDebugStatements: true },
+  // Drops the SDK's own debug logging from the bundle (the old `disableLogger`), its tracing code
+  // (tracesSampleRate is 0 in src/lib/sentry/options.ts and nothing starts a span) and the Session
+  // Replay pieces (no replayIntegration is added: see src/instrumentation-client.ts). Turn
+  // excludeTracing off before ever raising tracesSampleRate or calling Sentry.startSpan.
+  bundleSizeOptimizations: {
+    excludeDebugStatements: true,
+    excludeTracing: true,
+    excludeReplayIframe: true,
+    excludeReplayShadowDom: true,
+    excludeReplayWorker: true,
+  },
   webpack: { automaticVercelMonitors: false },
   // A failed upload must never fail a production build.
   errorHandler: (error) => {

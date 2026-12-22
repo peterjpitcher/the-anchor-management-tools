@@ -7,7 +7,10 @@ import { renderCampaignHtml, renderCampaignText, renderMarketingEmail } from '..
 const content = marketingContentSchema.parse({
   title: 'Historical campaign',
   preheader: 'An email saved before the opening-times block was replaced.',
-  blocks: [{ type: 'opening_times', data: openingTimes.sample }],
+  blocks: [
+    { type: 'opening_times', data: openingTimes.sample },
+    { type: 'footer', data: { unsubscribe_url: '%%unsubscribe%%', reason_for_contact: 'You enquired with us.', year: '2026' } },
+  ],
 })
 
 describe('saved opening_times campaigns', () => {
@@ -28,7 +31,7 @@ describe('saved opening_times campaigns', () => {
   })
 
   it('still rejects malformed historical data and genuinely unknown blocks', () => {
-    const malformed = { ...content, blocks: [{ type: 'opening_times', data: { rows: [] } }] }
+    const malformed = { ...content, blocks: [{ type: 'opening_times', data: { rows: [] } }, content.blocks[1]] }
     expect(validateMarketingContent(malformed)).toHaveLength(1)
     expect(() => renderCampaignHtml(malformed)).toThrow()
     const unknown = { ...content, blocks: [{ type: 'missing_block', data: {} }] }

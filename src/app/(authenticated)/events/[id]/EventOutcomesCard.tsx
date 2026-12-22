@@ -16,7 +16,7 @@ import {
   toast,
 } from '@/ds'
 import type { Event } from '@/types/database'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import {
   getEventDoorTakings,
   recordEventBookingAttendance,
@@ -42,7 +42,11 @@ interface EventOutcomesCardProps {
   canManage: boolean
   /** Reload the bookings after a change, so the attendee list agrees. */
   onChanged: () => Promise<void> | void
+  /** The door money the page read on the server. When given, it is not read again on mount. */
+  initialDoorTakings?: EventDoorTakingsResult
 }
+
+export type EventDoorTakingsResult = Awaited<ReturnType<typeof getEventDoorTakings>>
 
 function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
@@ -57,7 +61,7 @@ function seatsText(seats: number): string {
  * Shown once the event has started. Staff tick who came on the night or the morning after; a
  * booking nobody ticks stays 'not recorded' and is never marked as a no-show automatically.
  */
-export function EventOutcomesCard({ event, bookings, canManage, onChanged }: EventOutcomesCardProps) {
+export function EventOutcomesCard({ event, bookings, canManage, onChanged, initialDoorTakings }: EventOutcomesCardProps) {
   const startIso = resolveEventStartIso(event)
   const started = startIso ? Date.parse(startIso) <= Date.now() : false
   const isPayOnArrival = resolveEventPaymentMode(event) === 'cash_only'
@@ -126,6 +130,7 @@ export function EventOutcomesCard({ event, bookings, canManage, onChanged }: Eve
               bookedSeats={summary.came.seats + summary.did_not_come.seats + summary.not_recorded.seats}
               attendanceRecorded={summary.came.bookings + summary.did_not_come.bookings > 0}
               canManage={canManage}
+              initialResult={initialDoorTakings}
             />
           )}
 
@@ -189,7 +194,9 @@ function DoorMoneyPanel({
   bookedSeats,
   attendanceRecorded,
   canManage,
+  initialResult,
 }: {
+  initialResult?: EventDoorTakingsResult
   eventId: string
   ticketPrice: number
   cameSeats: number
@@ -197,16 +204,19 @@ function DoorMoneyPanel({
   attendanceRecorded: boolean
   canManage: boolean
 }) {
-  const [record, setRecord] = useState<EventDoorTakings | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
-  const [tillTotal, setTillTotal] = useState('')
-  const [freeEntries, setFreeEntries] = useState('0')
-  const [note, setNote] = useState('')
+  const initialRecord = initialResult && !initialResult.error ? initialResult.data ?? null : null
+  const [record, setRecord] = useState<EventDoorTakings | null>(initialRecord)
+  const [loadError, setLoadError] = useState<string | null>(initialResult?.error ?? null)
+  const [loaded, setLoaded] = useState(initialResult !== undefined)
+  const [tillTotal, setTillTotal] = useState(initialRecord ? initialRecord.tillTotal.toFixed(2) : '')
+  const [freeEntries, setFreeEntries] = useState(initialRecord ? String(initialRecord.freeEntries) : '0')
+  const [note, setNote] = useState(initialRecord?.note ?? '')
+  const [hasInitial] = useState(initialResult !== undefined)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (hasInitial) return
     let cancelled = false
     getEventDoorTakings(eventId).then((result) => {
       if (cancelled) return
@@ -230,7 +240,7 @@ function DoorMoneyPanel({
     return () => {
       cancelled = true
     }
-  }, [eventId])
+  }, [eventId, hasInitial])
 
   const seatsForExpected = attendanceRecorded ? cameSeats : bookedSeats
   const expected = expectedDoorMoney(seatsForExpected, ticketPrice)

@@ -10,15 +10,25 @@ import { formatDateTimeInLondon } from '@/lib/dateUtils'
  * Text replies to this event's promotion that nobody could book (BK-034). Each stays here until
  * someone reads the conversation in Messages. Hidden when there are none.
  */
-export function EventUnbookedRepliesCard({ eventId }: { eventId: string }): React.JSX.Element | null {
-  const [replies, setReplies] = useState<UnbookedEventReply[]>([])
+export type UnbookedEventRepliesResult = Awaited<ReturnType<typeof listUnbookedEventReplies>>
+
+export function EventUnbookedRepliesCard({
+  eventId,
+  initialResult,
+}: {
+  eventId: string
+  /** The answer the page read on the server. When given, the card does not read it again on mount. */
+  initialResult?: UnbookedEventRepliesResult
+}): React.JSX.Element | null {
+  const [replies, setReplies] = useState<UnbookedEventReply[]>(initialResult?.data ?? [])
   useEffect(() => {
+    if (initialResult) return
     let cancelled = false
     listUnbookedEventReplies({ eventId })
       .then((result) => { if (!cancelled && result.data) setReplies(result.data) })
       .catch(() => { /* The card is a prompt; the replies are still in Messages. */ })
     return () => { cancelled = true }
-  }, [eventId])
+  }, [eventId, initialResult])
 
   if (replies.length === 0) return null
   return (

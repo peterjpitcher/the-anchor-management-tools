@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * Two-column strip of practical facts on the sunk cream background.
@@ -30,7 +31,7 @@ export const amenityGridSchema = z.object({
 export type AmenityGridData = z.infer<typeof amenityGridSchema>
 
 const CELL_FONT =
-  `font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;line-height:21px;color:${GUEST.text}`
+  `font-family:${FONT_SANS};font-size:14px;line-height:21px;color:${GUEST.text}`
 
 function renderCell(
   item: AmenityGridData['items'][number],

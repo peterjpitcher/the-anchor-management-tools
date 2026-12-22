@@ -7,9 +7,11 @@ interface ErrorClientProps {
   title: string
   message: string
   code?: string
+  /** A dead or broken emailed link: offer a fresh password reset email first. */
+  showResetLink?: boolean
 }
 
-export default function ErrorClient({ title, message, code }: ErrorClientProps) {
+export default function ErrorClient({ title, message, code, showResetLink = false }: ErrorClientProps) {
   return (
     <AuthCard
       title={title}
@@ -26,7 +28,17 @@ export default function ErrorClient({ title, message, code }: ErrorClientProps) 
       {/* The way forward first, as on the Access Denied screen. Try Again is the app's one retry
           button: secondary and small, wherever it appears. */}
       <div className="flex flex-col gap-2">
-        <LinkButton href="/dashboard" variant="primary" size="lg" className="w-full">
+        {showResetLink && (
+          <LinkButton href="/auth/reset-password" variant="primary" size="lg" className="w-full">
+            Request a new reset email
+          </LinkButton>
+        )}
+        <LinkButton
+          href="/dashboard"
+          variant={showResetLink ? 'secondary' : 'primary'}
+          size="lg"
+          className="w-full"
+        >
           Go to Dashboard
         </LinkButton>
         <Button

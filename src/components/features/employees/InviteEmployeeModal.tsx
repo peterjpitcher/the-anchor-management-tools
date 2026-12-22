@@ -82,7 +82,7 @@ export default function InviteEmployeeModal({ onClose, onSuccess }: InviteEmploy
           type="date"
           label="Employment start date"
           required
-          hint="Set now so their length of service is right from day one. Completing onboarding does not ask for it, so this is the only place it gets recorded."
+          hint="Their first day of employment, so their length of service is right from day one. The onboarding form does not ask them for it; you can change it later with Edit on their profile."
         />
 
         {state?.type === 'error' && (

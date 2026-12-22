@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { GUEST_CONTACT } from '@/lib/guest-contact'
 import { DEFAULT_CHRISTMAS_ONLINE_PARTY_LIMIT, DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT } from './christmas'
+import { DEFAULT_TABLE_BOOKING_PARTY_LIMIT } from './party-size-input'
 
 export { DEFAULT_CHRISTMAS_ONLINE_PARTY_LIMIT, DEFAULT_CHRISTMAS_STAFF_PARTY_LIMIT }
 
@@ -17,7 +18,7 @@ export { DEFAULT_CHRISTMAS_ONLINE_PARTY_LIMIT, DEFAULT_CHRISTMAS_STAFF_PARTY_LIM
  */
 
 /** What the booking functions fall back to when the setting is missing or unreadable. */
-export const DEFAULT_TABLE_BOOKING_PARTY_LIMIT = 20
+export { DEFAULT_TABLE_BOOKING_PARTY_LIMIT }
 
 /**
  * A typo guard for parsing a request only, matching the range Settings accepts for the limit

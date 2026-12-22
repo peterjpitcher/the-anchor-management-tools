@@ -412,6 +412,21 @@ describe('changeParkingBookingDates', () => {
     expect(mockedRefund).not.toHaveBeenCalled()
   })
 
+  it('refuses while PayPal is holding the guest\'s payment, saving and moving nothing', async () => {
+    mockedBooking.mockResolvedValue(paidBooking({ status: 'pending_payment', payment_status: 'pending' }))
+    mockedMoney.mockResolvedValue({
+      payments: [{ id: 'pay-held', status: 'pending', amount: 105, created_at: new Date().toISOString(), metadata: { capture_status: 'PENDING' } }],
+      refunds: [],
+    })
+
+    const result = await changeParkingBookingDates('booking-1', input({ refundAmount: undefined }))
+
+    expect(result.error).toMatch(/PayPal is holding/)
+    expect(db.updates).toEqual([])
+    expect(mockedOrder).not.toHaveBeenCalled()
+    expect(mockedPaymentRequest).not.toHaveBeenCalled()
+  })
+
   it('an unpaid booking whose link cannot be made still changes, and warns', async () => {
     mockedBooking.mockResolvedValue(paidBooking({ status: 'pending_payment', payment_status: 'pending' }))
     mockedMoney.mockResolvedValue({ payments: [], refunds: [] })

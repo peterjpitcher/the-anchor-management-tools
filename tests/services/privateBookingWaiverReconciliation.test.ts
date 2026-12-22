@@ -47,7 +47,7 @@ vi.mock('@/services/sms-queue', () => ({ SmsQueueService: { queueAndSend: vi.fn(
 import { sendEmail } from '@/lib/email/emailService'
 import { logger } from '@/lib/logger'
 import { effectiveWaiverStatus, waiverIsOutstanding } from '@/lib/private-bookings/waiver-status'
-import { createBooking, reconcileWaiverStatus, updateBooking } from '@/services/private-bookings/mutations'
+import { createBooking, reconcileWaiverForPackage, reconcileWaiverStatus, roomClashMessage, updateBooking } from '@/services/private-bookings/mutations'
 import { SmsQueueService } from '@/services/sms-queue'
 
 const BOOKING = '33333333-3333-4333-8333-333333333333'
@@ -659,5 +659,112 @@ describe('editing the "Outside food" tick on a booking', () => {
 
     expect(sendEmail).not.toHaveBeenCalled()
     expect(SmsQueueService.queueAndSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('a catering package whose food agreement flag changes', () => {
+  const OTHER = '44444444-4444-4444-8444-444444444444'
+  const DONE = '55555555-5555-4555-8555-555555555555'
+
+  function seedMany(): void {
+    db = createFakeDb({
+      private_bookings: [
+        bookingRow({ outside_food: false, waiver_status: 'not_required' }),
+        bookingRow({ id: OTHER, status: 'confirmed', outside_food: false, waiver_status: 'not_required' }),
+        bookingRow({ id: DONE, status: 'completed', outside_food: false, waiver_status: 'not_required' }),
+      ],
+      private_booking_items: [
+        { id: 'i1', booking_id: BOOKING, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+        { id: 'i2', booking_id: OTHER, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+        { id: 'i3', booking_id: DONE, item_type: 'catering', package_id: 'pkg-1', package: { id: 'pkg-1', name: 'Buffet', requires_waiver: true } },
+      ],
+    })
+    tablesRead = []
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+  }
+
+  it('makes the agreement required on every live booking using it, and leaves finished ones alone', async () => {
+    seedMany()
+
+    const result = await reconcileWaiverForPackage('pkg-1', USER)
+
+    expect(result).toEqual({ checked: 2, failed: 0 })
+    const byId = new Map(db.rows('private_bookings').map((row) => [row.id, row]))
+    expect(byId.get(BOOKING)).toMatchObject({ waiver_status: 'required', outside_food: true })
+    expect(byId.get(OTHER)).toMatchObject({ waiver_status: 'required', outside_food: true })
+    expect(byId.get(DONE)).toMatchObject({ waiver_status: 'not_required', outside_food: false })
+  })
+
+  it('does nothing when no booking uses the package', async () => {
+    seedMany()
+    expect(await reconcileWaiverForPackage('pkg-unused', USER)).toEqual({ checked: 0, failed: 0 })
+  })
+})
+
+describe('the one food agreement rule reads the package flag as well as the tick', () => {
+  it('a booking whose package needs the agreement is chased even with the tick unset', () => {
+    const booking = {
+      outside_food: false,
+      waiver_status: 'not_required',
+      items: [{ item_type: 'catering', package: { requires_waiver: true } }],
+    }
+    expect(effectiveWaiverStatus(booking)).toBe('required')
+    expect(waiverIsOutstanding(booking)).toBe(true)
+  })
+
+  it('ordinary catering does not need it', () => {
+    expect(effectiveWaiverStatus({ outside_food: false, items: [{ item_type: 'catering', package: { requires_waiver: false } }] })).toBe('not_required')
+  })
+})
+
+describe('the database room clash guard on create', () => {
+  const CLASH = 'Space conflict: The Dining Room is held by Guest 1 (confirmed) at the same time, including time to set up and clear down. Refresh the booking and choose another room or time.'
+
+  it('passes the guard message through to staff instead of a generic failure', async () => {
+    db = createFakeDb({ private_bookings: [], private_booking_items: [] })
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+    db.onRpc(() => ({ data: null, error: { code: '23P01', message: CLASH } }))
+
+    await expect(createBooking({
+      customer_first_name: 'Sam',
+      customer_id: 'cust-1',
+      event_date: '2027-03-20',
+      start_time: '18:00',
+      end_time: '23:00',
+      created_by: USER,
+    })).rejects.toThrow(CLASH)
+  })
+
+  it('reads only a 23P01 space conflict as a clash', () => {
+    expect(roomClashMessage({ code: '23P01', message: CLASH })).toBe(CLASH)
+    expect(roomClashMessage({ code: '23505', message: CLASH })).toBeNull()
+    expect(roomClashMessage({ code: '23P01', message: 'something else' })).toBeNull()
+    expect(roomClashMessage(null)).toBeNull()
+  })
+})
+
+describe('the room capacity check on create', () => {
+  it('refuses to save when the rooms cannot be read, as the clash check does', async () => {
+    db = createFakeDb({ private_bookings: [], private_booking_items: [], venue_spaces: [] })
+    state.client = { from: (table: string) => db.client.from(table), rpc: db.client.rpc }
+    const rpcs: string[] = []
+    db.onRpc((name) => {
+      rpcs.push(name)
+      if (name === 'get_private_booking_conflicts') return { data: [], error: null }
+      throw new Error(`Unexpected rpc ${name}`)
+    })
+    db.failNext({ table: 'venue_spaces', operation: 'select', message: 'venue_spaces unavailable' })
+
+    await expect(createBooking({
+      customer_first_name: 'Sam',
+      customer_id: 'cust-1',
+      event_date: '2027-03-20',
+      start_time: '18:00',
+      end_time: '23:00',
+      guest_count: 40,
+      created_by: USER,
+      items: [{ item_type: 'space', space_id: 'space-1', description: 'Dining Room', quantity: 1, unit_price: 100 }],
+    } as Parameters<typeof createBooking>[0])).rejects.toThrow('Could not check how many guests these rooms hold')
+    expect(rpcs).not.toContain('create_private_booking_transaction')
   })
 })

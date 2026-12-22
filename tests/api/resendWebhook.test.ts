@@ -475,6 +475,127 @@ describe('Resend webhook route', () => {
     expect(webhookLogFinishContains).toHaveBeenCalledWith('params', { svix_id: 'msg_other_app' })
   })
 
+  describe('a blocking event that arrives before our own send is logged', () => {
+    function raceClient(messageRows: Array<{ id: string }>) {
+      const unmatchedInsert = vi.fn().mockResolvedValue({ error: null })
+      const suppressionUpsert = vi.fn().mockResolvedValue({ error: null })
+      const webhookLogUpdate = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ contains: vi.fn().mockResolvedValue({ error: null }) }),
+      })
+      createAdminClient.mockReturnValue({
+        from: vi.fn((table: string) => {
+          if (table === 'webhook_logs') {
+            return { insert: vi.fn().mockResolvedValue({ error: null }), update: webhookLogUpdate }
+          }
+          if (table === 'email_messages') {
+            return {
+              select: vi.fn().mockReturnValue({
+                eq: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: messageRows[0] ? { id: messageRows[0].id, status: 'sent', customer_id: null, business_contact_id: null } : null,
+                    error: null,
+                  }),
+                }),
+              }),
+              update: vi.fn().mockReturnValue({
+                eq: vi.fn().mockReturnValue({ select: vi.fn().mockResolvedValue({ data: messageRows, error: null }) }),
+              }),
+            }
+          }
+          if (table === 'email_webhook_unmatched') return { insert: unmatchedInsert }
+          if (table === 'email_suppressions') return { upsert: suppressionUpsert }
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+                limit: vi.fn().mockResolvedValue({ data: [], error: null }),
+              }),
+            }),
+            update: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) }),
+          }
+        }),
+      })
+      return { unmatchedInsert, suppressionUpsert, webhookLogUpdate }
+    }
+
+    const suppressedEvent = (createdAt: string) => ({
+      type: 'email.suppressed',
+      created_at: createdAt,
+      data: {
+        email_id: 'our-email-1',
+        to: ['Guest@Example.com'],
+        suppressed: { type: 'Suppressed', reason: 'previous_bounce', message: 'On the suppression list' },
+      },
+    })
+
+    const post = async () => {
+      const { POST } = await import('@/app/api/webhooks/resend/route')
+      return POST(new Request('http://localhost/api/webhooks/resend', {
+        method: 'POST',
+        headers: { 'svix-id': 'msg_race', 'svix-timestamp': '1780000000', 'svix-signature': 'v1,test' },
+        body: '{}',
+      }))
+    }
+
+    it('is refused for a retry while fresh, rather than filed as another app\'s', async () => {
+      const { unmatchedInsert, suppressionUpsert, webhookLogUpdate } = raceClient([])
+      verifyWebhook.mockReturnValue(suppressedEvent(new Date(Date.now() - 2_000).toISOString()))
+
+      const response = await post()
+
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({ success: false, retry: true })
+      expect(unmatchedInsert).not.toHaveBeenCalled()
+      expect(suppressionUpsert).not.toHaveBeenCalled()
+      // The claim is marked failed, which is what lets the redelivery take it again.
+      expect(webhookLogUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
+    })
+
+    it('suppresses the address on the redelivery, once the send has been logged', async () => {
+      const { suppressionUpsert } = raceClient([{ id: 'email-message-1' }])
+      verifyWebhook.mockReturnValue(suppressedEvent(new Date(Date.now() - 6_000).toISOString()))
+
+      const response = await post()
+
+      expect(response.status).toBe(200)
+      expect(suppressionUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'guest@example.com', reason: 'suppression', resend_email_id: 'our-email-1' }),
+        { onConflict: 'email' },
+      )
+    })
+
+    it('is filed as unmatched once the window has passed, so another app\'s event never blocks an address', async () => {
+      const { unmatchedInsert, suppressionUpsert } = raceClient([])
+      verifyWebhook.mockReturnValue(suppressedEvent(new Date(Date.now() - 11 * 60_000).toISOString()))
+
+      const response = await post()
+
+      expect(response.status).toBe(200)
+      expect(unmatchedInsert).toHaveBeenCalledTimes(1)
+      expect(suppressionUpsert).not.toHaveBeenCalled()
+    })
+
+    it('is filed straight away when it carries no time, so it cannot be retried for ever', async () => {
+      const { unmatchedInsert } = raceClient([])
+      verifyWebhook.mockReturnValue({ ...suppressedEvent(''), created_at: undefined })
+
+      const response = await post()
+
+      expect(response.status).toBe(200)
+      expect(unmatchedInsert).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not hold back a non-blocking event, such as a delivery', async () => {
+      const { unmatchedInsert } = raceClient([])
+      verifyWebhook.mockReturnValue({ ...suppressedEvent(new Date().toISOString()), type: 'email.delivered' })
+
+      const response = await post()
+
+      expect(response.status).toBe(200)
+      expect(unmatchedInsert).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('does not use ILIKE email matching for customer health updates', () => {
     const source = readFileSync(join(process.cwd(), 'src/app/api/webhooks/resend/route.ts'), 'utf8')
 

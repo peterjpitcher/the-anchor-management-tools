@@ -5,10 +5,12 @@ const generateSingleLinkMock = vi.fn()
 const getOrCreateShortLinkVariantInternalMock = vi.fn()
 const findEventIdForShortCodeMock = vi.fn()
 const grantedPermissions: string[][] = []
+const authOptions: unknown[] = []
 
 vi.mock('@/lib/api/auth', () => ({
-  withApiAuth: vi.fn(async (handler: (req: Request, apiKey: unknown) => Promise<Response>, permissions: string[], req?: Request) => {
+  withApiAuth: vi.fn(async (handler: (req: Request, apiKey: unknown) => Promise<Response>, permissions: string[], req?: Request, options?: unknown) => {
     grantedPermissions.push(permissions)
+    authOptions.push(options)
     if (!allowAuth) {
       return Response.json(
         { success: false, error: { code: 'FORBIDDEN', message: 'Insufficient permissions' } },
@@ -50,6 +52,7 @@ describe('social post short-link API', () => {
   beforeEach(() => {
     allowAuth = true
     grantedPermissions.length = 0
+    authOptions.length = 0
     vi.clearAllMocks()
     generateSingleLinkMock.mockResolvedValue(EVENT_LINK)
     getOrCreateShortLinkVariantInternalMock.mockImplementation(async ({ utm_content }: { utm_content: string }) => ({
@@ -93,6 +96,7 @@ describe('social post short-link API', () => {
   it('needs the same API key permissions as the ads link endpoint', async () => {
     await POST(post({ eventId: 'evt-1', posts: [{ utmContent: 'p1' }] }) as any)
     expect(grantedPermissions).toEqual([['read:events', 'read:menu']])
+    expect(authOptions).toEqual([{ orScopeByName: 'write:marketing_links' }])
 
     allowAuth = false
     const refused = await POST(post({ eventId: 'evt-1', posts: [{ utmContent: 'p1' }] }) as any)

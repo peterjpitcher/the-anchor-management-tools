@@ -7,8 +7,7 @@ import { z } from 'zod'
 import { retiredKeywordTierError } from '@/lib/event-seo/website-parity'
 import { revalidatePath } from 'next/cache'
 import { logAuditEvent } from '@/app/actions/audit'
-import type { EventCategory, CategoryFormData, CategoryRegular, CrossCategorySuggestion } from '@/types/event-categories'
-import { toLocalIsoDate } from '@/lib/dateUtils'
+import type { EventCategory, CategoryFormData } from '@/types/event-categories'
 import { ACCESSIBILITY_NOTES_MAX_LENGTH } from '@/lib/events/field-limits'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { EventCategoryService } from '@/services/event-categories'
@@ -140,6 +139,7 @@ const categorySchema = z.object({
   accessibility_notes: z.string().max(ACCESSIBILITY_NOTES_MAX_LENGTH).nullable().optional(),
   default_promo_sms_enabled: z.boolean().optional(),
   default_bookings_enabled: z.boolean().optional(),
+  default_marketing_checklist_enabled: z.boolean().optional(),
 }).superRefine((value, ctx) => {
   const retired = retiredKeywordTierError({
     primary: value.primary_keywords,
@@ -326,161 +326,6 @@ export async function deleteEventCategory(id: string) {
   }
 }
 
-// ... (Keep getCategoryRegulars, getCategoryRecentCheckIns, getCrossCategorySuggestions, etc. as read-only helpers)
-async function getCategoryRegulars(categoryId: string, daysBack: number = 90): Promise<{ data?: CategoryRegular[], error?: string }> {
-  try {
-    const supabase = await createClient()
-    
-    // Check if user has permission to view customer data
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { error: 'Unauthorized' }
-    }
-
-    // Check if user is manager or admin
-    const { data: hasPermission } = await supabase.rpc('user_has_permission', {
-      p_user_id: user.id,
-      p_module_name: 'customers',
-      p_action: 'view'
-    })
-
-    if (!hasPermission) {
-      return { error: 'You do not have permission to view customer suggestions' }
-    }
-
-    // Direct query instead of RPC due to type mismatch issue
-    const cutoffDate = new Date()
-    cutoffDate.setDate(cutoffDate.getDate() - daysBack)
-    
-    const { data: statsData, error } = await supabase
-      .from('customer_category_stats')
-      .select(`
-        customer_id,
-        times_attended,
-        last_attended_date,
-        customers!inner(
-          id,
-          first_name,
-          last_name,
-          mobile_number,
-          sms_opt_in
-        )
-      `)
-      .eq('category_id', categoryId)
-      .eq('customers.sms_opt_in', true)
-      .gte('last_attended_date', toLocalIsoDate(cutoffDate))
-      .order('times_attended', { ascending: false })
-      .order('last_attended_date', { ascending: false })
-
-    if (error) throw error
-
-    // Transform the data to match the expected format
-    const data: CategoryRegular[] = statsData?.map((stat: any) => ({
-      customer_id: stat.customer_id,
-      first_name: stat.customers.first_name,
-      last_name: stat.customers.last_name,
-      mobile_number: stat.customers.mobile_number,
-      times_attended: stat.times_attended,
-      last_attended_date: stat.last_attended_date,
-      days_since_last_visit: Math.floor((new Date().getTime() - new Date(stat.last_attended_date).getTime()) / (1000 * 60 * 60 * 24))
-    })) || []
-
-    return { data }
-  } catch (error) {
-    console.error('Error fetching category regulars:', error)
-    return { error: 'Failed to fetch category regulars' }
-  }
-}
-
-async function getCrossCategorySuggestions(
-  targetCategoryId: string, 
-  sourceCategoryId: string, 
-  limit: number = 20
-): Promise<{ data?: CrossCategorySuggestion[], error?: string }> {
-  try {
-    const supabase = await createClient()
-    
-    // Check permissions
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { error: 'Unauthorized' }
-    }
-
-    const { data: hasPermission } = await supabase.rpc('user_has_permission', {
-      p_user_id: user.id,
-      p_module_name: 'customers',
-      p_action: 'view'
-    })
-
-    if (!hasPermission) {
-      return { error: 'You do not have permission to view customer suggestions' }
-    }
-
-    // Direct query instead of RPC due to type mismatch issue
-    const cutoffDate = new Date()
-    cutoffDate.setDate(cutoffDate.getDate() - 90) // 90 days lookback
-    
-    // Get customers who attended source category
-    const { data: sourceStats, error: sourceError } = await supabase
-      .from('customer_category_stats')
-      .select(`
-        customer_id,
-        times_attended,
-        last_attended_date,
-        customers!inner(
-          id,
-          first_name,
-          last_name,
-          mobile_number,
-          sms_opt_in
-        )
-      `)
-      .eq('category_id', sourceCategoryId)
-      .eq('customers.sms_opt_in', true)
-      .gte('last_attended_date', toLocalIsoDate(cutoffDate))
-      .order('times_attended', { ascending: false })
-      .order('last_attended_date', { ascending: false })
-      .limit(limit * 2) // Get more to filter out those who already attended target
-
-    if (sourceError) throw sourceError
-
-    // Get customers who already attended target category
-    const { data: targetStats, error: targetError } = await supabase
-      .from('customer_category_stats')
-      .select('customer_id')
-      .eq('category_id', targetCategoryId)
-
-    if (targetError) throw targetError
-
-    const targetCustomerIds = new Set(targetStats?.map(s => s.customer_id) || [])
-
-    // Transform and filter the data
-    const data: CrossCategorySuggestion[] = sourceStats
-      ?.map((stat: any) => ({
-        customer_id: stat.customer_id,
-        first_name: stat.customers.first_name,
-        last_name: stat.customers.last_name,
-        mobile_number: stat.customers.mobile_number,
-        source_times_attended: stat.times_attended,
-        source_last_attended: stat.last_attended_date,
-        already_attended_target: targetCustomerIds.has(stat.customer_id)
-      }))
-      // Prioritize those who haven't attended target
-      .sort((a, b) => {
-        if (a.already_attended_target !== b.already_attended_target) {
-          return a.already_attended_target ? 1 : -1
-        }
-        return b.source_times_attended - a.source_times_attended
-      })
-      .slice(0, limit) || []
-
-    return { data }
-  } catch (error) {
-    console.error('Error fetching cross category suggestions:', error)
-    return { error: 'Failed to fetch suggestions' }
-  }
-}
-
 export async function categorizeHistoricalEvents() {
   try {
     const permission = await requireEventsManagePermission()
@@ -550,33 +395,6 @@ export async function rebuildCustomerCategoryStats() {
   } catch (error) {
     console.error('Error rebuilding customer category stats:', error)
     return { error: error instanceof Error ? error.message : 'Failed to rebuild customer category stats' }
-  }
-}
-
-async function getCustomerCategoryPreferences(customerId: string) {
-  try {
-    const supabase = await createClient()
-    
-    const { data, error } = await supabase
-      .from('customer_category_stats')
-      .select(`
-        *,
-        event_categories!inner(
-          id,
-          name,
-          color,
-          icon
-        )
-      `)
-      .eq('customer_id', customerId)
-      .order('times_attended', { ascending: false })
-
-    if (error) throw error
-
-    return { data }
-  } catch (error) {
-    console.error('Error fetching customer category preferences:', error)
-    return { error: 'Failed to fetch customer preferences' }
   }
 }
 
@@ -661,6 +479,10 @@ export async function createEventCategoryFromFormData(formData: FormData) {
     default_payment_mode: (getOptionalStringFromForm(formData, 'default_payment_mode') as CategoryFormData['default_payment_mode']) || 'free',
     default_promo_sms_enabled: formData.get('default_promo_sms_enabled') !== 'false',
     default_bookings_enabled: formData.get('default_bookings_enabled') !== 'false',
+    // Left alone when the form does not send it, so saving cannot switch an opted-out category back on.
+    ...(formData.has('default_marketing_checklist_enabled')
+      ? { default_marketing_checklist_enabled: formData.get('default_marketing_checklist_enabled') !== 'false' }
+      : {}),
     faqs: parseFAQs(),
     // SEO default fields
     primary_keywords: parseArrayField('primary_keywords'),
@@ -735,6 +557,10 @@ export async function updateEventCategoryFromFormData(id: string, formData: Form
     default_payment_mode: (getOptionalStringFromForm(formData, 'default_payment_mode') as CategoryFormData['default_payment_mode']) || 'free',
     default_promo_sms_enabled: formData.get('default_promo_sms_enabled') !== 'false',
     default_bookings_enabled: formData.get('default_bookings_enabled') !== 'false',
+    // Left alone when the form does not send it, so saving cannot switch an opted-out category back on.
+    ...(formData.has('default_marketing_checklist_enabled')
+      ? { default_marketing_checklist_enabled: formData.get('default_marketing_checklist_enabled') !== 'false' }
+      : {}),
     faqs: parseFAQs(),
     // SEO default fields
     primary_keywords: parseArrayField('primary_keywords'),

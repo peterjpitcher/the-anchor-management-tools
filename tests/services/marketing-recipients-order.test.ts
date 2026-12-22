@@ -145,7 +145,40 @@ function createFakeDb(tables: Record<string, Row[]>) {
     return builder
   }
 
-  return { from, reads }
+  const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = []
+
+  /** Aggregates in the database: counts the fixture rows once, with no paging to get wrong. */
+  async function rpc(fn: string, args: Record<string, unknown>): Promise<QueryResult> {
+    rpcCalls.push({ fn, args })
+    if (fn !== 'marketing_campaign_delivery_counts') return { data: [], error: null }
+    const ids = new Set(args.p_campaign_ids as string[])
+    const rows = (tables.marketing_campaign_recipients ?? []).filter((row) => ids.has(row.campaign_id as string))
+    const byCampaign = new Map<string, Row[]>()
+    for (const row of rows) byCampaign.set(row.campaign_id as string, [...(byCampaign.get(row.campaign_id as string) ?? []), row])
+    return {
+      data: [...byCampaign.entries()].map(([campaignId, list]) => {
+        const count = (status: string) => list.filter((row) => row.status === status).length
+        return {
+          campaign_id: campaignId,
+          recipients: list.length,
+          pending: count('pending'),
+          sending: count('sending'),
+          sent: count('sent'),
+          failed: count('failed'),
+          skipped: count('skipped'),
+          needs_review: count('needs_review'),
+          skipped_by_reason: {},
+          delivered: 0,
+          opened: 0,
+          bounced: 0,
+          complained: 0,
+        }
+      }),
+      error: null,
+    }
+  }
+
+  return { from, rpc, reads, rpcCalls }
 }
 
 const CAMPAIGN_ID = 'campaign-1'
@@ -226,9 +259,7 @@ describe('marketing recipient paging order', () => {
     expect(read?.orderedBy).toEqual(['created_at', 'id'])
   })
 
-  it('counts the same rows once when the summaries read pages past 1,000', async () => {
-    // Ordered by id, the first 1,000 are sent and the last 300 failed, so a page that overlaps or
-    // skips rows cannot land on the right split by accident.
+  it('counts list summaries in one aggregate read, not by paging recipient rows', async () => {
     useDb({
       marketing_campaigns: [campaignRow(CAMPAIGN_ID)],
       marketing_campaign_recipients: recipientRows(1_300, (index) => (index < 1_000 ? 'sent' : 'failed')),
@@ -241,8 +272,9 @@ describe('marketing recipient paging order', () => {
     expect(campaigns[0].summary.sent).toBe(1_000)
     expect(campaigns[0].summary.failed).toBe(300)
 
-    const summaryReads = db.reads.filter((entry) => entry.table === 'marketing_campaign_recipients')
-    expect(summaryReads.length).toBeGreaterThan(1)
-    for (const read of summaryReads) expect(read.orderedBy).toContain('id')
+    expect(db.reads.filter((entry) => entry.table === 'marketing_campaign_recipients')).toEqual([])
+    expect(db.rpcCalls).toEqual([
+      { fn: 'marketing_campaign_delivery_counts', args: { p_campaign_ids: [CAMPAIGN_ID] } },
+    ])
   })
 })

@@ -1,5 +1,20 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 
+import {
+  EMPTY_CONVERSION_REPORT,
+  RECOGNISED_ANALYTICS_EVENT_TYPES,
+  bookingIdsByObject,
+  bookingKey,
+  buildConversionReport,
+  classifyConversions,
+  type AnalyticsConversionRow,
+  type BookingState,
+  type ClassifiedConversions,
+  type ConversionBookingObject,
+  type ConversionReport,
+  type MarketingConversionRow,
+} from './conversion-ledger'
+
 /**
  * First-party engagement and conversion reads for marketing email.
  *
@@ -10,9 +25,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
  *   1. Clicks, from `short_link_clicks` on links we minted for the campaign. The renderer
  *      appends `utm_content=<marketing_campaign_recipients.id>` to each short URL, so a click
  *      row names one individual recipient and one specific destination.
- *   2. Conversions, from `analytics_events`, which the brand website populates with the UTM
- *      parameters that were still on the URL when the booking was made. The same
- *      `utm_content` value survives the redirect, so a booking traces back to the same person.
+ *   2. Conversions, from `analytics_events` (booking and enquiry events carrying the UTM
+ *      parameters that were still on the URL) and `marketing_conversions` (enquiry forms and
+ *      table bookings from an email), typed and deduplicated by `conversion-ledger.ts`. The
+ *      same `utm_content` value survives the redirect, so a booking traces back to one person.
  *
  * The two sources will not agree exactly and should not be reconciled. The provider counts a
  * click on any link including the unsubscribe footer; we count clicks that reached a shortened
@@ -301,208 +317,190 @@ export function summariseClicksByRecipient(
   return byRecipient
 }
 
+
 // ---------------------------------------------------------------------------
 // Conversions
 // ---------------------------------------------------------------------------
 
 /**
- * Keys an analytics event might carry money under, in the order we trust them.
+ * Bookings and enquiries a campaign (or a set of recipients) produced.
  *
- * Today's booking events carry none of these, so `conversionValue` is null in practice. The
- * lookup is here so that the day one of them does start carrying an amount, the figure appears
- * without a schema hunt, and until then we report "not recorded" rather than a fabricated zero.
+ * Both stores are read and every row goes through the typed ledger in `conversion-ledger.ts`:
+ * a booking counts once per (booking type, booking id) however many stores or writes carry it,
+ * an enquiry counts only with a recognised enquiry type, and a deposit or payment row carrying
+ * the campaign tag is not a booking. Before this (Email 2027 brief, A05) the enquiry reader
+ * counted every `marketing_conversions` row, so a table booking from an email appeared as an
+ * enquiry, and the booking reader counted every tagged `analytics_events` row whatever it was.
+ *
+ * A store that cannot be read is reported as unavailable (`report.unavailable`) and its figure
+ * is null, never a fabricated zero.
  */
-const CONVERSION_VALUE_KEYS = ['value', 'amount', 'total_amount', 'deposit_amount'] as const
-
-function readConversionValue(metadata: Record<string, unknown> | null): number | null {
-  if (!metadata) return null
-
-  for (const key of CONVERSION_VALUE_KEYS) {
-    const raw = metadata[key]
-    const parsed =
-      typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN
-    if (Number.isFinite(parsed)) return parsed
-  }
-
-  return null
-}
 
 /** Postgres `undefined_table`. */
 const UNDEFINED_TABLE = '42P01'
 
-/**
- * Enquiry reporting must never take a campaign page down with it.
- *
- * `marketing_conversions` is newer than the code that reads it, so on any environment where
- * that migration has not been applied yet the table is simply absent. A missing table means
- * one missing metric, not a broken campaign, so it degrades to zero enquiries and the rest of
- * the page still renders. Every other error is real and is still thrown.
- */
-function zeroWhenTableMissing(error: unknown): ConversionSummary {
-  if ((error as { code?: string } | null)?.code === UNDEFINED_TABLE) {
-    return { count: 0, value: null, lastAt: null }
-  }
-  throw error
-}
+const ANALYTICS_COLUMNS = 'id, event_type, table_booking_id, event_booking_id, private_booking_id, created_at, metadata'
+const CONVERSION_COLUMNS = 'id, conversion_type, occurred_at, party_size, metadata'
 
-export interface ConversionSummary {
-  count: number
-  /** Null when not one matching event carried an amount. Null means unknown, not zero. */
-  value: number | null
-  lastAt: string | null
-}
+type AnalyticsRowWithId = AnalyticsConversionRow & { id: string | number }
 
-interface ConversionRow {
-  created_at: string | null
-  metadata: Record<string, unknown> | null
-}
-
-function summariseConversions(rows: ConversionRow[]): ConversionSummary {
-  let count = 0
-  let value = 0
-  let sawValue = false
-  let lastAt: string | null = null
-
-  for (const row of rows) {
-    count += 1
-
-    const amount = readConversionValue(row.metadata)
-    if (amount !== null) {
-      value += amount
-      sawValue = true
-    }
-
-    if (row.created_at && (!lastAt || row.created_at > lastAt)) lastAt = row.created_at
-  }
-
-  return {
-    count,
-    // Rounded to pennies because summing floats produces the classic 0.30000000000000004.
-    value: sawValue ? Math.round(value * 100) / 100 : null,
-    lastAt,
-  }
+function uniqueBy<T>(rows: T[], key: (row: T) => string): T[] {
+  return [...new Map(rows.map((row) => [key(row), row])).values()]
 }
 
 /**
- * Bookings attributed to a campaign.
- *
- * Matched on the UTM campaign value the renderer actually stamped on every link, which is the
- * campaign's `utm_campaign` when someone typed one and the campaign id otherwise. Reporting has
- * to use the same fallback the renderer uses, or a campaign nobody named would report zero
- * conversions while cheerfully producing them.
+ * Reads `marketing_conversions` through one or more filters, merged by row id. The table is
+ * newer than the code that reads it, so where it is missing the enquiry figure is unavailable
+ * (null) rather than zero; every other error is real and is thrown.
  */
-export async function fetchConversionsByUtmCampaign(
+async function readConversionRows(
+  reads: Array<() => Promise<MarketingConversionRow[]>>,
+): Promise<{ rows: MarketingConversionRow[]; unavailable: boolean }> {
+  const rows: MarketingConversionRow[] = []
+  try {
+    for (const read of reads) rows.push(...(await read()))
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === UNDEFINED_TABLE) return { rows: [], unavailable: true }
+    throw error
+  }
+  return { rows: uniqueBy(rows, (row) => row.id), unavailable: false }
+}
+
+/** Current status and covers of every credited booking, keyed by `bookingKey`. Null on failure. */
+async function fetchBookingStates(
   supabase: MarketingAdminClient,
-  utmCampaign: string,
-): Promise<ConversionSummary> {
-  const rows = await fetchAllPages<ConversionRow>((from, to) =>
+  classified: ClassifiedConversions,
+): Promise<Map<string, BookingState> | null> {
+  const ids = bookingIdsByObject(classified)
+  const states = new Map<string, BookingState>()
+
+  const put = (object: ConversionBookingObject, id: unknown, status: unknown, covers: unknown): void => {
+    states.set(bookingKey(object, String(id)), {
+      status: typeof status === 'string' ? status : null,
+      covers: typeof covers === 'number' && Number.isFinite(covers) ? covers : null,
+    })
+  }
+
+  // Three literal queries rather than one loop over table names: the typed client cannot
+  // infer rows from a union of tables without a very expensive type.
+  try {
+    for (const part of chunk(ids.table_booking, IN_CHUNK_SIZE)) {
+      const { data, error } = await supabase.from('table_bookings').select('id, status, party_size').in('id', part)
+      if (error) throw new Error(error.message)
+      for (const row of data ?? []) put('table_booking', row.id, row.status, row.party_size)
+    }
+    for (const part of chunk(ids.event_booking, IN_CHUNK_SIZE)) {
+      const { data, error } = await supabase.from('bookings').select('id, status, seats').in('id', part)
+      if (error) throw new Error(error.message)
+      for (const row of data ?? []) put('event_booking', row.id, row.status, row.seats)
+    }
+    for (const part of chunk(ids.private_booking, IN_CHUNK_SIZE)) {
+      const { data, error } = await supabase.from('private_bookings').select('id, status, guest_count').in('id', part)
+      if (error) throw new Error(error.message)
+      for (const row of data ?? []) put('private_booking', row.id, row.status, row.guest_count)
+    }
+  } catch {
+    // A missing state costs the active count, not the page: the report says it is unavailable.
+    return null
+  }
+
+  return states
+}
+
+async function buildReport(
+  supabase: MarketingAdminClient,
+  analyticsRows: AnalyticsRowWithId[],
+  conversions: { rows: MarketingConversionRow[]; unavailable: boolean },
+): Promise<ConversionReport> {
+  const classified = classifyConversions(
+    uniqueBy(analyticsRows, (row) => String(row.id)),
+    conversions.rows,
+  )
+  const states = classified.bookings.size > 0 ? await fetchBookingStates(supabase, classified) : new Map()
+  return buildConversionReport(classified, { states, enquiriesUnavailable: conversions.unavailable })
+}
+
+/**
+ * Conversions credited to a campaign.
+ *
+ * Analytics rows are matched on the UTM campaign value the renderer stamped on every link (the
+ * campaign's `utm_campaign`, or its id when nobody typed one). Conversion rows are matched on
+ * that label and on the resolved `campaign_id`, because the label is only a label.
+ */
+export async function fetchCampaignConversionReport(
+  supabase: MarketingAdminClient,
+  campaign: { id: string; utmCampaign: string },
+): Promise<ConversionReport> {
+  const analyticsRows = await fetchAllPages<AnalyticsRowWithId>((from, to) =>
     supabase
       .from('analytics_events')
-      .select('created_at, metadata')
-      .eq('metadata->>utm_campaign', utmCampaign)
+      .select(ANALYTICS_COLUMNS)
+      .eq('metadata->>utm_campaign', campaign.utmCampaign)
+      .in('event_type', [...RECOGNISED_ANALYTICS_EVENT_TYPES])
       .order('id', { ascending: true })
-      .range(from, to),
+      .range(from, to) as unknown as PromiseLike<PagedResult<AnalyticsRowWithId>>,
   )
 
-  return summariseConversions(rows)
-}
-
-/**
- * Enquiries attributed to a campaign.
- *
- * Bookings and enquiries are counted separately and never summed into one figure by this
- * module. They are different things: a booking is money on the diary, an enquiry is a
- * business asking a question. A campaign whose call to action is the Christmas enquiry form
- * would otherwise report zero, because an enquiry never produces an `analytics_events` row
- * (that table requires a customer, and an enquirer is not one yet).
- *
- * `marketing_conversions` carries no amount, so the value here is always null. Deliberate:
- * inventing a value for an enquiry would put an unearned number next to real booking money.
- */
-export async function fetchEnquiryConversionsByUtmCampaign(
-  supabase: MarketingAdminClient,
-  utmCampaign: string,
-): Promise<ConversionSummary> {
-  let rows: Array<{ occurred_at: string | null }>
-  try {
-    rows = await fetchAllPages<{ occurred_at: string | null }>((from, to) =>
-      supabase
-        .from('marketing_conversions')
-        .select('occurred_at')
-        .eq('utm_campaign', utmCampaign)
-        .order('id', { ascending: true })
-        .range(from, to),
-    )
-  } catch (error) {
-    return zeroWhenTableMissing(error)
-  }
-
-  let lastAt: string | null = null
-  for (const row of rows) {
-    if (row.occurred_at && (!lastAt || row.occurred_at > lastAt)) lastAt = row.occurred_at
-  }
-
-  return { count: rows.length, value: null, lastAt }
-}
-
-/** Bookings attributed to specific recipients, through the `utm_content` they carried. */
-export async function fetchConversionsByRecipientIds(
-  supabase: MarketingAdminClient,
-  recipientIds: string[],
-): Promise<ConversionSummary> {
-  if (recipientIds.length === 0) return { count: 0, value: null, lastAt: null }
-
-  const rows: ConversionRow[] = []
-  for (const part of chunk(recipientIds, IN_CHUNK_SIZE)) {
-    const batch = await fetchAllPages<ConversionRow>((from, to) =>
-      supabase
-        .from('analytics_events')
-        .select('created_at, metadata')
-        .in('metadata->>utm_content', part)
-        .order('id', { ascending: true })
-        .range(from, to),
-    )
-    rows.push(...batch)
-  }
-
-  return summariseConversions(rows)
-}
-
-/**
- * Enquiries attributed to specific recipients.
- *
- * Matched on `recipient_id`, which the write path resolves from `utm_content` at the moment
- * the enquiry lands. Counted separately from bookings for the same reason as above: an enquiry
- * is a business asking a question, not money on the diary, and adding the two together would
- * flatter a campaign that has produced no revenue at all.
- */
-export async function fetchEnquiryConversionsByRecipientIds(
-  supabase: MarketingAdminClient,
-  recipientIds: string[],
-): Promise<ConversionSummary> {
-  if (recipientIds.length === 0) return { count: 0, value: null, lastAt: null }
-
-  const rows: Array<{ occurred_at: string | null }> = []
-  try {
-    for (const part of chunk(recipientIds, IN_CHUNK_SIZE)) {
-      const batch = await fetchAllPages<{ occurred_at: string | null }>((from, to) =>
+  const conversions = await readConversionRows([
+    () =>
+      fetchAllPages<MarketingConversionRow>((from, to) =>
         supabase
           .from('marketing_conversions')
-          .select('occurred_at')
+          .select(CONVERSION_COLUMNS)
+          .eq('utm_campaign', campaign.utmCampaign)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PagedResult<MarketingConversionRow>>,
+      ),
+    () =>
+      fetchAllPages<MarketingConversionRow>((from, to) =>
+        supabase
+          .from('marketing_conversions')
+          .select(CONVERSION_COLUMNS)
+          .eq('campaign_id', campaign.id)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PagedResult<MarketingConversionRow>>,
+      ),
+  ])
+
+  return buildReport(supabase, analyticsRows, conversions)
+}
+
+/**
+ * Conversions credited to specific recipients: analytics rows through the `utm_content` they
+ * carried, conversion rows through the `recipient_id` resolved when they were written.
+ */
+export async function fetchRecipientConversionReport(
+  supabase: MarketingAdminClient,
+  recipientIds: string[],
+): Promise<ConversionReport> {
+  if (recipientIds.length === 0) return { ...EMPTY_CONVERSION_REPORT, unavailable: [] }
+
+  const analyticsRows: AnalyticsRowWithId[] = []
+  for (const part of chunk(recipientIds, IN_CHUNK_SIZE)) {
+    const batch = await fetchAllPages<AnalyticsRowWithId>((from, to) =>
+      supabase
+        .from('analytics_events')
+        .select(ANALYTICS_COLUMNS)
+        .in('metadata->>utm_content', part)
+        .in('event_type', [...RECOGNISED_ANALYTICS_EVENT_TYPES])
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<PagedResult<AnalyticsRowWithId>>,
+    )
+    analyticsRows.push(...batch)
+  }
+
+  const conversions = await readConversionRows(
+    chunk(recipientIds, IN_CHUNK_SIZE).map((part) => () =>
+      fetchAllPages<MarketingConversionRow>((from, to) =>
+        supabase
+          .from('marketing_conversions')
+          .select(CONVERSION_COLUMNS)
           .in('recipient_id', part)
           .order('id', { ascending: true })
-          .range(from, to),
-      )
-      rows.push(...batch)
-    }
-  } catch (error) {
-    return zeroWhenTableMissing(error)
-  }
+          .range(from, to) as unknown as PromiseLike<PagedResult<MarketingConversionRow>>,
+      ),
+    ),
+  )
 
-  let lastAt: string | null = null
-  for (const row of rows) {
-    if (row.occurred_at && (!lastAt || row.occurred_at > lastAt)) lastAt = row.occurred_at
-  }
-
-  return { count: rows.length, value: null, lastAt }
+  return buildReport(supabase, analyticsRows, conversions)
 }

@@ -10,7 +10,14 @@ interface EventNightNoticeProps {
   date: string | null | undefined
   /** The saved event, to say whether its ticket sales are stopped. Omit for a new event. */
   eventId?: string | null
+  /**
+   * The notice the page read on the server for this same date. When given, it is shown without
+   * reading it again; a change of date (on the event form) reads the new one.
+   */
+  initialResult?: EventNightNoticeResult
 }
+
+export type EventNightNoticeResult = Awaited<ReturnType<typeof getEventNightNotice>>
 
 function describeHire(hire: Notice['hires'][number]): string {
   const rooms = hire.roomNames.length > 0 ? hire.roomNames.join(' and ') : 'No room booked yet'
@@ -26,11 +33,14 @@ function describeHire(hire: Notice['hires'][number]): string {
  * place staff see that a party has the room, or the whole pub, that night. A whole-pub hire that
  * holds its room stops ticket sales for an event it overlaps.
  */
-export function EventNightNotice({ date, eventId }: EventNightNoticeProps): React.ReactElement | null {
-  const [notice, setNotice] = useState<Notice | null>(null)
-  const [failed, setFailed] = useState(false)
+export function EventNightNotice({ date, eventId, initialResult }: EventNightNoticeProps): React.ReactElement | null {
+  const [notice, setNotice] = useState<Notice | null>(initialResult?.success && initialResult.data ? initialResult.data : null)
+  const [failed, setFailed] = useState(initialResult !== undefined && !(initialResult.success && initialResult.data))
+  // The date the server's answer was for: only that date skips the read.
+  const [initialDate] = useState(initialResult !== undefined ? date : undefined)
 
   useEffect(() => {
+    if (initialResult !== undefined && date === initialDate) return
     let cancelled = false
     setNotice(null)
     setFailed(false)
@@ -45,7 +55,7 @@ export function EventNightNotice({ date, eventId }: EventNightNoticeProps): Reac
         if (!cancelled) setFailed(true)
       })
     return () => { cancelled = true }
-  }, [date, eventId])
+  }, [date, eventId, initialResult, initialDate])
 
   if (failed) {
     return (

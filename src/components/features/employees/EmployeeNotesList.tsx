@@ -1,12 +1,58 @@
+'use client'
+
+import { useState, useTransition } from 'react'
 import type { EmployeeNoteWithAuthor } from '@/app/actions/employeeDetails'
+import { getEmployeeNotesPage } from '@/app/actions/employee-profile'
 import { formatDateTime } from '@/lib/dateUtils'
-import { Empty, Icon } from '@/ds'
+import { Button, Empty, Icon, toast } from '@/ds'
 
 interface EmployeeNotesListProps {
+  employeeId: string
+  /**
+   * The newest notes, as the page loaded them. The page hands the same array to the audit trail,
+   * so the notes travel to the browser once.
+   */
   notes: EmployeeNoteWithAuthor[]
+  /** Whether there are older notes than these. */
+  hasMore?: boolean
 }
 
-export default function EmployeeNotesList({ notes }: EmployeeNotesListProps) {
+/** The notes on an employee record, newest first, with "Show older notes" past the first page. */
+export default function EmployeeNotesList({ employeeId, notes: newestNotes, hasMore = false }: EmployeeNotesListProps) {
+  const [olderNotes, setOlderNotes] = useState<EmployeeNoteWithAuthor[]>([])
+  const [moreToLoad, setMoreToLoad] = useState<boolean | null>(null)
+  const [loadingMore, startLoadingMore] = useTransition()
+  // When the page sends a new first page (a note added or removed), the older pages loaded so
+  // far no longer join up with it, so they are dropped and loaded again from the new end.
+  const [pageBase, setPageBase] = useState(newestNotes)
+  if (pageBase !== newestNotes) {
+    setPageBase(newestNotes)
+    setOlderNotes([])
+    setMoreToLoad(null)
+  }
+
+  // A note added since the page loaded is in the newest list, so older pages never repeat one.
+  const newestIds = new Set(newestNotes.map((note) => note.note_id))
+  const notes = [...newestNotes, ...olderNotes.filter((note) => !newestIds.has(note.note_id))]
+  const showMore = moreToLoad ?? hasMore
+
+  const loadOlder = () => {
+    startLoadingMore(async () => {
+      try {
+        const result = await getEmployeeNotesPage(employeeId, notes.length)
+        if (result.error || !result.data) {
+          toast.error(result.error ?? 'The older notes could not be loaded. Please try again.')
+          return
+        }
+        const page = result.data
+        setOlderNotes((prev) => [...prev, ...page.notes])
+        setMoreToLoad(page.hasMore)
+      } catch {
+        toast.error('The older notes could not be loaded. Please try again.')
+      }
+    })
+  }
+
   if (!notes || notes.length === 0) {
     return <Empty size="sm" title="No notes yet" description="Notes about this employee will appear here." />
   }
@@ -42,6 +88,13 @@ export default function EmployeeNotesList({ notes }: EmployeeNotesListProps) {
           </li>
         ))}
       </ul>
+      {showMore && (
+        <div className="mt-6 flex justify-center">
+          <Button type="button" variant="secondary" size="sm" onClick={loadOlder} loading={loadingMore}>
+            Show older notes
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

@@ -33,6 +33,7 @@ import {
   getOrCreateContactUnsubscribeUrl,
   getOrCreateUnsubscribeUrl,
 } from '@/lib/email/unsubscribe'
+import type { EmailSuppressionStatus } from '@/lib/email/logging'
 import {
   getMarketingConfig,
   isMarketingHardDisabled,
@@ -40,17 +41,24 @@ import {
   MARKETING_UTM_SOURCE,
 } from '@/lib/email/marketing/config'
 import { marketingContentSchema, type MarketingContent } from '@/lib/email/marketing/registry'
-import { renderMarketingEmail } from '@/lib/email/marketing/render'
+import { prepareCampaign, renderMarketingEmail, type PreparedCampaign } from '@/lib/email/marketing/render'
+import {
+  readSuppressionStatuses,
+  readUnsubscribeUrls,
+  unsubscribeUrlKey,
+} from '@/lib/email/marketing/batch-lookups'
 import { bookingPartySize, mergeCampaignContent, MergeError } from '@/lib/email/marketing/merge'
 import { voucherQrUrl, withVoucherExtras } from '@/lib/email/marketing/voucher-extras'
 import { getAppUrl } from '@/lib/env'
 import {
   cancelVoucherIfRecipientFailed,
   evaluateLifecycleGate,
+  isLifecycleCampaignDue,
   prepareLifecycleRecipient,
   type LifecycleGate,
+  type LifecycleScheduleRow,
 } from '@/lib/email/marketing/lifecycle-send'
-import { reportCronFailure } from '@/lib/cron/alerting'
+import { reportCronFailure, reportCronFailureThrottled } from '@/lib/cron/alerting'
 // Lives outside this file because a Next.js route may only export its route handlers and
 // config; exporting the classifier from here fails the production build.
 import { classifySendFailure, type FailureClass } from '@/lib/email/marketing/send-failures'
@@ -75,8 +83,19 @@ const RETRY_BACKOFF_SECONDS = 300
 
 const DEFAULT_BATCH_SIZE = 25
 const MIN_BATCH_SIZE = 1
-/** The claim RPC raises above 200, so clamp rather than let a bad setting abort the run. */
-const MAX_BATCH_SIZE = 200
+/**
+ * The claim RPC accepts up to 200, but a batch is claimed (leased) as a whole and anything not
+ * reached by the deadline has to be handed back, so a smaller batch keeps that hand-back short.
+ */
+const MAX_BATCH_SIZE = 50
+
+/**
+ * Sends in flight at once. Resend allows 10 requests a second across the whole account, which
+ * other apps share, so concurrency is capped here and send starts are spaced below.
+ */
+const SEND_CONCURRENCY = 4
+/** At most five send starts a second from this run: half the account's shared limit. */
+const MIN_SEND_INTERVAL_MS = 200
 
 
 interface ClaimedRecipient {
@@ -95,6 +114,8 @@ interface LoadedCampaign {
   linkMap: Record<string, string>
   utmCampaign: string
   kind: 'one_off' | 'lifecycle'
+  /** The recipient-independent render of a one-off campaign, built on first use and reused. */
+  prepared?: PreparedCampaign
 }
 
 type CampaignLoad =
@@ -204,7 +225,9 @@ async function releaseClaim(
   recipientId: string,
   failureClass: FailureClass,
   error: string,
-  backoffSeconds: number
+  backoffSeconds: number,
+  /** Whether the row may hold a return-visit voucher: true unless its campaign is known to be one-off. */
+  mayHoldVoucher: boolean = true
 ): Promise<void> {
   const { error: rpcError } = await supabase.rpc('release_marketing_claim', {
     p_recipient_id: recipientId,
@@ -223,27 +246,67 @@ async function releaseClaim(
     return
   }
 
-  // A return-visit row that has now failed for good gives its voucher back. Checked for every
-  // row because a release does not say what it left behind; a one-off row has no voucher, so
-  // this is one read and nothing more.
-  await cancelVoucherIfRecipientFailed(supabase, recipientId)
+  // A return-visit row that has now failed for good gives its voucher back. A one-off campaign
+  // never issues one, so its rows skip the read.
+  if (mayHoldVoucher) {
+    await cancelVoucherIfRecipientFailed(supabase, recipientId)
+  }
 }
 
 /**
- * Hand a claimed recipient back without spending the attempt the claim counted.
+ * Hand claimed recipients back without spending the attempt the claim counted.
  *
- * For a recipient nothing was sent to through no fault of theirs: the provider is refusing our
- * key, or the run ran out of time before reaching them. Released the
- * ordinary way, each run would use up one of a recipient's three attempts, and a recipient out
- * of attempts is failed for good: that is how the whole Tinsel & Tipples reminder was lost on
- * 13 November 2026 while the key was invalid. The count is read and written back guarded on
- * the value read, so a concurrent change is left alone.
+ * For recipients nothing was sent to through no fault of theirs: the provider is refusing our
+ * key, or the run ran out of time before reaching them. Released the ordinary way, each run
+ * would use up one of a recipient's three attempts, and a recipient out of attempts is failed
+ * for good: that is how the whole Tinsel & Tipples reminder was lost on 13 November 2026 while
+ * the key was invalid.
+ *
+ * One `hold_marketing_claims` call gives every row its attempt back and releases it in a
+ * single statement. Until that migration is applied the call fails, and the rows go back one
+ * at a time the old way (read, guarded write, release), so the attempt is never spent.
  */
-async function holdClaim(
+async function holdClaims(
+  supabase: SupabaseClient<any, 'public', any>,
+  recipientIds: string[],
+  error: string,
+  backoffSeconds: number,
+  mayHoldVoucher: (recipientId: string) => boolean
+): Promise<void> {
+  if (recipientIds.length === 0) return
+
+  const { data, error: rpcError } = await supabase.rpc('hold_marketing_claims', {
+    p_recipient_ids: recipientIds,
+    p_error: error.slice(0, 2000),
+    p_backoff_seconds: backoffSeconds,
+  })
+
+  if (!rpcError) {
+    // Only a row that was already past its attempts can end up failed; give its voucher back.
+    for (const row of (data ?? []) as Array<{ recipient_id: string; status: string }>) {
+      if (row.status === 'failed' && mayHoldVoucher(row.recipient_id)) {
+        await cancelVoucherIfRecipientFailed(supabase, row.recipient_id)
+      }
+    }
+    return
+  }
+
+  logger.error('Marketing cron could not hold claimed recipients in one call, holding them one at a time', {
+    error: new Error(rpcError.message),
+    metadata: { count: recipientIds.length },
+  })
+  for (const recipientId of recipientIds) {
+    await holdClaimOneByOne(supabase, recipientId, error, backoffSeconds, mayHoldVoucher(recipientId))
+  }
+}
+
+/** The per-row fallback for `holdClaims`. The count is written back guarded on the value read. */
+async function holdClaimOneByOne(
   supabase: SupabaseClient<any, 'public', any>,
   recipientId: string,
   error: string,
-  backoffSeconds: number = RETRY_BACKOFF_SECONDS
+  backoffSeconds: number,
+  mayHoldVoucher: boolean
 ): Promise<void> {
   const { data, error: readError } = await supabase
     .from('marketing_campaign_recipients')
@@ -264,7 +327,7 @@ async function holdClaim(
       })
     }
   }
-  await releaseClaim(supabase, recipientId, 'retryable', error, backoffSeconds)
+  await releaseClaim(supabase, recipientId, 'retryable', error, backoffSeconds, mayHoldVoucher)
 }
 
 async function finaliseSend(
@@ -364,23 +427,55 @@ async function handle(request: NextRequest) {
   // one transaction, so there is nothing to check here first, except the venue closure gate
   // for return-visit campaigns: a voucher for food is no use while the kitchen is shut, so
   // a long closure (or hours we cannot read) holds them for the day.
-  const lifecycleGate: LifecycleGate = await evaluateLifecycleGate(supabase)
-  if (lifecycleGate.error) {
-    logger.error('Marketing cron could not read the venue hours, return-visit emails are held', {
-      error: new Error(lifecycleGate.error),
-    })
-    await reportCronFailure('marketing-campaigns', new Error(lifecycleGate.error), {
-      stage: 'return_visit_closure_gate',
-      effect: 'Return-visit emails are held until the hours can be read',
-    })
-  } else if (!lifecycleGate.open) {
-    console.warn(
-      `[marketing-campaigns] kitchen closed or hours unknown on ${lifecycleGate.closedDays} of the next 30 days, return-visit emails are held`,
-    )
+  //
+  // The gate reads 30 days of hours, so it is only worked out when this run can use it: a
+  // return-visit campaign is due for promotion now, or a return-visit row is claimed below.
+  /** The gate once worked out; a holder because it is set inside a closure. */
+  const gateState: { gate: LifecycleGate | null } = { gate: null }
+  let lifecycleGatePromise: Promise<LifecycleGate> | null = null
+  const getLifecycleGate = (): Promise<LifecycleGate> => {
+    lifecycleGatePromise ??= (async () => {
+      const gate = await evaluateLifecycleGate(supabase)
+      if (gate.error) {
+        logger.error('Marketing cron could not read the venue hours, return-visit emails are held', {
+          error: new Error(gate.error),
+        })
+        // Throttled: this run happens every five minutes, and one email an hour is plenty to
+        // tell somebody the hours cannot be read.
+        await reportCronFailureThrottled(supabase, 'marketing-campaigns', new Error(gate.error), {
+          stage: 'return_visit_closure_gate',
+          everyHours: 1,
+          context: { effect: 'Return-visit emails are held until the hours can be read' },
+        })
+      } else if (!gate.open) {
+        console.warn(
+          `[marketing-campaigns] kitchen closed or hours unknown on ${gate.closedDays} of the next 30 days, return-visit emails are held`,
+        )
+      }
+      gateState.gate = gate
+      return gate
+    })()
+    return lifecycleGatePromise
+  }
+
+  let includeLifecycle = false
+  const { data: lifecycleCampaigns, error: lifecycleLookupError } = await supabase
+    .from('marketing_campaigns')
+    .select('send_days, promote_at_local, last_promoted_on')
+    .eq('kind', 'lifecycle')
+    .eq('status', 'sending')
+  if (lifecycleLookupError) {
+    // Cannot tell, so behave as before: work out the gate and let the RPC decide.
+    includeLifecycle = (await getLifecycleGate()).open
+  } else if (
+    Array.isArray(lifecycleCampaigns) &&
+    (lifecycleCampaigns as LifecycleScheduleRow[]).some((row) => isLifecycleCampaignDue(row))
+  ) {
+    includeLifecycle = (await getLifecycleGate()).open
   }
 
   const { data: promoted, error: promoteError } = await supabase.rpc('promote_due_marketing_campaigns', {
-    p_include_lifecycle: lifecycleGate.open,
+    p_include_lifecycle: includeLifecycle,
   })
   if (promoteError) {
     logger.error('Marketing cron could not promote due campaigns', {
@@ -392,13 +487,305 @@ async function handle(request: NextRequest) {
 
   // 4. Claim and send.
   const batchSize = await readBatchSize(supabase)
-  const campaignCache = new Map<string, CampaignLoad>()
+  /** Promises, so two workers reaching the same campaign share one lookup. */
+  const campaignCache = new Map<string, Promise<CampaignLoad>>()
   let claimError: string | null = null
   let deadlineReached = false
   /** Set when the provider refused our credentials: the reason, and the run stops. */
   let providerHold: string | null = null
+  /** When the next send may start, spacing starts to stay under the provider's rate limit. */
+  let nextSendAt = 0
 
-  while (!deadlineReached) {
+  const loadCampaignCached = (campaignId: string): Promise<CampaignLoad> => {
+    let pending = campaignCache.get(campaignId)
+    if (!pending) {
+      pending = loadCampaign(supabase, campaignId).then((load) => {
+        // Only settled outcomes are cached. A transient lookup failure must not poison the
+        // rest of the run.
+        if (!load.ok && load.failureClass !== 'terminal') campaignCache.delete(campaignId)
+        return load
+      })
+      campaignCache.set(campaignId, pending)
+    }
+    return pending
+  }
+
+  /** Whether a claimed row may carry a return-visit voucher, judged from its campaign. */
+  const campaignKinds = new Map<string, LoadedCampaign['kind']>()
+  const rowCampaign = new Map<string, string>()
+  const mayHoldVoucher = (recipientId: string): boolean => {
+    const campaignId = rowCampaign.get(recipientId)
+    const kind = campaignId ? campaignKinds.get(campaignId) : undefined
+    return kind !== 'one_off'
+  }
+
+  const waitForSendSlot = async (): Promise<void> => {
+    const now = Date.now()
+    const startAt = Math.max(now, nextSendAt)
+    nextSendAt = startAt + MIN_SEND_INTERVAL_MS
+    if (startAt > now) await new Promise((resolve) => setTimeout(resolve, startAt - now))
+  }
+
+  interface BatchLookups {
+    unsubscribeUrls: Map<string, string>
+    suppression: (email: string) => EmailSuppressionStatus
+  }
+
+  /**
+   * One claimed recipient, start to finish. Returns 'held' when the provider refused our
+   * credentials: that recipient is handed back by the caller with the rest of the batch.
+   */
+  const processRecipient = async (row: ClaimedRecipient, lookups: BatchLookups): Promise<'done' | 'held'> => {
+    try {
+      // 4b. Campaign, cached because a batch is usually all one campaign.
+      const load = await loadCampaignCached(row.campaign_id)
+
+      if (!load.ok) {
+        await releaseClaim(
+          supabase,
+          row.id,
+          load.failureClass,
+          load.error,
+          load.failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0
+        )
+        result.failed++
+        return 'done'
+      }
+
+      const campaign = load.campaign
+      campaignKinds.set(campaign.id, campaign.kind)
+      const isLifecycle = campaign.kind === 'lifecycle'
+
+      // 4c. No working opt-out, no send. The soft opt-in basis the whole programme stands
+      // on holds only while every message carries one, so this is a hard stop rather than
+      // a degraded send.
+      // A recipient is one population or the other, enforced by a CHECK constraint. Each
+      // has its own durable unsubscribe token, so the guest path uses the customer token
+      // that already existed for booking confirmations rather than minting a second one.
+      const subjectId = row.customer_id ?? row.contact_id
+      if (!subjectId) {
+        await releaseClaim(supabase, row.id, 'terminal', 'Recipient has neither a contact nor a customer', 0, isLifecycle)
+        result.failed++
+        return 'done'
+      }
+
+      // Read for the whole batch up front; only a recipient with no token yet mints one here.
+      const urlKey = unsubscribeUrlKey(row)
+      const baseUnsubscribeUrl =
+        (urlKey ? lookups.unsubscribeUrls.get(urlKey) : undefined) ??
+        (row.customer_id
+          ? await getOrCreateUnsubscribeUrl(supabase, row.customer_id)
+          : await getOrCreateContactUnsubscribeUrl(supabase, row.contact_id as string))
+      if (!baseUnsubscribeUrl) {
+        await releaseClaim(
+          supabase,
+          row.id,
+          'retryable',
+          'No unsubscribe URL could be issued for this contact',
+          RETRY_BACKOFF_SECONDS,
+          isLifecycle
+        )
+        result.failed++
+        return 'done'
+      }
+
+      // 4d. Attribute a resulting opt-out to this exact send.
+      const unsubscribeUrl = withRecipientAttribution(baseUnsubscribeUrl, row.id)
+
+      // 4e. A return-visit row gets its voucher now, after every check that could refuse the
+      // send (kill switches, opt-out link), so a voucher is only issued for an email that is
+      // about to go. A retry finds the voucher the first attempt issued.
+      let content = campaign.content
+      let partySize: number | null = null
+      if (isLifecycle) {
+        const prepared = await prepareLifecycleRecipient(supabase, row, await getLifecycleGate())
+        if (prepared.kind === 'skipped') {
+          result.closureSkipped++
+          return 'done'
+        }
+        if (prepared.kind === 'release') {
+          await releaseClaim(
+            supabase,
+            row.id,
+            prepared.failureClass,
+            prepared.error,
+            prepared.failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0
+          )
+          result.failed++
+          return 'done'
+        }
+        result.vouchersIssued++
+
+        try {
+          content = withVoucherExtras(mergeCampaignContent(campaign.content, prepared.fields), {
+            qrUrl: voucherQrUrl(getAppUrl(), prepared.qrCode),
+            rulesText: prepared.rulesText,
+          })
+        } catch (mergeError) {
+          // A missing or broken value is a fault in the row, not the moment.
+          const message = mergeError instanceof MergeError ? mergeError.message : errorMessage(mergeError)
+          await releaseClaim(supabase, row.id, 'terminal', `Merge failed: ${message}`, 0)
+          result.failed++
+          return 'done'
+        }
+        partySize = bookingPartySize(prepared.fields)
+      }
+
+      // 4f. Render. A throw here is a fault in the stored content or an oversized email,
+      // and neither fixes itself on a retry. A one-off campaign is the same document for
+      // everyone, so its blocks are rendered once and only the per-recipient parts change.
+      let rendered
+      try {
+        const prepared = isLifecycle ? undefined : (campaign.prepared ??= prepareCampaign(campaign.content))
+        rendered = renderMarketingEmail(
+          content,
+          {
+            unsubscribeUrl,
+            linkMap: campaign.linkMap,
+            // One short link serves the whole audience, so this parameter is the only thing
+            // that tells a click apart from every other recipient's.
+            recipientRef: row.id,
+            bookingPartySize: partySize,
+            utm: {
+              source: MARKETING_UTM_SOURCE,
+              medium: MARKETING_UTM_MEDIUM,
+              campaign: campaign.utmCampaign,
+            },
+          },
+          prepared
+        )
+      } catch (renderError) {
+        await releaseClaim(supabase, row.id, 'terminal', `Render failed: ${errorMessage(renderError)}`, 0, isLifecycle)
+        result.failed++
+        return 'done'
+      }
+
+      // The provider refused our key on another worker while this one was getting ready.
+      if (providerHold) return 'held'
+
+      // 4g. The provider call. Resend only: the idempotency key is what makes a retry safe,
+      // and Graph has no equivalent.
+      await waitForSendSlot()
+      const sendResult = await sendEmail({
+        to: row.email,
+        subject: campaign.subject,
+        html: rendered.html,
+        text: rendered.text,
+        provider: 'resend',
+        from: config.from,
+        replyTo: config.replyTo,
+        suppressionMode: 'fail_closed',
+        // Read for the whole batch in one query. 'unavailable' still refuses the send.
+        suppressionStatus: lookups.suppression(row.email),
+        // A return-visit guest can be picked by the same campaign again a year later, so
+        // their key carries the row; a retry of the same row reuses it.
+        idempotencyKey: isLifecycle
+          ? `marketing:${row.campaign_id}:${subjectId}:${row.id}`
+          : `marketing:${row.campaign_id}:${subjectId}`,
+        commType: 'marketing_campaign',
+        businessContactId: row.contact_id,
+        customerId: row.customer_id,
+        marketingCampaignId: row.campaign_id,
+        marketingRecipientId: row.id,
+        unsubscribeUrl,
+        metadata: { campaign_id: row.campaign_id, recipient_id: row.id },
+      })
+
+      const providerMessageId = sendResult.messageId ?? null
+
+      // 4h. Outcomes.
+      if (sendResult.success) {
+        if (typeof sendResult.emailMessageId === 'string') {
+          await finaliseSend(supabase, row.id, sendResult.emailMessageId, providerMessageId, false)
+          result.sent++
+          return 'done'
+        }
+
+        // THE EMAIL WENT OUT. Only the local log row failed to write.
+        //
+        // This must never be retried. The recipient has the email in their inbox; a second
+        // attempt outside the provider's idempotency retention would put a second copy
+        // there, and a duplicate marketing email is precisely the complaint that costs the
+        // venue its sending reputation. Parked as needs_review so a human reconciles it
+        // against the provider dashboard instead.
+        await finaliseSend(supabase, row.id, null, providerMessageId, true)
+        result.needsReview++
+        logger.error('Marketing email sent but the local log row was not written', {
+          metadata: { recipientId: row.id, campaignId: row.campaign_id, providerMessageId },
+        })
+        return 'done'
+      }
+
+      // The suppression list could not be read, so nothing was attempted. Mailing an
+      // address that has bounced or complained is worse than mailing it late, which is why
+      // marketing fails closed here where transactional mail would send anyway.
+      if (sendResult.suppressionCheckUnavailable) {
+        await releaseClaim(
+          supabase,
+          row.id,
+          'retryable',
+          sendResult.error || 'Suppression list could not be checked',
+          RETRY_BACKOFF_SECONDS,
+          isLifecycle
+        )
+        result.skipped++
+        return 'done'
+      }
+
+      // The same sent-but-unlogged hazard as above, reached by a different branch inside
+      // sendEmail: the provider handed back an id, then the logging write threw. The email
+      // exists, so this is parked rather than retried for exactly the same reason.
+      if (providerMessageId) {
+        await finaliseSend(supabase, row.id, null, providerMessageId, true)
+        result.needsReview++
+        logger.error('Marketing email accepted by the provider but reported as failed', {
+          metadata: {
+            recipientId: row.id,
+            campaignId: row.campaign_id,
+            providerMessageId,
+            error: sendResult.error,
+          },
+        })
+        return 'done'
+      }
+
+      // The provider is refusing our own credentials, so every send in the queue would fail
+      // the same way. This recipient and the rest of the batch go back with their attempt
+      // returned, and the run stops: the queue is held, as it is for a kill switch, until
+      // the key works again.
+      if (isProviderCredentialFailure(sendResult)) {
+        providerHold ??= sendResult.error || 'The email provider refused our credentials'
+        return 'held'
+      }
+
+      const message = sendResult.error || 'Unknown send failure'
+      const failureClass = classifySendFailure(message, sendResult.code)
+      await releaseClaim(
+        supabase,
+        row.id,
+        failureClass,
+        message,
+        failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0,
+        isLifecycle
+      )
+      result.failed++
+      return 'done'
+    } catch (unexpected) {
+      // One malformed row must not abort the batch. Released as retryable because an
+      // unexpected throw is, by definition, not proof that anything was sent, and the
+      // attempt counter caps how often this can repeat.
+      const message = errorMessage(unexpected)
+      logger.error('Marketing cron failed while processing a recipient', {
+        error: unexpected instanceof Error ? unexpected : new Error(message),
+        metadata: { recipientId: row.id, campaignId: row.campaign_id },
+      })
+      await releaseClaim(supabase, row.id, 'retryable', message, RETRY_BACKOFF_SECONDS, mayHoldVoucher(row.id))
+      result.failed++
+      return 'done'
+    }
+  }
+
+  while (!deadlineReached && !providerHold) {
     if (elapsed() > RUN_DEADLINE_MS) {
       deadlineReached = true
       break
@@ -416,269 +803,57 @@ async function handle(request: NextRequest) {
       break
     }
 
+    // A short batch is NOT an empty queue: the claim looks at a limited window of candidates
+    // and silently passes over contacts another run holds, so only an empty claim means there
+    // is nothing more to send right now.
     const batch = (claimedRows ?? []) as ClaimedRecipient[]
     if (batch.length === 0) break
     result.claimed += batch.length
+    for (const row of batch) rowCampaign.set(row.id, row.campaign_id)
 
-    for (let index = 0; index < batch.length; index++) {
-      const row = batch[index]
+    // Per-batch reads, rather than two round trips per recipient.
+    const [unsubscribeUrls, suppression] = await Promise.all([
+      readUnsubscribeUrls(supabase, batch),
+      readSuppressionStatuses(supabase, batch.map((row) => row.email)),
+    ])
+    const lookups: BatchLookups = { unsubscribeUrls, suppression }
 
-      // 4a. Deadline budget. Everything still claimed is handed straight back with a zero
-      // backoff so the next run picks it up immediately rather than waiting out the lease.
-      // Nothing was tried for these, so the attempt the claim counted is returned: fourteen
-      // recipients were failed for good on 13 November 2026 by running out of attempts here.
-      if (elapsed() > RUN_DEADLINE_MS) {
-        deadlineReached = true
-        for (const pending of batch.slice(index)) {
-          await holdClaim(supabase, pending.id, 'Run deadline reached', 0)
-          result.deferred++
+    const queue = [...batch]
+    const deadlineHeld: string[] = []
+    const providerHeld: string[] = []
+
+    const worker = async (): Promise<void> => {
+      while (queue.length > 0) {
+        // 4a. Deadline budget, and a provider hold. Everything not yet started is handed back
+        // with its attempt returned: fourteen recipients were failed for good on 13 November
+        // 2026 by running out of attempts here. Deadline rows get a zero backoff so the next
+        // run picks them up immediately rather than waiting out the lease.
+        if (providerHold) {
+          providerHeld.push(...queue.splice(0).map((row) => row.id))
+          return
         }
-        break
-      }
-
-      try {
-        // 4b. Campaign, cached because a batch is usually all one campaign.
-        let load = campaignCache.get(row.campaign_id)
-        if (!load) {
-          load = await loadCampaign(supabase, row.campaign_id)
-          // Only settled outcomes are cached. A transient lookup failure must not poison the
-          // rest of the run.
-          if (load.ok || load.failureClass === 'terminal') {
-            campaignCache.set(row.campaign_id, load)
-          }
-        }
-
-        if (!load.ok) {
-          await releaseClaim(
-            supabase,
-            row.id,
-            load.failureClass,
-            load.error,
-            load.failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0
-          )
-          result.failed++
-          continue
+        if (elapsed() > RUN_DEADLINE_MS) {
+          deadlineReached = true
+          deadlineHeld.push(...queue.splice(0).map((row) => row.id))
+          return
         }
 
-        const campaign = load.campaign
-
-        // 4c. No working opt-out, no send. The soft opt-in basis the whole programme stands
-        // on holds only while every message carries one, so this is a hard stop rather than
-        // a degraded send.
-        // A recipient is one population or the other, enforced by a CHECK constraint. Each
-        // has its own durable unsubscribe token, so the guest path uses the customer token
-        // that already existed for booking confirmations rather than minting a second one.
-        const subjectId = row.customer_id ?? row.contact_id
-        if (!subjectId) {
-          await releaseClaim(supabase, row.id, 'terminal', 'Recipient has neither a contact nor a customer', 0)
-          result.failed++
-          continue
-        }
-
-        const baseUnsubscribeUrl = row.customer_id
-          ? await getOrCreateUnsubscribeUrl(supabase, row.customer_id)
-          : await getOrCreateContactUnsubscribeUrl(supabase, row.contact_id as string)
-        if (!baseUnsubscribeUrl) {
-          await releaseClaim(
-            supabase,
-            row.id,
-            'retryable',
-            'No unsubscribe URL could be issued for this contact',
-            RETRY_BACKOFF_SECONDS
-          )
-          result.failed++
-          continue
-        }
-
-        // 4d. Attribute a resulting opt-out to this exact send.
-        const unsubscribeUrl = withRecipientAttribution(baseUnsubscribeUrl, row.id)
-
-        // 4e. A return-visit row gets its voucher now, after every check that could refuse the
-        // send (kill switches, opt-out link), so a voucher is only issued for an email that is
-        // about to go. A retry finds the voucher the first attempt issued.
-        let content = campaign.content
-        let partySize: number | null = null
-        if (campaign.kind === 'lifecycle') {
-          const prepared = await prepareLifecycleRecipient(supabase, row, lifecycleGate)
-          if (prepared.kind === 'skipped') {
-            result.closureSkipped++
-            continue
-          }
-          if (prepared.kind === 'release') {
-            await releaseClaim(
-              supabase,
-              row.id,
-              prepared.failureClass,
-              prepared.error,
-              prepared.failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0
-            )
-            result.failed++
-            continue
-          }
-          result.vouchersIssued++
-
-          try {
-            content = withVoucherExtras(mergeCampaignContent(campaign.content, prepared.fields), {
-              qrUrl: voucherQrUrl(getAppUrl(), prepared.qrCode),
-              rulesText: prepared.rulesText,
-            })
-          } catch (mergeError) {
-            // A missing or broken value is a fault in the row, not the moment.
-            const message = mergeError instanceof MergeError ? mergeError.message : errorMessage(mergeError)
-            await releaseClaim(supabase, row.id, 'terminal', `Merge failed: ${message}`, 0)
-            result.failed++
-            continue
-          }
-          partySize = bookingPartySize(prepared.fields)
-        }
-
-        // 4f. Render. A throw here is a fault in the stored content or an oversized email,
-        // and neither fixes itself on a retry.
-        let rendered
-        try {
-          rendered = renderMarketingEmail(content, {
-            unsubscribeUrl,
-            linkMap: campaign.linkMap,
-            // One short link serves the whole audience, so this parameter is the only thing
-            // that tells a click apart from every other recipient's.
-            recipientRef: row.id,
-            bookingPartySize: partySize,
-            utm: {
-              source: MARKETING_UTM_SOURCE,
-              medium: MARKETING_UTM_MEDIUM,
-              campaign: campaign.utmCampaign,
-            },
-          })
-        } catch (renderError) {
-          await releaseClaim(supabase, row.id, 'terminal', `Render failed: ${errorMessage(renderError)}`, 0)
-          result.failed++
-          continue
-        }
-
-        // 4g. The provider call. Resend only: the idempotency key is what makes a retry safe,
-        // and Graph has no equivalent.
-        const sendResult = await sendEmail({
-          to: row.email,
-          subject: campaign.subject,
-          html: rendered.html,
-          text: rendered.text,
-          provider: 'resend',
-          from: config.from,
-          replyTo: config.replyTo,
-          suppressionMode: 'fail_closed',
-          // A return-visit guest can be picked by the same campaign again a year later, so
-          // their key carries the row; a retry of the same row reuses it.
-          idempotencyKey:
-            campaign.kind === 'lifecycle'
-              ? `marketing:${row.campaign_id}:${subjectId}:${row.id}`
-              : `marketing:${row.campaign_id}:${subjectId}`,
-          commType: 'marketing_campaign',
-          businessContactId: row.contact_id,
-          customerId: row.customer_id,
-          marketingCampaignId: row.campaign_id,
-          marketingRecipientId: row.id,
-          unsubscribeUrl,
-          metadata: { campaign_id: row.campaign_id, recipient_id: row.id },
-        })
-
-        const providerMessageId = sendResult.messageId ?? null
-
-        // 4h. Outcomes.
-        if (sendResult.success) {
-          if (typeof sendResult.emailMessageId === 'string') {
-            await finaliseSend(supabase, row.id, sendResult.emailMessageId, providerMessageId, false)
-            result.sent++
-            continue
-          }
-
-          // THE EMAIL WENT OUT. Only the local log row failed to write.
-          //
-          // This must never be retried. The recipient has the email in their inbox; a second
-          // attempt outside the provider's idempotency retention would put a second copy
-          // there, and a duplicate marketing email is precisely the complaint that costs the
-          // venue its sending reputation. Parked as needs_review so a human reconciles it
-          // against the provider dashboard instead.
-          await finaliseSend(supabase, row.id, null, providerMessageId, true)
-          result.needsReview++
-          logger.error('Marketing email sent but the local log row was not written', {
-            metadata: { recipientId: row.id, campaignId: row.campaign_id, providerMessageId },
-          })
-          continue
-        }
-
-        // The suppression list could not be read, so nothing was attempted. Mailing an
-        // address that has bounced or complained is worse than mailing it late, which is why
-        // marketing fails closed here where transactional mail would send anyway.
-        if (sendResult.suppressionCheckUnavailable) {
-          await releaseClaim(
-            supabase,
-            row.id,
-            'retryable',
-            sendResult.error || 'Suppression list could not be checked',
-            RETRY_BACKOFF_SECONDS
-          )
-          result.skipped++
-          continue
-        }
-
-        // The same sent-but-unlogged hazard as above, reached by a different branch inside
-        // sendEmail: the provider handed back an id, then the logging write threw. The email
-        // exists, so this is parked rather than retried for exactly the same reason.
-        if (providerMessageId) {
-          await finaliseSend(supabase, row.id, null, providerMessageId, true)
-          result.needsReview++
-          logger.error('Marketing email accepted by the provider but reported as failed', {
-            metadata: {
-              recipientId: row.id,
-              campaignId: row.campaign_id,
-              providerMessageId,
-              error: sendResult.error,
-            },
-          })
-          continue
-        }
-
-        // The provider is refusing our own credentials, so every send in the queue would fail
-        // the same way. This recipient and the rest of the batch go back with their attempt
-        // returned, and the run stops: the queue is held, as it is for a kill switch, until
-        // the key works again.
-        if (isProviderCredentialFailure(sendResult)) {
-          providerHold = sendResult.error || 'The email provider refused our credentials'
-          for (const pending of batch.slice(index)) {
-            await holdClaim(supabase, pending.id, providerHold)
-            result.held++
-          }
-          break
-        }
-
-        const message = sendResult.error || 'Unknown send failure'
-        const failureClass = classifySendFailure(message, sendResult.code)
-        await releaseClaim(
-          supabase,
-          row.id,
-          failureClass,
-          message,
-          failureClass === 'retryable' ? RETRY_BACKOFF_SECONDS : 0
-        )
-        result.failed++
-      } catch (unexpected) {
-        // One malformed row must not abort the batch. Released as retryable because an
-        // unexpected throw is, by definition, not proof that anything was sent, and the
-        // attempt counter caps how often this can repeat.
-        const message = errorMessage(unexpected)
-        logger.error('Marketing cron failed while processing a recipient', {
-          error: unexpected instanceof Error ? unexpected : new Error(message),
-          metadata: { recipientId: row.id, campaignId: row.campaign_id },
-        })
-        await releaseClaim(supabase, row.id, 'retryable', message, RETRY_BACKOFF_SECONDS)
-        result.failed++
+        const row = queue.shift() as ClaimedRecipient
+        const outcome = await processRecipient(row, lookups)
+        if (outcome === 'held') providerHeld.push(row.id)
       }
     }
 
-    if (providerHold) break
+    await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, batch.length) }, () => worker()))
 
-    // A short batch means the queue is drained for now, so stop rather than spin.
-    if (batch.length < batchSize) break
+    if (deadlineHeld.length > 0) {
+      await holdClaims(supabase, deadlineHeld, 'Run deadline reached', 0, mayHoldVoucher)
+      result.deferred += deadlineHeld.length
+    }
+    if (providerHeld.length > 0) {
+      await holdClaims(supabase, providerHeld, providerHold ?? 'The email provider refused our credentials', RETRY_BACKOFF_SECONDS, mayHoldVoucher)
+      result.held += providerHeld.length
+    }
   }
 
   // Skips are marked inside the claim RPC and never surface in its result, so they are
@@ -708,7 +883,8 @@ async function handle(request: NextRequest) {
 
   const body = {
     ...result,
-    lifecycleGate: { open: lifecycleGate.open, closedDays: lifecycleGate.closedDays },
+    // Null when no return-visit work came up this run, so the hours were never read.
+    lifecycleGate: gateState.gate ? { open: gateState.gate.open, closedDays: gateState.gate.closedDays } : null,
     elapsedMs: elapsed(),
   }
 

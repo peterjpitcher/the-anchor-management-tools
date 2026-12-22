@@ -90,6 +90,9 @@ const smsTemplates: SmsTemplate[] = [
   }
 ]
 
+/** Templates that quote an amount; hidden from staff who cannot see prices. */
+const MONEY_TEMPLATE_IDS = new Set(['deposit_reminder', 'balance_reminder'])
+
 const toNumber = (value: unknown, fallback = 0): number => {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : fallback
@@ -197,7 +200,7 @@ export default function PrivateBookingMessagesClient({
   const handleTemplateSelect = (templateId: string) => {
     setSelectedTemplate(templateId)
     const template = smsTemplates.find((tpl) => tpl.id === templateId)
-    if (!template || !booking) {
+    if (!template || !booking || (booking.pricing_hidden && MONEY_TEMPLATE_IDS.has(template.id))) {
       setCustomMessage('')
       return
     }
@@ -341,7 +344,9 @@ export default function PrivateBookingMessagesClient({
 
               <Fieldset legend="Choose a Template">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {smsTemplates.map((template) => (
+                  {/* Without pricing access the amounts were removed on the server, so the money
+                      templates would fill in £0.00: they are left out (pricing-visibility.ts). */}
+                  {smsTemplates.filter((template) => !booking?.pricing_hidden || !MONEY_TEMPLATE_IDS.has(template.id)).map((template) => (
                     <Radio
                       key={template.id}
                       name="private-booking-sms-template"

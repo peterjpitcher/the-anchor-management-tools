@@ -261,7 +261,7 @@ export async function POST(request: NextRequest) {
           // No booking id means the stored response is not a booking we can check, so keep the
           // previous behaviour rather than risk creating a duplicate.
           if (!bookingId || (await isParkingBookingStillPayable(supabase, bookingId))) {
-            return createApiResponse(lookup.response, 201)
+            return createApiResponse(lookup.response, 201, {}, 'POST')
           }
 
           // Drop the dead record and take the key afresh so this request books again. The stored
@@ -280,7 +280,7 @@ export async function POST(request: NextRequest) {
           if (lookup.state === 'replay') {
             // Lost the race: another retry already created the fresh booking. It was made
             // seconds ago, so it is inside its payment window. Return it.
-            return createApiResponse(lookup.response, 201)
+            return createApiResponse(lookup.response, 201, {}, 'POST')
           }
         }
 
@@ -505,7 +505,7 @@ export async function POST(request: NextRequest) {
           })
         }
 
-        return createApiResponse(responsePayload, 201)
+        return createApiResponse(responsePayload, 201, {}, 'POST')
       } finally {
         if (claimHeld && idempotencyKey && !skipClaimRelease) {
           try {

@@ -12,7 +12,7 @@ type BookerRow = {
 
 // One-tap customer chips for hand-out (spec 5.1 F34): customers with confirmed,
 // positive-seat bookings on the in-context event, deduped by customer.
-// Status filter matches the active set used elsewhere (src/app/actions/events.ts:
+// Status filter matches the active set used elsewhere (src/app/actions/event-bookings-staff.ts:
 // confirmed/pending_payment); null is included because legacy event bookings
 // predate the status column.
 export async function GET(request: NextRequest) {

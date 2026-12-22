@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { Alert, ConfirmDialog, Fieldset, Input, PageLoading, Radio, toast } from '@/ds'
-import type { EventBookingRow } from '@/app/actions/events'
-import { getEventBookingRefundInfo, refundEventBookingManual } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
+import { getEventBookingRefundInfo, refundEventBookingManual } from '@/app/actions/event-booking-payments'
 
 interface RefundInfo {
   canRefund: boolean

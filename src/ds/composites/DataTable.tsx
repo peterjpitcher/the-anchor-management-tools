@@ -1,26 +1,37 @@
 'use client'
 
-import { ReactNode, HTMLAttributes, useState, useEffect, Fragment } from 'react'
+import { ReactNode, HTMLAttributes, useState, useEffect, useSyncExternalStore, Fragment } from 'react'
 import { cn } from '@/lib/utils'
 import { Checkbox } from '@/ds/primitives/Checkbox'
 import { Spinner } from '@/ds/primitives/Spinner'
 import { Empty } from '@/ds/primitives/Empty'
+import { SHELL_MEDIA_QUERY } from '@/ds/tokens'
 import { Icon } from '../icons'
+import { shouldIgnoreRowClick } from './row-click'
+import { RowLink } from './Table'
 
-const ROW_CLICK_IGNORE_SELECTOR = [
-  'a',
-  'button',
-  'input',
-  'select',
-  'textarea',
-  'label',
-  '[role="button"]',
-  '[data-row-click-ignore="true"]',
-].join(',')
+type Layout = 'mobile' | 'desktop' | 'unknown'
 
-function shouldIgnoreRowClick(target: EventTarget | null) {
-  if (!(target instanceof Element)) return false
-  return Boolean(target.closest(ROW_CLICK_IGNORE_SELECTOR))
+function subscribeToShell(onChange: () => void) {
+  if (typeof window.matchMedia !== 'function') return () => {}
+  const media = window.matchMedia(SHELL_MEDIA_QUERY)
+  media.addEventListener?.('change', onChange)
+  return () => media.removeEventListener?.('change', onChange)
+}
+
+function readShellLayout(): Layout {
+  if (typeof window.matchMedia !== 'function') return 'desktop'
+  return window.matchMedia(SHELL_MEDIA_QUERY).matches ? 'mobile' : 'desktop'
+}
+
+/**
+ * Phone cards or desktop table, at the app's shell breakpoint. The server and the hydration
+ * render do not know the width, so they render both and let CSS (`shell:hidden`,
+ * `max-shell:hidden`) show the right one; straight after hydration, and on every client-side
+ * navigation, only the matching view renders. A phone never paints the desktop table first.
+ */
+function useShellLayout(): Layout {
+  return useSyncExternalStore(subscribeToShell, readShellLayout, () => 'unknown')
 }
 
 export interface Column<T = unknown> {
@@ -51,11 +62,17 @@ export interface DataTableProps<T = unknown> extends HTMLAttributes<HTMLDivEleme
   onSelectionChange?: (keys: Set<string | number>) => void
   onRowClick?: (row: T) => void
   clickableRows?: boolean
+  /**
+   * Where a row leads, for a row whose click only navigates. The first column's content
+   * renders as a real link that stretches over the row (and over the phone card), so the
+   * row opens by keyboard, middle-click opens a new tab and Next prefetches it. Return
+   * nothing for a row that should not link. Prefer this to `onRowClick` + `router.push`.
+   */
+  getRowHref?: (row: T) => string | null | undefined
   stickyHeader?: boolean
   size?: 'sm' | 'md' | 'lg'
   bordered?: boolean
   striped?: boolean
-  mobileBreakpoint?: number
   renderMobileCard?: (row: T) => ReactNode
   expandable?: boolean
   renderExpandedContent?: (row: T) => ReactNode
@@ -89,11 +106,11 @@ export function DataTable<T = unknown>({
   onSelectionChange,
   onRowClick,
   clickableRows = false,
+  getRowHref,
   stickyHeader = false,
   size = 'md',
   bordered = true,
   striped = false,
-  mobileBreakpoint = 821,
   renderMobileCard,
   expandable = false,
   renderExpandedContent,
@@ -110,20 +127,13 @@ export function DataTable<T = unknown>({
   const isSortControlled = sortKey !== undefined
   const sortColumn = isSortControlled ? sortKey : internalSortColumn
   const sortDirection = isSortControlled ? (controlledSortDirection ?? 'asc') : internalSortDirection
-  const [isMobile, setIsMobile] = useState(false)
+  const layout = useShellLayout()
   const [internalSelectedKeys, setInternalSelectedKeys] = useState<Set<string | number>>(
     selectedKeys || new Set(),
   )
   const [expandedKeys, setExpandedKeys] = useState<Set<string | number>>(
     new Set(defaultExpandedKeys),
   )
-
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < mobileBreakpoint)
-    checkMobile()
-    window.addEventListener('resize', checkMobile)
-    return () => window.removeEventListener('resize', checkMobile)
-  }, [mobileBreakpoint])
 
   useEffect(() => {
     if (selectedKeys !== undefined) setInternalSelectedKeys(selectedKeys)
@@ -205,6 +215,18 @@ export function DataTable<T = unknown>({
     })
   }
 
+  // Both views until the width is known (see useShellLayout), then only the matching one.
+  const byLayout = (mobile: ReactNode, desktop: ReactNode) => {
+    if (layout === 'mobile') return mobile
+    if (layout === 'desktop') return desktop
+    return (
+      <>
+        <div className="shell:hidden">{mobile}</div>
+        <div className="max-shell:hidden">{desktop}</div>
+      </>
+    )
+  }
+
   // Loading state: minimal centred spinner
   if (loading) {
     const loadingIndicator = (
@@ -216,9 +238,8 @@ export function DataTable<T = unknown>({
 
     return (
       <div className={cn('w-full', className)} {...props}>
-        {isMobile ? (
-          loadingIndicator
-        ) : (
+        {byLayout(
+          loadingIndicator,
           <div className={cn('overflow-hidden rounded-lg bg-surface', bordered && 'border border-border shadow-xs')}>
             <table className="min-w-full divide-y divide-border">
               <thead className="bg-surface-2">
@@ -262,7 +283,7 @@ export function DataTable<T = unknown>({
                 </tr>
               </tbody>
             </table>
-          </div>
+          </div>,
         )}
       </div>
     )
@@ -278,11 +299,11 @@ export function DataTable<T = unknown>({
   }
 
   // Mobile view
-  if (isMobile) {
-    return (
-      <div className={cn('w-full space-y-4', className)} {...props}>
+  const mobileView = (
+      <div className="space-y-4">
         {sortedData.map((row) => {
           const key = getRowKey(row)
+          const href = getRowHref?.(row) || undefined
           const isSelected = internalSelectedKeys.has(key)
           const isExpanded = expandedKeys.has(key)
           const mobileColumns = columns.filter((column) => !column.hideOnMobile)
@@ -292,13 +313,25 @@ export function DataTable<T = unknown>({
             return (
               <div
                 key={key}
-                className={cn(clickableRows && 'cursor-pointer', isSelected && 'rounded-lg ring-2 ring-primary')}
+                data-row-link-row={href ? 'true' : undefined}
+                className={cn(
+                  (clickableRows || href) && 'cursor-pointer',
+                  href && 'relative',
+                  isSelected && 'rounded-lg ring-2 ring-primary',
+                )}
                 onClick={(event) => {
                   if (!clickableRows || !onRowClick) return
                   if (shouldIgnoreRowClick(event.target)) return
                   onRowClick(row)
                 }}
               >
+                {href && primaryColumn && (
+                  // The custom card draws its own content; the link carries the first column as
+                  // its (hidden) name and stretches over the card.
+                  <RowLink href={href}>
+                    <span className="sr-only">{primaryColumn.cell(row)}</span>
+                  </RowLink>
+                )}
                 {renderMobileCard(row)}
               </div>
             )
@@ -309,9 +342,11 @@ export function DataTable<T = unknown>({
               key={key}
               className={cn(
                 'rounded-lg border border-border bg-surface p-4 shadow-sm',
-                clickableRows && 'cursor-pointer active:bg-surface-hover',
+                (clickableRows || href) && 'cursor-pointer active:bg-surface-hover',
+                href && 'relative',
                 isSelected && 'ring-2 ring-primary',
               )}
+              data-row-link-row={href ? 'true' : undefined}
               onClick={(event) => {
                 if (!clickableRows || !onRowClick) return
                 if (shouldIgnoreRowClick(event.target)) return
@@ -336,7 +371,7 @@ export function DataTable<T = unknown>({
                     {primaryColumn.header}
                   </div>
                   <div className="mt-1 min-w-0 text-sm font-semibold text-text-strong">
-                    {primaryColumn.cell(row)}
+                    {href ? <RowLink href={href}>{primaryColumn.cell(row)}</RowLink> : primaryColumn.cell(row)}
                   </div>
                 </div>
               )}
@@ -379,12 +414,10 @@ export function DataTable<T = unknown>({
           )
         })}
       </div>
-    )
-  }
+  )
 
   // Desktop view
-  return (
-    <div className={cn('w-full', className)} {...props}>
+  const desktopView = (
       <div className={cn('overflow-hidden rounded-lg bg-surface', bordered && 'border border-border shadow-xs')}>
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-border">
@@ -490,23 +523,35 @@ export function DataTable<T = unknown>({
                 const isSelected = internalSelectedKeys.has(key)
                 const isExpanded = expandedKeys.has(key)
                 const customRowClass = rowClassName?.(row)
+                const href = getRowHref?.(row) || undefined
 
                 return (
                   <Fragment key={key}>
                     <tr
+                      data-row-link-row={href ? 'true' : undefined}
                       className={cn(
-                        clickableRows && 'cursor-pointer hover:bg-surface-hover',
+                        (clickableRows || href) && 'cursor-pointer hover:bg-surface-hover',
+                        href && 'relative',
+                        clickableRows && onRowClick && !href && 'focus-visible:outline-hidden focus-visible:shadow-ring-inset',
                         isSelected && 'bg-primary-soft',
                         customRowClass,
                       )}
+                      tabIndex={clickableRows && onRowClick && !href ? 0 : undefined}
                       onClick={(event) => {
                         if (!clickableRows || !onRowClick) return
                         if (shouldIgnoreRowClick(event.target)) return
                         onRowClick(row)
                       }}
+                      onKeyDown={(event) => {
+                        if (!clickableRows || !onRowClick || event.target !== event.currentTarget) return
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+                        event.preventDefault()
+                        onRowClick(row)
+                      }}
                     >
                       {selectable && (
-                        <td className={cn('relative', sizeClasses[size].cell)} onClick={(e) => e.stopPropagation()}>
+                        // Above the row link's overlay, so a near miss on the box does not open the row.
+                        <td className={cn('relative', href && 'z-10', sizeClasses[size].cell)} onClick={(e) => e.stopPropagation()}>
                           <Checkbox
                             label="Select"
                             checked={isSelected}
@@ -531,7 +576,7 @@ export function DataTable<T = unknown>({
                           </button>
                         </td>
                       )}
-                      {columns.map((column) => (
+                      {columns.map((column, columnIndex) => (
                         <td
                           key={column.key}
                           className={cn(
@@ -542,7 +587,11 @@ export function DataTable<T = unknown>({
                             column.className,
                           )}
                         >
-                          {column.cell(row)}
+                          {href && columnIndex === 0 ? (
+                            <RowLink href={href}>{column.cell(row)}</RowLink>
+                          ) : (
+                            column.cell(row)
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -564,6 +613,11 @@ export function DataTable<T = unknown>({
           </table>
         </div>
       </div>
+  )
+
+  return (
+    <div className={cn('w-full', className)} {...props}>
+      {byLayout(mobileView, desktopView)}
     </div>
   )
 }

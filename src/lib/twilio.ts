@@ -844,13 +844,44 @@ function stripWhatsAppPrefix(value: string): string {
   return value.trim().replace(/^whatsapp:/i, '')
 }
 
+/**
+ * WhatsApp is refused until it passes the same safety gate as SMS (bookings review, 19 December
+ * 2026). This path checks consent and the kill switches but has none of sendSMS's duplicate guard,
+ * hourly and daily limits or quiet hours, so one bad loop could message a guest without limit.
+ * Nothing sends WhatsApp today (notify() only tries it when a caller supplies a WhatsApp body, and
+ * none does). Wire sendWhatsApp through the src/lib/sms safety checks before switching this on.
+ */
+const WHATSAPP_SENDS_ENABLED = false as boolean
+
 export const sendWhatsApp = async (to: string, body: string, options: SendWhatsAppOptions = {}) => {
-  const suspensionActive = process.env.SUSPEND_ALL_COMMS === 'true' || process.env.SUSPEND_ALL_SMS === 'true'
-  if (suspensionActive) {
+  // The same kill switches as SMS, read the same way (any truthy value, and the event switch for
+  // event and table booking messages).
+  const suspensionReason = resolveSmsSuspensionReason({
+    suspendAllComms: process.env.SUSPEND_ALL_COMMS,
+    suspendAllSms: process.env.SUSPEND_ALL_SMS,
+    suspendEventSms: process.env.SUSPEND_EVENT_SMS,
+    metadata: options.metadata
+  })
+  if (suspensionReason) {
+    console.warn(
+      `Outbound WhatsApp blocked: emergency suspension active (${SMS_SUSPENSION_SWITCHES[suspensionReason]})`,
+      JSON.stringify({ to: maskPhone(to), suspensionReason })
+    )
     return {
       success: false,
       error: 'Customer messaging is currently suspended',
       code: 'comms_suspended'
+    }
+  }
+
+  if (!WHATSAPP_SENDS_ENABLED) {
+    logger.error('WhatsApp send refused: WhatsApp does not yet pass the SMS safety checks', {
+      metadata: { to: maskPhone(to), templateKey: options.metadata?.template_key ?? null }
+    })
+    return {
+      success: false,
+      error: 'WhatsApp sending is switched off until it passes the SMS safety checks',
+      code: 'whatsapp_disabled'
     }
   }
 

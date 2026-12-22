@@ -6,7 +6,6 @@ import type { Employee } from '@/types/database'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { checkUserPermission } from './rbac'
 import { EmployeeService } from '@/services/employees'
-import { getErrorMessage } from '@/lib/errors';
 
 interface ExportOptions {
   format: 'csv' | 'json'
@@ -64,7 +63,8 @@ export async function exportEmployees(options: ExportOptions): Promise<{ data?: 
 
     return { data: exportData, filename, count: employees.length }
   } catch (error: unknown) {
+    // The detail stays in the log; the dialog gets a plain message.
     console.error('Export error:', error)
-    return { error: getErrorMessage(error) }
+    return { error: 'The employee export could not be created. Please try again.' }
   }
 }

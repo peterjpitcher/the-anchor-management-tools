@@ -58,7 +58,7 @@ describe('EventListView selection checkboxes', () => {
     expect(onSelectionChange).toHaveBeenCalledWith(new Set(['evt-2']))
   })
 
-  it('selects from a table row checkbox without opening the event, and the row still opens it', () => {
+  it('selects from a table row checkbox without opening the event, and the row still links to it', () => {
     const onSelectionChange = vi.fn()
     const onEventClick = vi.fn()
     render(
@@ -81,8 +81,11 @@ describe('EventListView selection checkboxes', () => {
     expect(onSelectionChange).toHaveBeenCalledWith(new Set(['evt-1']))
     expect(onEventClick).not.toHaveBeenCalled()
 
-    fireEvent.click(checkbox.closest('tr') as HTMLElement)
-    expect(onEventClick).toHaveBeenCalledWith(events[0])
+    // The row opens the event through a real link on the name, stretched over the row.
+    const row = checkbox.closest('tr') as HTMLElement
+    const link = row.querySelector('a[data-row-link="true"]')
+    expect(link).toHaveAttribute('href', '/events/evt-1')
+    expect(link).toHaveTextContent('Quiz Night')
   })
 
   it('gives the phone list checkbox the DS 44px tap area, with no hand-made label wrapper', () => {

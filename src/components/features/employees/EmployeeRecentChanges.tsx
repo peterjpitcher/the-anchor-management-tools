@@ -1,101 +1,67 @@
-'use client'
-
-import { useEffect, useState } from 'react'
 import { getEmployeeChangesSummary } from '@/app/actions/employee-history'
 import { formatDateTime } from '@/lib/dateUtils'
-import { usePermissions } from '@/contexts/PermissionContext'
 import { Alert, Card, CardBody, CardHeader, Empty, PageLoading } from '@/ds'
 
-interface ChangeRecord {
-  change_date: string
-  changed_by: string
-  operation_type: string
-  fields_changed: string[]
-  summary: string
-}
+/** How many changes the panel lists. The query asks for no more than this. */
+export const RECENT_CHANGES_LIMIT = 5
 
 interface EmployeeRecentChangesProps {
   employeeId: string
 }
 
-export function EmployeeRecentChanges({ employeeId }: EmployeeRecentChangesProps): React.JSX.Element {
-  const { hasPermission } = usePermissions()
-  const [changes, setChanges] = useState<ChangeRecord[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+function RecentChangesCard({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <Card>
+      <CardHeader title="Recent Changes" />
+      <CardBody>{children}</CardBody>
+    </Card>
+  )
+}
 
-  const canViewHistory = hasPermission('employees', 'view')
+/** Shown while the panel loads on the server (wrap EmployeeRecentChanges in Suspense with it). */
+export function EmployeeRecentChangesFallback(): React.JSX.Element {
+  return (
+    <RecentChangesCard>
+      <PageLoading inline label="Loading recent changes" className="py-6" />
+    </RecentChangesCard>
+  )
+}
 
-  useEffect(() => {
-    let isMounted = true
+/**
+ * The last few changes to an employee record. A server component: it loads on the server, five
+ * rows at most, and streams in beside the rest of the page. The action checks employees/view.
+ */
+export async function EmployeeRecentChanges({ employeeId }: EmployeeRecentChangesProps): Promise<React.JSX.Element> {
+  const result = await getEmployeeChangesSummary(employeeId, undefined, undefined, RECENT_CHANGES_LIMIT)
 
-    const loadRecentChanges = async () => {
-      if (!canViewHistory) {
-        if (isMounted) {
-          setChanges([])
-          setError('You do not have permission to view recent changes.')
-          setIsLoading(false)
-        }
-        return
-      }
-
-      try {
-        setIsLoading(true)
-        setError(null)
-        const result = await getEmployeeChangesSummary(employeeId)
-
-        if (!isMounted) {
-          return
-        }
-
-        if (result.error) {
-          console.error('Error loading employee changes:', result.error)
-          setChanges([])
-          setError('Recent changes are temporarily unavailable.')
-        } else if (result.data) {
-          setChanges(result.data.slice(0, 5))
-        } else {
-          setChanges([])
-        }
-      } catch (loadError) {
-        console.error('Error loading employee changes:', loadError)
-        if (isMounted) {
-          setChanges([])
-          setError('Recent changes are temporarily unavailable.')
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false)
-        }
-      }
-    }
-
-    loadRecentChanges()
-
-    return () => {
-      isMounted = false
-    }
-  }, [employeeId, canViewHistory])
-
-  const body = (() => {
-    if (!canViewHistory) {
-      return <p className="text-sm text-text-muted">You do not have permission to view recent changes.</p>
-    }
-
-    if (isLoading) {
-      return <PageLoading inline label="Loading recent changes" className="py-6" />
-    }
-
-    // A failed load says so; it is never shown as "no changes".
-    if (error) {
-      return <Alert tone="danger" size="sm">{error}</Alert>
-    }
-
-    if (changes.length === 0) {
-      return <Empty size="sm" title="No changes in the last 30 days" />
-    }
-
+  // A failed load says so; it is never shown as "no changes".
+  if (result.error?.startsWith('Insufficient permissions')) {
     return (
+      <RecentChangesCard>
+        <p className="text-sm text-text-muted">You do not have permission to view recent changes.</p>
+      </RecentChangesCard>
+    )
+  }
+  if (result.error) {
+    return (
+      <RecentChangesCard>
+        <Alert tone="danger" size="sm">Recent changes are temporarily unavailable.</Alert>
+      </RecentChangesCard>
+    )
+  }
+
+  const changes = (result.data ?? []).slice(0, RECENT_CHANGES_LIMIT)
+
+  if (changes.length === 0) {
+    return (
+      <RecentChangesCard>
+        <Empty size="sm" title="No changes in the last 30 days" />
+      </RecentChangesCard>
+    )
+  }
+
+  return (
+    <RecentChangesCard>
       <ul className="divide-y divide-border">
         {changes.map((change, index) => (
           <li key={`${change.change_date}-${index}`} className="py-3 text-sm first:pt-0 last:pb-0">
@@ -106,13 +72,6 @@ export function EmployeeRecentChanges({ employeeId }: EmployeeRecentChangesProps
           </li>
         ))}
       </ul>
-    )
-  })()
-
-  return (
-    <Card>
-      <CardHeader title="Recent Changes" />
-      <CardBody>{body}</CardBody>
-    </Card>
+    </RecentChangesCard>
   )
 }

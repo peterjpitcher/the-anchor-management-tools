@@ -16,7 +16,6 @@ import {
   LinkButton,
   PageLayout,
   SubHeading,
-  Switch,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { toast } from '@/ds'
@@ -25,7 +24,6 @@ import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils'
 import {
   loadProfile,
   updateProfile as updateProfileAction,
-  toggleNotification as toggleNotificationAction,
   exportProfileData,
   requestAccountDeletion as requestAccountDeletionAction,
   uploadAvatar,
@@ -154,23 +152,6 @@ export function ProfileClient({ initialProfile, initialError = null }: ProfileCl
     }
   }
 
-  async function toggleNotification(type: 'sms' | 'email') {
-    if (!profile) return
-    try {
-      const field = type === 'sms' ? 'sms_notifications' : 'email_notifications'
-      const updatedValue = type === 'sms' ? !profile.sms_notifications : !profile.email_notifications
-      const result = await toggleNotificationAction({ field, value: updatedValue })
-      if (!result || 'error' in result) {
-        toast.error(result?.error || 'Failed to update notification preferences')
-        return
-      }
-      toast.success(`${type === 'sms' ? 'SMS' : 'Email'} notifications ${updatedValue ? 'enabled' : 'disabled'}`)
-      await fetchProfile()
-    } catch {
-      toast.error('Failed to update notification preferences')
-    }
-  }
-
   async function exportData() {
     try {
       const result = await exportProfileData()
@@ -200,7 +181,7 @@ export function ProfileClient({ initialProfile, initialError = null }: ProfileCl
         toast.error(result?.error || 'Failed to submit deletion request')
         return
       }
-      toast.success('Account deletion request submitted. We will contact you within 48 hours.')
+      toast.success('Deletion request logged. Please speak to a manager to complete it.')
       setShowDeleteConfirm(false)
     } catch {
       toast.error('Failed to submit deletion request')
@@ -233,7 +214,7 @@ export function ProfileClient({ initialProfile, initialError = null }: ProfileCl
         onClose={() => setShowDeleteConfirm(false)}
         onConfirm={requestAccountDeletion}
         title="Request Account Deletion"
-        message="Request the deletion of your account? We will contact you within 48 hours to process it. This cannot be undone."
+        message="Log a request to delete your account? The request is recorded for a manager; please speak to a manager so they can process it."
         confirmLabel="Request Deletion"
         tone="danger"
       />
@@ -302,38 +283,6 @@ export function ProfileClient({ initialProfile, initialError = null }: ProfileCl
             </CardBody>
           </Card>
 
-          {/* Notifications */}
-          <Card>
-            <CardHeader title="Notifications" />
-            <CardBody>
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-ui font-medium text-text-strong">SMS Notifications</p>
-                    <p className="text-xs text-text-muted">Receive booking confirmations and reminders via SMS</p>
-                  </div>
-                  <Switch
-                    aria-label="SMS Notifications"
-                    checked={profile.sms_notifications}
-                    onChange={() => void toggleNotification('sms')}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-ui font-medium text-text-strong">Email Notifications</p>
-                    <p className="text-xs text-text-muted">Receive updates and newsletters via email</p>
-                  </div>
-                  <Switch
-                    aria-label="Email Notifications"
-                    checked={profile.email_notifications}
-                    onChange={() => void toggleNotification('email')}
-                  />
-                </div>
-              </div>
-            </CardBody>
-          </Card>
-
           {/* Data & Privacy */}
           <Card>
             <CardHeader title="Data & Privacy" />
@@ -356,7 +305,7 @@ export function ProfileClient({ initialProfile, initialError = null }: ProfileCl
                     Request Account Deletion
                   </Button>
                   <p className="mt-2 text-xs text-text-muted">
-                    Once requested, we will contact you within 48 hours to process your deletion request.
+                    This logs your request. Please speak to a manager, who will process it.
                   </p>
                 </div>
               </div>

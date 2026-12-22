@@ -14,6 +14,9 @@ export interface ApiKey {
   updated_at: string;
 }
 
+/** What the API keys screen is sent: every column except the hash, which never leaves the server. */
+export type ApiKeySummary = Omit<ApiKey, 'key_hash'>;
+
 interface ApiUsage {
   id: string;
   api_key_id: string;

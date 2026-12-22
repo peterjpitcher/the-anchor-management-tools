@@ -120,6 +120,10 @@ const CreateFohTableBookingSchema = z.object({
   waive_deposit: z.boolean().optional(),
   bypass_pacing: z.boolean().optional(),
   is_venue_event: z.boolean().optional().default(false),
+  // The table (or joined tables) a walk-in was started from on the floor plan. The booking is put on
+  // them in the same transaction when they are free and suitable; otherwise the answer says so
+  // (preferred_tables_applied false) and the screen can still ask for a staff move.
+  preferred_table_ids: z.array(z.string().uuid()).min(1).max(4).optional(),
   // Staff read the guest the marketing notice and they said yes (owner decision D32).
   marketing_texts_yes: z.boolean().optional()
 }).superRefine((value, context) => {
@@ -214,6 +218,24 @@ const CreateFohTableBookingSchema = z.object({
   }
 })
 
+/**
+ * A lost race for a table: an overlap refused by the assignment trigger (23P01) or a deadlock (40P01).
+ * Staff get a 409 telling them to try again rather than a plain 500.
+ */
+function isTableRaceError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code
+  return code === '40P01' || isAssignmentConflictError(error as { code?: string; message?: string })
+}
+
+class WalkInTableRaceError extends Error {
+  constructor() {
+    super('walk_in_table_race')
+    this.name = 'WalkInTableRaceError'
+  }
+}
+
+const TABLE_RACE_MESSAGE = 'That table was taken by another booking at the same moment. Refresh the floor plan and try again.'
+
 function buildWalkInBookingReference(): string {
   return `TB-W${randomBytes(4).toString('hex').toUpperCase()}`
 }
@@ -271,6 +293,8 @@ async function createManualWalkInBookingOverride(params: {
     outside_seating?: boolean
     // Kept on the booking and given to the table picker, as the booking function does.
     requires_accessible_table?: boolean
+    // The floor-plan table(s) staff started the walk-in from, tried first.
+    preferred_table_ids?: string[]
   }
 }): Promise<TableBookingRpcResult> {
   const bookingTime = params.payload.time.length === 5 ? `${params.payload.time}:00` : params.payload.time
@@ -473,53 +497,62 @@ async function createManualWalkInBookingOverride(params: {
         }
       }
 
-      for (const combo of combos) {
-        const assignmentPayload = combo.tableIds.map((tableId) => ({
+      // The tables are picked and written by one function under the venue lock every booking path
+      // takes (table_alloc), so two iPads seating joined tables in reverse order can no longer
+      // deadlock or slip past each other (review of 19 December 2026).
+      const { data: assignRaw, error: assignError } = await params.supabase.rpc('assign_walk_in_tables_v01', {
+        p_table_booking_id: tableBookingId,
+        p_start_datetime: startIso,
+        p_end_datetime: occupancyEndIso,
+        p_party_size: Math.max(1, Number(params.payload.party_size || 1)),
+        p_purpose: storedBookingPurpose === 'drinks' ? 'drinks' : 'food',
+        p_high_chair_count: requestedHighChairs,
+        p_requires_accessible_table: requiresAccessibleTable,
+        p_preferred_table_ids: params.payload.preferred_table_ids ?? null,
+      })
+      const assigned = (assignRaw ?? null) as {
+        state?: string
+        table_ids?: string[]
+        table_names?: string[]
+        preferred_tables_applied?: boolean
+      } | null
+
+      if (!assignError && assigned?.state === 'assigned' && Array.isArray(assigned.table_ids) && assigned.table_ids.length > 0) {
+        const tableIds = assigned.table_ids
+        const tableNames = assigned.table_names ?? []
+        const highChairsGranted = await grantHighChairs()
+        return {
+          state: 'confirmed',
           table_booking_id: tableBookingId,
-          table_id: tableId,
+          booking_reference: (data.booking_reference as string) || bookingReference,
+          status: 'confirmed',
+          table_id: tableIds[0],
+          table_ids: tableIds,
+          table_name: tableNames.join(' + '),
+          table_names: tableNames,
+          tables_joined: tableIds.length > 1,
+          party_size: params.payload.party_size,
+          booking_purpose: storedBookingPurpose,
+          booking_type: bookingType,
           start_datetime: startIso,
-          end_datetime: occupancyEndIso,
-          created_at: nowIso
-        }))
-
-        const { error: assignmentError } = await (params.supabase.from('booking_table_assignments') as any)
-          .insert(assignmentPayload)
-
-        if (!assignmentError) {
-          const highChairsGranted = await grantHighChairs()
-          return {
-            state: 'confirmed',
-            table_booking_id: tableBookingId,
-            booking_reference: (data.booking_reference as string) || bookingReference,
-            status: 'confirmed',
-            table_id: combo.tableIds[0],
-            table_ids: combo.tableIds,
-            table_name: combo.tableNames.join(' + '),
-            table_names: combo.tableNames,
-            tables_joined: combo.tableIds.length > 1,
-            party_size: params.payload.party_size,
-            booking_purpose: storedBookingPurpose,
-            booking_type: bookingType,
-            start_datetime: startIso,
-            end_datetime: endIso,
-            hold_expires_at: undefined,
-            sunday_lunch: false,
-            high_chairs_granted: highChairsGranted,
-            high_chair_count: highChairsGranted,
-            is_outside_seating: false
-          }
+          end_datetime: endIso,
+          hold_expires_at: undefined,
+          sunday_lunch: false,
+          high_chairs_granted: highChairsGranted,
+          high_chair_count: highChairsGranted,
+          is_outside_seating: false,
+          ...(params.payload.preferred_table_ids?.length
+            ? { preferred_tables_applied: assigned.preferred_tables_applied === true }
+            : {}),
         }
-
-        if (isAssignmentConflictError(assignmentError)) {
-          continue
-        }
-
-        // Unknown failure: stop trying combos and fall through to the cleanup
-        // below so the just-inserted booking row is never stranded without a
-        // table assignment. Re-raised (as a friendly error) after cleanup.
-        unknownAssignmentError = assignmentError as { code?: string; message?: string }
-        break
       }
+
+      if (assignError && !isTableRaceError(assignError)) {
+        // Unknown failure: fall through to the cleanup below so the just-inserted booking row is
+        // never stranded without a table assignment. Re-raised (as a friendly error) after cleanup.
+        unknownAssignmentError = assignError as { code?: string; message?: string }
+      }
+      const lostRace = Boolean(assignError && isTableRaceError(assignError))
 
       // If we couldn't assign any table combo (race condition), clean up the inserted booking.
       const cleanupOutcomes = await Promise.allSettled([
@@ -585,6 +618,10 @@ async function createManualWalkInBookingOverride(params: {
             errors: cleanupErrors,
           }
         })
+      }
+
+      if (lostRace) {
+        throw new WalkInTableRaceError()
       }
 
       if (unknownAssignmentError) {
@@ -705,6 +742,11 @@ type FohCreateBookingResponseData = {
    * decision of 10 November 2026), so the screen tells staff to move them together. Absent otherwise.
    */
   tables_unjoined?: boolean
+  /**
+   * Present when preferred_table_ids were sent: true when the booking was put on them in the same
+   * transaction, false when it stands on other tables (the screen may then ask for a staff move).
+   */
+  preferred_tables_applied?: boolean
 }
 
 async function recordFohTableBookingAnalyticsSafe(
@@ -891,16 +933,16 @@ async function createFohTableBooking(
     )
   }
 
-  // Management override: verify caller is super_admin, then bypass all booking rules.
+  // Management override bypasses every booking rule, so it needs a permission, checked on the
+  // server: table_bookings manage, the permission behind waivers and pacing overrides (D18, BK-106).
+  // It used to read the role name from user_roles and ignored a failed read.
   if (payload.management_override === true) {
-    const { data: roleRows } = await auth.supabase
-      .from('user_roles')
-      .select('roles(name)')
-      .eq('user_id', auth.userId)
-    const isSuperAdmin = (roleRows as Array<{ roles: { name: string } | null }> | null)
-      ?.some((r) => r.roles?.name === 'super_admin') ?? false
-    if (!isSuperAdmin) {
-      return NextResponse.json({ error: 'Management override requires super_admin role' }, { status: 403 })
+    const canOverride = await canManageTableBookings(auth.userId)
+    if (canOverride === null) {
+      return NextResponse.json({ error: 'Failed to verify permissions' }, { status: 500 })
+    }
+    if (!canOverride) {
+      return NextResponse.json({ error: 'Insufficient permissions for a management override' }, { status: 403 })
     }
 
     // Customer must already be resolved (schema enforces customer_id is set)
@@ -927,10 +969,14 @@ async function createFohTableBooking(
           notes: payload.notes,
           high_chair_count: payload.high_chair_count,
           outside_seating: payload.outside_seating,
-          requires_accessible_table: payload.requires_accessible_table
+          requires_accessible_table: payload.requires_accessible_table,
+          preferred_table_ids: payload.preferred_table_ids
         }
       })
     } catch (mgmtError) {
+      if (mgmtError instanceof WalkInTableRaceError) {
+        return NextResponse.json({ error: TABLE_RACE_MESSAGE, code: 'TABLE_RACE' }, { status: 409 })
+      }
       // An override still meets the kitchen-hours guard, so tell the manager in its words.
       const serviceWindowMessage = extractServiceWindowRuleErrorMessage(mgmtError)
       if (serviceWindowMessage) {
@@ -1368,7 +1414,11 @@ async function createFohTableBooking(
   //
   // v06 falls back to v05 internally while table_allocation_v06_enabled is false, so this
   // switch is inert until the flag is turned on.
-  const { data: rpcResultRaw, error: rpcError } = await auth.supabase.rpc('create_table_booking_staff_v06', {
+  // With a preferred table (a walk-in started from a lane on the floor plan) the v07 entry point puts
+  // the booking on it in the same transaction (review of 19 December 2026). Without one, v06 as before.
+  const preferredTableIds = payload.outside_seating ? undefined : payload.preferred_table_ids
+  const staffBookingFunction = preferredTableIds?.length ? 'create_table_booking_staff_v07' : 'create_table_booking_staff_v06'
+  const { data: rpcResultRaw, error: rpcError } = await auth.supabase.rpc(staffBookingFunction, {
     p_customer_id: customerId,
     p_booking_date: payload.date,
     p_booking_time: bookingTime,
@@ -1394,11 +1444,16 @@ async function createFohTableBooking(
     // The seasonal answer only. The amount, the basis and the refund terms are resolved inside the
     // RPC from the period it re-reads by booking date, so this route never sends a figure.
     p_booking_period_id: payload.booking_period_id ?? null,
-    p_booking_period_answer: payload.booking_period_answer ?? null
+    p_booking_period_answer: payload.booking_period_answer ?? null,
+    ...(preferredTableIds?.length ? { p_preferred_table_ids: preferredTableIds } : {})
   })
 
   let bookingResult: TableBookingRpcResult
   if (rpcError) {
+    if ((rpcError as { code?: string }).code === '40P01') {
+      // A deadlock is a lost race, never a fault the screen should show as a failure.
+      return NextResponse.json({ error: TABLE_RACE_MESSAGE, code: 'TABLE_RACE' }, { status: 409 })
+    }
     if (isAssignmentConflictError(rpcError)) {
       bookingResult = {
         state: 'blocked',
@@ -1420,7 +1475,7 @@ async function createFohTableBooking(
       if (serviceWindowMessage) {
         return NextResponse.json({ error: serviceWindowMessage }, { status: 400 })
       }
-      logger.error('create_table_booking_staff_v06 RPC failed for FOH create', {
+      logger.error(`${staffBookingFunction} RPC failed for FOH create`, {
         error: new Error(rpcError.message),
         metadata: {
           userId: auth.userId,
@@ -1466,12 +1521,16 @@ async function createFohTableBooking(
           notes: payload.notes,
           high_chair_count: payload.high_chair_count,
           outside_seating: payload.outside_seating,
-          requires_accessible_table: payload.requires_accessible_table
+          requires_accessible_table: payload.requires_accessible_table,
+          preferred_table_ids: payload.preferred_table_ids
         }
       })
       shouldSendBookingSms = false
       holdExpiresAt = null
     } catch (walkInOverrideError) {
+      if (walkInOverrideError instanceof WalkInTableRaceError) {
+        return NextResponse.json({ error: TABLE_RACE_MESSAGE, code: 'TABLE_RACE' }, { status: 409 })
+      }
       // The fallback's raw insert meets the same kitchen-hours guard as the booking function.
       const serviceWindowMessage = extractServiceWindowRuleErrorMessage(walkInOverrideError)
       if (serviceWindowMessage) {
@@ -1559,7 +1618,11 @@ async function createFohTableBooking(
   // Stamp is_venue_event on the booking record when set — the RPC does not accept this field,
   // so we update it immediately after creation. Non-fatal: the deposit logic has already been
   // bypassed above; this is a data-quality write for reporting/display purposes.
-  if (payload.is_venue_event === true && bookingResult.table_booking_id) {
+  if (
+    payload.is_venue_event === true &&
+    bookingResult.table_booking_id &&
+    (bookingResult.state === 'confirmed' || bookingResult.state === 'pending_payment')
+  ) {
     const { error: venueEventUpdateError } = await (auth.supabase.from('table_bookings') as any)
       .update({ is_venue_event: true })
       .eq('id', bookingResult.table_booking_id)
@@ -1973,7 +2036,10 @@ async function createFohTableBooking(
         notification_sent: notificationSent,
         ...(christmasCoursesSaved === undefined ? {} : { christmas_courses_saved: christmasCoursesSaved }),
         ...(allergiesSaved === undefined ? {} : { allergies_saved: allergiesSaved }),
-        ...(responseState !== 'blocked' && bookingResult.tables_unjoined === true ? { tables_unjoined: true } : {})
+        ...(responseState !== 'blocked' && bookingResult.tables_unjoined === true ? { tables_unjoined: true } : {}),
+        ...(responseState !== 'blocked' && typeof bookingResult.preferred_tables_applied === 'boolean'
+          ? { preferred_tables_applied: bookingResult.preferred_tables_applied }
+          : {})
       } satisfies FohCreateBookingResponseData
     },
     { status: responseStatus }

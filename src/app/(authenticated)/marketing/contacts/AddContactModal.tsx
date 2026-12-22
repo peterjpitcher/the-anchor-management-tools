@@ -4,12 +4,16 @@ import { useState } from 'react'
 
 import { Alert, Button, Input, Modal, Textarea, toast } from '@/ds'
 import { createBusinessContact } from '@/app/actions/marketing-contacts'
+import type { MarketingTagCount } from '@/types/marketing'
 
-import { EMAIL_PATTERN, isFreemail } from './ImportModal'
+import { EMAIL_PATTERN, isFreemail, parseTagList, tagsError } from './contact-email'
+import { TagsField } from './TagsField'
 
 interface AddContactModalProps {
   onClose: () => void
   onAdded: () => void
+  /** Existing tags, offered as suggestions under the Tags field. */
+  knownTags?: MarketingTagCount[]
 }
 
 const EMPTY_FORM = {
@@ -25,10 +29,11 @@ const EMPTY_FORM = {
  * Adds one business contact by hand. Like an import, the contact arrives waiting for
  * eligibility review, so nobody can be emailed straight from this form.
  */
-export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
+export function AddContactModal({ onClose, onAdded, knownTags = [] }: AddContactModalProps) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [emailError, setEmailError] = useState<string | null>(null)
+  const [tagError, setTagError] = useState<string | undefined>(undefined)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const email = form.email.trim()
@@ -40,6 +45,7 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
   function update(field: keyof typeof EMPTY_FORM, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }))
     if (field === 'email') setEmailError(null)
+    if (field === 'tags') setTagError(undefined)
     setSaveError(null)
   }
 
@@ -56,6 +62,13 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
       return
     }
 
+    const tags = parseTagList(form.tags)
+    const invalidTags = tagsError(tags)
+    if (invalidTags) {
+      setTagError(invalidTags)
+      return
+    }
+
     setSaving(true)
     let result: Awaited<ReturnType<typeof createBusinessContact>>
     try {
@@ -64,10 +77,7 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
         contactName: form.contactName.trim() || null,
         companyName: form.companyName.trim() || null,
         jobTitle: form.jobTitle.trim() || null,
-        tags: form.tags
-          .split(',')
-          .map((tag) => tag.trim())
-          .filter(Boolean),
+        tags,
         notes: form.notes.trim() || null,
       })
     } catch {
@@ -88,7 +98,7 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
     <Modal
       open
       onClose={onClose}
-      title="Add Contact"
+      title="New Contact"
       width="lg"
       footer={
         <>
@@ -96,7 +106,7 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
             Cancel
           </Button>
           <Button variant="primary" onClick={() => handleSave()} loading={saving}>
-            Add Contact
+            Create Contact
           </Button>
         </>
       }
@@ -122,38 +132,32 @@ export function AddContactModal({ onClose, onAdded }: AddContactModalProps) {
           error={emailError ?? undefined}
           warning={freemailWarning}
           onChange={(event) => update('email', event.target.value)}
-          fullWidth
         />
         <Input
           label="Contact name"
           value={form.contactName}
           onChange={(event) => update('contactName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Company name"
           value={form.companyName}
           onChange={(event) => update('companyName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Job title"
           value={form.jobTitle}
           onChange={(event) => update('jobTitle', event.target.value)}
-          fullWidth
         />
-        <Input
-          label="Tags"
-          hint="Separate tags with commas. Tags decide who a campaign goes to."
+        <TagsField
           value={form.tags}
-          onChange={(event) => update('tags', event.target.value)}
-          fullWidth
+          onChange={(value) => update('tags', value)}
+          knownTags={knownTags}
+          error={tagError}
         />
         <Textarea
           label="Notes"
           value={form.notes}
           onChange={(event) => update('notes', event.target.value)}
-          fullWidth
         />
       </form>
     </Modal>

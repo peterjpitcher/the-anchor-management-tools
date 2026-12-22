@@ -1,4 +1,4 @@
-import { differenceInYears, parseISO } from 'date-fns'
+import { resolveHourlyRateOn } from '@/lib/rota/pay-rate-resolver'
 import { formatDateInLondon, shiftIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
 import { hasLeft } from '@/lib/employees/current-staff'
 import { SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name'
@@ -22,9 +22,8 @@ import { datesBackFrom } from './staff-age'
  * A rate changes when a manager saves a personal rate, when a new age band rate reaches its
  * effective date, or when the worker moves into another age band on a birthday. All three are
  * found the same way, by comparing the rate in force on the day before with the rate in force on
- * the day, using the same rules as the pay calculator (src/lib/rota/pay-calculator.ts): a
- * personal override wins, otherwise the active age band for their age on that day and its latest
- * rate effective on or before that day. A salaried worker has no hourly rate, so nothing is sent.
+ * the day, using the same rule as the pay calculator (src/lib/rota/pay-rate-resolver.ts): the
+ * higher of the personal rate and the age-band rate for their age on that day. A salaried worker has no hourly rate, so nothing is sent.
  *
  * Never invent a rate: a notice goes only when both rates are known and differ. The first rate
  * a person ever gets (no earlier rate to compare, or a date on or before their start date, which
@@ -95,15 +94,16 @@ export interface ResolvedRate {
 /** The rate in force for one person on one London date, or null when it cannot be known. */
 export function resolveRateOn(data: PayData, person: Pick<PayEmployee, 'employee_id' | 'date_of_birth'>, date: string): ResolvedRate | null {
   if (data.salaried.has(person.employee_id)) return null
-  const override = (data.overrides.get(person.employee_id) ?? []).find((item) => item.effective_from <= date)
-  if (override) return { rate: override.hourly_rate, source: 'override', sourceKey: `override:${override.effective_from}` }
-  if (!person.date_of_birth) return null
-  const age = differenceInYears(parseISO(date), parseISO(person.date_of_birth))
-  const band = data.bands.find((item) => age >= item.min_age && (item.max_age === null || age <= item.max_age))
-  if (!band) return null
-  const rate = (data.bandRates.get(band.id) ?? []).find((item) => item.effective_from <= date)
-  if (!rate) return null
-  return { rate: rate.hourly_rate, source: 'age_band', sourceKey: `band:${band.id}` }
+  // The same rule payroll pays by: the higher of the personal rate and the age-band rate.
+  return resolveHourlyRateOn(
+    {
+      overrides: data.overrides.get(person.employee_id) ?? [],
+      dateOfBirth: person.date_of_birth,
+      bands: data.bands,
+      bandRates: data.bandRates,
+    },
+    date,
+  )
 }
 
 export interface PayChange {

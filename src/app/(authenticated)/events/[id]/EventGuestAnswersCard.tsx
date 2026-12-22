@@ -3,7 +3,7 @@
 import { useMemo } from 'react'
 import { Badge, Card, CardBody, CardHeader, Empty, LinkButton } from '@/ds'
 import { Icon } from '@/ds/icons'
-import type { EventBookingRow } from '@/app/actions/events'
+import type { EventBookingRow } from '@/app/actions/event-bookings-staff'
 import type { BookingQuestion } from '@/lib/events/booking-questions'
 import { eventBookingReference, summariseGuestAnswers } from '@/lib/events/guest-answers'
 

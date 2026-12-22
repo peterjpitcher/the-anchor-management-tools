@@ -198,6 +198,11 @@ const CreateTableBookingSchema = z.object({
 type CreateTableBookingPayload = z.infer<typeof CreateTableBookingSchema>
 
 /** Only the labels actually sent, or null when none was. Mirrors the event-bookings route. */
+/** True only when this request made a booking: its state, never an id that came back with it. */
+function tableBookingWasMade(result: TableBookingRpcResult): boolean {
+  return (result.state === 'confirmed' || result.state === 'pending_payment') && Boolean(result.table_booking_id)
+}
+
 function buildTableBookingAttribution(data: CreateTableBookingPayload): TableBookingAttribution | null {
   const attribution: TableBookingAttribution = {}
   for (const key of PAGE_SOURCE_LABEL_KEYS) {
@@ -603,16 +608,6 @@ export async function POST(request: NextRequest) {
       return createErrorResponse(EMAIL_REQUIRED_FOR_NON_MOBILE_MESSAGE, EMAIL_REQUIRED_FOR_NON_MOBILE_CODE, 400)
     }
 
-    // Per-guest cap, applied to every caller including the website proxy (see the prefixes above).
-    const guestLimitResponse = await limitBookingAttempt(request, {
-      prefix: TABLE_BOOKING_GUEST_PREFIX,
-      subject: normalizedPhone,
-      max: GUEST_BOOKING_MAX_PER_HOUR
-    })
-    if (guestLimitResponse) {
-      return guestLimitResponse
-    }
-
     const bookingTime = payload.time.length === 5 ? `${payload.time}:00` : payload.time
 
     const supabase = createAdminClient()
@@ -728,7 +723,7 @@ export async function POST(request: NextRequest) {
         typeof replayPayload?.meta?.status_code === 'number'
           ? replayPayload.meta.status_code
           : 201
-      return createApiResponse(replayPayload, replayStatus)
+      return createApiResponse(replayPayload, replayStatus, {}, 'POST')
     }
 
     if (idempotencyState.state === 'in_progress') {
@@ -737,6 +732,28 @@ export async function POST(request: NextRequest) {
         'IDEMPOTENCY_KEY_IN_PROGRESS',
         409
       )
+    }
+
+    // Per-guest cap, applied to every caller including the website proxy (see the prefixes above).
+    // Asked only once this request holds a fresh claim, so a retry of a booking already made
+    // replays above instead of being refused as a flood. A refused attempt gives its claim back.
+    const guestLimitResponse = await limitBookingAttempt(request, {
+      prefix: TABLE_BOOKING_GUEST_PREFIX,
+      subject: normalizedPhone,
+      max: GUEST_BOOKING_MAX_PER_HOUR
+    })
+    if (guestLimitResponse) {
+      try {
+        await releaseIdempotencyClaim(supabase, idempotencyKey, requestHash)
+      } catch (releaseError) {
+        logger.warn('Failed to release a rate-limited table booking idempotency claim', {
+          metadata: {
+            key: idempotencyKey,
+            error: releaseError instanceof Error ? releaseError.message : String(releaseError)
+          }
+        })
+      }
+      return guestLimitResponse
     }
 
     let claimHeld = true
@@ -832,7 +849,9 @@ export async function POST(request: NextRequest) {
             if (refusalCode) return christmasRefusal(refusalCode, christmasRuleMessage)
             return createErrorResponse(christmasRuleMessage, 'VALIDATION_ERROR', 400)
           }
-          logger.error('create_table_booking_public_v06 RPC failed', {
+          // Name the function this request called: a Christmas booking with course counts goes
+          // through create_table_booking_christmas_v01, not the public entry point.
+          logger.error(`${payload.christmas_course_counts ? 'create_table_booking_christmas_v01' : 'create_table_booking_public_v06'} RPC failed`, {
             error: new Error(rpcError.message),
             metadata: {
               customerId: customerResolution.customerId,
@@ -860,7 +879,10 @@ export async function POST(request: NextRequest) {
         if (refusalCode) return christmasRefusal(refusalCode)
       }
 
-      mutationCommitted = Boolean(bookingResult.table_booking_id)
+      // Gated on the state, never on an id coming back: a refused answer can name somebody's
+      // existing booking (.claude/rules/deposits-and-bookings.md).
+      const bookingMade = tableBookingWasMade(bookingResult)
+      mutationCommitted = bookingMade
 
       // The booking exists from here on. Note it on the claim, so a retry after this function
       // dies (or after the answer fails to store) replays the booking instead of making a second
@@ -938,6 +960,7 @@ export async function POST(request: NextRequest) {
       // failures are logged, not surfaced to the caller — the booking itself is
       // still valid without them.
       if (
+        bookingMade &&
         bookingResult.table_booking_id &&
         ((payload.dietary_requirements?.length ?? 0) > 0 ||
           (payload.allergies?.length ?? 0) > 0)
@@ -1013,7 +1036,7 @@ export async function POST(request: NextRequest) {
       // there is no menu to choose from, and every dish id is validated against
       // that period before anything is written.
       let preorderResult: PreorderPersistResult | null = null
-      if (bookingResult.table_booking_id && (payload.preorder?.length ?? 0) > 0 && lateChristmasOneCourse === 'recorded') {
+      if (bookingMade && bookingResult.table_booking_id && (payload.preorder?.length ?? 0) > 0 && lateChristmasOneCourse === 'recorded') {
         preorderResult = {
           requested_covers: payload.preorder?.length ?? 0,
           saved_covers: 0,
@@ -1021,7 +1044,7 @@ export async function POST(request: NextRequest) {
           error: 'The deadline to choose food for this date has passed, so every guest is booked for 1 course. Call us on 01753 682707 and we\'ll help with everyone\'s food.',
           reason: 'late_one_course'
         }
-      } else if (bookingResult.table_booking_id && (payload.preorder?.length ?? 0) > 0
+      } else if (bookingMade && bookingResult.table_booking_id && (payload.preorder?.length ?? 0) > 0
           // A Christmas party all on 1 course has no dishes, but its guests' names and dietary notes
           // still save to their seats (BK-148). With neither, there is nothing to write.
           && !(payload.christmas_course_counts && bookingResult.booking_period_requires_preorder === false
@@ -1140,7 +1163,7 @@ export async function POST(request: NextRequest) {
               metadata: { key: idempotencyKey, tableBookingId: bookingResult.table_booking_id },
             })
           }
-          return createApiResponse(heldPayload, 500)
+          return createApiResponse(heldPayload, 500, {}, 'POST')
         }
       }
 
@@ -1305,7 +1328,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Audit log for successful booking creation
-      if (bookingResult.table_booking_id) {
+      if (bookingMade && bookingResult.table_booking_id) {
         try {
           await logAuditEvent({
             operation_type: 'create',
@@ -1436,7 +1459,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      return createApiResponse(responsePayload, responseStatus)
+      return createApiResponse(responsePayload, responseStatus, {}, 'POST')
     } finally {
       if (claimHeld && !mutationCommitted) {
         try {

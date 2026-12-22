@@ -8,6 +8,8 @@ const beginMock = vi.hoisted(() => vi.fn())
 const cancelMock = vi.hoisted(() => vi.fn())
 const resendMock = vi.hoisted(() => vi.fn())
 const revokeMock = vi.hoisted(() => vi.fn())
+const portalInviteMock = vi.hoisted(() => vi.fn())
+const rehireMock = vi.hoisted(() => vi.fn())
 const refreshMock = vi.hoisted(() => vi.fn())
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -28,6 +30,11 @@ vi.mock('@/app/actions/employeeSeparation', () => ({
 vi.mock('@/app/actions/employeeInvite', () => ({
   resendInvite: resendMock,
   revokeEmployeeAccess: revokeMock,
+  sendPortalInvite: portalInviteMock,
+}))
+
+vi.mock('@/app/actions/employeeRehire', () => ({
+  rehireEmployee: rehireMock,
 }))
 
 // The real design-system components render the dialogs (DS Modal and ConfirmDialog); only the
@@ -371,5 +378,135 @@ describe('EmployeeStatusActions cancel separation wording', () => {
     await waitFor(() => expect(cancelMock).toHaveBeenCalledWith(EMPLOYEE_ID))
     expect(toastMock.success).toHaveBeenCalledWith(message)
     expect(refreshMock).toHaveBeenCalled()
+  })
+})
+
+describe('EmployeeStatusActions rehire', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function renderWithStatus(status: string) {
+    return render(
+      <EmployeeStatusActions
+        employeeId={EMPLOYEE_ID}
+        status={status}
+        canEdit
+        employmentStartDate="2024-03-01"
+        employmentEndDate={status === 'Former' ? '2026-06-30' : null}
+      />,
+    )
+  }
+
+  it('offers Rehire only on a Former profile', () => {
+    for (const status of ['Onboarding', 'Active', 'Started Separation']) {
+      const { unmount } = renderWithStatus(status)
+      expect(screen.queryByRole('button', { name: 'Rehire' })).not.toBeInTheDocument()
+      unmount()
+    }
+    renderWithStatus('Former')
+    expect(screen.getByRole('button', { name: 'Rehire' })).toBeInTheDocument()
+  })
+
+  it('is not offered to someone who cannot edit employees', () => {
+    render(
+      <EmployeeStatusActions
+        employeeId={EMPLOYEE_ID}
+        status="Former"
+        canEdit={false}
+        employmentStartDate="2024-03-01"
+        employmentEndDate="2026-06-30"
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Rehire' })).not.toBeInTheDocument()
+  })
+
+  it('refuses a start date on or before the old last working day', async () => {
+    const user = userEvent.setup()
+    renderWithStatus('Former')
+    await user.click(screen.getByRole('button', { name: 'Rehire' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.change(within(dialog).getByLabelText(/New start date/), { target: { value: '2026-06-30' } })
+
+    expect(within(dialog).getByText('The new start date must be after their last working day of Tuesday, 30 June 2026.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Rehire' })).toBeDisabled()
+  })
+
+  it('rehires as Onboarding and sends the onboarding link', async () => {
+    rehireMock.mockResolvedValue({ success: true, status: 'Onboarding', hasLogin: false })
+    resendMock.mockResolvedValue({ type: 'success', message: 'Invite resent to sam@example.com.' })
+    const user = userEvent.setup()
+    renderWithStatus('Former')
+    await user.click(screen.getByRole('button', { name: 'Rehire' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.change(within(dialog).getByLabelText(/New start date/), { target: { value: '2027-01-05' } })
+    await user.type(within(dialog).getByLabelText('Job title'), 'Supervisor')
+    await user.click(within(dialog).getByRole('button', { name: 'Rehire' }))
+
+    await waitFor(() => expect(rehireMock).toHaveBeenCalledWith(EMPLOYEE_ID, {
+      employmentStartDate: '2027-01-05',
+      status: 'Onboarding',
+      jobTitle: 'Supervisor',
+    }))
+    await waitFor(() => expect(resendMock).toHaveBeenCalledWith(EMPLOYEE_ID))
+    expect(portalInviteMock).not.toHaveBeenCalled()
+    expect(toastMock.success).toHaveBeenCalledWith('They have been rehired. Invite resent to sam@example.com.')
+    expect(refreshMock).toHaveBeenCalled()
+  })
+
+  it('rehires as Active without an invite when the box is cleared', async () => {
+    rehireMock.mockResolvedValue({ success: true, status: 'Active', hasLogin: false })
+    const user = userEvent.setup()
+    renderWithStatus('Former')
+    await user.click(screen.getByRole('button', { name: 'Rehire' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.change(within(dialog).getByLabelText(/New start date/), { target: { value: '2027-01-05' } })
+    await user.click(within(dialog).getByLabelText('Active'))
+    await user.click(within(dialog).getByLabelText('Email them a staff portal invite'))
+    await user.click(within(dialog).getByRole('button', { name: 'Rehire' }))
+
+    await waitFor(() => expect(rehireMock).toHaveBeenCalledWith(EMPLOYEE_ID, {
+      employmentStartDate: '2027-01-05',
+      status: 'Active',
+      jobTitle: undefined,
+    }))
+    expect(resendMock).not.toHaveBeenCalled()
+    expect(portalInviteMock).not.toHaveBeenCalled()
+    expect(toastMock.success).toHaveBeenCalledWith('They have been rehired as Active. Their old permissions were not restored.')
+  })
+
+  it('sends no portal invite while an old login is still linked, and says why', async () => {
+    rehireMock.mockResolvedValue({ success: true, status: 'Active', hasLogin: true })
+    const user = userEvent.setup()
+    renderWithStatus('Former')
+    await user.click(screen.getByRole('button', { name: 'Rehire' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.change(within(dialog).getByLabelText(/New start date/), { target: { value: '2027-01-05' } })
+    await user.click(within(dialog).getByLabelText('Active'))
+    await user.click(within(dialog).getByRole('button', { name: 'Rehire' }))
+
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalled())
+    expect(portalInviteMock).not.toHaveBeenCalled()
+    expect(toastMock.warning.mock.calls[0][0]).toContain('old login is still linked')
+  })
+
+  it('shows the server refusal and keeps the dialog open', async () => {
+    rehireMock.mockResolvedValue({ success: false, error: 'This employee is no longer Former. Refresh the page and try again.' })
+    const user = userEvent.setup()
+    renderWithStatus('Former')
+    await user.click(screen.getByRole('button', { name: 'Rehire' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.change(within(dialog).getByLabelText(/New start date/), { target: { value: '2027-01-05' } })
+    await user.click(within(dialog).getByRole('button', { name: 'Rehire' }))
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith('This employee is no longer Former. Refresh the page and try again.'))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(resendMock).not.toHaveBeenCalled()
+    expect(refreshMock).not.toHaveBeenCalled()
   })
 })

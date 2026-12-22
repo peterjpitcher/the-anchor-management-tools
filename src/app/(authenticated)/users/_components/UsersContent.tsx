@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import type { Role, UserSummaryWithRoles } from '@/types/rbac'
-import { format } from 'date-fns'
+import { formatDateInLondon, formatDateTimeInLondon } from '@/lib/dateUtils'
 
 import {
   Card,
@@ -111,7 +111,7 @@ export function UsersContent({ users, roles, canManageRoles }: UsersContentProps
             <Empty
               size="sm"
               title="No users yet"
-              description="Start by inviting users to the app."
+              description="Staff accounts appear here once an employee has been invited from their employee record."
             />
           )}
         </Card>
@@ -158,13 +158,20 @@ export function UsersContent({ users, roles, canManageRoles }: UsersContentProps
                   </TableCell>
                   <TableCell>
                     <span className="text-ui text-text-muted">
-                      {format(new Date(user.created_at), 'MMM d, yyyy')}
+                      {formatDateInLondon(user.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}
                     </span>
                   </TableCell>
                   <TableCell>
                     <span className="text-ui text-text-muted">
                       {user.last_sign_in_at
-                        ? format(new Date(user.last_sign_in_at), 'MMM d, yyyy h:mm a')
+                        ? formatDateTimeInLondon(user.last_sign_in_at, {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                            hour12: true,
+                          })
                         : 'Never'}
                     </span>
                   </TableCell>

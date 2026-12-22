@@ -34,7 +34,8 @@ export default async function OJProjectsOverviewPage({
   const vendorFilter = selectedVendorId ? { vendorId: selectedVendorId } : {}
 
   const [projectsRes, entriesRes, workTypesRes, clientsRes, hoursRes, unbilledRes] = await Promise.all([
-    getProjects(),
+    // Completed projects stay in: their entries this month still count towards this month's figures.
+    getProjects({ status: 'all' }),
     getEntries({ ...currentMonthRange, ...vendorFilter, withCount: false }),
     getWorkTypes(),
     getOJClientOptions(),

@@ -67,7 +67,7 @@ import { InvoiceService } from '@/services/invoices'
 import { sendInvoiceEmail } from '@/lib/microsoft-graph'
 import { resolveVendorInvoiceRecipients } from '@/lib/invoice-recipients'
 import { resolveInvoiceGreetingName } from '@/lib/invoices/greeting'
-import { claimIdempotencyKey, persistIdempotencyResponse } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, persistIdempotencyResponse, releaseIdempotencyClaim } from '@/lib/api/idempotency'
 import { reportCronFailure } from '@/lib/cron/alerting'
 import { INVOICE_SIGN_OFF } from '@/lib/invoices/email-copy'
 import { GET } from '@/app/api/cron/recurring-invoices/route'
@@ -118,6 +118,7 @@ const reloadedInvoice = {
 function makeSupabase(overrides: {
   recurring?: Partial<typeof recurringInvoice>
   invoice?: Record<string, unknown>
+  recurringUpdateError?: { message: string }
 } = {}) {
   const dueRow = { ...recurringInvoice, ...overrides.recurring }
   const dueOrder = vi.fn().mockResolvedValue({ data: [dueRow], error: null })
@@ -125,7 +126,11 @@ function makeSupabase(overrides: {
   const dueEq = vi.fn(() => ({ lte: dueLte }))
   const dueSelect = vi.fn(() => ({ eq: dueEq }))
 
-  const recurringUpdateMaybeSingle = vi.fn().mockResolvedValue({ data: { id: 'recurring-1' }, error: null })
+  const recurringUpdateMaybeSingle = vi.fn().mockResolvedValue(
+    overrides.recurringUpdateError
+      ? { data: null, error: overrides.recurringUpdateError }
+      : { data: { id: 'recurring-1' }, error: null }
+  )
   const recurringUpdateSelect = vi.fn(() => ({ maybeSingle: recurringUpdateMaybeSingle }))
   const recurringUpdateEq = vi.fn(() => ({ select: recurringUpdateSelect }))
   const recurringUpdate = vi.fn((_patch: Record<string, unknown>) => ({ eq: recurringUpdateEq }))
@@ -573,5 +578,56 @@ describe('recurring invoices cron: the email wording', () => {
       }),
       expect.objectContaining({ draft: 'https://management.example.test/invoices/invoice-1' }),
     )
+  })
+})
+
+// I2: an invoice raised and then a failed schedule update used to release the claim, so the next
+// run raised a second invoice for the same date. The claim is now kept once an invoice exists.
+describe('recurring invoices cron: schedule update fails after the invoice is raised', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getTodayIsoDate).mockReturnValue('2026-06-24')
+    vi.mocked(claimIdempotencyKey).mockResolvedValue({ state: 'claimed' } as any)
+    vi.mocked(persistIdempotencyResponse).mockResolvedValue(undefined)
+    vi.mocked(InvoiceService.createInvoiceAsAdmin).mockResolvedValue({
+      id: 'invoice-1',
+      invoice_number: 'INV-1',
+    } as any)
+  })
+
+  it('keeps the claim, seals it with the invoice and alerts, instead of releasing it', async () => {
+    const { supabase } = makeSupabase({ recurringUpdateError: { message: 'deadlock detected' } })
+    vi.mocked(createAdminClient).mockReturnValue(supabase as any)
+
+    const response = await run()
+    const payload = await response.json()
+
+    expect(releaseIdempotencyClaim).not.toHaveBeenCalled()
+    expect(persistIdempotencyResponse).toHaveBeenCalledWith(
+      supabase,
+      'cron:recurring-invoice:recurring-1:2026-06-24',
+      'hash',
+      expect.objectContaining({ state: 'processed_with_error', invoice_id: 'invoice-1' }),
+      24 * 90
+    )
+    expect(payload.results.raised_with_error).toBe(1)
+    expect(payload.results.failed).toBe(0)
+    expect(reportCronFailure).toHaveBeenCalledWith(
+      'recurring-invoices',
+      expect.objectContaining({ message: expect.stringContaining('Invoice INV-1 was raised') }),
+      expect.objectContaining({ invoice: 'INV-1' })
+    )
+  })
+
+  it('still releases the claim when no invoice was raised', async () => {
+    vi.mocked(InvoiceService.createInvoiceAsAdmin).mockRejectedValue(new Error('Failed to create invoice'))
+    const { supabase } = makeSupabase()
+    vi.mocked(createAdminClient).mockReturnValue(supabase as any)
+
+    const response = await run()
+    const payload = await response.json()
+
+    expect(releaseIdempotencyClaim).toHaveBeenCalledTimes(1)
+    expect(payload.results.failed).toBe(1)
   })
 })

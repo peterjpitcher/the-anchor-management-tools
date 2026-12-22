@@ -171,7 +171,7 @@ describe('RecruitmentDashboardClient A-039', () => {
     }]
     data.candidatesTotal = 1
 
-    render(<RecruitmentDashboardClient initialData={data} permissions={permissions} />)
+    render(<RecruitmentDashboardClient initialData={data} permissions={{ ...permissions, isSuperAdmin: true }} />)
 
     fireEvent.click(screen.getByRole('tab', { name: /Talent pool/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Erase' }))
@@ -180,6 +180,27 @@ describe('RecruitmentDashboardClient A-039', () => {
     expect(dialog).toBeInTheDocument()
     expect(screen.getByText('This permanently anonymises the candidate record. Continue?')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Erase' })).toHaveClass('bg-danger')
+  })
+
+  it('hides Erase from someone with delete permission who is not a super admin', () => {
+    const data = makeInitialData()
+    data.candidates = [{
+      id: 'candidate-erase',
+      first_name: 'Delete',
+      last_name: 'Me',
+      email: 'delete@example.com',
+      cv_extraction_status: 'done',
+      sms_consent: false,
+      future_recruitment_consent: false,
+      converted_employee_id: null,
+      anonymised_at: null,
+    }]
+    data.candidatesTotal = 1
+
+    render(<RecruitmentDashboardClient initialData={data} permissions={{ ...permissions, isSuperAdmin: false }} />)
+
+    fireEvent.click(screen.getByRole('tab', { name: /Talent pool/i }))
+    expect(screen.queryByRole('button', { name: 'Erase' })).not.toBeInTheDocument()
   })
 
   it('uses explicit quarter-hour slot time controls and defaults close time two hours later', () => {
@@ -264,7 +285,7 @@ describe('RecruitmentDashboardClient A-039', () => {
     expect(formData.get('slot_id')).toBe('slot-1')
   })
 
-  it('routes booked slots to the appointment instead of allowing deletion', () => {
+  it('routes booked slots to the appointment instead of allowing deletion', async () => {
     const data = makeInitialData()
     data.slots = [{
       id: 'slot-1',
@@ -292,7 +313,8 @@ describe('RecruitmentDashboardClient A-039', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Manage Booking' }))
-    expect(screen.getByRole('dialog', { name: 'Megan Daily' })).toBeInTheDocument()
+    // The appointment drawer is loaded the first time it is opened.
+    expect(await screen.findByRole('dialog', { name: 'Megan Daily' })).toBeInTheDocument()
   })
 
   it('lets managers schedule an interview from the candidate drawer', () => {

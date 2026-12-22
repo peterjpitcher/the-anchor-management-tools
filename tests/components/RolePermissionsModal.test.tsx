@@ -70,4 +70,14 @@ describe('RolePermissionsModal', () => {
     expect(dialog).not.toHaveAttribute('aria-describedby')
     expect(await screen.findByRole('checkbox', { name: 'View private bookings' })).toBeEnabled()
   })
+
+  it('shows the load error and blocks saving when the read returns an error', async () => {
+    mockGetRolePermissions.mockResolvedValue({ error: 'Insufficient permissions' })
+    renderModal(customRole, true)
+
+    expect(await screen.findByText('Insufficient permissions')).toBeInTheDocument()
+    expect(screen.getByText('Unable to load permissions')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'View private bookings' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  })
 })

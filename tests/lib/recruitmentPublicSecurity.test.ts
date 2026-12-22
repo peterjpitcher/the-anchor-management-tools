@@ -95,6 +95,31 @@ describe('guardPublicRecruitmentRequest', () => {
     expect(verifyTurnstileToken).not.toHaveBeenCalled()
   })
 
+  it('logs loudly in production when Turnstile is not configured, and still lets the candidate through', async () => {
+    delete process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+    vi.stubEnv('NODE_ENV', 'production')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(checkGuestTokenThrottle).mockResolvedValue({
+      allowed: true,
+      retryAfterSeconds: 900,
+      remaining: 4,
+    })
+
+    try {
+      const response = await guardPublicRecruitmentRequest(
+        new Request('http://localhost/api/recruitment/booking/token-value', { method: 'POST' }),
+        'token-value',
+        { scope: 'claim', requireTurnstile: true }
+      )
+
+      expect(response).toBeNull()
+      expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('Turnstile is not fully configured in production'))
+    } finally {
+      vi.unstubAllEnvs()
+      consoleError.mockRestore()
+    }
+  })
+
   it('returns 403 when Turnstile fails', async () => {
     vi.mocked(checkGuestTokenThrottle).mockResolvedValue({
       allowed: true,

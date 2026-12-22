@@ -4,6 +4,7 @@ import { GUEST } from '@/lib/brand/palette'
 
 import { escapeEmailText } from '../escape'
 import { defineBlock } from './types'
+import { FONT_SANS } from './shared'
 
 /**
  * Small white strip with a gold left border, for a rule, a deadline or a closure.
@@ -34,7 +35,7 @@ export const noteBar = defineBlock<NoteBarData>({
   },
   render: (data) =>
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="wrap" style="width:100%;max-width:600px;border-collapse:collapse;background-color:${GUEST.cream}"><tbody>
-<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:24px 32px"><table role="presentation" width="536" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:536px;border-collapse:collapse;background-color:${GUEST.surface};border-left:3px solid ${GUEST.gold}"><tbody><tr><td style="padding:14px 18px;font-family:'Outfit','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:${GUEST.text}"><strong style="color:${GUEST.green}">${escapeEmailText(data.label)}</strong> ${escapeEmailText(data.body)}</td></tr></tbody></table></td></tr>
+<tr><td bgcolor="${GUEST.cream}" class="gutter" style="background-color:${GUEST.cream};padding:24px 32px"><table role="presentation" width="536" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:536px;border-collapse:collapse;background-color:${GUEST.surface};border-left:3px solid ${GUEST.gold}"><tbody><tr><td style="padding:14px 18px;font-family:${FONT_SANS};font-size:14px;line-height:22px;color:${GUEST.text}"><strong style="color:${GUEST.green}">${escapeEmailText(data.label)}</strong> ${escapeEmailText(data.body)}</td></tr></tbody></table></td></tr>
 </tbody></table>`,
   text: (data) => `${data.label} ${data.body}\n`,
 })

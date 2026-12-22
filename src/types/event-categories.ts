@@ -39,6 +39,7 @@ export interface EventCategory {
   default_booking_mode: 'table' | 'general' | 'mixed' | 'communal'
   default_payment_mode: 'free' | 'cash_only' | 'prepaid'
   default_promo_sms_enabled: boolean
+  default_marketing_checklist_enabled?: boolean
   default_bookings_enabled: boolean
   faqs?: Array<{
     question: string
@@ -61,26 +62,6 @@ interface CustomerCategoryStats {
   first_attended_date: string | null
   created_at: string
   updated_at: string
-}
-
-export interface CategoryRegular {
-  customer_id: string
-  first_name: string
-  last_name: string
-  mobile_number: string
-  times_attended: number
-  last_attended_date: string
-  days_since_last_visit: number
-}
-
-export interface CrossCategorySuggestion {
-  customer_id: string
-  first_name: string
-  last_name: string
-  mobile_number: string
-  source_times_attended: number
-  source_last_attended: string
-  already_attended_target: boolean
 }
 
 interface CategoryRecentCheckIn {
@@ -130,6 +111,7 @@ export interface CategoryFormData {
   default_booking_mode?: 'table' | 'general' | 'mixed' | 'communal'
   default_payment_mode?: 'free' | 'cash_only' | 'prepaid'
   default_promo_sms_enabled?: boolean
+  default_marketing_checklist_enabled?: boolean
   default_bookings_enabled?: boolean
   faqs?: Array<{
     question: string

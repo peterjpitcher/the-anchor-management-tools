@@ -14,7 +14,11 @@ interface PaidNeedsActionCardProps {
   canManage: boolean
   /** Reload the bookings table after a booking is confirmed or refunded. */
   onResolved: () => Promise<void> | void
+  /** The list the page read on the server. When given, the card does not read it again on mount. */
+  initialResult?: PaymentExceptionsResult
 }
+
+export type PaymentExceptionsResult = Awaited<ReturnType<typeof listEventPaymentExceptions>>
 
 function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
@@ -27,9 +31,11 @@ type PendingDecision = { row: EventPaymentExceptionRow; resolution: 'confirmed' 
  * took the money but the booking could not be confirmed, or a refund needs doing by hand. The
  * guest has been told staff will check. Shown only when there is something to act on.
  */
-export function PaidNeedsActionCard({ eventId, canManage, onResolved }: PaidNeedsActionCardProps) {
-  const [rows, setRows] = useState<EventPaymentExceptionRow[]>([])
-  const [loadError, setLoadError] = useState<string | null>(null)
+export function PaidNeedsActionCard({ eventId, canManage, onResolved, initialResult }: PaidNeedsActionCardProps) {
+  const [rows, setRows] = useState<EventPaymentExceptionRow[]>(initialResult?.data ?? [])
+  const [loadError, setLoadError] = useState<string | null>(initialResult?.error ?? null)
+  // Read on mount only when the page did not read it on the server; load() still refreshes it.
+  const [hasInitial] = useState(initialResult !== undefined)
   const [pending, setPending] = useState<PendingDecision | null>(null)
 
   const load = useCallback(async () => {
@@ -47,8 +53,9 @@ export function PaidNeedsActionCard({ eventId, canManage, onResolved }: PaidNeed
   }, [eventId])
 
   useEffect(() => {
+    if (hasInitial) return
     void load()
-  }, [load])
+  }, [load, hasInitial])
 
   const handleConfirm = async (): Promise<void> => {
     if (!pending) return

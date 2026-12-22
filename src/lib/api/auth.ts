@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
 import type { ApiKeyScope } from '@/lib/api/scopes';
 import { logger } from '@/lib/logger';
+import { checkSharedRateLimit } from '@/lib/upstash-limiter';
 
 export interface ApiKey {
   id: string;
@@ -54,7 +55,7 @@ async function resolveApiKey(apiKey: string | null): Promise<ApiKeyResolution> {
 
   const { data, error } = await supabase
     .from('api_keys')
-    .select('id, name, permissions, rate_limit, is_active, expires_at')
+    .select('id, name, permissions, rate_limit, is_active, expires_at, last_used_at')
     .eq('key_hash', keyHash)
     .eq('is_active', true);
 
@@ -80,8 +81,9 @@ async function resolveApiKey(apiKey: string | null): Promise<ApiKeyResolution> {
     return { state: 'anonymous' };
   }
 
-  // Fire-and-forget — don't block the response for observational timestamp update
-  Promise.resolve(
+  // Fire-and-forget, and at most once every few minutes per key: the website calls on every page
+  // view, and a write per request bought nothing over a write per five minutes.
+  if (shouldTouchLastUsed(keyData.last_used_at)) Promise.resolve(
     supabase
       .from('api_keys')
       .update({ last_used_at: new Date().toISOString() })
@@ -102,7 +104,17 @@ async function resolveApiKey(apiKey: string | null): Promise<ApiKeyResolution> {
       })
     );
 
-  return { state: 'authenticated', key: keyData as ApiKey };
+  const { last_used_at: _lastUsedAt, ...key } = keyData;
+  return { state: 'authenticated', key: key as ApiKey };
+}
+
+/** How stale `api_keys.last_used_at` may get before a request refreshes it. */
+export const LAST_USED_REFRESH_MS = 5 * 60 * 1000;
+
+export function shouldTouchLastUsed(lastUsedAt: string | null | undefined, now: number = Date.now()): boolean {
+  if (!lastUsedAt) return true;
+  const last = Date.parse(lastUsedAt);
+  return !Number.isFinite(last) || now - last >= LAST_USED_REFRESH_MS;
 }
 
 /**
@@ -116,8 +128,27 @@ async function validateApiKey(apiKey: string | null): Promise<ApiKey | null> {
   return resolution.state === 'authenticated' ? resolution.key : null;
 }
 
-// Returns `null` when rate limit checks are unavailable so callers can fail closed explicitly.
+/**
+ * Whether a key is inside its hourly allowance (`api_keys.rate_limit` requests in a sliding hour).
+ *
+ * Counted in Upstash when it is configured: one Redis call instead of a count(*) over api_usage on
+ * every request. When Upstash is not configured or fails, it counts the usage log as before.
+ * Returns `null` when neither can answer so callers fail closed explicitly, as before.
+ */
 export async function checkRateLimit(apiKeyId: string, limit: number): Promise<boolean | null> {
+  if (Number.isFinite(limit)) {
+    const shared = await checkSharedRateLimit({
+      prefix: 'api-key-hourly',
+      window: '1 h',
+      max: limit,
+      identifier: apiKeyId,
+    });
+    if (shared) return !shared.limited;
+  }
+  return checkRateLimitFromUsageLog(apiKeyId, limit);
+}
+
+async function checkRateLimitFromUsageLog(apiKeyId: string, limit: number): Promise<boolean | null> {
   const supabase = createAdminClient();
   
   // Count requests in the last hour
@@ -407,6 +438,28 @@ export interface WithApiAuthOptions {
    * one key could otherwise be replayed to a key that does hold the scope.
    */
   cacheMode?: ApiCacheMode;
+  /**
+   * A scope that opens the route on its own when the key holds it by name. The `*` wildcard
+   * does not count for it. For moving a route to a narrower scope without breaking a key that
+   * still holds only the old ones: `requiredPermissions` stay the fallback until that key is
+   * reissued.
+   */
+  orScopeByName?: ApiKeyScope;
+}
+
+/**
+ * Whether a key may call a route: it holds `options.orScopeByName` by name, or every one of
+ * `requiredPermissions` (each of which the `*` wildcard grants).
+ */
+export function keyHoldsPermissions(
+  key: Pick<ApiKey, 'permissions'>,
+  requiredPermissions: readonly ApiKeyScope[],
+  options?: Pick<WithApiAuthOptions, 'orScopeByName'>
+): boolean {
+  if (options?.orScopeByName && key.permissions.includes(options.orScopeByName)) return true;
+  return requiredPermissions.every(perm =>
+    key.permissions.includes(perm) || key.permissions.includes('*')
+  );
 }
 
 export async function withApiAuth(
@@ -443,9 +496,7 @@ export async function withApiAuth(
   const validatedKey = resolution.key;
 
   // Check permissions
-  const hasPermissions = requiredPermissions.every(perm => 
-    validatedKey.permissions.includes(perm) || validatedKey.permissions.includes('*')
-  );
+  const hasPermissions = keyHoldsPermissions(validatedKey, requiredPermissions, options);
   
   if (!hasPermissions) {
     const endpoint = safePathname(request?.url || headersList.get('x-url'));

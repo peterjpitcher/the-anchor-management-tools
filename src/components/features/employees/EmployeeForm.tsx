@@ -15,9 +15,9 @@ import {
   Icon,
   Input,
   LinkButton,
-  ProgressBar,
   SHELL_MEDIA_QUERY,
   Select,
+  Stepper,
   Textarea,
   toast,
 } from '@/ds';
@@ -68,7 +68,7 @@ function statusLockedHint(status: Employee['status']): string {
     case 'Started Separation':
       return 'This employee is on notice. Use Cancel Separation or Mark as Former on their page to change it.';
     case 'Former':
-      return 'Former employees cannot be changed back here.';
+      return 'Former employees cannot be changed back here. Use Rehire on their page to bring them back.';
     default:
       return 'To start a separation, use Begin Separation on the employee page.';
   }
@@ -167,7 +167,6 @@ export default function EmployeeForm({
   ];
 
   const totalSteps = formSteps.length;
-  const currentStepData = formSteps[currentStep];
   const isLastStep = currentStep === totalSteps - 1;
   const isFirstStep = currentStep === 0;
 
@@ -282,15 +281,15 @@ export default function EmployeeForm({
           <input key={field.name} type="hidden" name={field.name} value={field.defaultValue ?? ''} />
         ))}
 
-      {/* Progress Indicator */}
+      {/* Progress: the DS Stepper, as the onboarding form uses. On a phone it is one line,
+          "Step 2 of 4" with the step's name. */}
       {isMobile && (
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs text-text-muted">Step {currentStep + 1} of {totalSteps}</span>
-            <span className="text-sm font-medium text-text">{currentStepData.title}</span>
-          </div>
-          <ProgressBar value={((currentStep + 1) / totalSteps) * 100} size="md" label="Form progress" />
-        </div>
+        <Stepper
+          steps={formSteps.map((step, index) => ({
+            label: step.title,
+            status: index < currentStep ? 'done' : index === currentStep ? 'active' : 'upcoming',
+          }))}
+        />
       )}
 
       {/*

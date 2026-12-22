@@ -1,3 +1,5 @@
+import type { CampaignOutcome } from '@/lib/email/marketing/campaign-outcome'
+
 /**
  * B2B marketing email domain types.
  *
@@ -467,21 +469,29 @@ export interface MarketingCampaignEngagement {
 }
 
 /**
- * Conversions split by source, because a booking and an enquiry are not the same result.
+ * Conversions split by kind, because a booking and an enquiry are not the same result.
  *
- * A booking is confirmed business already on the diary and comes from `analytics_events`.
- * An enquiry is a business asking a question and comes from `marketing_conversions`. Adding
- * them into one number would let a campaign that produced twenty questions and no bookings
- * read exactly like one that filled twenty tables, so `total` is offered alongside the two
- * parts rather than instead of them.
+ * Read from `analytics_events` and `marketing_conversions` together and typed by
+ * `src/lib/email/marketing/conversion-ledger.ts`: a booking counts once per (booking type, id)
+ * whichever store or stores carry it, and an enquiry counts only with a recognised enquiry type.
+ * The two are never added together (Email 2027 brief, A05): a campaign that produced twenty
+ * questions has not filled twenty tables.
+ *
+ * Null means the figure could not be read, never zero; `unavailable` names what was missing.
  */
 export interface MarketingCampaignConversions {
-  /** Bookings still carrying this campaign's UTM value, from our own booking records. */
+  /** Distinct bookings ever credited to this campaign, including any since cancelled. */
   bookings: number
-  /** Enquiries recorded against this campaign, from the website's enquiry forms. */
-  enquiries: number
-  /** Convenience sum of the two above. */
-  total: number
+  /** Bookings still going ahead (not cancelled or expired). */
+  activeBookings: number | null
+  /** Covers on the active bookings: a table for six is one booking and six covers. */
+  bookedCovers: number | null
+  /** Distinct enquiries, from the website's enquiry forms. */
+  enquiries: number | null
+  /** Tagged rows that could not be typed as a booking or an enquiry. Shown, never counted. */
+  unclassified: number
+  /** Sources that could not be read, so the figures relying on them are null. */
+  unavailable: Array<'marketing_conversions' | 'booking_states'>
 }
 
 /** Per-destination click performance, so it is visible which call to action worked. */
@@ -527,6 +537,13 @@ export interface MarketingCampaignStats {
   }
 
   engagement: MarketingCampaignEngagement
+
+  /**
+   * The explicit outcome (Completed as planned, All excluded, Held, Partial, Failed and the
+   * not-yet-closed states) with the reconciliation of addressed against every status. See
+   * `src/lib/email/marketing/campaign-outcome.ts`.
+   */
+  outcome: CampaignOutcome
 }
 
 /**

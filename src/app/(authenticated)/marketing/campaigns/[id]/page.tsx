@@ -1,4 +1,5 @@
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { Suspense } from 'react'
 
 import { checkUserPermission } from '@/app/actions/rbac'
 import {
@@ -10,17 +11,23 @@ import {
   listMarketingCampaignRecipients,
 } from '@/app/actions/marketing-campaigns'
 import { Alert, PageLayout } from '@/ds'
-import { marketingContentSchema } from '@/lib/email/marketing/registry'
-import { contentHasMergeTokens, mergeCampaignContent } from '@/lib/email/marketing/merge'
-import { sampleMergeFieldsFor } from '@/services/marketing-lifecycle'
-import { renderCampaignHtml } from '@/lib/email/marketing/render'
 
 import { MARKETING_BACK } from '../../_shared/nav'
-import { CampaignDetailClient } from './CampaignDetailClient'
+import { CampaignHeaderActions, CampaignLifecyclePanel } from './CampaignActions'
+import {
+  CampaignPreview,
+  CampaignRecipients,
+  CampaignResults,
+  CampaignSummaryCard,
+  CardFallback,
+} from './CampaignSections'
 
 export const dynamic = 'force-dynamic'
 
 const RECIPIENTS_PAGE_SIZE = 50
+
+/** Campaign ids are UUIDs. Anything else cannot be a campaign, so it is a 404 without a query. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -36,23 +43,29 @@ export default async function MarketingCampaignDetailPage({
   params: Promise<{ id: string }>
   searchParams: Promise<SearchParams>
 }) {
-  const [canView, canSend] = await Promise.all([
-    checkUserPermission('marketing', 'view'),
-    checkUserPermission('marketing', 'send'),
-  ])
-  if (!canView) redirect('/unauthorized')
-
-  const { id } = await params
-  const query = await searchParams
+  const [{ id }, query] = await Promise.all([params, searchParams])
   const pageNumber = Number.parseInt(firstValue(query.page), 10)
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : 1
+  const validId = UUID_PATTERN.test(id)
 
-  const [campaignResult, statsResult, recipientsResult, linksResult] = await Promise.all([
-    getMarketingCampaign(id),
-    getMarketingCampaignStats(id),
-    listMarketingCampaignRecipients(id, { page, pageSize: RECIPIENTS_PAGE_SIZE }),
-    getMarketingCampaignLinkPerformance(id),
+  // The slow reads start now and stream into their own Suspense boundaries below. Each action
+  // authorises itself (marketing view), so starting them before the page's own check exposes
+  // nothing: their results only render once the check has passed.
+  const statsPromise = validId ? getMarketingCampaignStats(id) : null
+  const linksPromise = validId ? getMarketingCampaignLinkPerformance(id) : null
+  const recipientsPromise = validId
+    ? listMarketingCampaignRecipients(id, { page, pageSize: RECIPIENTS_PAGE_SIZE })
+    : null
+
+  const [canView, canSend, campaignResult] = await Promise.all([
+    checkUserPermission('marketing', 'view'),
+    checkUserPermission('marketing', 'send'),
+    validId ? getMarketingCampaign(id) : Promise.resolve(null),
   ])
+  if (!canView) redirect('/unauthorized')
+  if (!campaignResult || !statsPromise || !linksPromise || !recipientsPromise) notFound()
+  // `getMarketingCampaign` reports a missing row with this exact message.
+  if (campaignResult.error === 'Campaign not found') notFound()
 
   if (campaignResult.error || !campaignResult.data) {
     return (
@@ -65,57 +78,67 @@ export default async function MarketingCampaignDetailPage({
   }
 
   const campaign = campaignResult.data
+  const isLifecycle = campaign.kind === 'lifecycle'
 
-  // Only while scheduled. A draft has nothing approved to compare against, and once sending
-  // starts the recipient rows are fixed, so the stats are the honest source from then on.
-  // Fetched after the campaign rather than alongside it because it needs the audience type.
-  const audienceDrift =
-    campaign.status === 'scheduled'
-      ? (await getMarketingCampaignAudienceDrift(id)).data ?? null
-      : null
-
-  const lifecycleStats = campaign.kind === 'lifecycle' ? await getMarketingLifecycleStats(id) : null
-
-  // Rendered on the server so the renderer, which is server-only, never reaches the browser.
-  // The schema is parsed rather than trusted: content that predates a renderer change can be
-  // stored and still fail to render, and a blank preview is better than a crashed page.
-  let previewHtml: string | null = null
-  let previewError: string | null = null
-  const parsedContent = marketingContentSchema.safeParse(campaign.content)
-  if (parsedContent.success) {
-    try {
-      // A return-visit email is shown filled in with the sample guest, as the test send is.
-      previewHtml = renderCampaignHtml(
-        contentHasMergeTokens(parsedContent.data)
-          ? mergeCampaignContent(parsedContent.data, await sampleMergeFieldsFor(campaign))
-          : parsedContent.data,
-      )
-    } catch (error) {
-      previewError = error instanceof Error ? error.message : 'The content could not be rendered'
-    }
-  } else {
-    previewError =
-      'The stored content no longer matches what the renderer accepts, so there is nothing to preview.'
-  }
+  // Both depend on the campaign (its status and kind), so they follow it, together.
+  // Drift only while scheduled: a draft has nothing approved to compare against, and once
+  // sending starts the recipient rows are fixed, so the stats are the honest source from then.
+  const [driftResult, lifecycleStats] = await Promise.all([
+    campaign.status === 'scheduled' ? getMarketingCampaignAudienceDrift(id) : null,
+    isLifecycle ? getMarketingLifecycleStats(id) : null,
+  ])
 
   return (
-    <CampaignDetailClient
-      campaign={campaign}
-      audienceDrift={audienceDrift}
-      stats={statsResult.data ?? null}
-      statsError={statsResult.error ?? null}
-      recipients={recipientsResult.data?.recipients ?? []}
-      recipientsTotal={recipientsResult.data?.total ?? 0}
-      recipientsPage={page}
-      recipientsPageSize={RECIPIENTS_PAGE_SIZE}
-      recipientsError={recipientsResult.error ?? null}
-      linkPerformance={linksResult.data ?? []}
-      linkPerformanceError={linksResult.error ?? null}
-      previewHtml={previewHtml}
-      previewError={previewError}
-      lifecycleStats={lifecycleStats?.data ?? null}
-      lifecycleStatsError={lifecycleStats?.error ?? null}
-      canSend={canSend}
-    />
+    <PageLayout
+      title={campaign.name}
+      subtitle={campaign.subject}
+      backButton={MARKETING_BACK}
+      headerActions={
+        canSend ? (
+          <CampaignHeaderActions
+            campaign={{
+              id: campaign.id,
+              status: campaign.status,
+              kind: campaign.kind,
+              scheduledFor: campaign.scheduledFor,
+            }}
+          />
+        ) : undefined
+      }
+    >
+      <CampaignSummaryCard campaign={campaign} audienceDrift={driftResult?.data ?? null} />
+
+      {isLifecycle && (
+        <CampaignLifecyclePanel
+          campaign={campaign}
+          stats={lifecycleStats?.data ?? null}
+          statsError={lifecycleStats?.error ?? null}
+          canSend={canSend}
+        />
+      )}
+
+      {!canSend && (
+        <Alert tone="info" title="You can view this campaign but not send it">
+          Scheduling, pausing and cancelling need the marketing send permission.
+        </Alert>
+      )}
+
+      <Suspense fallback={<CardFallback title="Results" label="Loading the results" />}>
+        <CampaignResults statsPromise={statsPromise} linksPromise={linksPromise} />
+      </Suspense>
+
+      <Suspense fallback={<CardFallback title="Email Preview" label="Rendering the preview" />}>
+        <CampaignPreview campaign={campaign} />
+      </Suspense>
+
+      <Suspense fallback={<CardFallback title="Recipients" label="Loading the recipients" />}>
+        <CampaignRecipients
+          campaignId={campaign.id}
+          recipientsPromise={recipientsPromise}
+          page={page}
+          pageSize={RECIPIENTS_PAGE_SIZE}
+        />
+      </Suspense>
+    </PageLayout>
   )
 }
