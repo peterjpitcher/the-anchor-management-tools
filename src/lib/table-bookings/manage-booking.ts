@@ -425,7 +425,13 @@ export async function getTableManagePreviewByRawToken(
   // BK-074: the table half of an event booking is changed from the event, never from this link.
   const eventLinked = Boolean(booking.event_booking_id)
   const canEdit = booking.status === 'confirmed' && now.getTime() < startAt.getTime() && !eventLinked
-  const canCancel = canEdit
+  // A booking still waiting for its deposit can be cancelled too (review of 19 December 2026): the
+  // guest who no longer wants it used to have to ring, or leave the table held until the hold ran
+  // out. Nothing has been paid, so nothing is refunded; changing it still waits for the payment.
+  const canCancel =
+    (booking.status === 'confirmed' || booking.status === 'pending_payment') &&
+    now.getTime() < startAt.getTime() &&
+    !eventLinked
 
   const assignment = await findTableAssignment(supabase, booking.id)
 
@@ -468,7 +474,7 @@ export async function getGuestCancellationRefundNotice(
   tableBookingId: string
 ): Promise<string> {
   const { data, error } = await supabase.from('table_bookings')
-    .select('booking_type, deposit_refund_cutoff_days')
+    .select('booking_type, deposit_refund_cutoff_days, status, paypal_deposit_capture_id')
     .eq('id', tableBookingId)
     .maybeSingle()
 
@@ -479,6 +485,10 @@ export async function getGuestCancellationRefundNotice(
       })
     }
     return 'If you paid a deposit, call us and we will sort it out with you.'
+  }
+
+  if (data.status === 'pending_payment' && !data.paypal_deposit_capture_id) {
+    return 'Your deposit has not been paid, so there is nothing to refund. Cancelling releases your table.'
   }
 
   const cutoff = Number(data.deposit_refund_cutoff_days)
@@ -537,7 +547,10 @@ export async function updateTableBookingByRawToken(
     }
   }
 
-  if (preview.status !== 'confirmed') {
+  // A booking waiting for its deposit may be cancelled, never changed: a change is priced and
+  // checked against the deposit that has not been paid yet.
+  const awaitingDeposit = preview.status === 'pending_payment'
+  if (preview.status !== 'confirmed' && !(awaitingDeposit && input.action === 'cancel')) {
     return {
       state: 'blocked',
       reason: 'booking_not_confirmed'
@@ -575,8 +588,13 @@ export async function updateTableBookingByRawToken(
   if (input.action === 'cancel') {
     const nowIso = new Date().toISOString()
 
-    const { data: cancelledBooking, error: cancelError } = await supabase.from('table_bookings')
+    let cancelQuery = supabase.from('table_bookings')
       .update({
+        // An unpaid hold ends now. paypal_deposit_order_id is deliberately KEPT, as on every other
+        // cancel path: it is the only pointer to the PayPal order, so a guest who paid at the same
+        // moment is found by the reconciliation sweep, which records the capture and refunds a
+        // cancelled booking in full (BK-047). An order nobody approves simply lapses at PayPal.
+        ...(awaitingDeposit ? { hold_expires_at: null } : {}),
         status: 'cancelled',
         cancelled_at: nowIso,
         cancelled_by: 'guest',
@@ -590,7 +608,13 @@ export async function updateTableBookingByRawToken(
         special_requirements: cleanNotes ?? preview.special_requirements ?? null
       })
       .eq('id', bookingId)
-      .eq('status', 'confirmed')
+      .eq('status', awaitingDeposit ? 'pending_payment' : 'confirmed')
+    if (awaitingDeposit) {
+      // A capture recorded since the page loaded makes this a paid booking, cancelled through the
+      // confirmed path with its refund terms; the guest is asked to try again.
+      cancelQuery = cancelQuery.is('paypal_deposit_capture_id', null)
+    }
+    const { data: cancelledBooking, error: cancelError } = await cancelQuery
       .select('id, booking_reference, booking_date')
       .maybeSingle()
 
@@ -611,7 +635,8 @@ export async function updateTableBookingByRawToken(
         tableBookingId: bookingId,
         eventType: 'table_booking_cancelled',
         metadata: {
-          cancelled_by: 'guest'
+          cancelled_by: 'guest',
+          ...(awaitingDeposit ? { deposit_unpaid: true } : {})
         }
       })
     } catch (analyticsError) {

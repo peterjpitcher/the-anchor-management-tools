@@ -136,6 +136,15 @@ const REJECTION_MESSAGES: Record<DepositRejectionCode, string> = {
   invalid_diner_count: 'The number having the seasonal menu must be between one and the party size.',
 }
 
+/**
+ * The plain-words reason for a rejection code, for an answer that came from the database's
+ * resolve_table_booking_deposit (which returns the code only). A code this file does not know, such
+ * as the database's period_not_found, gets a generic sentence rather than nothing.
+ */
+export function depositRejectionMessage(code: string): string {
+  return (REJECTION_MESSAGES as Record<string, string>)[code] ?? 'That booking period cannot be used for this booking.'
+}
+
 function reject(code: DepositRejectionCode): DepositResolution {
   return { ok: false, code, message: REJECTION_MESSAGES[code] }
 }

@@ -23415,6 +23415,19 @@ export type Database = {
           week_start: string
         }[]
       }
+      assign_walk_in_tables_v01: {
+        Args: {
+          p_end_datetime: string
+          p_high_chair_count?: number
+          p_party_size: number
+          p_preferred_table_ids?: string[]
+          p_purpose?: string
+          p_requires_accessible_table?: boolean
+          p_start_datetime: string
+          p_table_booking_id: string
+        }
+        Returns: Json
+      }
       assert_rpc_permission: {
         Args: { p_action: string; p_module: string }
         Returns: undefined
@@ -24322,6 +24335,32 @@ export type Database = {
           p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
           p_party_size: number
           p_pin?: boolean
+          p_requires_accessible_table?: boolean
+          p_source?: string
+          p_sunday_lunch?: boolean
+        }
+        Returns: Json
+      }
+      create_table_booking_staff_v07: {
+        Args: {
+          p_actor_id?: string
+          p_booking_date: string
+          p_booking_period_answer?: boolean
+          p_booking_period_id?: string
+          p_booking_purpose?: string
+          p_booking_time: string
+          p_bypass_cutoff?: boolean
+          p_bypass_pacing?: boolean
+          p_channel?: string
+          p_customer_id: string
+          p_deposit_waived?: boolean
+          p_high_chair_count?: number
+          p_notes?: string
+          p_outside_seating?: boolean
+          p_overrides?: Database["public"]["CompositeTypes"]["table_allocation_overrides"]
+          p_party_size: number
+          p_pin?: boolean
+          p_preferred_table_ids?: string[]
           p_requires_accessible_table?: boolean
           p_source?: string
           p_sunday_lunch?: boolean
@@ -26247,6 +26286,19 @@ export type Database = {
           note_id: string
           operation: string
         }[]
+      }
+      reschedule_table_booking_v07: {
+        Args: {
+          p_actor_id?: string
+          p_booking_date: string
+          p_booking_time: string
+          p_bypass_cutoff?: boolean
+          p_bypass_pacing?: boolean
+          p_duration_minutes: number
+          p_start_datetime: string
+          p_table_booking_id: string
+        }
+        Returns: Json
       }
       reserve_high_chairs: {
         Args: {
