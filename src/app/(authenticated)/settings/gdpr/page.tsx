@@ -14,6 +14,8 @@ export default function GDPRSettingsPage() {
   const [isPreviewing, setIsPreviewing] = useState(false)
   const [erasurePreview, setErasurePreview] = useState<ErasurePreview | null>(null)
   const [confirmIdentifier, setConfirmIdentifier] = useState('')
+  // The identifier the preview was made for: confirmation and erasure use this, never the live box.
+  const [previewedIdentifier, setPreviewedIdentifier] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
 
   const downloadJson = (data: string, fileName: string, mimeType: string | undefined) => {
@@ -95,6 +97,7 @@ export default function GDPRSettingsPage() {
         toast.error(result.error)
         return
       }
+      setPreviewedIdentifier(identifier)
       setErasurePreview(result.preview)
       setConfirmIdentifier('')
       setShowDeleteConfirm(true)
@@ -106,7 +109,8 @@ export default function GDPRSettingsPage() {
   }
 
   const confirmationMatches =
-    confirmIdentifier.trim().toLowerCase() === erasureIdentifier.trim().toLowerCase() &&
+    previewedIdentifier !== '' &&
+    confirmIdentifier.trim().toLowerCase() === previewedIdentifier.toLowerCase() &&
     confirmIdentifier.trim() !== ''
 
   // Step two: erase, only once the identifier has been typed again.
@@ -118,7 +122,7 @@ export default function GDPRSettingsPage() {
 
     setIsDeleting(true)
     try {
-      const result = await deleteUserData(erasureIdentifier.trim())
+      const result = await deleteUserData(previewedIdentifier)
 
       if (result.error) {
         toast.error(result.error)
@@ -130,6 +134,7 @@ export default function GDPRSettingsPage() {
         setShowDeleteConfirm(false)
         setErasurePreview(null)
         setConfirmIdentifier('')
+        setPreviewedIdentifier('')
         setErasureIdentifier('')
       }
     } catch (error) {
