@@ -289,7 +289,7 @@ export async function POST(request: NextRequest) {
         typeof replayPayload?.meta?.status_code === 'number'
           ? replayPayload.meta.status_code
           : 201
-      return createApiResponse(replayPayload, replayStatus)
+      return createApiResponse(replayPayload, replayStatus, {}, 'POST')
     }
 
     if (idempotencyState.state === 'in_progress') {
@@ -713,7 +713,7 @@ export async function POST(request: NextRequest) {
       // finally release the claim instead of storing the refusal (BK-189).
       if (isRefusalWithNothingSaved(resolvedState, resolvedReason)) {
         mutationCommitted = false
-        return createApiResponse(responsePayload, responseStatus)
+        return createApiResponse(responsePayload, responseStatus, {}, 'POST')
       }
 
       try {
@@ -740,7 +740,7 @@ export async function POST(request: NextRequest) {
         })
       }
 
-      return createApiResponse(responsePayload, responseStatus)
+      return createApiResponse(responsePayload, responseStatus, {}, 'POST')
     } finally {
       if (claimHeld && !mutationCommitted) {
         try {
