@@ -16,6 +16,7 @@ import { InvoiceService, CreateInvoiceSchema } from '@/services/invoices'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { isInvoiceStatusTransitionAllowed } from '@/lib/status-transitions'
 import { isOnOrAfter, parseLineItems } from '@/lib/invoices/line-item-validation'
+import { countOjRowsHeldByRunsForInvoice, releaseOjRowsHeldByRunsForVoidedInvoice } from '@/lib/oj-projects/void-release'
 import { resolveInvoiceGreetingName } from '@/lib/invoices/greeting'
 import {
   resolveReceiptRecipients,
@@ -139,6 +140,13 @@ async function reverseLinkedOjRowsForVoid(invoiceId: string) {
   if (recurringError) {
     console.error('[Invoices] Failed to reverse linked OJ recurring charges after invoice void:', recurringError)
     return { error: recurringError.message || 'Failed to reverse linked OJ recurring charges after invoice void' }
+  }
+
+  // A cron-made draft holds its rows by billing_run_id, not invoice_id.
+  const runRelease = await releaseOjRowsHeldByRunsForVoidedInvoice(admin, invoiceId)
+  if ('error' in runRelease) {
+    console.error('[Invoices] Failed to release OJ rows held by billing run after invoice void:', runRelease.error)
+    return { error: runRelease.error }
   }
 
   return { success: true as const }
@@ -831,7 +839,11 @@ export async function voidInvoice(
       return { error: recurringError.message || 'Failed to check linked OJ Projects recurring charges' }
     }
 
-    const linkedCount = (entryCount ?? 0) + (recurringCount ?? 0)
+    // A cron-made draft holds its rows by billing_run_id, not invoice_id.
+    const runHeld = await countOjRowsHeldByRunsForInvoice(adminClient, invoiceId)
+    if ('error' in runHeld) return { error: runHeld.error }
+
+    const linkedCount = (entryCount ?? 0) + (recurringCount ?? 0) + runHeld.count
     if (linkedCount > 0) {
       // Reversing OJ entries requires oj_projects manage permission
       const hasOjPermission = await checkUserPermission('oj_projects', 'manage')

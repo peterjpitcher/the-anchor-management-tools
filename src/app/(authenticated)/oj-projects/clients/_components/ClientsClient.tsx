@@ -37,7 +37,7 @@ import {
 import { Icon } from '@/ds/icons'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { getClientBalance } from '@/app/actions/oj-projects/client-balance'
-import { getClientStatement, sendStatementEmail } from '@/app/actions/oj-projects/client-statement'
+import { getClientStatement, getStatementRecipients, sendStatementEmail } from '@/app/actions/oj-projects/client-statement'
 import { getWorkRecord, type WorkRecordData } from '@/app/actions/oj-projects/work-record'
 import {
   createRecurringCharge,
@@ -271,6 +271,7 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
   const [workRecord, setWorkRecord] = useState<WorkRecordData | null>(null)
   const [loadingWorkRecord, setLoadingWorkRecord] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
+  const [statementConfirm, setStatementConfirm] = useState<{ to: string; cc: string[] } | null>(null)
 
   // Next-invoice preview state
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -401,7 +402,20 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
       const res = await deleteOJClient(fd)
       if (res.error) throw new Error(res.error)
 
-      toast.success(res.action === 'deactivate' ? 'Client deactivated' : 'Client deleted')
+      if (res.action === 'deactivate') {
+        const summary = res.deactivation
+        const parts: string[] = ['Client deactivated']
+        if (summary?.endedChargeCount) {
+          parts.push(`${summary.endedChargeCount} recurring charge${summary.endedChargeCount === 1 ? '' : 's'} ended`)
+        }
+        if (summary?.unbilledEntryCount) {
+          parts.push(`${summary.unbilledEntryCount} unbilled entr${summary.unbilledEntryCount === 1 ? 'y' : 'ies'} will not be billed while the client is inactive`)
+        }
+        toast.success(parts.join('. '))
+        if (summary?.error) toast.error(`The client was deactivated, but its recurring charges could not all be ended: ${summary.error}`)
+      } else {
+        toast.success('Client deleted')
+      }
       if (drawerVendor?.id === deleteClientId) setDrawerVendor(null)
       setDeleteClientId(null)
       await reloadClients()
@@ -636,6 +650,29 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
     }
   }
 
+  // Emailing a statement puts the client's account in front of the client, so
+  // it is never one click: this looks up who it would go to and asks first.
+  async function requestSendStatement(): Promise<void> {
+    if (!drawerVendor || !statementFrom || !statementTo) return
+    setSendingEmail(true)
+    try {
+      const res = await getStatementRecipients(drawerVendor.id)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (!res.to) {
+        toast.error('No billing email configured for this client')
+        return
+      }
+      setStatementConfirm({ to: res.to, cc: res.cc ?? [] })
+    } catch {
+      toast.error('Failed to look up the statement recipient')
+    } finally {
+      setSendingEmail(false)
+    }
+  }
+
   async function handleSendStatement(): Promise<void> {
     if (!drawerVendor || !statementFrom || !statementTo) return
     setSendingEmail(true)
@@ -650,6 +687,7 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
       toast.error('Failed to send statement')
     } finally {
       setSendingEmail(false)
+      setStatementConfirm(null)
     }
   }
 
@@ -1168,8 +1206,9 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={handleSendStatement}
+                  onClick={requestSendStatement}
                   loading={sendingEmail}
+                  disabled={!statementFrom || !statementTo}
                 >
                   Email Statement
                 </Button>
@@ -1603,11 +1642,28 @@ export function ClientsClient({ initialClients, loadError }: ClientsClientProps)
       />
 
       <ConfirmDialog
+        open={!!statementConfirm}
+        onClose={() => setStatementConfirm(null)}
+        onConfirm={handleSendStatement}
+        title="Email statement"
+        message={statementConfirm ? (
+          <>
+            Email the account statement for {drawerVendor?.name ?? 'this client'} covering{' '}
+            {formatDateDdMmmmYyyy(statementFrom)} to {formatDateDdMmmmYyyy(statementTo)} to{' '}
+            <strong>{statementConfirm.to}</strong>
+            {statementConfirm.cc.length > 0 ? <> (copy to {statementConfirm.cc.join(', ')})</> : null}?
+          </>
+        ) : undefined}
+        confirmLabel="Send statement"
+        loading={sendingEmail}
+      />
+
+      <ConfirmDialog
         open={!!deleteClientId}
         onClose={() => setDeleteClientId(null)}
         onConfirm={handleDeleteClient}
         title="Delete Client"
-        message="Delete this client? A client with projects or invoices is deactivated instead of permanently deleted."
+        message="Delete this client? A client with projects or invoices is deactivated instead of permanently deleted. A deactivated client is no longer billed: its recurring charges are ended and any months they queued but never invoiced are removed."
         confirmLabel="Delete"
         tone="danger"
       />

@@ -3,6 +3,9 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { getClientStatement } from '@/app/actions/oj-projects/client-statement'
 import { generateStatementPDF } from '@/lib/oj-statement'
 
+export const runtime = 'nodejs'
+export const maxDuration = 60
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const hasPermission = await checkUserPermission('oj_projects', 'view')
   if (!hasPermission) {

@@ -34,6 +34,12 @@ vi.mock('@/lib/errors', () => ({
   getErrorMessage: vi.fn((e: unknown) => (e as Error)?.message || String(e)),
 }))
 
+// Billing-run holds are covered in src/lib/oj-projects/__tests__/void-release.test.ts.
+vi.mock('@/lib/oj-projects/void-release', () => ({
+  countOjRowsHeldByRunsForInvoice: vi.fn().mockResolvedValue({ count: 0 }),
+  releaseOjRowsHeldByRunsForVoidedInvoice: vi.fn().mockResolvedValue({ success: true }),
+}))
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
   revalidateTag: vi.fn(),
