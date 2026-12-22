@@ -2,8 +2,8 @@
 
 Four issues raised by the owner. Two repos in scope:
 
-- AMS: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools` (main `2a9e36ed`)
-- Website: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub` (main `6c1b1e1c`)
+- AMS: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools` (main `2a9e36ed`)
+- Website: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub` (main `6c1b1e1c`)
 
 Everything below was checked against the live production database
 (`tfcasgxopxegwrabvwat`) and the real source. No code has been changed.

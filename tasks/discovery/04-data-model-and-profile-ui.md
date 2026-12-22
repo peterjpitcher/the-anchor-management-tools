@@ -147,7 +147,7 @@ Related view `customer_messaging_health` aggregates SMS delivery stats per custo
 
 ## (d) What the Customer Profile Currently Displays
 
-**Page:** `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/customers/[id]/page.tsx` — single `'use client'` component (~53 KB), no separate `*Client.tsx`.
+**Page:** `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/customers/[id]/page.tsx` — single `'use client'` component (~53 KB), no separate `*Client.tsx`.
 
 - **SMS shown? YES.** `loadMessages()` (page.tsx:257-285) calls server action `getCustomerMessages(customerId)` (page.tsx:262).
   - Action chain: `customerSmsActions.getCustomerMessages` (`src/app/actions/customerSmsActions.ts:86`) → `MessageService.getCustomerMessages` (`src/services/messages.ts:213-220`) which runs `from('messages').select('*').eq('customer_id', customerId).order('created_at')`.

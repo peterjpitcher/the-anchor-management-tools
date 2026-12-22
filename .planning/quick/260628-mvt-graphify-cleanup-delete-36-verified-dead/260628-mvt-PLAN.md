@@ -120,7 +120,7 @@ Branch is fixed: fix/remove-dead-sendotpmessage (already checked out). All 3 com
 Commit on the current branch: `chore(quick-260628-mvt): remove 36 graph-verified dead files (+ cascaded command-center orphans)`
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && bash -c 'rc=0; while IFS= read -r f; do [ -z "$f" ] && continue; if [ -e "$f" ]; then echo "STILL EXISTS: $f"; rc=1; fi; done < graphify-out/sweep/confirmed_dead.txt; npx tsc --noEmit && echo "TSC_CLEAN" || rc=1; exit $rc'</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && bash -c 'rc=0; while IFS= read -r f; do [ -z "$f" ] && continue; if [ -e "$f" ]; then echo "STILL EXISTS: $f"; rc=1; fi; done < graphify-out/sweep/confirmed_dead.txt; npx tsc --noEmit && echo "TSC_CLEAN" || rc=1; exit $rc'</automated>
   </verify>
   <done>All 36 listed files are gone; no command-center file remains orphaned; `npx tsc --noEmit` is clean; deletions committed.</done>
 </task>
@@ -137,7 +137,7 @@ Commit on the current branch: `chore(quick-260628-mvt): remove 36 graph-verified
 Commit on the current branch: `refactor(quick-260628-mvt): drop dead service methods + abandoned events command-center loader`
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && bash -c 'rc=0; grep -rn "toggleSmsOptIn\|toggleWhatsAppOptIn" src/services/customers.ts tests/services/mutation-race-guards.test.ts && { echo "DEAD REFS REMAIN"; rc=1; }; grep -n "static async persistOverdueInvoices" src/services/invoices.ts && { echo "persistOverdueInvoices REMAINS"; rc=1; }; grep -n "function getEventsCommandCenterData" "src/app/(authenticated)/events/get-events-command-center.ts" 2>/dev/null && { echo "loader REMAINS"; rc=1; }; npx tsc --noEmit && echo "TSC_CLEAN" || rc=1; exit $rc'</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && bash -c 'rc=0; grep -rn "toggleSmsOptIn\|toggleWhatsAppOptIn" src/services/customers.ts tests/services/mutation-race-guards.test.ts && { echo "DEAD REFS REMAIN"; rc=1; }; grep -n "static async persistOverdueInvoices" src/services/invoices.ts && { echo "persistOverdueInvoices REMAINS"; rc=1; }; grep -n "function getEventsCommandCenterData" "src/app/(authenticated)/events/get-events-command-center.ts" 2>/dev/null && { echo "loader REMAINS"; rc=1; }; npx tsc --noEmit && echo "TSC_CLEAN" || rc=1; exit $rc'</automated>
   </verify>
   <done>toggleSmsOptIn/toggleWhatsAppOptIn, persistOverdueInvoices, and getEventsCommandCenterData are gone; their tests removed; EventOverview/EventsOverviewResult still resolve in adapters.ts; tsc clean; committed.</done>
 </task>
@@ -154,7 +154,7 @@ Do NOT edit historical QA packs under tasks/codex-qa-review/ or old plans/specs 
 Commit on the current branch: `docs(quick-260628-mvt): ratify large-group deposit threshold at 10+ (align CLAUDE.md + audit F1)`
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && bash -c 'rc=0; grep -q "groups of 10 or more" CLAUDE.md || { echo "CLAUDE.md not updated"; rc=1; }; grep -q "groups of 10+" tasks/handoff-prompt.md || { echo "handoff not updated"; rc=1; }; grep -q "Resolved 2026-06-28" docs/audits/2026-06-10-application-review.md || { echo "audit F1 not updated"; rc=1; }; grep -q "groups of 7 or more" CLAUDE.md && { echo "old 7+ wording remains in CLAUDE.md"; rc=1; }; exit $rc'</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && bash -c 'rc=0; grep -q "groups of 10 or more" CLAUDE.md || { echo "CLAUDE.md not updated"; rc=1; }; grep -q "groups of 10+" tasks/handoff-prompt.md || { echo "handoff not updated"; rc=1; }; grep -q "Resolved 2026-06-28" docs/audits/2026-06-10-application-review.md || { echo "audit F1 not updated"; rc=1; }; grep -q "groups of 7 or more" CLAUDE.md && { echo "old 7+ wording remains in CLAUDE.md"; rc=1; }; exit $rc'</automated>
   </verify>
   <done>CLAUDE.md and tasks/handoff-prompt.md say 10+; audit F1 has the resolution note appended; no 7+ deposit wording remains in those three files; committed.</done>
 </task>

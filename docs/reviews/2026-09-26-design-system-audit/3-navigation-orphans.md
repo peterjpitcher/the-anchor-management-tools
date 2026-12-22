@@ -1,6 +1,6 @@
 # Audit 3: navigation and orphaned pages
 
-Read-only audit of `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`, main at b9ba0df2, 26 Sep 2026. No repo file was changed. All paths below are relative to the repo root unless absolute. "Inbound" means a `href`, `Link`, `LinkButton`, `router.push/replace`, server `redirect`, nav config entry or email/SMS URL builder anywhere in `src/` (tests, `revalidatePath` and pathname matchers excluded). Nothing here was run in a browser; everything is from code.
+Read-only audit of `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`, main at b9ba0df2, 26 Sep 2026. No repo file was changed. All paths below are relative to the repo root unless absolute. "Inbound" means a `href`, `Link`, `LinkButton`, `router.push/replace`, server `redirect`, nav config entry or email/SMS URL builder anywhere in `src/` (tests, `revalidatePath` and pathname matchers excluded). Nothing here was run in a browser; everything is from code.
 
 ## Headline numbers
 

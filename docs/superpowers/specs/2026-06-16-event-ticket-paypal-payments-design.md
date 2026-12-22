@@ -4,8 +4,8 @@ Date: 2026-06-16
 
 Repos covered:
 
-- Management app: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`
-- Public website: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`
+- Management app: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`
+- Public website: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`
 
 ## Goal
 
@@ -109,7 +109,7 @@ This means:
 - Remove Stripe checkout creation from `src/lib/events/event-payments.ts`.
 - Replace `src/app/g/[token]/event-payment/checkout/route.ts` so it no longer creates a Stripe checkout session.
 - Remove Stripe wording from event payment pages, customer copy, staff UI, analytics labels, tests, comments, docs, and feature flags.
-- Remove Stripe payment heuristics from `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/event-booking-experience.ts` and `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/event-booking-copy.ts`.
+- Remove Stripe payment heuristics from `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/event-booking-experience.ts` and `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/event-booking-copy.ts`.
 - Stop new event-ticket Stripe refunds from being created. Keep historic event-ticket Stripe payments displayable and refundable as described below.
 - Remove event-ticket Stripe reporting labels for new payments. Keep a historic Stripe label for old rows if old paid rows exist.
 - Audit old pending event payment links before launch. Migrate them to PayPal links or let them expire before Stripe routes are removed.
@@ -565,8 +565,8 @@ Rules:
 
 Add:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-bookings/paypal/create-order/route.ts`
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-bookings/paypal/capture-order/route.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-bookings/paypal/create-order/route.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-bookings/paypal/capture-order/route.ts`
 
 Create order route:
 
@@ -588,11 +588,11 @@ Capture route:
 
 Add:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/components/features/EventBooking/PayPalEventPaymentSection.tsx`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/components/features/EventBooking/PayPalEventPaymentSection.tsx`
 
 Base it on:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/components/features/TableBooking/PayPalDepositSection.tsx`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/components/features/TableBooking/PayPalDepositSection.tsx`
 
 Props:
 
@@ -620,7 +620,7 @@ Behaviour:
 
 Update:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/components/features/EventBooking/ManagementEventBookingForm.tsx`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/components/features/EventBooking/ManagementEventBookingForm.tsx`
 
 Changes:
 
@@ -638,8 +638,8 @@ Changes:
 
 Update:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/event-booking-experience.ts`
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/event-booking-copy.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/event-booking-experience.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/event-booking-copy.ts`
 
 Copy direction:
 
@@ -653,9 +653,9 @@ Also remove Stripe-specific matching from payment heuristics and replace with pr
 
 Update or add:
 
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/tests/unit/ManagementEventBookingForm.test.tsx`
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-bookings/paypal/create-order/__tests__/route.test.ts`
-- `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-bookings/paypal/capture-order/__tests__/route.test.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/tests/unit/ManagementEventBookingForm.test.tsx`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-bookings/paypal/create-order/__tests__/route.test.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-bookings/paypal/capture-order/__tests__/route.test.ts`
 
 Test cases:
 

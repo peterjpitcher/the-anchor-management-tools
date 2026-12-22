@@ -6,7 +6,7 @@ Reference material (route map, public path list, API surface, cron inventory, en
 
 ## What this is
 
-The live staff and admin app for The Anchor (Stanwell Moor) and Orange Jelly at `https://management.orangejelly.co.uk`. Its Supabase database is the sole source of truth for bookings, customers, employees, rota, payroll, invoices, receipts and messaging. Real customers, real SMS, real money: every send, cron and migration touches production. The public website (`/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`) has no database of its own and reads this app's API with an API key.
+The live staff and admin app for The Anchor (Stanwell Moor) and Orange Jelly at `https://management.orangejelly.co.uk`. Its Supabase database is the sole source of truth for bookings, customers, employees, rota, payroll, invoices, receipts and messaging. Real customers, real SMS, real money: every send, cron and migration touches production. The public website (`/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`) has no database of its own and reads this app's API with an API key.
 
 ## Stack: deviations from the workspace default
 

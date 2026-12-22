@@ -181,7 +181,7 @@ Not in scope for the fix PR.
 
 ### 3.2 Current data flow (as-is)
 
-**Website side** — `OJ-The-Anchor.pub/app/api/table-bookings/route.ts`
+**Website side** — `theAnchorPub/app/api/table-bookings/route.ts`
 
 1. Sunday lunch form (`components/features/TableBooking/SundayLunchBookingForm.tsx:475-492`) POSTs:
    ```ts
@@ -206,7 +206,7 @@ Not in scope for the fix PR.
    ```
 5. Blob is forwarded as `notes` to the management API.
 
-**Management side** — `OJ-AnchorManagementTools/src/app/api/table-bookings/route.ts`
+**Management side** — `anchorManagementTools/src/app/api/table-bookings/route.ts`
 
 6. Zod schema (line 40-56) accepts `notes?: string` but has **no field** for structured pre-order items.
 7. `ensureCustomerForPhone` is called (line 216) with `firstName: payload.first_name, lastName: payload.last_name, email: payload.email`. Because the website proxy dropped these, they arrive as `undefined` — the customer row gets a phone only (or keeps its existing values if the customer already exists).

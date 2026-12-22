@@ -10,10 +10,10 @@ Dates and amounts already attached to an invoice are protected. A proposed end b
 
 - Target: the-anchor-management-tools, **tfcasgxopxegwrabvwat**, matching `supabase/.temp/project-ref` and the connected production project.
 - Migration name: `oj_recurring_charge_end_date`.
-- Exact SQL: [20261004105351_oj_recurring_charge_end_date.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql).
+- Exact SQL: [20261004105351_oj_recurring_charge_end_date.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql).
 - SHA-256: `c6486cfdecb20f1d5b9e3ccdb294d9b2d53ccb213b93e732f803fe55d3069afe`.
 - Latest production migration checked at discovery: `20261002061500_receipts_no_receipt_count_after_lock`. Recheck history immediately before applying.
-- Rollback SQL: [rollback.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tasks/fix-function/2026-10-04-final-recurring-charge/rollback.sql).
+- Rollback SQL: [rollback.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tasks/fix-function/2026-10-04-final-recurring-charge/rollback.sql).
 
 The production application must use the verified Supabase migration tool after owner approval of this project, this checksum and this rollback plan. This packet also covers packaging only the listed feature files onto current main, pushing and merging that change, deploying it and verifying the resulting Vercel deployment. It does not authorise ending Barons' charge or any other real charge, or sending invoices manually.
 
@@ -53,23 +53,23 @@ Before first use, revert the app change first and apply the linked rollback SQL.
 
 ## Files changed
 
-- [src/app/(authenticated)/oj-projects/clients/_components/ClientsClient.tsx](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/ClientsClient.tsx)
-- [src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.tsx](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.tsx)
-- [src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.test.tsx](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.test.tsx)
-- [src/app/actions/oj-projects/recurring-charges.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/oj-projects/recurring-charges.ts)
-- [src/app/actions/oj-projects/__tests__/recurring-charge-end.test.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/oj-projects/__tests__/recurring-charge-end.test.ts)
-- [src/app/actions/oj-projects/invoice-reissue.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/oj-projects/invoice-reissue.ts)
-- [src/app/actions/oj-projects/__tests__/invoice-reissue.test.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/oj-projects/__tests__/invoice-reissue.test.ts)
-- [src/app/api/cron/oj-projects-billing/route.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/cron/oj-projects-billing/route.ts)
-- [src/lib/oj-projects/recurring-proration.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/oj-projects/recurring-proration.ts)
-- [src/lib/oj-projects/__tests__/recurring-proration.test.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/oj-projects/__tests__/recurring-proration.test.ts)
-- [src/types/database.generated.ts](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/types/database.generated.ts)
-- [supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql)
-- [tests/integration/oj-recurring-charge-end/README.md](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tests/integration/oj-recurring-charge-end/README.md)
-- [tests/integration/oj-recurring-charge-end/assertions.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tests/integration/oj-recurring-charge-end/assertions.sql)
-- [tests/integration/oj-recurring-charge-end/concurrency.py](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tests/integration/oj-recurring-charge-end/concurrency.py)
-- [tests/integration/oj-recurring-charge-end/reissue-smoke.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tests/integration/oj-recurring-charge-end/reissue-smoke.sql)
-- [tests/integration/oj-recurring-charge-end/schema.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tests/integration/oj-recurring-charge-end/schema.sql)
+- [src/app/(authenticated)/oj-projects/clients/_components/ClientsClient.tsx](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/ClientsClient.tsx)
+- [src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.tsx](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.tsx)
+- [src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.test.tsx](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/oj-projects/clients/_components/EndRecurringChargeModal.test.tsx)
+- [src/app/actions/oj-projects/recurring-charges.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/oj-projects/recurring-charges.ts)
+- [src/app/actions/oj-projects/__tests__/recurring-charge-end.test.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/oj-projects/__tests__/recurring-charge-end.test.ts)
+- [src/app/actions/oj-projects/invoice-reissue.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/oj-projects/invoice-reissue.ts)
+- [src/app/actions/oj-projects/__tests__/invoice-reissue.test.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/oj-projects/__tests__/invoice-reissue.test.ts)
+- [src/app/api/cron/oj-projects-billing/route.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/cron/oj-projects-billing/route.ts)
+- [src/lib/oj-projects/recurring-proration.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/oj-projects/recurring-proration.ts)
+- [src/lib/oj-projects/__tests__/recurring-proration.test.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/oj-projects/__tests__/recurring-proration.test.ts)
+- [src/types/database.generated.ts](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/types/database.generated.ts)
+- [supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/supabase/migrations/20261004105351_oj_recurring_charge_end_date.sql)
+- [tests/integration/oj-recurring-charge-end/README.md](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tests/integration/oj-recurring-charge-end/README.md)
+- [tests/integration/oj-recurring-charge-end/assertions.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tests/integration/oj-recurring-charge-end/assertions.sql)
+- [tests/integration/oj-recurring-charge-end/concurrency.py](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tests/integration/oj-recurring-charge-end/concurrency.py)
+- [tests/integration/oj-recurring-charge-end/reissue-smoke.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tests/integration/oj-recurring-charge-end/reissue-smoke.sql)
+- [tests/integration/oj-recurring-charge-end/schema.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tests/integration/oj-recurring-charge-end/schema.sql)
 
 Run artefacts are confined to `tasks/fix-function/2026-10-04-final-recurring-charge`: baseline, discovery, findings, plan, this packet and rollback.
 

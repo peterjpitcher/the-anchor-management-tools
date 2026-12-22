@@ -671,7 +671,7 @@ changes if you answer differently.
    bucket (268 objects) has select, insert, update and delete policies whose only condition is the
    bucket name, so any login, including the 12 staff portal logins and the FOH iPad, can read, change
    or delete CVs.
-2. **The website says "All staff Level 2 qualified"** (`OJ-The-Anchor.pub/docs/SSOT.md:989`), but no
+2. **The website says "All staff Level 2 qualified"** (`theAnchorPub/docs/SSOT.md:989`), but no
    certificate is held in the app (0 of 290 staff files).
 3. **Facts that disagree and must be settled before the matching course:** accepted proof of age
    (the event sheet says passport or photocard licence; the drafted Challenge 25 policy adds PASS

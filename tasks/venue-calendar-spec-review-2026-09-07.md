@@ -22,7 +22,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: factual error, data integrity | Confirmed | Sections 5.4, 10 test 4c**
 
-**Description and evidence:** The specification says a complete row is recorded before deletion. [deleteCalendarNote](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/calendar-notes.ts:535) deletes first, then attempts the audit write. [AuditService](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/services/audit.ts:59) logs and swallows audit failures. The selected preimage omits `created_by`, `updated_by` and `generated_context`.
+**Description and evidence:** The specification says a complete row is recorded before deletion. [deleteCalendarNote](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/calendar-notes.ts:535) deletes first, then attempts the audit write. [AuditService](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/services/audit.ts:59) logs and swallows audit failures. The selected preimage omits `created_by`, `updated_by` and `generated_context`.
 
 **Rationale and impact:** A successful hard delete is not guaranteed to leave a reconstructable audit record. This matters when extending deletion to more users. Merely moving a best-effort log before the delete would still not provide atomic recovery.
 
@@ -34,7 +34,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: contradiction, authorisation | Confirmed | Sections 5.2, 11**
 
-**Description and evidence:** Section 5.2 retains AI generation at `settings:manage`; rollout says to loosen all five action gates. There are four non-AI operations. The [settings manager](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/settings/calendar-notes/CalendarNotesManager.tsx:320) also renders AI generation without a separate capability prop.
+**Description and evidence:** Section 5.2 retains AI generation at `settings:manage`; rollout says to loosen all five action gates. There are four non-AI operations. The [settings manager](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/settings/calendar-notes/CalendarNotesManager.tsx:320) also renders AI generation without a separate capability prop.
 
 **Rationale and impact:** A literal implementation could grant managers bulk AI generation, expenditure and many Google writes, or show managers a form they cannot use.
 
@@ -46,7 +46,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: architecture, integration | Confirmed incompatibility if implemented literally | Sections 6, 7.3**
 
-**Description and evidence:** The proposal makes the dashboard call the same session-gated actions as `/events`. [loadDashboardSnapshot](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/dashboard/dashboard-data.ts:1676) runs its implementation inside `unstable_cache`. The [session client](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/supabase/server.ts:6) reads cookies. Cookie/header access inside that cache scope is unsupported by [Next.js 15](https://nextjs.org/docs/15/app/api-reference/functions/unstable_cache).
+**Description and evidence:** The proposal makes the dashboard call the same session-gated actions as `/events`. [loadDashboardSnapshot](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/dashboard/dashboard-data.ts:1676) runs its implementation inside `unstable_cache`. The [session client](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/supabase/server.ts:6) reads cookies. Cookie/header access inside that cache scope is unsupported by [Next.js 15](https://nextjs.org/docs/15/app/api-reference/functions/unstable_cache).
 
 **Rationale and impact:** Straight extraction and substitution can fail at runtime. It can also duplicate authentication lookups or undermine user-specific caching. “No caching work needed” overlooks an existing architectural dependency.
 
@@ -58,7 +58,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: missing contract, error handling | Confirmed omission | Sections 7.3, 8, 10**
 
-**Description and evidence:** Returning `[]` for a denied dataset is compatible with a quiet UI, but insufficient to represent an allowed empty result, a failed load, a truncated result and stale retained data. Current [calendar refresh](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/events/_components/EventsClient.tsx:147) updates only successful datasets.
+**Description and evidence:** Returning `[]` for a denied dataset is compatible with a quiet UI, but insufficient to represent an allowed empty result, a failed load, a truncated result and stale retained data. Current [calendar refresh](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/events/_components/EventsClient.tsx:147) updates only successful datasets.
 
 **Rationale and impact:** A failed or newly forbidden dataset can remain visible from an earlier response. An outage can again look like “nothing booked”, precisely the problem D2 identifies.
 
@@ -118,7 +118,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: integration, error handling | Confirmed | Sections 5.4, 5.5, 10 test 4e**
 
-**Description and evidence:** Note actions await sync but discard its result. [The sync helper](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/google-calendar-notes.ts:600) can resolve with `failed` or `skipped`, including queue errors and an operation already in progress. Existing action responses cannot support the requested visible sync failure reliably.
+**Description and evidence:** Note actions await sync but discard its result. [The sync helper](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/google-calendar-notes.ts:600) can resolve with `failed` or `skipped`, including queue errors and an operation already in progress. Existing action responses cannot support the requested visible sync failure reliably.
 
 **Rationale and impact:** Reporting “save failed” after a committed create encourages duplicate notes. Reporting unconditional success conceals stale Google entries. A retry after deletion must retry the queued Google removal, not attempt to delete a missing note again.
 
@@ -130,7 +130,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: functional gap, user journey | Confirmed | D7, Sections 7.4, 8, I1, I2**
 
-**Description and evidence:** The list currently receives the whole dataset without a month anchor and phones force list view in [ScheduleCalendar](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/components/schedule-calendar/ScheduleCalendar.tsx:43). Visible-month counts and a month URL therefore lack a defined meaning on phones. A rolling -90/+180-day range also cuts through the first and last month grids.
+**Description and evidence:** The list currently receives the whole dataset without a month anchor and phones force list view in [ScheduleCalendar](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/components/schedule-calendar/ScheduleCalendar.tsx:43). Visible-month counts and a month URL therefore lack a defined meaning on phones. A rolling -90/+180-day range also cuts through the first and last month grids.
 
 **Rationale and impact:** A shared December link can open an all-upcoming list, or hide a selected past month. Boundary dates can look empty despite never having been loaded.
 
@@ -154,7 +154,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P2 | Type: integration, functional detail | Confirmed omission | D8, I2**
 
-**Description and evidence:** `/events` has outer `calendar|list|board` state in [EventsClient](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/events/_components/EventsClient.tsx:88), and the calendar has inner `month|list`. `?view=list` is ambiguous between the event table and venue schedule.
+**Description and evidence:** `/events` has outer `calendar|list|board` state in [EventsClient](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/events/_components/EventsClient.tsx:88), and the calendar has inner `month|list`. `?view=list` is ambiguous between the event table and venue schedule.
 
 **Rationale and impact:** Shared links, refresh and browser Back/Forward can restore the wrong surface. Independent filter systems can overwrite each other or unrelated query parameters.
 
@@ -166,7 +166,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P2 | Type: performance, completeness | Confirmed | Sections 6, 7.4, D12, D13**
 
-**Description and evidence:** [listCalendarNotes](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/calendar-notes.ts:307) sorts oldest first and limits results to 1,000. Date-unbounded is not row-unbounded. The stated volume table excludes table bookings, rota shifts and event-booking child rows used by the new readers.
+**Description and evidence:** [listCalendarNotes](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/calendar-notes.ts:307) sorts oldest first and limits results to 1,000. Date-unbounded is not row-unbounded. The stated volume table excludes table bookings, rota shifts and event-booking child rows used by the new readers.
 
 **Rationale and impact:** Current small parent-table counts do not prove complete retrieval or acceptable future costs. This repeats D12 when notes grow, and could affect the wider daily-operations interval sooner.
 
@@ -178,7 +178,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: domain correctness, dependency | Confirmed omission | D5, Sections 7.3 to 7.5**
 
-**Description and evidence:** [buildEventBookingStats](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/events/stats.ts:47) excludes reminder-only rows and counts unexpired payment holds. The narrow-reader contract omits booking inputs and a reference time. The [balance helper](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/dashboard/private-booking-balances.ts:60) derives an outstanding value from totals, supplied payments and final-payment state; its result calls that value `total_amount`.
+**Description and evidence:** [buildEventBookingStats](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/events/stats.ts:47) excludes reminder-only rows and counts unexpired payment holds. The narrow-reader contract omits booking inputs and a reference time. The [balance helper](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/dashboard/private-booking-balances.ts:60) derives an outstanding value from totals, supplied payments and final-payment state; its result calls that value `total_amount`.
 
 **Rationale and impact:** Identical helper names do not guarantee identical numbers if loaders select different fields, omit payments, truncate bookings or evaluate holds at different times. The working copy has concurrent payment changes, making an unreviewed extraction especially risky.
 
@@ -190,7 +190,7 @@ Priorities: **P1** must be resolved before implementing the affected slice; **P2
 
 **P1 | Type: functional gap, data contract | Confirmed | D11, Sections 7.3, 7.4, I4**
 
-**Description and evidence:** Dashboard daily operations currently span today to +90 days, using [opsHorizonIso](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/(authenticated)/dashboard/dashboard-data.ts:531). The [list groups](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/components/schedule-calendar/ScheduleCalendarList.tsx:36) derive from entries plus today, not operations dates. Future days containing only covers or shifts have no group.
+**Description and evidence:** Dashboard daily operations currently span today to +90 days, using [opsHorizonIso](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/(authenticated)/dashboard/dashboard-data.ts:531). The [list groups](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/components/schedule-calendar/ScheduleCalendarList.tsx:36) derive from entries plus today, not operations dates. Future days containing only covers or shifts have no group.
 
 **Rationale and impact:** Lifting existing code unchanged still fails dataset parity and hides useful operations information.
 

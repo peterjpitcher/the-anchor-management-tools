@@ -76,13 +76,13 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Recommended action:** Use attempt identifiers, immutable attempt paths and conditional completion tied to the current claim. Define provider timeout, storage timeout, lease expiry and takeover separately. Record uncertain outcomes explicitly and require a budget-aware retry decision. Do not claim exactly-once external charging without documented provider support. Separate automatic transport attempts from deliberate Regenerate revisions so the cap of two does not disable normal iteration.
 
-**Code evidence:** The [voucher renderer](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/vouchers/batches/[id]/render/route.ts:30) uses a ten-minute stale threshold, attempt-count comparisons and immutable attempt filenames. The proposed claim is an adaptation, not an exact copy of a proven image-generation workflow.
+**Code evidence:** The [voucher renderer](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/vouchers/batches/[id]/render/route.ts:30) uses a ten-minute stale threshold, attempt-count comparisons and immutable attempt filenames. The proposed claim is an adaptation, not an exact copy of a proven image-generation workflow.
 
 ### F06. Publication has no resumable transaction contract
 
 **Priority/type:** P1, functional/data integrity. **Evidence:** confirmed specification gap and code behaviour. **Sections:** 5, 6.4, 10, 12.
 
-**Description and rationale:** The existing [confirmation action](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/event-image-variants.ts:165) updates one variant and its cache columns, then deletes its previous owned object. It does not commit all five variants together. The spec explicitly allows partial success but stores no per-variant publication outcome, expected previous version or completion record.
+**Description and rationale:** The existing [confirmation action](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/event-image-variants.ts:165) updates one variant and its cache columns, then deletes its previous owned object. It does not commit all five variants together. The spec explicitly allows partial success but stores no per-variant publication outcome, expected previous version or completion record.
 
 **Impact:** A timeout after three successes leaves mixed live artwork and a run that cannot reliably say what to retry. Repeated confirmation or manual uploads during publication can overwrite newer work. Discard after partial publication cannot restore the original artwork.
 
@@ -102,7 +102,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Priority/type:** P1, functional/content accuracy. **Evidence:** confirmed gap. **Sections:** 4.4, 5, 12.
 
-**Description and rationale:** The source square may disagree with the event record or already contain logos, QR codes and extra copy. “Price or Free” does not cover an unknown price. Existing [event content code](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/event-content.ts:655) distinguishes `is_free` from a missing numeric price. Doors, start, end, last entry, ticket conditions and long titles also need rules.
+**Description and rationale:** The source square may disagree with the event record or already contain logos, QR codes and extra copy. “Price or Free” does not cover an unknown price. Existing [event content code](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/event-content.ts:655) distinguishes `is_free` from a missing numeric price. Doors, start, end, last entry, ticket conditions and long titles also need rules.
 
 **Impact:** Wrong prices or dates can be faithfully reproduced across all variants; duplicate branding or competing QR codes can survive generation.
 
@@ -122,7 +122,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Priority/type:** P1, financial correctness. **Evidence:** confirmed contradiction. **Sections:** 6, 9.1, 10, 12.
 
-**Description and rationale:** Usage is token information, not a dollar amount to sum directly. A fixed per-image price cannot accurately price arbitrary sizes and source-image inputs. “Better to log zero” contradicts the acceptance criterion for real cost and hides unknown spend. The existing [chat cost helper](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/openai.ts:86) does fall back to chat pricing, so avoiding it is justified.
+**Description and rationale:** Usage is token information, not a dollar amount to sum directly. A fixed per-image price cannot accurately price arbitrary sizes and source-image inputs. “Better to log zero” contradicts the acceptance criterion for real cost and hides unknown spend. The existing [chat cost helper](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/openai.ts:86) does fall back to chat pricing, so avoiding it is justified.
 
 **Impact:** Misleading spend reports and ineffective budget limits.
 
@@ -142,7 +142,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Priority/type:** P1, security/authorisation. **Evidence:** confirmed gap and permission mismatch. **Sections:** 6.3, 7.2, 8, 11.
 
-**Description and rationale:** The spec alternates between owner and managers. Existing [upload requests](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/actions/event-image-variants.ts:61) require `events:edit`; the proposed QR wrapper uses `events:manage`. There is no permission matrix for viewing drafts, creating runs, generating, signing, compositing, publishing or discarding.
+**Description and rationale:** The spec alternates between owner and managers. Existing [upload requests](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/actions/event-image-variants.ts:61) require `events:edit`; the proposed QR wrapper uses `events:manage`. There is no permission matrix for viewing drafts, creating runs, generating, signing, compositing, publishing or discarding.
 
 **Impact:** A user can enter the workflow but fail part-way through, or a broadly authorised signing endpoint can disclose another event's draft.
 
@@ -162,7 +162,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Priority/type:** P2, technical ambiguity. **Evidence:** confirmed gap and factual correction. **Sections:** 4.2, 4.3, 9.5.
 
-**Description and rationale:** Source and target ratios differ, so one uniform scale cannot produce every exact target without cropping or padding; stretching is another distinct choice. The poster recommendation also conflicts with the general statement that upscaling is unsafe. The claim that a 2000-pixel cap downsizes 1920-pixel edges is incorrect: [the optimiser](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/expenses/imageProcessor.ts:146) resizes only when an edge exceeds 2000.
+**Description and rationale:** Source and target ratios differ, so one uniform scale cannot produce every exact target without cropping or padding; stretching is another distinct choice. The poster recommendation also conflicts with the general statement that upscaling is unsafe. The claim that a 2000-pixel cap downsizes 1920-pixel edges is incorrect: [the optimiser](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/expenses/imageProcessor.ts:146) resizes only when an edge exceeds 2000.
 
 **Impact:** Implementers may silently crop text, distort artwork or select inconsistent output behaviour.
 
@@ -192,7 +192,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Priority/type:** P1, dependency/acceptance contradiction. **Evidence:** current code behaviour confirmed; live stale counts unverified. **Sections:** 7.2, 12 to 14.
 
-**Description and rationale:** [generateSingleLink](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/services/event-marketing.ts:616) returns an existing link rather than refreshing its destination. Correct future destination after a slug change is required by the acceptance criteria but repairs are provisionally out of scope. Missing slug, cancelled/deleted event and concurrent link creation also lack outcomes.
+**Description and rationale:** [generateSingleLink](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/services/event-marketing.ts:616) returns an existing link rather than refreshing its destination. Correct future destination after a slug change is required by the acceptance criteria but repairs are provisionally out of scope. Missing slug, cancelled/deleted event and concurrent link creation also lack outcomes.
 
 **Impact:** The printed QR can scan perfectly while opening the wrong or unavailable page.
 
@@ -238,7 +238,7 @@ Priorities: **P1** must be resolved before the affected implementation or releas
 
 **Recommended action:** Use a lightweight scaled preview while dragging and debounce authoritative server composites, cancelling obsolete preview responses. Load full-size images on demand. Set measured concurrency, request-size and memory budgets, bounded polling and a user-facing delayed state. Measure cold/warm generation and compositor timings in the actual deployment configuration. Interpret the payload rule as browser-to-app bodies; server-to-provider image data still has to travel somewhere.
 
-The [queue defaults](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/unified-job-queue.ts:73) permit environment overrides and the queue implements a heartbeat. Its drainer's 60-second declaration is a real constraint, but the specification's precise production retry timings are not established by reading defaults. Retaining per-variant routes is reasonable; five separate route implementations are unnecessary if one validated variant parameter can share the same handler.
+The [queue defaults](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/unified-job-queue.ts:73) permit environment overrides and the queue implements a heartbeat. Its drainer's 60-second declaration is a real constraint, but the specification's precise production retry timings are not established by reading defaults. Retaining per-variant routes is reasonable; five separate route implementations are unnecessary if one validated variant parameter can share the same handler.
 
 ### F22. Cleanup misses abandoned runs and event deletion
 
@@ -294,7 +294,7 @@ The [queue defaults](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib
 
 **Priority/type:** P1, testing/delivery. **Evidence:** confirmed gap and missing command. **Sections:** 10 to 12.
 
-**Description and rationale:** The listed tests largely cover happy paths and simple mocks. [package.json](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/package.json:18) has no `test:utc` script. An aspect-ratio pass does not prove exact dimensions, print quality or approved bytes.
+**Description and rationale:** The listed tests largely cover happy paths and simple mocks. [package.json](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/package.json:18) has no `test:utc` script. An aspect-ratio pass does not prove exact dimensions, print quality or approved bytes.
 
 **Impact:** A green suite could still allow duplicate charges, unauthorised access or wrong live artwork.
 

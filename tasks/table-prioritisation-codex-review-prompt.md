@@ -5,7 +5,7 @@ Hand this to Codex verbatim.
 ---
 
 You are performing an adversarial code review of a **partially complete** feature branch in
-`/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`.
+`/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`.
 
 Branch: `feat/table-allocation-v06`, 4 commits on top of `36001722`.
 **Nothing on this branch has been applied to production.** It is SQL and tests only, no application
@@ -126,7 +126,7 @@ Do not report these as omissions. Report only if you think the branch is unsafe 
 
 `create_table_booking_v06` itself and its public/staff split; the availability function; migrating the
 two RPC callers; the settings page UI; the FOH and BOH screens; the website
-(`/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`); monitoring. The plan is
+(`/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`); monitoring. The plan is
 `tasks/table-prioritisation-plan-2026-07-27.md`.
 
 Also out of scope by decision: `tables.is_active` cleanup, booking-reference collision retry, visual

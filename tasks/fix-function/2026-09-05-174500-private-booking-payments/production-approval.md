@@ -6,10 +6,10 @@ Target: **the-anchor-management-tools**, Supabase project **tfcasgxopxegwrabvwat
 
 The linked complete SQL files, with these SHA-256 checksums, constitute the proposed database changes. Neither has been applied.
 
-- [20260905180000_private_booking_invoice_settlement.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/supabase/migrations/20260905180000_private_booking_invoice_settlement.sql)
+- [20260905180000_private_booking_invoice_settlement.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/supabase/migrations/20260905180000_private_booking_invoice_settlement.sql)
   - Migration name: `private_booking_invoice_settlement`
   - SHA-256: `791277922fb5d15b22ed9067d190f81a2716d24babd676ca51720a0536409a79`
-- [20260905180100_reconcile_verified_private_booking_capture.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/supabase/migrations/20260905180100_reconcile_verified_private_booking_capture.sql)
+- [20260905180100_reconcile_verified_private_booking_capture.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/supabase/migrations/20260905180100_reconcile_verified_private_booking_capture.sql)
   - Migration name: `reconcile_verified_private_booking_capture`
   - SHA-256: `5e97ab0ac17bd19f9d2d43d81ae9b322211a5441c3b73090ea22cdd8f0d3cbb0`
 

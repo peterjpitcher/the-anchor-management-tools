@@ -88,7 +88,7 @@ Do NOT change any other fields on existing entries.
 - [ ] **Step 5: Verify TypeScript compiles with no errors**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 npx tsc --noEmit 2>&1 | head -30
 ```
 
@@ -283,7 +283,7 @@ describe('EventMarketingService.generateSingleLink', () => {
 - [ ] **Step 2: Run tests to verify they fail correctly**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 npx vitest run src/services/event-marketing.test.ts 2>&1 | tail -20
 ```
 

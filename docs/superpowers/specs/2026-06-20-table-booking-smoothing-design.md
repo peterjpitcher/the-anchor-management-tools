@@ -26,7 +26,7 @@ Tomorrow, Sunday 21 Jun 2026:
 
 **25 of 44 covers (57%) land in the single 1pm slot**, then it falls away. This is a recurring pattern — historic peaks cluster on the same round times (Sunday lunch 1pm; evenings 6:45/7:45pm) and top out at 25–29 covers in one slot.
 
-**Root cause in code:** the website offers every in-hours 30-minute slot as equally free. Each slot carries a *static* capacity that defaults to `50` and is **never reduced by real bookings** (`OJ-The-Anchor.pub/lib/table-booking-service-windows.ts`, `buildSlotsFromRanges` L148–202; the `50` default appears in three places). The website's "availability" route (`app/api/table-bookings/availability/route.ts`) is named misleadingly — its `meta.source` is literally `schedule_fallback`; it does **no** real availability check. So nothing tells a customer that 1pm is already busy, and nothing nudges them elsewhere.
+**Root cause in code:** the website offers every in-hours 30-minute slot as equally free. Each slot carries a *static* capacity that defaults to `50` and is **never reduced by real bookings** (`theAnchorPub/lib/table-booking-service-windows.ts`, `buildSlotsFromRanges` L148–202; the `50` default appears in three places). The website's "availability" route (`app/api/table-bookings/availability/route.ts`) is named misleadingly — its `meta.source` is literally `schedule_fallback`; it does **no** real availability check. So nothing tells a customer that 1pm is already busy, and nothing nudges them elsewhere.
 
 ---
 

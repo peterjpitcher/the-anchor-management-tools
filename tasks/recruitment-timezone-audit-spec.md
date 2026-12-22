@@ -1,6 +1,6 @@
 # Recruitment Module — Timezone Audit Spec
 
-**Repo:** `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`
+**Repo:** `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`
 **Scope:** the recruitment module only (`src/app/recruitment/**`, `src/app/(authenticated)/recruitment/**`, `src/app/api/recruitment/**`, `src/app/actions/recruitment.ts`, `src/services/recruitment.ts`, `src/lib/recruitment/**`, plus recruitment migrations)
 **Date:** 2026-07-16 (British Summer Time — UTC+1)
 **Purpose:** a standalone, independently verifiable record of every timezone defect found, every claim refuted, and how a second developer can reproduce each one.
@@ -556,7 +556,7 @@ Everything below is read-only. Run from the repo root.
 ### 6.0 Set up
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 nvm use            # Node 20 LTS per .nvmrc — the V8 quirks are version-specific
 node -v            # expect v20.19.x
 git status         # expect clean-ish; confirm you are reading HEAD, not a stale blob

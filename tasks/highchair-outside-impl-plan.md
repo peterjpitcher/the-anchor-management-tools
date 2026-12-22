@@ -6,7 +6,7 @@
 
 **Architecture:** One migration adds two columns + a settings row + two shared SQL primitives (`count_high_chairs_in_window`, `reserve_high_chairs`) and extends the three lifecycle RPCs. Every create/edit path funnels chair grants through `reserve_high_chairs` under a **single global** advisory lock. Outside = a boolean that skips table allocation but keeps kitchen pacing. All read/display/comms/analytics surfaces carry the two fields.
 
-**Tech Stack:** Supabase Postgres (PL/pgSQL), Next.js 15 App Router, TypeScript, Vitest. Two repos: AMS `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`, website `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`.
+**Tech Stack:** Supabase Postgres (PL/pgSQL), Next.js 15 App Router, TypeScript, Vitest. Two repos: AMS `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`, website `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`.
 
 **Isolation:** AMS work happens on branch `feat/highchair-outside-booking` (created off `main`; premium-rate WIP stays uncommitted and is never staged). Website work on branch `feat/highchair-outside-booking` in that repo. **Held for owner:** applying the migration to prod, committing/merging to `main`, and the website production deploy.
 

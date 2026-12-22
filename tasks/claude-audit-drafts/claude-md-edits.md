@@ -4,7 +4,7 @@ Anchors are exact text from the current files; line numbers indicative.
 
 ---
 
-## Item 2 — repo `OJ-AnchorManagementTools/CLAUDE.md`: delete duplicated context-mode block
+## Item 2 — repo `anchorManagementTools/CLAUDE.md`: delete duplicated context-mode block
 
 Delete the entire section from the heading below to end of file (~62 lines, ~3.7 KB). The context-mode plugin injects identical rules at every SessionStart.
 

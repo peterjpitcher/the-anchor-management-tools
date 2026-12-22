@@ -4,8 +4,8 @@
 **Scope:** Customer-reported failure to book Sunday lunch via the-anchor.pub; and pre-order/customer details appearing in notes rather than structured fields.
 
 Reviewed both codebases:
-- Website: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`
-- Management: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`
+- Website: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`
+- Management: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`
 
 ---
 

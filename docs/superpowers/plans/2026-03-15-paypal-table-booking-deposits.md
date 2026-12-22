@@ -1386,7 +1386,7 @@ git commit -m "feat: add payment status section to table booking detail view"
 
 ## Chunk 4: The-Anchor.pub — PayPal Integration
 
-> Work in `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub` for all tasks in this chunk.
+> Work in `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub` for all tasks in this chunk.
 
 ### Task 9: Install PayPal SDK + Proxy Routes
 
@@ -1398,7 +1398,7 @@ git commit -m "feat: add payment status section to table booking detail view"
 - [ ] **Step 9.1: Install `@paypal/react-paypal-js`**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 npm install @paypal/react-paypal-js
 ```
 
@@ -1953,7 +1953,7 @@ git commit -m "feat: show PayPal deposit buttons inline after booking — remove
 - [ ] **Step 12.1: Run full test suite in AnchorManagementTools**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 npm test
 ```
 
@@ -1962,7 +1962,7 @@ All tests must pass.
 - [ ] **Step 12.2: Run full test suite in The-Anchor.pub**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 npm test
 ```
 
@@ -1971,8 +1971,8 @@ All tests must pass.
 - [ ] **Step 12.3: Lint both codebases**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run lint
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub && npm run lint
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run lint
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub && npm run lint
 ```
 
 Zero warnings in both.
@@ -1980,8 +1980,8 @@ Zero warnings in both.
 - [ ] **Step 12.4: Build both codebases**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run build
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub && npm run build
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run build
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub && npm run build
 ```
 
 Both must build successfully.

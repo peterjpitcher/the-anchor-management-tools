@@ -252,12 +252,12 @@ The cleanest place is the **existing dispatcher**, extended:
 ---
 
 ## Key files (absolute paths)
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/notifications/notify.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/notifications/channel.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/twilio.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/sms/logging.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/webhooks/twilio/route.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/table-bookings/bookings.ts` (only `notifyCustomer` consumer)
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/lib/env.ts`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/.env.example`
-- `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/types/database.ts`, `.../database.generated.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/notifications/notify.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/notifications/channel.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/twilio.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/sms/logging.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/webhooks/twilio/route.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/table-bookings/bookings.ts` (only `notifyCustomer` consumer)
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/lib/env.ts`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/.env.example`
+- `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/types/database.ts`, `.../database.generated.ts`
