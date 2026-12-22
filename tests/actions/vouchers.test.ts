@@ -474,9 +474,16 @@ describe('getVoucherSummary (spec 5.4)', () => {
       }
       return builder
     })
-    const summaryRpc = vi.fn(async (name: string, args: { p_today: string; p_results_from: string }) => {
+    // The action reads the groups in pages: rpc(...).order(...).order(...).order(...).range(from, to).
+    const summaryRpc = vi.fn((name: string, args: { p_today: string; p_results_from: string }) => {
       if (name !== 'voucher_summary_groups') throw new Error(`Unexpected rpc ${name}`)
-      return opts.rpcError ? { data: null, error: { message: 'timeout' } } : { data: groupLikeSql(rows, args), error: null }
+      const chain: Record<string, unknown> = {}
+      chain.order = () => chain
+      chain.range = async (fromRow: number, toRow: number) =>
+        opts.rpcError
+          ? { data: null, error: { message: 'timeout' } }
+          : { data: groupLikeSql(rows, args).slice(fromRow, toRow + 1), error: null }
+      return chain
     })
     mockedAdmin.mockReturnValue({ from, rpc: summaryRpc })
     return { queries, rpc: summaryRpc }

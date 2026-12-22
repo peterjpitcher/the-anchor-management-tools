@@ -1,5 +1,6 @@
 'use server'
 
+import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { fromZonedTime } from 'date-fns-tz'
@@ -1140,12 +1141,27 @@ export async function getVoucherSummary(): Promise<{
 
   // The counts come grouped by type, batch and status from the database (V1), instead of every
   // voucher row being read in pages on each load. London dates throughout, today as the app sees it.
-  const groupsResult = await admin.rpc('voucher_summary_groups', {
-    p_today: todayIso,
-    p_results_from: resultsWindowStart(todayIso),
-  })
-  if (groupsResult.error) return { error: 'Could not load vouchers.' }
-  const groups = (groupsResult.data ?? []) as SummaryGroupRow[]
+  // Read in pages in a fixed order: the response cap applies to the grouped rows too, and many
+  // batches times a few statuses can pass it.
+  let groups: SummaryGroupRow[]
+  try {
+    groups = await fetchAllRows<SummaryGroupRow>(
+      (from, to) =>
+        admin
+          .rpc('voucher_summary_groups', {
+            p_today: todayIso,
+            p_results_from: resultsWindowStart(todayIso),
+          })
+          .order('type_id', { ascending: true })
+          .order('batch_id', { ascending: true, nullsFirst: true })
+          .order('status', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: SummaryGroupRow[] | null; error: { message: string } | null }>,
+      { label: 'voucher summary groups' },
+    )
+  } catch (error) {
+    console.error('[vouchers] Could not load the voucher summary groups:', error)
+    return { error: 'Could not load vouchers.' }
+  }
 
   const stockByType = new Map<string, VoucherStockRow>()
   for (const type of types) {
