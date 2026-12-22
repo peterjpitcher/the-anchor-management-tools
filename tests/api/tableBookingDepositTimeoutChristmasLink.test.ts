@@ -71,7 +71,7 @@ function createBuilder(response: { data: unknown; error: unknown }) {
     then?: Promise<{ data: unknown; error: unknown }>['then']
   } = {} as any
 
-  for (const method of ['select', 'eq', 'not', 'lte', 'limit', 'update', 'is', 'or']) {
+  for (const method of ['select', 'eq', 'not', 'lte', 'limit', 'update', 'is', 'or', 'order']) {
     builder[method] = vi.fn(() => builder)
   }
 

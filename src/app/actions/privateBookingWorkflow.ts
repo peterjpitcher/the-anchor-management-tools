@@ -29,6 +29,11 @@ import { z } from 'zod'
 import type { ActionType } from '@/types/rbac'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 
+// Explicit columns rather than select('*'), so a new column is never sent to the page unasked.
+const DEDUCTION_COLUMNS = 'id, booking_id, amount, reason, status, customer_discussion_note, evidence_document_id, approved_at, approved_by, created_at, created_by, updated_at'
+const SUPPLIER_COLUMNS = 'id, booking_id, vendor_id, name, supplier_type, status, contact_details, arrival_time, departure_time, power_requirements, vehicle_notes, documents_required, documents_received, notes, created_at, created_by, updated_at'
+const COMPLAINT_COLUMNS = 'id, booking_id, customer_id, channel, summary, status, received_at, acknowledged_at, responded_at, resolved_at, resolution, handled_by, created_at, created_by, updated_at'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -223,7 +228,7 @@ export async function proposeDeduction(input: {
         status: 'proposed',
         created_by: auth.user.id,
       })
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -264,7 +269,7 @@ export async function recordDeductionDiscussion(
     const admin = createAdminClient()
     const { data: existing, error: loadError } = await admin
       .from('private_booking_deductions')
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .eq('id', deductionId)
       .single()
     if (loadError || !existing) return { error: 'Deduction not found' }
@@ -280,7 +285,7 @@ export async function recordDeductionDiscussion(
         updated_at: new Date().toISOString(),
       })
       .eq('id', deductionId)
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -323,7 +328,7 @@ export async function decideDeduction(
     const admin = createAdminClient()
     const { data: existing, error: loadError } = await admin
       .from('private_booking_deductions')
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .eq('id', deductionId)
       .single()
     if (loadError || !existing) return { error: 'Deduction not found' }
@@ -340,7 +345,7 @@ export async function decideDeduction(
         updated_at: new Date().toISOString(),
       })
       .eq('id', deductionId)
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -379,7 +384,7 @@ export async function listDeductions(
     const admin = createAdminClient()
     const { data, error } = await admin
       .from('private_booking_deductions')
-      .select('*')
+      .select(DEDUCTION_COLUMNS)
       .eq('booking_id', bookingId)
       .order('created_at', { ascending: true })
     if (error) throw new Error(error.message)
@@ -458,7 +463,7 @@ export async function addBookingSupplier(input: {
         notes: parsed.data.notes ?? null,
         created_by: auth.user.id,
       })
-      .select('*')
+      .select(SUPPLIER_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -538,7 +543,7 @@ export async function updateBookingSupplier(
       .from('private_booking_suppliers')
       .update(patch)
       .eq('id', supplierId)
-      .select('*')
+      .select(SUPPLIER_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -598,7 +603,7 @@ export async function setSupplierStatus(
       .from('private_booking_suppliers')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', supplierId)
-      .select('*')
+      .select(SUPPLIER_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -639,7 +644,7 @@ export async function listBookingSuppliers(
     const admin = createAdminClient()
     const { data, error } = await admin
       .from('private_booking_suppliers')
-      .select('*')
+      .select(SUPPLIER_COLUMNS)
       .eq('booking_id', bookingId)
       .order('arrival_time', { ascending: true, nullsFirst: false })
     if (error) throw new Error(error.message)
@@ -1013,7 +1018,7 @@ export async function logComplaint(input: {
         status: 'open',
         created_by: auth.user.id,
       })
-      .select('*')
+      .select(COMPLAINT_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -1071,7 +1076,7 @@ export async function updateComplaint(
     const admin = createAdminClient()
     const { data: existing, error: loadError } = await admin
       .from('private_booking_complaints')
-      .select('*')
+      .select(COMPLAINT_COLUMNS)
       .eq('id', complaintId)
       .single()
     if (loadError || !existing) return { error: 'Complaint not found' }
@@ -1090,7 +1095,7 @@ export async function updateComplaint(
       .from('private_booking_complaints')
       .update(patch)
       .eq('id', complaintId)
-      .select('*')
+      .select(COMPLAINT_COLUMNS)
       .single()
     if (error) throw new Error(error.message)
 
@@ -1129,7 +1134,7 @@ export async function listComplaints(input?: {
     const admin = createAdminClient()
     let query = admin
       .from('private_booking_complaints')
-      .select('*')
+      .select(COMPLAINT_COLUMNS)
       .order('received_at', { ascending: false })
     if (input?.bookingId) query = query.eq('booking_id', input.bookingId)
     if (input?.status) query = query.eq('status', input.status)

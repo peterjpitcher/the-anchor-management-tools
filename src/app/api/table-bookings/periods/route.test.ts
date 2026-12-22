@@ -26,6 +26,7 @@ const state = {
   settingsRow: { value: { value: true } } as Record<string, unknown> | null,
   settingsError: null as unknown,
   coursePolicy: null as unknown,
+  depositError: null as unknown,
   /** The table_booking_max_party_online row, as stored. */
   partyLimitRow: { value: { value: 20 } } as Record<string, unknown> | null,
   /** The table_booking_max_party_christmas_online row, as stored (owner decision of 10 November 2026). */
@@ -36,6 +37,53 @@ const state = {
 const calls = {
   tables: [] as string[],
   periodFilters: [] as string[],
+  rpcs: [] as Array<{ name: string; args: Record<string, unknown> }>,
+}
+
+/**
+ * Stands in for the database's resolve_table_booking_deposit, which the route now asks. It answers
+ * from the TypeScript twin over the same stored rows (the two are pinned to agree by
+ * the shared fixtures in scripts/testing/fixtures/table-booking-deposit-cases.json, run against both), in the database's shape:
+ * error_code on a refusal, the kill switch read from the setting with a default of on.
+ */
+async function sqlDeposit(args: Record<string, unknown>): Promise<QueryResult> {
+  if (state.depositError) return { data: null, error: state.depositError }
+  const { resolveTableBookingDeposit } = await import('@/lib/table-bookings/period-deposit')
+  const { mapBookingPeriodRow } = await import('@/lib/table-bookings/periods')
+  const stored = state.settingsError ? null : state.settingsRow?.value
+  const collect =
+    typeof stored === 'boolean'
+      ? stored
+      : stored && typeof stored === 'object' && typeof (stored as { value?: unknown }).value === 'boolean'
+        ? (stored as { value: boolean }).value
+        : true
+  const period =
+    state.period && args.p_period_id === state.period.id
+      ? mapBookingPeriodRow({ ...(state.period as Record<string, unknown>), menu_items: state.menu } as never)
+      : null
+  const result = resolveTableBookingDeposit({
+    partySize: args.p_party_size as number,
+    bookingDate: args.p_booking_date as string,
+    period,
+    periodAccepted: args.p_period_answer === true,
+    collectPeriodDeposits: collect,
+  })
+  if (!result.ok) return { data: { ok: false, error_code: result.code }, error: null }
+  const d = result.deposit
+  return {
+    data: {
+      ok: true,
+      required: d.required,
+      amount: d.amount,
+      rule: d.rule,
+      basis: d.basis,
+      rate: d.rate,
+      reason: d.reason,
+      refund_cutoff_days: d.refundCutoffDays,
+      refund_policy: d.refundPolicy,
+    },
+    error: null,
+  }
 }
 
 function chainFor(table: string, resolve: (filters: unknown[][]) => QueryResult) {
@@ -61,7 +109,11 @@ function chainFor(table: string, resolve: (filters: unknown[][]) => QueryResult)
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
-    rpc: vi.fn(async () => ({ data: state.coursePolicy, error: state.coursePolicy ? null : { code: "PGRST202" } })),
+    rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
+      calls.rpcs.push({ name, args })
+      if (name === 'resolve_table_booking_deposit') return sqlDeposit(args)
+      return { data: state.coursePolicy, error: state.coursePolicy ? null : { code: 'PGRST202' } }
+    }),
     from: vi.fn((table: string) => {
       calls.tables.push(table)
       return {
@@ -151,6 +203,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   calls.tables = []
   calls.periodFilters = []
+  calls.rpcs = []
+  state.depositError = null
   state.period = { ...CHRISTMAS_ROW }
   state.periodError = null
   state.menu = [{ ...TURKEY }]
@@ -408,5 +462,61 @@ describe('Christmas course capability', () => {
     state.coursePolicy = null
     const oldResponse = await GET(makeRequest('?date=2026-12-05&party_size=6'))
     expect((await oldResponse.json()).data.period.course_policy).toBeNull()
+  })
+})
+
+
+describe('GET /api/table-bookings/periods prices with the database (review of 19 December 2026)', () => {
+  it('asks resolve_table_booking_deposit for both answers, with the period id', async () => {
+    await GET(makeRequest('?date=2026-12-05&party_size=6'))
+    const depositCalls = calls.rpcs.filter((call) => call.name === 'resolve_table_booking_deposit')
+    expect(depositCalls.map((call) => call.args)).toEqual([
+      { p_party_size: 6, p_booking_date: '2026-12-05', p_period_id: CHRISTMAS_ROW.id, p_period_answer: true, p_deposit_waived: false },
+      { p_party_size: 6, p_booking_date: '2026-12-05', p_period_id: CHRISTMAS_ROW.id, p_period_answer: false, p_deposit_waived: false },
+    ])
+  })
+
+  it('asks nothing about money without a party size', async () => {
+    await GET(makeRequest('?date=2026-12-05'))
+    expect(calls.rpcs.some((call) => call.name === 'resolve_table_booking_deposit')).toBe(false)
+  })
+
+  it('answers 500 rather than a guessed figure when the database cannot price it', async () => {
+    state.depositError = { code: '57014', message: 'statement timeout' }
+    const res = await GET(makeRequest('?date=2026-12-05&party_size=6'))
+    expect(res.status).toBe(500)
+  })
+
+  it("carries the database's refusal code with its plain-words reason", async () => {
+    const json = await (await GET(makeRequest('?date=2026-12-05&party_size=3'))).json()
+    expect(json.data.deposit.if_accepted_rejection).toEqual({
+      code: 'period_party_too_small',
+      message: 'That booking period has a larger minimum party size.',
+    })
+  })
+
+  it('reads the menu, the online limit, the course policy and the deposit together, not one after another', async () => {
+    let inFlight = 0
+    let peak = 0
+    const { createAdminClient } = await import('@/lib/supabase/admin')
+    const base = vi.mocked(createAdminClient).getMockImplementation()!
+    vi.mocked(createAdminClient).mockImplementationOnce(() => {
+      const client = base() as unknown as { rpc: (...a: unknown[]) => Promise<unknown>; from: (t: string) => unknown }
+      const track = <T,>(promise: Promise<T>) => {
+        inFlight += 1
+        peak = Math.max(peak, inFlight)
+        return promise.finally(() => {
+          inFlight -= 1
+        })
+      }
+      const rpc = client.rpc
+      return {
+        ...client,
+        rpc: (...a: unknown[]) => track(rpc(...a)),
+      } as never
+    })
+    await GET(makeRequest('?date=2026-12-05&party_size=6'))
+    // Two deposit answers and the course policy are in flight at once.
+    expect(peak).toBeGreaterThanOrEqual(3)
   })
 })

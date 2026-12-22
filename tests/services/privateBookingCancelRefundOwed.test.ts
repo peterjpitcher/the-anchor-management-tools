@@ -36,6 +36,7 @@ import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
 import { sendPrivateBookingMessage } from '@/lib/private-bookings/messenger'
 import { getPrivateBookingCancellationOutcome } from '@/services/private-bookings/financial'
 import { PrivateBookingService } from '@/services/private-bookings'
+import { refundStillOwed } from '@/lib/private-bookings/refund-due'
 
 // 16:00 in London on Tuesday 27 October 2026.
 const NOW = new Date('2026-10-27T16:00:00.000Z')
@@ -108,6 +109,23 @@ describe('cancelling a private hire with money due back', () => {
     })
     expect(result).toMatchObject({ refundDue: { amount: 237.5, dueBy: '2026-11-10' } })
     expect(vi.mocked(sendPrivateBookingMessage).mock.calls[0][0].sms.trigger_type).toBe('booking_cancelled_partial_refund')
+  })
+
+  it('counts refunds sent before the cancellation, so the full new promise still shows as owed', async () => {
+    // £250 deposit, £100 already refunded, cancelled 30+ days out: £142.50 promised (95% of £150).
+    vi.mocked(getPrivateBookingCancellationOutcome).mockResolvedValue({
+      outcome: 'deposit_partial_refund', refund_amount: 142.5, retained_amount: 7.5, deposit_deduction: 7.5, max_retainable: 0,
+      refunds_already_made: 100,
+    })
+    seed(bookingRow())
+
+    const result = await PrivateBookingService.cancelBooking('booking-1', 'Customer asked', 'user-1')
+
+    expect(result).toMatchObject({ refundDue: { amount: 142.5 } })
+    expect(stored()).toMatchObject({ refund_due_amount: 242.5, deposit_refund_status: 'refund_due' })
+    // The booking page and to-do lists pass every completed refund on the booking (here the £100).
+    expect(refundStillOwed(stored(), 100)).toBe(142.5)
+    expect(refundStillOwed(stored(), 242.5)).toBe(0)
   })
 
   it('stores the reason given, and refuses a cancellation with none', async () => {

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast, Icon } from '@/ds'
 import { formatDateFull, formatTime12Hour } from '@/lib/dateUtils'
+import { formatCurrency } from '@/lib/format'
 import {
   deletePrivateBooking,
   cancelPrivateBooking,
@@ -93,8 +94,6 @@ const toNumber = (value: number | string | null | undefined): number => {
   return 0
 }
 
-const formatCurrency = (amount: number): string =>
-  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
 
 const getHoldExpiryCountdown = (holdExpiry: string | null | undefined): string | null => {
   if (!holdExpiry) return null
@@ -554,6 +553,12 @@ export default function PrivateBookingsClient({
 
             {cancelPreview && !cancelPreview.error && (
               <div className="space-y-3">
+                {cancelPreview.pricing_hidden === true && (
+                  <p className="text-sm text-text-muted">
+                    Refund amounts, and a guest message that names one, are shown only to staff
+                    with pricing access.
+                  </p>
+                )}
                 {(cancelPreview.refund_amount > 0 || cancelPreview.retained_amount > 0) && (
                   <div className="text-sm text-text">
                     {cancelPreview.refund_amount > 0 && (
@@ -875,7 +880,7 @@ export default function PrivateBookingsClient({
                           <div className="mt-1">
                             <Badge tone={privateBookingPaymentTone(booking.deposit_status === 'Paid' ? 'deposit_paid' : 'deposit_due')}>
                               Deposit {booking.deposit_status}
-                              {booking.deposit_amount != null && ` (${formatCurrency(toNumber(booking.deposit_amount))})`}
+                              {!booking.pricing_hidden && booking.deposit_amount != null && ` (${formatCurrency(toNumber(booking.deposit_amount))})`}
                             </Badge>
                           </div>
                         )}
@@ -888,9 +893,18 @@ export default function PrivateBookingsClient({
                       </TableCell>
 
                       <TableCell>
+                        {booking.pricing_hidden ? (
+                          <div className="text-meta text-text-muted">Prices hidden</div>
+                        ) : (
                         <div className="text-ui text-text-strong">
                           {formatCurrency(toNumber(booking.gross_total ?? booking.calculated_total ?? booking.total_amount))}
                         </div>
+                        )}
+                        {booking.payment_ledger_error && !booking.pricing_hidden && (
+                          <div className="text-meta font-medium text-danger" role="note">
+                            Invoice link problem: open the booking to check its payments
+                          </div>
+                        )}
                         {booking.final_payment_date ? (
                           <div className={`text-meta font-medium ${privateBookingPaymentTextClass('paid_in_full')}`}>Fully paid</div>
                         ) : booking.balance_remaining != null && booking.balance_remaining > 0 ? (
@@ -1005,9 +1019,18 @@ export default function PrivateBookingsClient({
                       )}
                     </div>
                     <div className="text-right">
+                      {booking.pricing_hidden ? (
+                        <span className="text-xs text-text-muted">Prices hidden</span>
+                      ) : (
                       <span className="font-medium text-text-strong">
                         {formatCurrency(toNumber(booking.gross_total ?? booking.calculated_total ?? booking.total_amount))}
                       </span>
+                      )}
+                      {booking.payment_ledger_error && !booking.pricing_hidden && (
+                        <div className="text-xs font-medium text-danger" role="note">
+                          Invoice link problem: open the booking to check its payments
+                        </div>
+                      )}
                       {booking.final_payment_date ? (
                         <div className={`text-xs font-medium ${privateBookingPaymentTextClass('paid_in_full')}`}>Fully paid</div>
                       ) : booking.balance_remaining != null && booking.balance_remaining > 0 ? (
@@ -1026,7 +1049,7 @@ export default function PrivateBookingsClient({
                     <div className="mb-3">
                       <Badge tone={privateBookingPaymentTone(booking.deposit_status === 'Paid' ? 'deposit_paid' : 'deposit_due')}>
                         Deposit {booking.deposit_status}
-                        {booking.deposit_amount != null && ` (${formatCurrency(toNumber(booking.deposit_amount))})`}
+                        {!booking.pricing_hidden && booking.deposit_amount != null && ` (${formatCurrency(toNumber(booking.deposit_amount))})`}
                       </Badge>
                     </div>
                   )}

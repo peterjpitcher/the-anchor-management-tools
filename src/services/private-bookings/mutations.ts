@@ -208,7 +208,7 @@ const CONTRACT_TERM_FIELDS = [
 ] as const
 
 const UPDATE_BOOKING_BASE_SELECT =
-  'status, contact_phone, contact_email, customer_first_name, customer_last_name, customer_name, event_date, start_time, setup_date, setup_time, end_time, end_time_next_day, customer_id, internal_notes, balance_due_date, calendar_event_id, hold_expiry, deposit_paid_date, deposit_amount, guest_count, event_type, source, customer_requests, contract_note, special_requirements, accessibility_needs, has_open_dispute, layout, guest_count_adults, guest_count_under_18, bar_tab_required, bar_tab_limit, bar_tab_prepaid_amount, bar_tab_preauth_reference, outside_food, high_power_equipment, decorations_plan, dogs_expected, special_risk_notes, communication_preference, cleardown_time, risk_status, deposit_waived'
+  'status, contact_phone, contact_email, customer_first_name, customer_last_name, customer_name, event_date, start_time, setup_date, setup_time, end_time, end_time_next_day, customer_id, internal_notes, balance_due_date, calendar_event_id, hold_expiry, deposit_paid_date, deposit_amount, guest_count, event_type, source, customer_requests, contract_note, special_requirements, accessibility_needs, has_open_dispute, layout, guest_count_adults, guest_count_under_18, bar_tab_required, bar_tab_limit, bar_tab_prepaid_amount, bar_tab_preauth_reference, outside_food, high_power_equipment, decorations_plan, dogs_expected, special_risk_notes, communication_preference, cleardown_time, risk_status, deposit_waived, deposit_refund_status'
 
 const CANCELLED_BOOKING_CORRECTION_FIELDS = new Set([
   'contact_email',
@@ -278,6 +278,9 @@ function isMissingDateTbdColumnError(error: unknown): boolean {
 
 const ELECTRICITY_CHARGE_DESCRIPTION = 'Electricity charge — high-power equipment'
 
+const CAPACITY_CHECK_FAILED_MESSAGE =
+  'Could not check how many guests these rooms hold, so nothing was saved. Please try again.'
+
 // Waiver-package name fallback — used ONLY when catering_packages.requires_waiver
 // is unavailable (pre-migration schema). Flag-first everywhere else (SOP §21).
 const WAIVER_PACKAGE_NAME_PATTERN = /bring your own|self[\s-]?cater|\bbyo\b/i
@@ -289,6 +292,17 @@ function formatConflictMoment(value: string): string {
   return `${formatDateInLondon(moment, { weekday: 'short', day: 'numeric', month: 'short' })} ${formatTimeInLondon(moment)}`
 }
 
+/**
+ * The database refuses a room clash itself (migration 20261219190100, room clash guard) with
+ * SQLSTATE 23P01 and a message written for staff. That backs up the app's own check when two saves
+ * race; this passes the message through so staff see the same kind of explanation either way.
+ */
+export function roomClashMessage(error: { code?: string | null; message?: string | null } | null | undefined): string | null {
+  if (!error || error.code !== '23P01') return null
+  const message = typeof error.message === 'string' ? error.message : ''
+  return message.startsWith('Space conflict:') ? message : null
+}
+
 function formatConflictError(conflict: BookingConflict): string {
   return `Space conflict: ${conflict.space_name} is held by ${conflict.customer_name || 'another booking'} (${conflict.booking_status}) from ${formatConflictMoment(conflict.occupies_from)} to ${formatConflictMoment(conflict.occupies_until)}, including time to set up and clear down`
 }
@@ -298,8 +312,8 @@ function formatConflictError(conflict: BookingConflict): string {
  * bookings, or whose guest count exceeds the safe capacity for the layout.
  * Genuine conflicts and capacity breaches throw. A clash check that cannot run
  * throws too (BK-070: it used to let the save through as if the diary were
- * clear); only the capacity lookup still fails open, as the confirm gate checks
- * capacity again and fails closed.
+ * clear), and since 19 December 2026 so does a capacity check that cannot run:
+ * it used to let the save through unchecked, the same fault the clash check had.
  */
 async function assertSpaceAvailabilityAndCapacity(input: {
   spaceIds: string[]
@@ -343,11 +357,12 @@ async function assertSpaceAvailabilityAndCapacity(input: {
     if (error) throw new Error(error.message)
     spacesForCapacity = spaces || []
   } catch (spacesError) {
-    // Fail open: a broken lookup must never block the booking flow.
-    logger.error('Capacity check skipped: failed to load venue spaces', {
+    // Fails closed, like the clash check above: nothing is saved on a blind check.
+    logger.error('Capacity check failed: could not load venue spaces', {
       error: spacesError instanceof Error ? spacesError : new Error(String(spacesError)),
       metadata: { spaceIds: input.spaceIds },
     })
+    throw new Error(CAPACITY_CHECK_FAILED_MESSAGE)
   }
 
   if (spacesForCapacity) {
@@ -655,6 +670,48 @@ export async function reconcileWaiverStatus(bookingId: string, performedByUserId
   }
 }
 
+/**
+ * A catering package's requires_waiver flag changed: bring every live (draft or confirmed) booking
+ * using that package into line, so turning the flag on starts the food agreement being chased.
+ * Before 19 December 2026 the change reached a booking only when someone next edited its items,
+ * so a booking could print the annex and never be asked for it. One booking failing does not stop
+ * the rest; the count of failures is returned for the caller to report.
+ */
+export async function reconcileWaiverForPackage(
+  packageId: string,
+  performedByUserId?: string,
+): Promise<{ checked: number; failed: number }> {
+  const admin = createAdminClient()
+  const { data: itemRows, error: itemsError } = await admin
+    .from('private_booking_items')
+    .select('booking_id')
+    .eq('package_id', packageId)
+  if (itemsError) throw new Error(`Could not read the bookings using this package: ${itemsError.message}`)
+  const bookingIds = [...new Set((itemRows ?? []).map((row: { booking_id: string }) => row.booking_id))]
+  if (bookingIds.length === 0) return { checked: 0, failed: 0 }
+
+  const { data: liveRows, error: liveError } = await admin
+    .from('private_bookings')
+    .select('id')
+    .in('id', bookingIds)
+    .in('status', ['draft', 'confirmed'])
+  if (liveError) throw new Error(`Could not read the bookings using this package: ${liveError.message}`)
+
+  let failed = 0
+  for (const row of (liveRows ?? []) as Array<{ id: string }>) {
+    try {
+      await reconcileWaiverStatus(row.id, performedByUserId)
+    } catch (error) {
+      failed += 1
+      logger.error('Failed to reconcile a booking after its catering package waiver flag changed', {
+        error: error instanceof Error ? error : new Error(String(error)),
+        metadata: { bookingId: row.id, packageId },
+      })
+    }
+  }
+  return { checked: (liveRows ?? []).length, failed }
+}
+
 // ---------------------------------------------------------------------------
 // Create booking
 // ---------------------------------------------------------------------------
@@ -844,6 +901,12 @@ export async function createBooking(
   });
 
   if (error) {
+    // A room taken by another save in the same moment (the database guard): say so plainly.
+    const clash = roomClashMessage(error);
+    if (clash) {
+      logger.warn('Private booking create refused by the room clash guard', { metadata: { code: error.code } });
+      throw new Error(clash);
+    }
     const code = typeof error.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(error.code)
       ? error.code
       : 'unknown';
@@ -1188,6 +1251,9 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     const nextDeposit = toNumber(input.deposit_amount)
     updatePayload.deposit_waived = nextDeposit === 0
     updatePayload.deposit_waived_reason = nextDeposit === 0 ? (input.deposit_waived_reason || null) : null
+    // A PayPal order made for the old amount must not be reused or captured by the sweep (as
+    // updateDepositAmount and deposit confirmation already do): the next payment link makes a fresh one.
+    updatePayload.paypal_deposit_order_id = null
   } else {
     delete updatePayload.deposit_waived
     delete updatePayload.deposit_waived_reason
@@ -1278,6 +1344,15 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     updatePayload.cancellation_channel = null;
     updatePayload.cancellation_received_at = null;
     updatePayload.cancelled_by = null;
+    // The refund the cancellation promised goes with it. Left behind, the booking went on showing
+    // "Refund owed" and the attention lists chased a refund for a hire that is going ahead. A
+    // refund already made is a fact: 'refunded' and 'partially_refunded' stay, and the cancel
+    // outcome nets them off (financial.ts) if the booking is cancelled again.
+    updatePayload.refund_due_amount = null;
+    updatePayload.refund_due_by = null;
+    if ((currentBooking as { deposit_refund_status?: string | null }).deposit_refund_status === 'refund_due') {
+      updatePayload.deposit_refund_status = null;
+    }
     // A reinstated booking gets a hold it can keep (BK-067). The old one had usually passed, so
     // at 06:00 the next morning the expire-holds job cancelled the booking again and told the
     // guest their hold had lapsed. A hold still in the future is kept; otherwise the rule a new
@@ -1360,6 +1435,8 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
     .maybeSingle();
 
   if (error) {
+    const clash = roomClashMessage(error);
+    if (clash) throw new Error(clash);
     logger.error('Error updating private booking:', { error: error instanceof Error ? error : new Error(String(error)) });
     throw new Error('Failed to update private booking');
   }
@@ -1703,13 +1780,6 @@ export async function updateBooking(id: string, input: UpdatePrivateBookingInput
   if (!abortSmsSideEffects && shouldSendSetupReminder) {
     const eventDateReadable = formatPrivateBookingDate(updatedBooking.event_date);
 
-    const setupTimeReadable = updatedBooking.setup_time
-      ? new Date(`1970-01-01T${updatedBooking.setup_time}`).toLocaleTimeString('en-GB', {
-          hour: 'numeric',
-          minute: '2-digit'
-        })
-      : '';
-
     const firstName =
       updatedBooking.customer_first_name || updatedBooking.customer_name?.split(' ')[0] || 'there';
 
@@ -2045,6 +2115,10 @@ export async function applyBookingDiscount(
 // Cancel booking
 // ---------------------------------------------------------------------------
 
+/** The statuses a cancel must not overwrite; the write itself checks them (PostgREST list form). */
+const CANCEL_GUARD_STATUSES = '(cancelled,completed)'
+const BOOKING_ALREADY_CANCELLED_MESSAGE = 'This booking has already been cancelled or completed.'
+
 export async function cancelBooking(
   id: string,
   reason: string,
@@ -2156,13 +2230,20 @@ export async function cancelBooking(
     updated_at: nowIso
   }
   // The refund promised is written with the cancellation itself (BK-065), so the two cannot part.
+  // refund_due_amount is the total the completed refunds on the booking must reach (refundStillOwed
+  // and the refund status read every completed refund), so refunds sent before this cancellation,
+  // which the promised amount is already net of, are added back in.
+  const refundTarget = refundDue
+    ? Math.round((refundDue.amount + Math.max(0, Number(outcome.refunds_already_made ?? 0) || 0)) * 100) / 100
+    : null
   const refundFields = refundDue
-    ? { refund_due_amount: refundDue.amount, refund_due_by: refundDue.dueBy, deposit_refund_status: 'refund_due' }
+    ? { refund_due_amount: refundTarget, refund_due_by: refundDue.dueBy, deposit_refund_status: 'refund_due' }
     : {}
   let { data: updatedBookingRow, error: updateError } = await supabase
     .from('private_bookings')
     .update({ ...cancellationFields, ...refundFields })
     .eq('id', id)
+    .not('status', 'in', CANCEL_GUARD_STATUSES)
     .select('id')
     .maybeSingle();
 
@@ -2176,6 +2257,7 @@ export async function cancelBooking(
       .from('private_bookings')
       .update(cancellationFields)
       .eq('id', id)
+      .not('status', 'in', CANCEL_GUARD_STATUSES)
       .select('id')
       .maybeSingle();
     updateError = retry.error || null;
@@ -2191,6 +2273,7 @@ export async function cancelBooking(
         updated_at: nowIso
       })
       .eq('id', id)
+      .not('status', 'in', CANCEL_GUARD_STATUSES)
       .select('id')
       .maybeSingle();
     updateError = fallback.error || null;
@@ -2202,7 +2285,10 @@ export async function cancelBooking(
   }
 
   if (!updatedBookingRow) {
-    throw new Error('Booking not found');
+    // The write is guarded on the status, so a second cancel that raced past the read above (a
+    // double click, two staff at once) changes nothing and stops here, before any calendar,
+    // message, invoice or refund step runs a second time.
+    throw new Error(BOOKING_ALREADY_CANCELLED_MESSAGE);
   }
 
   // 3. Calendar Cleanup
@@ -2349,7 +2435,7 @@ export async function cancelBooking(
           }
         : {}),
       ...(costsKept ? { costs_kept: variant.costsKept, costs_kept_reason: costsKept.reason.trim() } : {}),
-      ...(refundDue ? { refund_due_amount: refundDue.amount, refund_due_by: refundDue.dueBy } : {}),
+      ...(refundDue ? { refund_promised: refundDue.amount, refund_due_amount: refundTarget, refund_due_by: refundDue.dueBy } : {}),
       ...(invoices.length > 0 ? { invoices: invoices.map((invoice) => ({ id: invoice.invoiceId, result: invoice.result })) } : {}),
     },
   })

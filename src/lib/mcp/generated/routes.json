@@ -22,7 +22,7 @@
    "PATCH",
    "DELETE"
   ],
-  "auth": "other"
+  "auth": "session"
  },
  {
   "path": "/api/boh/table-bookings/[id]/convert-to-christmas",
@@ -345,6 +345,14 @@
   "methods": [
    "GET",
    "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/foh/booking-lookup",
+  "module": "api/foh/booking-lookup/route",
+  "methods": [
+   "GET"
   ],
   "auth": "other"
  },
@@ -1304,6 +1312,14 @@
   "methods": [
    "GET",
    "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/booking-lookup",
+  "module": "api/till/foh/booking-lookup/route",
+  "methods": [
+   "GET"
   ],
   "auth": "other"
  },

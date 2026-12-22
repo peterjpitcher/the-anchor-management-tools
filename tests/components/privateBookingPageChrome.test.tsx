@@ -135,7 +135,7 @@ const permissions = {
   canEditPayments: false,
   canRefund: false,
   canInvoice: false,
-  canViewPricing: false,
+  canViewPricing: true,
 }
 
 describe('private booking detail page chrome', () => {
@@ -182,6 +182,31 @@ describe('private booking detail page chrome', () => {
     await user.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open Contract' }))
     expect(open).toHaveBeenCalledWith('/private-bookings/booking-1/contract', '_blank', 'noopener,noreferrer')
     open.mockRestore()
+  })
+
+  it('shows no prices, totals or money sections to staff without pricing access', async () => {
+    const pricedItem = {
+      id: 'item-1', booking_id: 'booking-1', item_type: 'other', description: 'Balloon arch', quantity: 1,
+      unit_price: 0, line_total: 0, created_at: '2026-09-01T10:00:00Z',
+    }
+    render(
+      <PrivateBookingDetailClient
+        bookingId="booking-1"
+        initialBooking={{ ...booking, pricing_hidden: true, items: [pricedItem] } as unknown as PrivateBookingWithDetails}
+        permissions={{ ...permissions, canViewPricing: false }}
+        paymentHistory={[]}
+        depositRefunds={[]}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { level: 3, name: 'Booking Items' })).toBeInTheDocument()
+    expect(screen.getByText('Balloon arch')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3, name: 'Financial Summary' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/£0\.00/)).not.toBeInTheDocument()
+    // Adding or editing a line means setting its price, so neither is offered.
+    expect(screen.queryByRole('button', { name: 'Add Item' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit item' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { level: 3, name: 'Suppliers' })).toBeInTheDocument())
   })
 
   it('keeps the cancellation questions out of the live status alert', async () => {

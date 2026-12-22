@@ -7,9 +7,12 @@ import { Alert } from '@/ds'
 import { PrivateHireTodayStrip } from '@/components/day-load/PrivateHireTodayStrip'
 import { cn } from '@/lib/utils'
 import { formatTime12Hour } from '@/lib/dateUtils'
+import { parseStaffPartySizeInput, staffPartySizeInputMax } from '@/lib/table-bookings/party-size-input'
+import { formatGbp } from '@/lib/table-bookings/ui'
 
 import type {
   FohBooking,
+  FohBookingLookupResult,
   FohMoveTableAvailabilityResponse,
   FohMoveTableOption,
   FohStyleVariant,
@@ -44,7 +47,7 @@ import { FohTimeline } from './components/FohTimeline'
 import { FohUnassignedBookings } from './components/FohUnassignedBookings'
 import { FohOutsideBookings } from './components/FohOutsideBookings'
 import { FohBookingDetailModal } from './components/FohBookingDetailModal'
-import { FohCreateBookingModal } from './components/FohCreateBookingModal'
+import { FohCreateBookingDialog } from './components/FohCreateBookingDialog'
 import { FohPartySizeModal, FohWalkoutModal } from './components/FohMiniModals'
 import type { ChristmasPartyChange } from '@/components/features/table-bookings/ChristmasCourseFields'
 import { FohChangeTimeModal } from './components/FohChangeTimeModal'
@@ -138,12 +141,12 @@ export function FohScheduleClient({
   } | null>(null)
 
   const {
-    pendingMove, isDragging, liveSnapTime, isOutOfBounds, isSubmitting, confirmError, pointerPosition,
+    pendingMove, isDragging, liveSnapTime, isOutOfBounds, isSubmitting, confirmError, pointerStore,
     sensors, onDragStart: fohDragStart, onDragMove, onDragEnd: fohDragEnd,
     confirm: confirmMove, cancel: cancelMove,
   } = useFohDrag(timelineRef)
 
-  const onDragStart = (event: DragStartEvent) => {
+  const onDragStart = useCallback((event: DragStartEvent) => {
     fohDragStart(event)
     const rect = event.active.rect.current.initial
     const data = event.active.data.current as { bookingId: string; bookingLabel: string; statusClassName?: string } | undefined
@@ -155,9 +158,9 @@ export function FohScheduleClient({
         statusClassName: data.statusClassName ?? statusBlockClass(null),
       })
     }
-  }
+  }, [fohDragStart])
 
-  const onDragEnd = (event: DragEndEvent) => { fohDragEnd(event); setActiveDragData(null) }
+  const onDragEnd = useCallback((event: DragEndEvent) => { fohDragEnd(event); setActiveDragData(null) }, [fohDragEnd])
 
   // --- Data fetching ---
   const {
@@ -167,7 +170,17 @@ export function FohScheduleClient({
 
   // --- Staying up to date: the one refresh mechanism (realtime, a 60 second safety net, and a
   // refetch when the tab comes back or the network returns) ---
-  useFohRealtime({ supabase, date, isDragging, reloadSchedule })
+  // The ids of the bookings on screen, so a table assignment change for some other day is ignored.
+  const scheduleBookingIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!schedule) return ids
+    for (const lane of schedule.lanes) for (const b of lane.bookings) ids.add(b.id)
+    for (const b of schedule.unassigned_bookings || []) ids.add(b.id)
+    for (const b of schedule.outside_bookings || []) ids.add(b.id)
+    for (const b of schedule.no_show_bookings || []) ids.add(b.id)
+    return ids
+  }, [schedule])
+  useFohRealtime({ supabase, date, isDragging, reloadSchedule, knownBookingIds: scheduleBookingIds })
 
   // --- Booking actions, their messages and their Undo ---
   const closeConfirmSteps = useCallback(() => setShowCancelBookingConfirmation(false), [])
@@ -299,8 +312,32 @@ export function FohScheduleClient({
     return () => { window.clearInterval(intervalId) }
   }, [date, hasActiveFohWork, setErrorMessage, tradingDayNow, reloadSchedule])
 
+  // --- The open booking, read fresh from the schedule ---
+  //
+  // The panel shows the booking as the schedule has it now, looked up by id on every refresh, so a
+  // change made on another iPad (seated, moved, party size) shows in an open panel instead of the
+  // copy taken when it was opened. The stored copy stands in when the booking has left the
+  // schedule (cancelled, or the day changed).
+  const liveSelectedBooking = useMemo(() => {
+    const stored = selectedBookingContext?.booking ?? null
+    if (!stored || !schedule) return stored
+    const id = stored.id
+    for (const lane of schedule.lanes) {
+      const found = lane.bookings.find((b) => b.id === id)
+      if (found) return found
+    }
+    return (schedule.unassigned_bookings || []).find((b) => b.id === id)
+      ?? (schedule.outside_bookings || []).find((b) => b.id === id)
+      ?? (schedule.no_show_bookings || []).find((b) => b.id === id)
+      ?? stored
+  }, [schedule, selectedBookingContext])
+  const liveSelectedBookingContext = useMemo<SelectedBookingContext | null>(
+    () => (selectedBookingContext && liveSelectedBooking ? { ...selectedBookingContext, booking: liveSelectedBooking } : null),
+    [selectedBookingContext, liveSelectedBooking]
+  )
+
   // --- Selected booking move options loader ---
-  const selectedBooking = selectedBookingContext?.booking ?? null
+  const selectedBooking = liveSelectedBooking
   const selectedMoveTarget = selectedBooking ? moveTargets[selectedBooking.id] || '' : ''
   const selectedBookingIsEventOnly = Boolean(
     selectedBooking?.is_communal_event_block ||
@@ -308,8 +345,23 @@ export function FohScheduleClient({
       selectedBooking?.id.startsWith('standing-')
   )
 
+  const selectedMoveKey = selectedBooking
+    ? [
+        selectedBooking.id,
+        selectedBooking.booking_time,
+        selectedBooking.party_size,
+        selectedBooking.status,
+        (selectedBooking.assigned_table_ids ?? []).join(','),
+        selectedBooking.is_outside_seating ? 'outside' : 'inside',
+        selectedBooking.is_private_block ? 'private' : '',
+      ].join('|')
+    : null
+  const selectedBookingRef = useRef(selectedBooking)
+  selectedBookingRef.current = selectedBooking
+
   useEffect(() => {
     let cancelled = false
+    const selectedBooking = selectedBookingRef.current
     async function load() {
       if (!selectedBooking || !canEdit || selectedBooking.is_private_block || selectedBookingIsEventOnly || selectedBooking.is_outside_seating) {
         setSelectedMoveOptions([]); setLoadingSelectedMoveOptions(false); return
@@ -336,24 +388,58 @@ export function FohScheduleClient({
     }
     void load()
     return () => { cancelled = true }
-  }, [selectedBooking, selectedBookingIsEventOnly, canEdit, setPanelNotice])
+    // Keyed on what decides which tables it can move to, not the object: the schedule refreshes
+    // every minute and each refresh is a new object for the same booking.
+  }, [selectedMoveKey, selectedBookingIsEventOnly, canEdit, setPanelNotice])
 
   // --- Booking detail panel ---
-  function openBookingDetails(booking: FohBooking, ctx: { laneTableId: string | null; laneTableName: string | null }) {
+  // Every handler handed to a memoised child is a stable function, so React.memo on the timeline,
+  // its lanes, the header and the dialogs holds and a re-render here does not redraw them.
+  const openBookingDetails = useCallback((booking: FohBooking, ctx: { laneTableId: string | null; laneTableName: string | null }) => {
     setSelectedBookingContext({ booking, laneTableId: ctx.laneTableId, laneTableName: ctx.laneTableName })
     setShowCancelBookingConfirmation(false)
     setErrorMessage(null); setStatusMessage(null); setPanelNotice(null)
-  }
+  }, [setErrorMessage, setPanelNotice])
 
-  function closeBookingDetails() {
+  const closeBookingDetails = useCallback(() => {
     setSelectedBookingContext(null); setBookingActionInFlight(null)
     setShowCancelBookingConfirmation(false)
     setPartySizeEditOpen(false); setWalkoutModalOpen(false)
     setChangeTimeOpen(false); setChangeTimeError(null)
     setPanelNotice(null); setMiniModalError(null)
-  }
+  }, [setBookingActionInFlight, setPanelNotice])
 
-  async function refreshNow() {
+  const openUnplacedBooking = useCallback(
+    (booking: FohBooking) => openBookingDetails(booking, { laneTableId: null, laneTableName: null }),
+    [openBookingDetails]
+  )
+  const openLaneBooking = useCallback(
+    (booking: FohBooking, laneTableId: string, laneTableName: string) => openBookingDetails(booking, { laneTableId, laneTableName }),
+    [openBookingDetails]
+  )
+
+  // A booking found on another date: move the screen to that day, then open it once that day's
+  // schedule has loaded (see the effect below).
+  const [pendingOpenBooking, setPendingOpenBooking] = useState<{ id: string; date: string } | null>(null)
+  const openBookingOnOtherDate = useCallback((found: FohBookingLookupResult) => {
+    lastInteractionAtMsRef.current = Date.now()
+    setDate(found.booking_date)
+    setPendingOpenBooking({ id: found.id, date: found.booking_date })
+  }, [])
+  useEffect(() => {
+    if (!pendingOpenBooking || !schedule || schedule.date !== pendingOpenBooking.date) return
+    setPendingOpenBooking(null)
+    for (const lane of schedule.lanes) {
+      const found = lane.bookings.find((b) => b.id === pendingOpenBooking.id)
+      if (found) { openBookingDetails(found, { laneTableId: lane.table_id, laneTableName: lane.table_name }); return }
+    }
+    const found = [...(schedule.unassigned_bookings || []), ...(schedule.outside_bookings || []), ...(schedule.no_show_bookings || [])]
+      .find((b) => b.id === pendingOpenBooking.id)
+    if (found) openBookingDetails(found, { laneTableId: null, laneTableName: null })
+    else setStatusMessage('That booking is not on this day\'s schedule (it may be cancelled). Its day is shown.')
+  }, [pendingOpenBooking, schedule, openBookingDetails])
+
+  const refreshNow = useCallback(async () => {
     setRefreshingNow(true)
     try {
       await reloadSchedule({ surfaceError: false })
@@ -361,10 +447,10 @@ export function FohScheduleClient({
     } catch {
       // The warning stays up: that is the message.
     } finally { setRefreshingNow(false) }
-  }
+  }, [reloadSchedule, bumpSideLists])
 
   // A no-show put back from today's list: the same checks as any no-show coming back.
-  function undoNoShowFromList(booking: FohBooking) {
+  const undoNoShowFromList = useCallback((booking: FohBooking) => {
     void runAction(
       () => postBookingAction(`/api/foh/bookings/${booking.id}/undo`, {
         action: 'no_show',
@@ -373,9 +459,9 @@ export function FohScheduleClient({
       `${booking.guest_name || booking.booking_reference || 'Booking'} is back as booked`,
       `undo_no_show:${booking.id}`
     )
-  }
+  }, [runAction])
 
-  async function sendFoodOrderAlert() {
+  const sendFoodOrderAlert = useCallback(async () => {
     if (!canEdit || submittingFoodOrderAlert) return
     setErrorMessage(null); setStatusMessage(null); setSubmittingFoodOrderAlert(true)
     try {
@@ -386,8 +472,66 @@ export function FohScheduleClient({
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to send food order alert')
     } finally { setSubmittingFoodOrderAlert(false) }
-  }
+  }, [canEdit, submittingFoodOrderAlert, setErrorMessage])
 
+  // The create hook's functions are new each render; these read the latest through a ref.
+  const createBookingRef = useRef(createBooking)
+  createBookingRef.current = createBooking
+  const openCreateModal = useCallback<typeof createBooking.openCreateModal>(
+    (options) => createBookingRef.current.openCreateModal(options),
+    []
+  )
+  const onLaneClick = useCallback((lane: { table_id: string; table_name: string }) => {
+    if (!canEdit) return
+    createBookingRef.current.openCreateModal({ mode: 'walk_in', laneTableId: lane.table_id, laneTableName: lane.table_name })
+  }, [canEdit])
+
+  const dismissStaffNotice = useCallback(() => setStaffNotice(null), [setStaffNotice])
+  const dismissPanelNotice = useCallback(() => setPanelNotice(null), [setPanelNotice])
+  const changeMoveTarget = useCallback((bid: string, tid: string) => setMoveTargets((c) => ({ ...c, [bid]: tid })), [])
+  const openPartySizeEdit = useCallback((bid: string, size: number) => {
+    setPartySizeEditBookingId(bid); setPartySizeEditValue(String(size)); setMiniModalError(null); setPartySizeEditOpen(true)
+  }, [])
+  const openWalkoutModal = useCallback((bid: string) => {
+    setWalkoutBookingId(bid); setWalkoutAmountValue(''); setMiniModalError(null); setWalkoutModalOpen(true)
+  }, [])
+  const openChangeTime = useCallback((bid: string) => {
+    setChangeTimeBookingId(bid); setChangeTimeError(null); setChangeTimeOpen(true)
+  }, [])
+  const closePartySizeEdit = useCallback(() => setPartySizeEditOpen(false), [])
+  const closeWalkoutModal = useCallback(() => setWalkoutModalOpen(false), [])
+  const closeChangeTime = useCallback(() => { setChangeTimeOpen(false); setChangeTimeError(null) }, [])
+  const sendFoodOrderAlertNow = useCallback(() => { void sendFoodOrderAlert() }, [sendFoodOrderAlert])
+
+  const openSearchResult = useCallback((result: FohSearchResult) => {
+    lastInteractionAtMsRef.current = Date.now()
+    openBookingDetails(result.booking, { laneTableId: result.laneTableId, laneTableName: result.laneTableName })
+  }, [openBookingDetails])
+  const searchSlot = useMemo(
+    () => <FohBookingSearch schedule={schedule} onOpen={openSearchResult} onOpenOtherDate={openBookingOnOtherDate} />,
+    [schedule, openSearchResult, openBookingOnOtherDate]
+  )
+  const freshnessSlot = useMemo(
+    () => (
+      <FohFreshness
+        lastUpdatedAt={lastUpdatedAt}
+        now={clockNow}
+        refreshing={refreshingNow}
+        onRefresh={() => void refreshNow()}
+      />
+    ),
+    [lastUpdatedAt, clockNow, refreshingNow, refreshNow]
+  )
+
+
+  // The booking whose size is being changed, for its limit (Christmas parties go higher).
+  const partySizeEditBookingType = partySizeEditBookingId && liveSelectedBooking?.id === partySizeEditBookingId
+    ? liveSelectedBooking.booking_type
+    : null
+  // Its current size too, so a booking already above the typo guard can still be reduced.
+  const partySizeEditCurrentSize = partySizeEditBookingId && liveSelectedBooking?.id === partySizeEditBookingId
+    ? liveSelectedBooking.party_size ?? null
+    : null
 
   // --- Change time ---
   //
@@ -488,6 +632,40 @@ export function FohScheduleClient({
       ? 'Closed all day'
       : `Open ${formatTime12Hour(serviceWindow.start_time || '09:00')} to ${formatTime12Hour(serviceWindow.end_time || '23:00')}${serviceWindow.end_next_day ? ' (next day)' : ''}`
 
+  // Mini-modal confirm handlers read the latest state through a ref so the
+  // memoised modals get stable props.
+  const miniModalActions = {
+    confirmPartySizeEdit: (submittedValue: string) => {
+      const parsed = parseStaffPartySizeInput(submittedValue, partySizeEditBookingType, { currentPartySize: partySizeEditCurrentSize })
+      if (!parsed.ok) { setMiniModalError(parsed.message); return }
+      const nextSize = parsed.value
+      const bid = partySizeEditBookingId
+      if (!bid) return
+      setPartySizeEditOpen(false)
+      void (async () => {
+        const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/party-size`, { party_size: nextSize, christmas_course_counts: christmasPartyChange?.courseCounts, removed_seats: christmasPartyChange?.removedSeats, expected_course_counts: christmasPartyChange?.expectedCourseCounts }), 'Party size updated', 'party_size')
+        if (ok) closeBookingDetails()
+      })()
+    },
+    confirmWalkout: () => {
+      const amount = Number(walkoutAmountValue)
+      if (!Number.isFinite(amount) || amount <= 0) { setMiniModalError('Please enter a valid walkout amount.'); return }
+      const bid = walkoutBookingId
+      if (!bid) return
+      setWalkoutModalOpen(false)
+      void (async () => {
+        const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/walkout`, { amount }), `Walkout recorded (${formatGbp(amount)})`, 'walkout')
+        if (ok) closeBookingDetails()
+      })()
+    },
+    confirmTimeChange: (time: string) => { void submitTimeChange(time) },
+  }
+  const miniModalActionsRef = useRef(miniModalActions)
+  miniModalActionsRef.current = miniModalActions
+  const confirmPartySizeEdit = useCallback((value: string) => miniModalActionsRef.current.confirmPartySizeEdit(value), [])
+  const confirmWalkout = useCallback(() => miniModalActionsRef.current.confirmWalkout(), [])
+  const confirmTimeChange = useCallback((time: string) => miniModalActionsRef.current.confirmTimeChange(time), [])
+
   return (
     /*
      * data-touch-targets opts this screen into the `pointer: coarse` rule in globals.css,
@@ -518,36 +696,23 @@ export function FohScheduleClient({
         nextUpcomingEvent={nextUpcomingEvent}
         upcomingEventsLoaded={upcomingEventsLoaded}
         submittingFoodOrderAlert={submittingFoodOrderAlert}
-        statusMessage={statusMessage}
+        // While the booking panel is open its own notice and the toast say what happened; the page
+        // banner behind it would be a third copy. It shows once the panel closes.
+        statusMessage={selectedBookingContext ? null : statusMessage}
         errorMessage={errorMessage}
         staffNotice={staffNotice}
-        onDismissStaffNotice={() => setStaffNotice(null)}
+        onDismissStaffNotice={dismissStaffNotice}
         lastInteractionAtMsRef={lastInteractionAtMsRef}
         timelineZoom={timelineZoom}
         onTimelineZoomChange={chooseTimelineZoom}
         openHoursLabel={openHoursLabel}
         repeatingEventLines={schedule?.repeating_events ?? []}
         canManageSettings={canManageSettings}
-        search={
-          <FohBookingSearch
-            schedule={schedule}
-            onOpen={(result: FohSearchResult) => {
-              lastInteractionAtMsRef.current = Date.now()
-              openBookingDetails(result.booking, { laneTableId: result.laneTableId, laneTableName: result.laneTableName })
-            }}
-          />
-        }
+        search={searchSlot}
         freshnessWide={isFohScheduleStale(lastUpdatedAt, clockNow)}
-        freshness={
-          <FohFreshness
-            lastUpdatedAt={lastUpdatedAt}
-            now={clockNow}
-            refreshing={refreshingNow}
-            onRefresh={() => void refreshNow()}
-          />
-        }
-        onSendFoodOrderAlert={() => void sendFoodOrderAlert()}
-        onOpenCreateModal={createBooking.openCreateModal}
+        freshness={freshnessSlot}
+        onSendFoodOrderAlert={sendFoodOrderAlertNow}
+        onOpenCreateModal={openCreateModal}
       />
 
       {schedule && (
@@ -577,7 +742,7 @@ export function FohScheduleClient({
           <FohUnassignedBookings
             bookings={schedule?.unassigned_bookings || []}
             styleVariant={styleVariant}
-            onBookingClick={(booking) => openBookingDetails(booking, { laneTableId: null, laneTableName: null })}
+            onBookingClick={openUnplacedBooking}
           />
 
           <FohTimeline
@@ -591,7 +756,7 @@ export function FohScheduleClient({
             zoom={timelineZoom}
             sensors={sensors}
             activeDragData={activeDragData}
-            pointerPosition={pointerPosition}
+            pointerStore={pointerStore}
             liveSnapTime={liveSnapTime}
             isOutOfBounds={isOutOfBounds}
             pendingMove={pendingMove}
@@ -603,11 +768,8 @@ export function FohScheduleClient({
             onDragEnd={onDragEnd}
             onConfirmMove={confirmMove}
             onCancelMove={cancelMove}
-            onBookingClick={(booking, tid, tname) => openBookingDetails(booking, { laneTableId: tid, laneTableName: tname })}
-            onLaneClick={(lane) => {
-              if (!canEdit) return
-              createBooking.openCreateModal({ mode: 'walk_in', laneTableId: lane.table_id, laneTableName: lane.table_name })
-            }}
+            onBookingClick={openLaneBooking}
+            onLaneClick={onLaneClick}
           />
         </>
       ) : (
@@ -616,7 +778,7 @@ export function FohScheduleClient({
           canEdit={canEdit}
           loading={loading}
           styleVariant={styleVariant}
-          onBookingClick={(booking) => openBookingDetails(booking, { laneTableId: null, laneTableName: null })}
+          onBookingClick={openUnplacedBooking}
         />
       )}
 
@@ -640,88 +802,47 @@ export function FohScheduleClient({
       )}
 
       <FohBookingDetailModal
-        selectedBookingContext={selectedBookingContext}
+        selectedBookingContext={liveSelectedBookingContext}
         canEdit={canEdit}
         canChooseRefund={canWaiveDeposit}
         bookingActionInFlight={bookingActionInFlight}
         showCancelBookingConfirmation={showCancelBookingConfirmation}
         notice={panelNotice}
-        onDismissNotice={() => setPanelNotice(null)}
+        onDismissNotice={dismissPanelNotice}
         now={clockNow}
         selectedMoveTarget={selectedMoveTarget}
         selectedMoveOptions={selectedMoveOptions}
         loadingSelectedMoveOptions={loadingSelectedMoveOptions}
         onClose={closeBookingDetails}
         onRunAction={runAction}
-        onMoveTargetChange={(bid, tid) => setMoveTargets((c) => ({ ...c, [bid]: tid }))}
+        onMoveTargetChange={changeMoveTarget}
         onSetShowCancelBookingConfirmation={setShowCancelBookingConfirmation}
-        onOpenPartySizeEdit={(bid, size) => { setPartySizeEditBookingId(bid); setPartySizeEditValue(String(size)); setMiniModalError(null); setPartySizeEditOpen(true) }}
-        onOpenWalkoutModal={(bid) => { setWalkoutBookingId(bid); setWalkoutAmountValue(''); setMiniModalError(null); setWalkoutModalOpen(true) }}
-        onOpenChangeTime={(bid) => { setChangeTimeBookingId(bid); setChangeTimeError(null); setChangeTimeOpen(true) }}
+        onOpenPartySizeEdit={openPartySizeEdit}
+        onOpenWalkoutModal={openWalkoutModal}
+        onOpenChangeTime={openChangeTime}
         canManageDeposit={canWaiveDeposit}
       />
 
-      <FohCreateBookingModal
-        open={createBooking.isCreateModalOpen}
-        serviceDateNow={serviceDateNow}
-        createMode={createBooking.createMode}
-        createForm={createBooking.createForm}
-        canWaiveDeposit={canWaiveDeposit}
+      <FohCreateBookingDialog
+        createBooking={createBooking}
         canEdit={canEdit}
-        walkInTargetTable={createBooking.walkInTargetTable}
-        submittingBooking={createBooking.submittingBooking}
-        customerQuery={createBooking.customerQuery}
-        completedCustomerSearchQuery={createBooking.completedCustomerSearchQuery}
-        customerResults={createBooking.customerResults}
-        selectedCustomer={createBooking.selectedCustomer}
-        searchingCustomers={createBooking.searchingCustomers}
-        eventOptions={createBooking.eventOptions}
-        loadingEventOptions={createBooking.loadingEventOptions}
-        eventOptionsError={createBooking.eventOptionsError}
-        selectedEventOption={createBooking.selectedEventOption}
-        overlappingEventForTable={createBooking.overlappingEventForTable}
-        tableEventPromptAcknowledgedEventId={createBooking.tableEventPromptAcknowledgedEventId}
-        walkInPurposeAutoSelectionEnabled={createBooking.walkInPurposeAutoSelectionEnabled}
-        formRequiresDeposit={createBooking.formRequiresDeposit}
-        seasonalPeriod={createBooking.seasonalPeriod}
-        christmasPreorderCutoffDays={createBooking.christmasPreorderCutoffDays}
-        seasonalAnswer={createBooking.seasonalAnswer}
-        onSetSeasonalAnswer={createBooking.setSeasonalAnswer}
+        canWaiveDeposit={canWaiveDeposit}
+        serviceDateNow={serviceDateNow}
         errorMessage={errorMessage}
-        onClose={createBooking.closeCreateModal}
-        onSubmit={createBooking.handleCreateBooking}
-        onSetCreateForm={createBooking.setCreateForm}
-        onSetCustomerQuery={createBooking.setCustomerQuery}
-        onSelectCustomer={(customer) => {
-          createBooking.setSelectedCustomer(customer)
-          createBooking.setCreateForm((c) => ({ ...c, phone: customer.mobile_e164 || customer.mobile_number || '' }))
-        }}
-        onClearCustomer={() => { createBooking.setSelectedCustomer(null); createBooking.setCustomerQuery(''); createBooking.setCustomerResults([]) }}
-        onSetTableEventPromptAcknowledgedEventId={createBooking.setTableEventPromptAcknowledgedEventId}
-        onSetWalkInPurposeAutoSelectionEnabled={createBooking.setWalkInPurposeAutoSelectionEnabled}
         onSetErrorMessage={setErrorMessage}
       />
 
       <FohPartySizeModal
         bookingId={partySizeEditBookingId}
+        maxPartySize={staffPartySizeInputMax(partySizeEditBookingType, { currentPartySize: partySizeEditCurrentSize })}
         onCoursesChange={setChristmasPartyChange}
         open={partySizeEditOpen}
         bookingActionInFlight={bookingActionInFlight}
         partySizeEditValue={partySizeEditValue}
         error={partySizeEditOpen ? miniModalError : null}
-        onClose={() => setPartySizeEditOpen(false)}
+        onClose={closePartySizeEdit}
         onPartySizeChange={setPartySizeEditValue}
-        onConfirm={(submittedValue) => {
-          const nextSize = Number.parseInt(submittedValue, 10)
-          if (!Number.isFinite(nextSize) || nextSize < 1 || nextSize > 50) { setMiniModalError('Enter a party size between 1 and 50.'); return }
-          const bid = partySizeEditBookingId
-          if (!bid) return
-          setPartySizeEditOpen(false)
-          void (async () => {
-            const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/party-size`, { party_size: nextSize, christmas_course_counts: christmasPartyChange?.courseCounts, removed_seats: christmasPartyChange?.removedSeats, expected_course_counts: christmasPartyChange?.expectedCourseCounts }), 'Party size updated', 'party_size')
-            if (ok) closeBookingDetails()
-          })()
-        }}
+        onConfirm={confirmPartySizeEdit}
       />
 
       <FohWalkoutModal
@@ -729,19 +850,9 @@ export function FohScheduleClient({
         bookingActionInFlight={bookingActionInFlight}
         walkoutAmountValue={walkoutAmountValue}
         error={walkoutModalOpen ? miniModalError : null}
-        onClose={() => setWalkoutModalOpen(false)}
+        onClose={closeWalkoutModal}
         onAmountChange={setWalkoutAmountValue}
-        onConfirm={() => {
-          const amount = Number(walkoutAmountValue)
-          if (!Number.isFinite(amount) || amount <= 0) { setMiniModalError('Please enter a valid walkout amount.'); return }
-          const bid = walkoutBookingId
-          if (!bid) return
-          setWalkoutModalOpen(false)
-          void (async () => {
-            const ok = await runAction(() => postBookingAction(`/api/foh/bookings/${bid}/walkout`, { amount }), 'Walkout charge request created', 'walkout')
-            if (ok) closeBookingDetails()
-          })()
-        }}
+        onConfirm={confirmWalkout}
       />
       <FohChangeTimeModal
         open={changeTimeOpen && Boolean(changeTimeBooking)}
@@ -756,8 +867,8 @@ export function FohScheduleClient({
         options={changeTimeOptions}
         submitting={bookingActionInFlight === 'change_time'}
         error={changeTimeError}
-        onClose={() => { setChangeTimeOpen(false); setChangeTimeError(null) }}
-        onConfirm={(time) => { void submitTimeChange(time) }}
+        onClose={closeChangeTime}
+        onConfirm={confirmTimeChange}
       />
     </div>
   )

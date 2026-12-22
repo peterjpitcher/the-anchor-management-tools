@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
 import { PageLayout } from '@/ds'
-import { checkUserPermission, getPermissionStatus, getUserPermissions } from '@/app/actions/rbac'
+import { getPermissionStatus, getUserPermissions } from '@/app/actions/rbac'
+import { PermissionService } from '@/services/permission'
+import type { ActionType, ModuleName } from '@/types/rbac'
 import { PermissionsUnavailable } from '@/components/features/shared/PermissionsUnavailable'
 import { resolveTradingDayNow } from '@/lib/business-hours/trading-day'
 import { FohScheduleClient } from './FohScheduleClient'
@@ -32,42 +34,24 @@ export default async function TableBookingsFohPage() {
   }
   type ClockSession = import('@/app/actions/timeclock').OpenSessionSummary & { employee_name: string }
 
+  // One permission list and one super-admin answer, both from the shared 60-second cache (as the
+  // BOH page reads them), instead of four separate checks that each read both. The view check keeps
+  // its own status call so a failed lookup shows the retry screen, never Access Denied (BK-095).
   const [
     authResult,
     viewStatus,
-    canEdit,
-    canViewReports,
-    canManageSettings,
     permissionsResult,
-    { isSuperAdmin, canWaiveDeposit },
+    isSuperAdmin,
     clockWidget,
     tradingDay,
   ] = await Promise.all([
     authPromise,
     getPermissionStatus('table_bookings', 'view'),
-    checkUserPermission('table_bookings', 'edit'),
-    checkUserPermission('reports', 'view'),
-    checkUserPermission('settings', 'manage'),
     getUserPermissions(),
-    authPromise.then(async (result) => {
-      const userId = result.data.user?.id
-      if (!userId) return { isSuperAdmin: false, canWaiveDeposit: false }
-      const admin = createAdminClient()
-      const [{ data: roleRows }, canManage] = await Promise.all([
-        admin
-          .from('user_roles')
-          .select('roles(name)')
-          .eq('user_id', userId),
-        // Waiving a deposit, or marking a pub event, needs table_bookings manage (D18, BK-106), which
-        // the Deputy role holds too; a role-name check refused it.
-        checkUserPermission('table_bookings', 'manage', userId),
-      ])
-      const roles = (roleRows as Array<{ roles: { name: string } | null }> | null) ?? []
-      return {
-        isSuperAdmin: roles.some((r) => r.roles?.name === 'super_admin'),
-        canWaiveDeposit: canManage,
-      }
-    }),
+    authPromise
+      .then((result) => (result.data.user ? PermissionService.getRoleNames(result.data.user.id) : []))
+      .then((roleNames) => roleNames.includes('super_admin'))
+      .catch(() => false),
     // Clock widget data, for the manager kiosk only.
     authPromise.then(async (result): Promise<{ employees: ClockEmployee[]; sessions: ClockSession[] }> => {
       if (result.data.user?.email?.toLowerCase() !== MANAGER_IPAD_EMAIL) {
@@ -103,6 +87,16 @@ export default async function TableBookingsFohPage() {
   const permissions = permissionsResult.success && permissionsResult.data
     ? permissionsResult.data
     : []
+  // A super admin holds everything; otherwise the permission must be in the list; a failed read
+  // answers no, as checkUserPermission did.
+  const has = (moduleName: ModuleName, action: ActionType): boolean =>
+    isSuperAdmin || permissions.some((p) => p.module_name === moduleName && p.action === action)
+  const canEdit = has('table_bookings', 'edit')
+  const canViewReports = has('reports', 'view')
+  const canManageSettings = has('settings', 'manage')
+  // Waiving a deposit, or marking a pub event, needs table_bookings manage (D18, BK-106), which the
+  // Deputy role holds too; a role-name check refused it.
+  const canWaiveDeposit = Boolean(authResult.data.user?.id) && has('table_bookings', 'manage')
   const fohOnlyMode = isFohOnlyUser(permissions)
   const navItems = fohOnlyMode
     ? undefined

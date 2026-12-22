@@ -72,6 +72,7 @@ vi.mock('@/lib/table-bookings/bookings', () => ({
 vi.mock('@/lib/logger', () => ({ logger: { warn, error, info: vi.fn() } }))
 
 import { createAdminClient } from '@/lib/supabase/admin'
+import { logAuditEvent } from '@/app/actions/audit'
 import { POST } from '@/app/api/table-bookings/route'
 
 const BOOKING_ID = '11111111-1111-4111-8111-111111111111'
@@ -450,5 +451,39 @@ describe('POST /api/table-bookings when a dependency fails', () => {
 
     expect(response.status).toBe(201)
     expect(error).toHaveBeenCalledWith(expect.stringContaining('took too long'), expect.anything())
+  })
+
+  it('writes nothing to a booking named by a refused answer: no allergies, no audit, no messages', async () => {
+    // A blocked answer can carry somebody's existing booking id (.claude/rules/deposits-and-bookings.md).
+    const supabase = buildSupabase({ rpcResult: { state: 'blocked', reason: 'customer_conflict', table_booking_id: BOOKING_ID } })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    const response = await POST(buildRequest({ allergies: ['peanut'], dietary_requirements: ['vegan'] }) as never)
+
+    expect(response.status).toBe(200)
+    expect((await body(response)).data).toMatchObject({ state: 'blocked' })
+    expect(supabase.tableBookingUpdates).toEqual([])
+    expect(vi.mocked(logAuditEvent)).not.toHaveBeenCalled()
+    expect(sendTableBookingCreatedSmsIfAllowed).not.toHaveBeenCalled()
+  })
+
+  it('replays a booking already made rather than refusing the retry with 429', async () => {
+    const supabase = buildSupabase({ rpcResult: CONFIRMED })
+    vi.mocked(createAdminClient).mockReturnValue(supabase.client as never)
+
+    const first = await POST(buildRequest() as never)
+    expect(first.status).toBe(201)
+
+    // The guest's hourly allowance is now used up; the retry of the same request must still replay.
+    limitBookingAttempt.mockImplementation(async (_request: unknown, options: { prefix: string }) =>
+      options.prefix === 'table-booking-guest'
+        ? Response.json({ success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many' } }, { status: 429 })
+        : null
+    )
+    const retry = await POST(buildRequest() as never)
+
+    expect(retry.status).toBe(201)
+    expect((await body(retry)).data).toMatchObject({ state: 'confirmed', table_booking_id: BOOKING_ID })
+    expect(supabase.rpc).toHaveBeenCalledOnce()
   })
 })

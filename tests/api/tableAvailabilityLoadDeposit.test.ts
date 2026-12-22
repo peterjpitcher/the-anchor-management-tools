@@ -193,3 +193,58 @@ describe('GET /api/table-bookings/load asks about a Christmas dinner as one', ()
     expect(drinks()).toMatchObject({ p_purpose: 'drinks' })
   })
 })
+
+// Review of 19 December 2026: create reads the legacy purpose=christmas, and a yes with no period id,
+// as accepting the period live on the date. The quote now finds that period the same way, so it no
+// longer quotes nothing to a party that create then charges a Christmas deposit.
+describe('GET /api/table-bookings/load quotes the period create would apply when none is named', () => {
+  function capture(period: { data: unknown; error: unknown }) {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+    db.onRpc((name, args) => {
+      calls.push({ name, args })
+      if (name === 'get_booking_period_for_date') return period as never
+      if (name === 'resolve_table_booking_deposit') {
+        return { data: { ok: true, required: true, amount: 60, rule: 'period' }, error: null }
+      }
+      return availability()
+    })
+    return () => calls.find((call) => call.name === 'resolve_table_booking_deposit')?.args
+  }
+
+  it('uses the Christmas period for the legacy christmas purpose', async () => {
+    const depositArgs = capture({ data: { id: PERIOD_ID, period_kind: 'christmas' }, error: null })
+    const body = await (await GET(load('date=2026-12-12&party_size=6&purpose=christmas'))).json()
+    expect(depositArgs()).toMatchObject({ p_period_id: PERIOD_ID, p_period_answer: true })
+    expect(body.deposit).toMatchObject({ amount: 60 })
+  })
+
+  it('does not treat a period of another kind as accepted by the legacy purpose', async () => {
+    const depositArgs = capture({ data: { id: PERIOD_ID, period_kind: 'other' }, error: null })
+    await GET(load('date=2026-12-12&party_size=6&purpose=christmas'))
+    expect(depositArgs()).toMatchObject({ p_period_id: undefined, p_period_answer: undefined })
+  })
+
+  it('uses the live period for a yes with no id', async () => {
+    const depositArgs = capture({ data: { id: PERIOD_ID, period_kind: 'easter' }, error: null })
+    await GET(load('date=2026-04-04&party_size=6&purpose=food&period_answer=true'))
+    expect(depositArgs()).toMatchObject({ p_period_id: PERIOD_ID, p_period_answer: true })
+  })
+
+  it('asks for no period on an ordinary food question', async () => {
+    const calls: string[] = []
+    db.onRpc((name) => {
+      calls.push(name)
+      return name === 'resolve_table_booking_deposit'
+        ? { data: { ok: true, required: false, amount: 0, rule: 'none' }, error: null }
+        : availability()
+    })
+    await GET(load('date=2026-12-12&party_size=6&purpose=food'))
+    expect(calls).not.toContain('get_booking_period_for_date')
+  })
+
+  it('quotes nothing when the period cannot be looked up', async () => {
+    capture({ data: null, error: { message: 'boom' } })
+    const body = await (await GET(load('date=2026-12-12&party_size=6&purpose=christmas'))).json()
+    expect(body.deposit).toBeNull()
+  })
+})

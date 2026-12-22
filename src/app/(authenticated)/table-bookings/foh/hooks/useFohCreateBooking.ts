@@ -689,6 +689,10 @@ export function useFohCreateBooking(input: {
           requires_accessible_table:
             (createMode === 'booking' && !createForm.outside_seating && createForm.requires_accessible_table) || undefined,
           marketing_texts_yes: (!isManagement && createForm.marketing_texts_yes === true) || undefined,
+          // A walk-in started from a lane: the server seats it there in the same transaction when the
+          // table is free and suitable, so the guest is never left on another table by a failed move.
+          preferred_table_ids:
+            isWalkIn && walkInTargetTable?.id && !createForm.outside_seating ? [walkInTargetTable.id] : undefined,
           // The seasonal answer, as an inseparable pair. `false` is a real
           // answer (the normal menu at normal terms), so this tests the type and
           // never the truthiness. Absent for Christmas, which travels as a
@@ -712,7 +716,12 @@ export function useFohCreateBooking(input: {
       let walkInTableMoveText = ''
       // An outside booking holds no indoor table, so the lane it was started from does not apply
       // (the move route refuses outside bookings, which read as a failed move).
-      if (isWalkIn && walkInTargetTable?.id && payload.data.table_booking_id && !payload.data.is_outside_seating) {
+      // Seated on the lane by the create itself: nothing more to do.
+      const preferredApplied = (payload.data as { preferred_tables_applied?: boolean }).preferred_tables_applied === true
+      if (preferredApplied && walkInTargetTable) tableText = ` on ${walkInTargetTable.name}`
+      if (isWalkIn && walkInTargetTable?.id && payload.data.table_booking_id && !payload.data.is_outside_seating && !preferredApplied) {
+        // Not free or not suitable for the party as the booking function judges it: ask for the staff
+        // move as before, which can still place it (and says so when it cannot).
         try {
           await postBookingAction(`/api/foh/bookings/${payload.data.table_booking_id}/move-table`, { table_id: walkInTargetTable.id })
           tableText = ` on ${walkInTargetTable.name}`

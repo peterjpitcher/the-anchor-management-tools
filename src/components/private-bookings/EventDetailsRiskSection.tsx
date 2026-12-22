@@ -31,12 +31,17 @@ interface EventDetailsRiskSectionProps {
     communicationPreference?: string | null
     cleardownTime?: string | null
   }
+  /**
+   * False for staff without private_bookings.view_pricing: the bar tab limit and pre-paid amount
+   * are left out, so they are not shown or posted, and the save keeps the stored values.
+   */
+  showMoney?: boolean
 }
 
 const toDefaultString = (value: number | null | undefined): string =>
   value === null || value === undefined ? '' : String(value)
 
-export function EventDetailsRiskSection({ defaults }: EventDetailsRiskSectionProps) {
+export function EventDetailsRiskSection({ defaults, showMoney = true }: EventDetailsRiskSectionProps) {
   const [barTabRequired, setBarTabRequired] = useState<boolean>(!!defaults?.barTabRequired)
 
   return (
@@ -90,6 +95,7 @@ export function EventDetailsRiskSection({ defaults }: EventDetailsRiskSectionPro
           />
           {barTabRequired && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {showMoney && (
               <Field label="Bar tab limit (£)">
                 <Input
                   type="number"
@@ -101,6 +107,8 @@ export function EventDetailsRiskSection({ defaults }: EventDetailsRiskSectionPro
                   placeholder="e.g. 500"
                 />
               </Field>
+              )}
+              {showMoney && (
               <Field label="Pre-paid amount (£)">
                 <Input
                   type="number"
@@ -112,6 +120,7 @@ export function EventDetailsRiskSection({ defaults }: EventDetailsRiskSectionPro
                   placeholder="e.g. 200"
                 />
               </Field>
+              )}
               <Field label="Pre-auth reference">
                 <Input
                   type="text"
@@ -121,6 +130,11 @@ export function EventDetailsRiskSection({ defaults }: EventDetailsRiskSectionPro
                   placeholder="Card pre-auth reference"
                 />
               </Field>
+              {!showMoney && (
+                <p className="text-sm text-text-muted sm:col-span-3">
+                  The bar tab limit and pre-paid amount are set by someone with pricing access.
+                </p>
+              )}
             </div>
           )}
         </div>

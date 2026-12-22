@@ -103,11 +103,6 @@ function normalizeCustomerName(input: {
   return joined || 'Guest'
 }
 
-function formatCurrency(value: number | null): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a'
-  return `£${value.toFixed(2)}`
-}
-
 function humanizeToken(value?: NullableString): string {
   const token = value?.trim()
   if (!token) return 'Unknown'

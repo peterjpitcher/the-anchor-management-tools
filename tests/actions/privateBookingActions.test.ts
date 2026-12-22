@@ -64,6 +64,7 @@ vi.mock('@/lib/private-bookings/booking-token', () => ({
 
 vi.mock('@/lib/dateUtils', () => ({
   toLocalIsoDate: vi.fn((d: string) => d),
+  formatDateInLondon: vi.fn((d: string) => d),
 }))
 
 vi.mock('@/lib/utils', () => ({
@@ -93,6 +94,14 @@ vi.mock('@/services/private-bookings/night-clashes', () => ({
 const confirmIfReady = vi.hoisted(() => vi.fn(async () => ({ confirmed: false, blockers: [] })))
 vi.mock('@/services/private-bookings/confirmation', () => ({ confirmIfReady }))
 
+const { getPrivateBookingCancellationOutcome } = vi.hoisted(() => ({
+  getPrivateBookingCancellationOutcome: vi.fn(),
+}))
+vi.mock('@/services/private-bookings/financial', async () => ({
+  ...(await vi.importActual<Record<string, unknown>>('@/services/private-bookings/financial')),
+  getPrivateBookingCancellationOutcome,
+}))
+
 vi.mock('@/services/private-bookings', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/services/private-bookings')
   return {
@@ -100,7 +109,6 @@ vi.mock('@/services/private-bookings', async () => {
       getBookings: vi.fn(),
       getBookingById: vi.fn(),
       getBookingByIdForEdit: vi.fn(),
-      getBookingByIdForItems: vi.fn(),
       getBookingByIdForMessages: vi.fn(),
       createBooking: vi.fn(),
       updateBooking: vi.fn(),
@@ -171,7 +179,6 @@ import {
   recordDepositPayment,
   recordFinalPayment,
   addPrivateBookingNote,
-  getPrivateBookings,
   getPrivateBooking,
   extendBookingHold,
   applyBookingDiscount,
@@ -180,6 +187,11 @@ import {
   deleteBookingItem,
   getBookingPortalLink,
   revokeBookingPortalLinks,
+  getVenueSpaces,
+  getCateringPackages,
+  getCancellationPreview,
+  getVendors,
+  getVendorRate,
   editPrivateBookingPayment,
   deletePrivateBookingPayment,
 } from '@/app/actions/privateBookingActions'
@@ -549,6 +561,31 @@ describe('privateBookingActions', () => {
       )
     })
 
+    it('ignores money fields posted by staff without view_pricing, so the stored amounts stay', async () => {
+      mockedPermission.mockImplementation((_module: string, action: string) => Promise.resolve(action === 'edit'))
+      mockedUpdateBooking.mockResolvedValue({ id: 'booking-1' })
+
+      const formData = buildCreateFormData({
+        deposit_amount: '0',
+        deposit_waived: 'true',
+        deposit_waived_reason: 'Sneaky',
+        bar_tab_limit: '1',
+        bar_tab_prepaid_amount: '1',
+        balance_due_date: '2026-06-01',
+      })
+
+      const result = await updatePrivateBooking('booking-1', formData)
+
+      expect(result).toMatchObject({ success: true })
+      const input = mockedUpdateBooking.mock.calls[0][1]
+      for (const field of ['deposit_amount', 'deposit_waived', 'deposit_waived_reason', 'bar_tab_limit', 'bar_tab_prepaid_amount']) {
+        expect(input[field]).toBeUndefined()
+      }
+      expect(input.balance_due_date).toBe('2026-06-01')
+      // The deposit reduction check never runs: there is no deposit in the save.
+      expect(mockedPermission).not.toHaveBeenCalledWith('private_bookings', 'gm_override')
+    })
+
     it('should return error when user lacks edit permission', async () => {
       mockedPermission.mockResolvedValue(false)
 
@@ -760,7 +797,7 @@ describe('privateBookingActions', () => {
 
     it('should require GM override permission to retain more than £0 (SOP §14)', async () => {
       mockedPermission.mockImplementation((_module: string, action: string) =>
-        Promise.resolve(action === 'edit')
+        Promise.resolve(action === 'edit' || action === 'view_pricing')
       )
 
       const result = await cancelPrivateBooking('booking-1', reason, {
@@ -774,7 +811,7 @@ describe('privateBookingActions', () => {
 
     it('should not require GM override permission for a £0 retention decision', async () => {
       mockedPermission.mockImplementation((_module: string, action: string) =>
-        Promise.resolve(action === 'edit')
+        Promise.resolve(action === 'edit' || action === 'view_pricing')
       )
       mockedCancelBooking.mockResolvedValue({ success: true })
 
@@ -788,6 +825,31 @@ describe('privateBookingActions', () => {
         'user-1',
         { retentionDecision: retention, capture: null, costsKept: null }
       )
+    })
+
+    it('refuses a retention or costs decision from staff without view_pricing', async () => {
+      mockedPermission.mockImplementation((_module: string, action: string) =>
+        Promise.resolve(action === 'edit' || action === 'gm_override')
+      )
+
+      const withRetention = await cancelPrivateBooking('booking-1', reason, { retainedAmount: 0, reason: '' })
+      const withCosts = await cancelPrivateBooking('booking-1', reason, null, null, { amount: 50, reason: 'DJ' })
+
+      for (const result of [withRetention, withCosts]) {
+        expect(result).toEqual({
+          error: 'Deciding how much of the deposit to keep needs pricing access. Ask a manager to cancel this booking.',
+        })
+      }
+      expect(mockedCancelBooking).not.toHaveBeenCalled()
+    })
+
+    it('still lets staff without view_pricing cancel when no money decision is needed', async () => {
+      mockedPermission.mockImplementation((_module: string, action: string) => Promise.resolve(action === 'edit'))
+      mockedCancelBooking.mockResolvedValue({ success: true })
+
+      const result = await cancelPrivateBooking('booking-1', reason)
+
+      expect(result).toEqual({ success: true })
     })
 
     it('should return error when permission denied', async () => {
@@ -1011,44 +1073,6 @@ describe('privateBookingActions', () => {
   })
 
   // -------------------------------------------------------------------------
-  // getPrivateBookings
-  // -------------------------------------------------------------------------
-  describe('getPrivateBookings', () => {
-    it('should return bookings data on success', async () => {
-      const mockData = [{ id: 'b1' }, { id: 'b2' }]
-      mockedGetBookings.mockResolvedValue({ data: mockData })
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ data: mockData })
-    })
-
-    it('should return error when permission denied', async () => {
-      mockedPermission.mockResolvedValue(false)
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ error: 'You do not have permission to view private bookings' })
-    })
-
-    it('should pass filters through to service', async () => {
-      mockedGetBookings.mockResolvedValue({ data: [] })
-
-      await getPrivateBookings({ status: 'confirmed', fromDate: '2026-01-01' })
-
-      expect(mockedGetBookings).toHaveBeenCalledWith({ status: 'confirmed', fromDate: '2026-01-01' })
-    })
-
-    it('should handle service error', async () => {
-      mockedGetBookings.mockRejectedValue(new Error('Timeout'))
-
-      const result = await getPrivateBookings()
-
-      expect(result).toEqual({ error: 'Timeout' })
-    })
-  })
-
-  // -------------------------------------------------------------------------
   // getPrivateBooking
   // -------------------------------------------------------------------------
   describe('getPrivateBooking', () => {
@@ -1067,6 +1091,107 @@ describe('privateBookingActions', () => {
       const result = await getPrivateBooking('b1')
 
       expect(result).toEqual({ error: 'You do not have permission to view private bookings' })
+    })
+  })
+
+  describe('getCancellationPreview without view_pricing', () => {
+    const refundable = {
+      outcome: 'refundable',
+      refund_amount: 180,
+      retained_amount: 250,
+      deposit_deduction: 0,
+      max_retainable: 0,
+    }
+
+    beforeEach(() => {
+      mockedGetBookingById.mockResolvedValue({ id: 'b1', customer_first_name: 'Jane', event_date: '2027-03-20', status: 'confirmed' })
+    })
+
+    it('shows the amounts and the message with view_pricing', async () => {
+      getPrivateBookingCancellationOutcome.mockResolvedValue(refundable)
+
+      const preview = await getCancellationPreview('b1')
+
+      expect(preview.refund_amount).toBe(180)
+      expect(preview.preview_body).toContain('180')
+      expect(preview.pricing_hidden).toBeUndefined()
+    })
+
+    it('hides every amount, and a message that names one', async () => {
+      mockedPermission.mockImplementation((_module: string, action: string) =>
+        Promise.resolve(action === 'view' || action === 'edit'),
+      )
+      getPrivateBookingCancellationOutcome.mockResolvedValue(refundable)
+
+      const preview = await getCancellationPreview('b1')
+
+      expect(preview).toEqual({
+        outcome: 'refundable',
+        refund_amount: 0,
+        retained_amount: 0,
+        deposit_deduction: 0,
+        max_retainable: 0,
+        preview_body: null,
+        pricing_hidden: true,
+      })
+    })
+
+    it('still previews a message that names no amount', async () => {
+      mockedPermission.mockImplementation((_module: string, action: string) =>
+        Promise.resolve(action === 'view' || action === 'edit'),
+      )
+      getPrivateBookingCancellationOutcome.mockResolvedValue({
+        outcome: 'no_money', refund_amount: 0, retained_amount: 0, deposit_deduction: 0, max_retainable: 0,
+      })
+
+      const preview = await getCancellationPreview('b1')
+
+      expect(preview.pricing_hidden).toBe(true)
+      expect(preview.preview_body).toContain('No money changed hands')
+    })
+  })
+
+  describe('reference lists without view_pricing', () => {
+    const viewOnly = () =>
+      mockedPermission.mockImplementation((_module: string, action: string) => Promise.resolve(action === 'view'))
+
+    it('takes the prices off rooms and catering packages, and keeps them with view_pricing', async () => {
+      const spaces = [{ id: 's1', name: 'Function room', rate_per_hour: 80, setup_fee: 25, minimum_hours: 3 }]
+      const packages = [{ id: 'p1', name: 'Buffet', cost_per_head: 15, minimum_guests: 20 }]
+      ;(PrivateBookingService.getVenueSpaces as unknown as Mock).mockResolvedValue(spaces)
+      ;(PrivateBookingService.getCateringPackages as unknown as Mock).mockResolvedValue(packages)
+
+      viewOnly()
+      const hiddenSpaces = await getVenueSpaces()
+      const hiddenPackages = await getCateringPackages()
+      expect(hiddenSpaces.data).toEqual([
+        { id: 's1', name: 'Function room', rate_per_hour: null, setup_fee: null, minimum_hours: 3, pricing_hidden: true },
+      ])
+      expect(hiddenPackages.data).toEqual([
+        { id: 'p1', name: 'Buffet', cost_per_head: null, minimum_guests: 20, pricing_hidden: true },
+      ])
+
+      mockedPermission.mockImplementation((_module: string, action: string) =>
+        Promise.resolve(action === 'view' || action === 'view_pricing'),
+      )
+      expect((await getVenueSpaces()).data).toEqual(spaces)
+      expect((await getCateringPackages()).data).toEqual(packages)
+    })
+
+    it('takes the typical rate off suppliers and refuses the rate lookup', async () => {
+      ;(PrivateBookingService.getVendors as unknown as Mock).mockResolvedValue([
+        { id: 'v1', name: 'DJ Dave', typical_rate: '£300' },
+      ])
+      viewOnly()
+
+      const vendors = await getVendors()
+      const rate = await getVendorRate('v1')
+
+      expect(vendors.data).toEqual([
+        { id: 'v1', name: 'DJ Dave', typical_rate: null, typical_rate_normalized: null, pricing_hidden: true },
+      ])
+      expect(rate).toEqual({ error: 'You do not have permission to view private hire prices' })
+      expect(PrivateBookingService.getVendorRate).not.toHaveBeenCalled()
     })
   })
 

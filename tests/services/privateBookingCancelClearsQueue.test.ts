@@ -128,7 +128,10 @@ describe('cancelling a private booking cancels its waiting texts (step 0 regress
         return {
           select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: bookingRow, error: null }) }) }),
           update: () => ({
-            eq: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'booking-1' }, error: null }) }) }),
+            eq: () => {
+              const selected = { select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'booking-1' }, error: null }) }) }
+              return { ...selected, not: () => selected }
+            },
           }),
         }
       }),
@@ -174,7 +177,10 @@ describe('cancelling a private booking cancels its waiting texts (step 0 regress
           return {
             select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: bookingRow, error: null }) }) }),
             update: () => ({
-              eq: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'booking-1' }, error: null }) }) }),
+              eq: () => {
+              const selected = { select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'booking-1' }, error: null }) }) }
+              return { ...selected, not: () => selected }
+            },
             }),
           }
         }
