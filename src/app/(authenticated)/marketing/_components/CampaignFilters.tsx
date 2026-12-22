@@ -97,7 +97,6 @@ export function CampaignFilters({ values }: { values: CampaignFilterValues }) {
           options={STATUS_OPTIONS}
           value={current.status}
           onChange={(event) => apply({ ...current, status: event.target.value })}
-          fullWidth
         />
       </div>
       <div className="w-full sm:w-48">
@@ -106,7 +105,6 @@ export function CampaignFilters({ values }: { values: CampaignFilterValues }) {
           options={AUDIENCE_OPTIONS}
           value={current.audience}
           onChange={(event) => apply({ ...current, audience: event.target.value })}
-          fullWidth
         />
       </div>
       <div className="w-full sm:w-56">
@@ -115,7 +113,6 @@ export function CampaignFilters({ values }: { values: CampaignFilterValues }) {
           options={SORT_OPTIONS}
           value={current.sort}
           onChange={(event) => apply({ ...current, sort: event.target.value })}
-          fullWidth
         />
       </div>
       {changed && (

@@ -45,7 +45,9 @@ export default async function BookingDetailPage({ params }: Props) {
   }
 
   const supabase = await createClient()
-  const { data: booking, error } = await supabase
+  // Everything that needs only the booking id is read at once: the booking, its items, its audit
+  // trail and its refunds. Read one after another they were five round trips before the page drew.
+  const bookingPromise = supabase
     .from('table_bookings')
     .select(`
       id, booking_reference, booking_date, booking_time, party_size,
@@ -76,15 +78,7 @@ export default async function BookingDetailPage({ params }: Props) {
     .eq('id', id)
     .single()
 
-  if (error) {
-    if (error.code !== 'PGRST116') {
-      console.error('Error loading booking:', error)
-    }
-    notFound()
-  }
-  if (!booking) notFound()
-
-  const { data: itemRows, error: itemsError } = await supabase
+  const itemsPromise = supabase
     .from('table_booking_items')
     .select(`
       id, custom_item_name, quantity, item_type, price_at_booking, special_requests,
@@ -93,6 +87,27 @@ export default async function BookingDetailPage({ params }: Props) {
     `)
     .eq('booking_id', id)
     .order('created_at', { ascending: true })
+
+  const [
+    { data: booking, error },
+    { data: itemRows, error: itemsError },
+    auditTrail,
+    depositRefunds,
+  ] = await Promise.all([
+    bookingPromise,
+    itemsPromise,
+    loadAuditTrail(supabase, id),
+    loadDepositRefunds(id),
+  ])
+
+  if (error) {
+    // No such booking is a 404. Anything else is the database failing, which is not the same as
+    // the booking not existing: the error page says so and offers a retry.
+    if (error.code === 'PGRST116') notFound()
+    console.error('Error loading booking:', error)
+    throw new Error('This booking could not be loaded. Try again in a moment.')
+  }
+  if (!booking) notFound()
 
   if (itemsError) {
     console.error('Error loading booking items:', itemsError)
@@ -111,7 +126,6 @@ export default async function BookingDetailPage({ params }: Props) {
         }
       })
     : []
-  const auditTrail = await loadAuditTrail(supabase, rawBooking.id)
   const tableBookingItems = Array.isArray(itemRows)
     ? itemRows.map((item: any) => ({
         ...item,
@@ -126,14 +140,13 @@ export default async function BookingDetailPage({ params }: Props) {
     audit_trail: auditTrail,
   } as unknown as Booking
 
-  const [seasonalPreorder, depositRefunds, eventLink] = await Promise.all([
-    loadSeasonalPreorder(rawBooking, canEdit, canManage),
-    loadDepositRefunds(rawBooking.id),
-    loadEventLink(supabase, rawBooking.event_booking_id ?? null),
-  ])
   // P7: the guest message card offers email when the option is on (and defaults to it for a
   // guest with a usable address). Read only for staff who can send, who are the only ones shown it.
-  const emailOption = canEdit ? await resolveCustomerStaffEmailOption(customer?.id ?? null) : undefined
+  const [seasonalPreorder, eventLink, emailOption] = await Promise.all([
+    loadSeasonalPreorder(rawBooking, canEdit, canManage),
+    loadEventLink(supabase, rawBooking.event_booking_id ?? null),
+    canEdit ? resolveCustomerStaffEmailOption(customer?.id ?? null) : Promise.resolve(undefined),
+  ])
 
   // The client renders PageLayout itself, so its header can carry the booking's actions.
   return (

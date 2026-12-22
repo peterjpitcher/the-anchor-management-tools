@@ -10,9 +10,15 @@ vi.mock('@/lib/parking/repository', () => ({
   getParkingBooking: vi.fn(),
 }))
 
-vi.mock('@/lib/parking/payments', () => ({
-  captureParkingPayment: vi.fn(),
-}))
+vi.mock('@/lib/parking/payments', () => {
+  class ParkingCapturePendingError extends Error {
+    code = 'CAPTURE_PENDING' as const
+  }
+  class ParkingCaptureDeclinedError extends Error {
+    code = 'CAPTURE_DECLINED' as const
+  }
+  return { captureParkingPayment: vi.fn(), ParkingCapturePendingError, ParkingCaptureDeclinedError }
+})
 
 vi.mock('@/lib/api/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/auth')>()
@@ -23,7 +29,7 @@ vi.mock('@/lib/api/auth', async (importOriginal) => {
 })
 
 import { getParkingBooking } from '@/lib/parking/repository'
-import { captureParkingPayment } from '@/lib/parking/payments'
+import { captureParkingPayment, ParkingCaptureDeclinedError, ParkingCapturePendingError } from '@/lib/parking/payments'
 
 const mockBookingPending = {
   id: 'booking-123',
@@ -101,5 +107,20 @@ describe('POST /api/parking/payment/capture', () => {
     vi.mocked(captureParkingPayment).mockRejectedValue(new Error('PayPal error'))
     const res = await POST(makeRequest({ order_id: 'PAYPAL-ORDER-1', booking_id: 'booking-123' }))
     expect(res.status).toBe(502)
+  })
+
+  it('answers 409 CAPTURE_PENDING, not success, when PayPal holds the capture for review', async () => {
+    vi.mocked(getParkingBooking).mockResolvedValue(mockBookingPending as any)
+    vi.mocked(captureParkingPayment).mockRejectedValue(new ParkingCapturePendingError())
+    const res = await POST(makeRequest({ order_id: 'PAYPAL-ORDER-1', booking_id: 'booking-123' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error?.code ?? '').toBe('CAPTURE_PENDING')
+  })
+
+  it('answers 402 CAPTURE_DECLINED when PayPal refuses the capture', async () => {
+    vi.mocked(getParkingBooking).mockResolvedValue(mockBookingPending as any)
+    vi.mocked(captureParkingPayment).mockRejectedValue(new ParkingCaptureDeclinedError('declined'))
+    const res = await POST(makeRequest({ order_id: 'PAYPAL-ORDER-1', booking_id: 'booking-123' }))
+    expect(res.status).toBe(402)
   })
 })

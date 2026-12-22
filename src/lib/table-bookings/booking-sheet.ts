@@ -78,7 +78,7 @@ const tableCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'bas
  *
  * Outside-ness is a property of the BOOKING, not the table: an outside booking with a stray indoor
  * assignment must still read "Outside", so that check comes first. Sorted by table_number
- * numerically, then name, to match the BOH screen (src/app/api/boh/table-bookings/route.ts); sorting
+ * numerically, then name, to match the BOH screen (src/lib/table-bookings/boh-list.ts); sorting
  * by the label would order "Dining Room 6a, High 4" where the screen shows "High 4, Dining Room 6a".
  */
 export function formatSheetTableLabel(row: {

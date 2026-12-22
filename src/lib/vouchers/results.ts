@@ -1,5 +1,6 @@
 // How vouchers are used (A19, Peter 15 December 2026: "we can measure how effective vouchers are being").
-// Worked out from the voucher rows the overview already loads. Pure: the caller passes today's London date.
+// Worked out from voucher counts the database groups for the overview (computeVoucherResultsFromGroups),
+// or from voucher rows (computeVoucherResults). Pure: the caller passes today's London date.
 
 import { addMonthsToIsoDate, toLocalIsoDate } from '@/lib/dateUtils'
 import type { VoucherStatus } from '@/types/vouchers'
@@ -84,30 +85,66 @@ export function computeVoucherResults(
   types: { id: string; displayTitle: string }[],
   todayIso: string
 ): VoucherResults {
-  const windowStartIso = addMonthsToIsoDate(todayIso, -RESULTS_WINDOW_MONTHS)
-  const byType = new Map<string, ResultsCounts>(types.map((type) => [type.id, emptyCounts()]))
-  const byMethod = new Map<MadeHow, ResultsCounts>(MADE_HOW_ORDER.map((how) => [how, emptyCounts()]))
-  const total = emptyCounts()
-
+  const windowStartIso = resultsWindowStart(todayIso)
+  const groups: ResultsGroupRow[] = []
   for (const row of vouchers) {
     if (!row.issued_at) continue
     const handedOutOn = toLocalIsoDate(new Date(row.issued_at))
     if (handedOutOn < windowStartIso || handedOutOn > todayIso) continue
-
-    const typeCounts = byType.get(row.type_id) ?? emptyCounts()
-    byType.set(row.type_id, typeCounts)
-    const methodCounts = byMethod.get(madeHowOf(batches.get(row.batch_id))) as ResultsCounts
-
     const pastDue = row.status === 'issued' && row.expiry_date !== null && row.expiry_date < todayIso
+    groups.push({ status: row.status, type_id: row.type_id, batch_id: row.batch_id, handedOut: 1, pastDue: pastDue ? 1 : 0 })
+  }
+  return computeVoucherResultsFromGroups(groups, batches, types, todayIso)
+}
+
+/**
+ * Vouchers counted in the database (voucher_summary_groups) by type, batch and status: how many of
+ * them were handed out in the results window, and how many of those are issued and past their use
+ * by date. The caller reads the window from resultsWindowStart, so both sides agree.
+ */
+export interface ResultsGroupRow {
+  status: VoucherStatus
+  type_id: string
+  batch_id: string
+  handedOut: number
+  pastDue: number
+}
+
+/** The first London date of the results window for today's London date. */
+export function resultsWindowStart(todayIso: string): string {
+  return addMonthsToIsoDate(todayIso, -RESULTS_WINDOW_MONTHS)
+}
+
+/** As computeVoucherResults, from counts already grouped by type, batch and status. */
+export function computeVoucherResultsFromGroups(
+  groups: ResultsGroupRow[],
+  batches: ReadonlyMap<string, ResultsBatchInfo>,
+  types: { id: string; displayTitle: string }[],
+  todayIso: string
+): VoucherResults {
+  const windowStartIso = resultsWindowStart(todayIso)
+  const byType = new Map<string, ResultsCounts>(types.map((type) => [type.id, emptyCounts()]))
+  const byMethod = new Map<MadeHow, ResultsCounts>(MADE_HOW_ORDER.map((how) => [how, emptyCounts()]))
+  const total = emptyCounts()
+
+  for (const group of groups) {
+    if (group.handedOut <= 0) continue
+    const typeCounts = byType.get(group.type_id) ?? emptyCounts()
+    byType.set(group.type_id, typeCounts)
+    const methodCounts = byMethod.get(madeHowOf(batches.get(group.batch_id))) as ResultsCounts
+
+    const pastDue = group.status === 'issued' ? Math.min(group.pastDue, group.handedOut) : 0
     for (const counts of [typeCounts, methodCounts, total]) {
-      counts.handedOut += 1
-      if (row.status === 'redeemed') counts.used += 1
-      else if (row.status === 'expired' || pastDue) counts.expired += 1
-      else if (row.status === 'cancelled' || row.status === 'replaced') counts.cancelled += 1
-      else if (row.status === 'issued') counts.stillOut += 1
+      counts.handedOut += group.handedOut
+      if (group.status === 'redeemed') counts.used += group.handedOut
+      else if (group.status === 'expired') counts.expired += group.handedOut
+      else if (group.status === 'cancelled' || group.status === 'replaced') counts.cancelled += group.handedOut
+      else if (group.status === 'issued') {
+        counts.expired += pastDue
+        counts.stillOut += group.handedOut - pastDue
+      }
     }
   }
-
   const titles = new Map(types.map((type) => [type.id, type.displayTitle]))
   return {
     windowStartIso,

@@ -290,6 +290,8 @@ export default function InvoiceDetailClient({
   const [savingReference, setSavingReference] = useState(false)
   const [copyingPayLink, setCopyingPayLink] = useState(false)
   const [showVoidConfirm, setShowVoidConfirm] = useState(false)
+  // Voiding needs a reason: it is kept in the internal notes and the audit log.
+  const [voidReason, setVoidReason] = useState('')
   // Set when voiding was refused because the invoice has linked OJ Projects items: the second
   // confirm step, which voids anyway and unbills them.
   const [forceVoidMessage, setForceVoidMessage] = useState<string | null>(null)
@@ -336,10 +338,11 @@ export default function InvoiceDetailClient({
 
   function requestStatusChange(newStatus: InvoiceStatus) {
     if (newStatus === 'void') {
-      if (!canEdit) {
-        setError('You do not have permission to update invoices')
+      if (!canDelete) {
+        setError('You do not have permission to void invoices')
         return
       }
+      setVoidReason('')
       setShowVoidConfirm(true)
       return
     }
@@ -362,6 +365,9 @@ export default function InvoiceDetailClient({
       formData.append('status', newStatus)
       if (options.force) {
         formData.append('force', 'true')
+      }
+      if (newStatus === 'void') {
+        formData.append('reason', voidReason.trim())
       }
 
       const result: any = await updateInvoiceStatus(formData)
@@ -708,7 +714,7 @@ export default function InvoiceDetailClient({
         disabled: actionLoading,
       }]
       : []),
-    ...(emailConfigured && canEdit
+    ...(emailConfigured && canEdit && invoice.status !== 'void' && invoice.status !== 'written_off'
       ? [{
         key: 'email',
         label: 'Email Invoice',
@@ -753,7 +759,8 @@ export default function InvoiceDetailClient({
       : []),
     // Voiding cannot be undone from the screen, so it is a danger action in the header (not a
     // button in the Actions card) and opens a danger confirm.
-    ...(invoice.status !== 'void' && invoice.status !== 'written_off' && canEdit
+    ...(['draft', 'sent', 'overdue'].includes(invoice.status) && canEdit && canDelete
+      && Number(invoice.paid_amount || 0) <= 0 && (invoice.payments || []).length === 0
       ? [{
         key: 'void',
         label: 'Void',
@@ -1505,9 +1512,27 @@ export default function InvoiceDetailClient({
       <ConfirmDialog
         open={showVoidConfirm}
         onClose={() => setShowVoidConfirm(false)}
-        onConfirm={() => handleStatusChange('void')}
+        onConfirm={async () => {
+          if (!voidReason.trim()) {
+            throw new Error('Enter a reason for voiding this invoice.')
+          }
+          await handleStatusChange('void')
+        }}
         title="Void Invoice"
-        message="Void this invoice?"
+        message={
+          <div className="space-y-3">
+            <span className="block">Void this invoice? This cannot be undone.</span>
+            <Textarea
+              id="void-reason"
+              label="Reason"
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Why is this invoice being voided?"
+              rows={3}
+              required
+            />
+          </div>
+        }
         confirmLabel="Void"
         tone="danger"
       />

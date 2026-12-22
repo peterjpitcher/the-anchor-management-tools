@@ -3,7 +3,7 @@
 import React from 'react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/ds'
-import { getTableBookingStatusBadgeClasses } from '@/lib/table-bookings/ui'
+import { TableBookingStatusBadge } from '@/components/features/table-bookings/TableBookingStatusBadge'
 import type { FohBooking, FohStyleVariant } from '../types'
 import { formatBookingWindow, getBookingVisualState, getBookingVisualLabel } from '../utils'
 
@@ -61,9 +61,9 @@ export const FohOutsideBookings = React.memo(function FohOutsideBookings(props: 
                   <p className={cn('min-w-0 truncate font-semibold text-text', isManagerKioskStyle ? 'text-ui' : 'text-sm')}>
                     {booking.guest_name || booking.booking_reference || booking.id.slice(0, 8)}
                   </p>
-                  <Badge size="sm" className={cn('shrink-0', getTableBookingStatusBadgeClasses(visualState))}>
+                  <TableBookingStatusBadge size="sm" state={visualState} className="shrink-0">
                     {visualLabel}
-                  </Badge>
+                  </TableBookingStatusBadge>
                 </div>
                 <p className="text-xs text-text-muted">
                   {formatBookingWindow(booking.start_datetime, booking.end_datetime, booking.booking_time)}

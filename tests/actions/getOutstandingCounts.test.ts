@@ -26,7 +26,10 @@ vi.mock('@/lib/dateUtils', async (importActual) => ({
   getTodayIsoDate: () => '2026-08-17',
 }))
 vi.mock('@/lib/checklists/settings', () => ({ currentBusinessDate: vi.fn().mockResolvedValue('2026-08-17') }))
-vi.mock('@/lib/event-checklist', () => ({ buildEventChecklist: vi.fn(() => []) }))
+vi.mock('@/lib/event-checklist', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/event-checklist')>()),
+  buildEventChecklist: vi.fn(() => []),
+}))
 
 import { getOutstandingCounts } from '@/actions/get-outstanding-counts'
 import { createClient } from '@/lib/supabase/server'

@@ -733,8 +733,10 @@ export class CommunicationsService {
     await requireMessagesView()
     const adminClient = createAdminClient()
 
+    // What the holding queue shows. The email HTML body is left out: the list previews the
+    // subject or plain text, and linking re-reads the full row.
     const { data, error } = await (adminClient.from('unmatched_communications') as any)
-      .select('*')
+      .select('id, channel, received_at, from_address, to_address, subject, body_text, attachments, candidate_customer_ids')
       .eq('status', 'unmatched')
       .order('received_at', { ascending: false })
       .limit(100)

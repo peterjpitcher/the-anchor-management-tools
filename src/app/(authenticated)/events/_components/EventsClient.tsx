@@ -1,24 +1,43 @@
 'use client'
 
-import { useState, useCallback, useTransition, useEffect, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useCallback, useTransition, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { getTodayIsoDate } from '@/lib/dateUtils'
-import { Alert, PageLayout, PageLoading, Segmented, Button } from '@/ds'
+import { Alert, PageLayout, PageLoading, Segmented, Button, Dropdown, DropdownItem } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { cn } from '@/lib/utils'
 import { EventListView } from './EventListView'
 import { EventBoardView } from './EventBoardView'
-import { EventDrawer, type EventDrawerPrefill } from './EventDrawer'
-import { RepeatingEventsPanel, type MakeFullEventRequest } from './RepeatingEventsPanel'
+import type { EventDrawerPrefill } from './EventDrawer'
+import type { MakeFullEventRequest } from './RepeatingEventsPanel'
 import { markEventSeriesDateReplaced } from '@/app/actions/event-series'
 import { EventFilterPanel, type EventFilters } from './EventFilterPanel'
+import {
+  eventsListKey,
+  parseEventsFilters,
+  parseEventsPage,
+  parseEventsView,
+  withEventsParams,
+  type EventsViewMode,
+} from './events-url-state'
 import { LiveVenueCalendar, type VenueCalendarMonthData } from '@/components/schedule-calendar'
 import type { Event } from '@/types/database'
 import type { EventCategory } from '@/types/event-categories'
 import { getEvents, deleteEvent } from '@/app/actions/events'
 import { toast } from '@/ds'
 
-type ViewMode = 'list' | 'calendar' | 'board' | 'repeating'
+type ViewMode = EventsViewMode
+
+// The edit drawer and the repeating events tab are only needed once opened, so their code loads then.
+const EventDrawer = dynamic(() => import('./EventDrawer').then((mod) => mod.EventDrawer), { ssr: false })
+const RepeatingEventsPanel = dynamic(
+  () => import('./RepeatingEventsPanel').then((mod) => mod.RepeatingEventsPanel),
+  { ssr: false, loading: () => <PageLoading inline label="Loading repeating events" /> },
+)
+
+/** How many events the board shows: today's and later, soonest first. */
+const BOARD_PAGE_SIZE = 200
 
 const VIEW_OPTIONS = [
   { id: 'list', label: 'List' },
@@ -52,6 +71,12 @@ interface EventsClientProps {
    * never as an empty list.
    */
   initialEventsError?: string | null
+  /**
+   * Which list query the server loaded `initialEvents` for (see eventsListKey), or null when it
+   * loaded none because the page opened on another view. The list loads itself when it is shown
+   * and this does not match what the URL asks for.
+   */
+  initialListKey?: string | null
   todosPanel?: ReactNode
 }
 
@@ -63,10 +88,20 @@ export default function EventsClient({
   canManageCalendarNotes,
   canManageEvents = false,
   initialEventsError = null,
+  initialListKey = null,
   todosPanel,
 }: EventsClientProps) {
   const router = useRouter()
-  const [view, setView] = useState<ViewMode>('calendar')
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  // The view, the list's filters and its page live in the URL, so Back from an event (or a
+  // refresh) opens the same view with the same filters, as the calendar's month already does.
+  const todayIso = useMemo(() => getTodayIsoDate(), [])
+  const view = parseEventsView(searchParams)
+  const filters = useMemo(() => parseEventsFilters(searchParams, todayIso), [searchParams, todayIso])
+  const requestedPage = parseEventsPage(searchParams)
+  const requestedListKey = eventsListKey(filters, requestedPage)
+  const [loadedListKey, setLoadedListKey] = useState<string | null>(initialListKey)
   const [events, setEvents] = useState<Event[]>(initialEvents)
   const [boardEvents, setBoardEvents] = useState<Event[]>([])
   const [listError, setListError] = useState<string | null>(initialEventsError)
@@ -78,15 +113,8 @@ export default function EventsClient({
   const [boardError, setBoardError] = useState<string | null>(null)
 
   const [pagination, setPagination] = useState(
-    initialPagination ?? { totalCount: 0, currentPage: 1, pageSize: 25, totalPages: 1 }
+    initialPagination ?? { totalCount: 0, currentPage: requestedPage, pageSize: 25, totalPages: 1 }
   )
-  const [filters, setFilters] = useState<EventFilters>({
-    searchTerm: '',
-    category: 'all',
-    status: 'all',
-    dateFrom: getTodayIsoDate(),
-    dateTo: '',
-  })
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [activeEvent, setActiveEvent] = useState<Event | null>(null)
@@ -96,11 +124,37 @@ export default function EventsClient({
   const [repeatingRefreshKey, setRepeatingRefreshKey] = useState(0)
   // The repeating event whose night was clicked on the calendar: the Repeating events tab opens on it.
   const [focusSeriesId, setFocusSeriesId] = useState<string | null>(null)
+  // Bumped by New Event > Repeating event, which opens the repeating events tab's create form.
+  const [createSeriesKey, setCreateSeriesKey] = useState(0)
   const [isExporting, setIsExporting] = useState(false)
   const [isBuildingQrPack, setIsBuildingQrPack] = useState(false)
   const [isPending, startTransition] = useTransition()
+
+  // Writes the view, filters and page into the URL with the browser's own history call (which
+  // Next keeps useSearchParams in step with), not router.replace: that would re-render the whole
+  // page on the server, re-reading the calendar month, for a change this page loads itself.
+  const writeUrlState = useCallback(
+    (next: { view?: ViewMode; filters?: EventFilters; page?: number }) => {
+      const params = withEventsParams(
+        new URLSearchParams(window.location.search),
+        { view: next.view ?? view, filters: next.filters ?? filters, page: next.page ?? requestedPage },
+        todayIso,
+      )
+      const query = params.toString()
+      window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname)
+    },
+    [view, filters, requestedPage, pathname, todayIso],
+  )
+
+  const setView = useCallback((next: ViewMode) => writeUrlState({ view: next }), [writeUrlState])
+
+  // The list query asked for last, so an older answer arriving late is dropped.
+  const listRequested = useRef<string | null>(initialListKey)
+
   const fetchEvents = useCallback(
     (page: number, currentFilters: EventFilters) => {
+      const key = eventsListKey(currentFilters, page)
+      listRequested.current = key
       startTransition(async () => {
         try {
           const result = await getEvents({
@@ -112,9 +166,12 @@ export default function EventsClient({
             page,
             pageSize: 25,
           })
+          // A slower answer to an older query never replaces a newer one.
+          if (listRequested.current !== key) return
           if (result.data) {
             setEvents(result.data)
             setListError(null)
+            setLoadedListKey(key)
           } else if (result.error) {
             setListError(result.error)
           }
@@ -129,15 +186,26 @@ export default function EventsClient({
     []
   )
 
+  // The list loads when it is shown and what is on screen is not what the URL asks for: on first
+  // opening it from another view, after Back, or when the filters or page change.
+  useEffect(() => {
+    if (view !== 'list') return
+    if (requestedListKey === loadedListKey || requestedListKey === listRequested.current) return
+    fetchEvents(requestedPage, filters)
+  }, [view, requestedListKey, loadedListKey, requestedPage, filters, fetchEvents])
+
   const refreshCalendar = useCallback(() => setCalendarRefreshKey((key) => key + 1), [])
 
   const fetchBoardEvents = useCallback(() => {
     startTransition(async () => {
       try {
+        // Today's and later events, soonest first: without the date the board showed the oldest
+        // 200 events ever made.
         const result = await getEvents({
           status: 'all',
+          dateFrom: getTodayIsoDate(),
           page: 1,
-          pageSize: 200,
+          pageSize: BOARD_PAGE_SIZE,
         })
         if (result.data) {
           setBoardEvents(result.data)
@@ -152,25 +220,29 @@ export default function EventsClient({
     })
   }, [])
 
+  // The board loads the first time it is opened; reopening it shows what it already has. A save
+  // made while it is open reloads it (handleSave).
+  const boardRequested = useRef(false)
   useEffect(() => {
-    if (view === 'board') fetchBoardEvents()
+    if (view !== 'board' || boardRequested.current) return
+    boardRequested.current = true
+    fetchBoardEvents()
   }, [view, fetchBoardEvents])
 
   const handleFilterChange = useCallback(
     (newFilters: EventFilters) => {
-      setFilters(newFilters)
       setSelectedIds(new Set())
-      fetchEvents(1, newFilters)
+      writeUrlState({ filters: newFilters, page: 1 })
     },
-    [fetchEvents]
+    [writeUrlState]
   )
 
   const handlePageChange = useCallback(
     (page: number) => {
       setSelectedIds(new Set())
-      fetchEvents(page, filters)
+      writeUrlState({ page })
     },
-    [fetchEvents, filters]
+    [writeUrlState]
   )
 
   const handleEventClick = useCallback((event: Event) => {
@@ -187,6 +259,11 @@ export default function EventsClient({
     setSeriesConversion(null)
     setDrawerOpen(true)
   }, [])
+
+  const handleNewRepeatingEvent = useCallback(() => {
+    setView('repeating')
+    setCreateSeriesKey((key) => key + 1)
+  }, [setView])
 
   const handleDrawerClose = useCallback(() => {
     setDrawerOpen(false)
@@ -245,25 +322,50 @@ export default function EventsClient({
     } else if (view === 'board') {
       fetchBoardEvents()
     } else {
-      fetchEvents(pagination.currentPage, filters)
+      fetchEvents(requestedPage, filters)
     }
-  }, [view, refreshCalendar, fetchBoardEvents, fetchEvents, pagination.currentPage, filters])
+    // A change made in another view leaves the board stale; re-read it when it is next opened.
+    if (view !== 'board') boardRequested.current = false
+  }, [view, refreshCalendar, fetchBoardEvents, fetchEvents, requestedPage, filters])
 
   const handleDeleteSelected = useCallback(() => {
     startTransition(async () => {
       const ids = Array.from(selectedIds)
+      const nameById = new Map(events.map((event) => [event.id, event.name]))
       let deleted = 0
+      const failures: string[] = []
+      const failedIds: string[] = []
       for (const id of ids) {
-        const result = await deleteEvent(id)
-        if ('success' in result && result.success) {
-          deleted++
+        try {
+          const result = await deleteEvent(id)
+          if ('success' in result && result.success) {
+            deleted++
+          } else {
+            const reason = 'error' in result && result.error ? result.error : 'it could not be deleted'
+            failures.push(`${nameById.get(id) ?? 'An event'}: ${reason}`)
+            failedIds.push(id)
+          }
+        } catch {
+          failures.push(`${nameById.get(id) ?? 'An event'}: the request did not reach the server`)
+          failedIds.push(id)
         }
       }
-      toast.success(`Deleted ${deleted} event(s)`)
-      setSelectedIds(new Set())
-      fetchEvents(pagination.currentPage, filters)
+      // Say exactly what happened: a partial delete is not a success, and a failed one never
+      // reads as "Deleted 0 events".
+      if (failures.length === 0) {
+        toast.success(`Deleted ${deleted} ${deleted === 1 ? 'event' : 'events'}`)
+      } else {
+        const summary = deleted > 0
+          ? `Deleted ${deleted} of ${ids.length} events. ${failures.length} could not be deleted.`
+          : `${failures.length === 1 ? 'The event' : `None of the ${failures.length} events`} could not be deleted.`
+        toast.error(`${summary} ${failures.join(' ')}`, { duration: 12000 })
+      }
+      // Keep the ones that failed selected, so they can be dealt with.
+      setSelectedIds(new Set(failedIds))
+      fetchEvents(requestedPage, filters)
+      if (deleted > 0) boardRequested.current = false
     })
-  }, [selectedIds, fetchEvents, pagination.currentPage, filters])
+  }, [selectedIds, events, fetchEvents, requestedPage, filters])
 
   const handleExportQrPack = useCallback(async () => {
     const startDate = filters.dateFrom
@@ -401,14 +503,29 @@ export default function EventsClient({
             size="sm"
             aria-label="Events view"
           />
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Icon name="plus" size={14} />}
-            onClick={handleNewEvent}
-          >
-            New Event
-          </Button>
+          {canManageEvents ? (
+            // A one-off event, or a night that repeats every week (the repeating events form).
+            <Dropdown
+              width="auto"
+              trigger={
+                <Button variant="primary" size="sm" icon={<Icon name="plus" size={14} />} iconRight={<Icon name="chevronDown" size={14} />}>
+                  New Event
+                </Button>
+              }
+            >
+              <DropdownItem onClick={handleNewEvent}>Single event</DropdownItem>
+              <DropdownItem onClick={handleNewRepeatingEvent}>Repeating event</DropdownItem>
+            </Dropdown>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Icon name="plus" size={14} />}
+              onClick={handleNewEvent}
+            >
+              New Event
+            </Button>
+          )}
         </>
       }
     >
@@ -429,7 +546,7 @@ export default function EventsClient({
                 tone="danger"
                 title="Events could not be loaded"
                 actions={
-                  <Button type="button" variant="secondary" size="sm" onClick={() => fetchEvents(pagination.currentPage, filters)}>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => fetchEvents(requestedPage, filters)}>
                     Try Again
                   </Button>
                 }
@@ -438,7 +555,11 @@ export default function EventsClient({
               </Alert>
             )}
 
-            {view === 'list' && !listError && (
+            {view === 'list' && !listError && loadedListKey === null && (
+              <PageLoading inline label="Loading events" />
+            )}
+
+            {view === 'list' && !listError && loadedListKey !== null && (
               <EventListView
                 events={events}
                 pagination={pagination}
@@ -490,6 +611,7 @@ export default function EventsClient({
                 refreshKey={repeatingRefreshKey}
                 focusSeriesId={focusSeriesId}
                 onSeriesChanged={refreshCalendar}
+                createRequestKey={createSeriesKey}
               />
             )}
 
@@ -505,6 +627,7 @@ export default function EventsClient({
         {todosPanel ? <aside className="xl:w-80 xl:shrink-0">{todosPanel}</aside> : null}
       </div>
 
+      {drawerOpen && (
       <EventDrawer
         open={drawerOpen}
         onClose={handleDrawerClose}
@@ -515,6 +638,7 @@ export default function EventsClient({
         prefill={seriesConversion?.prefill ?? null}
         onCreated={seriesConversion ? handleEventCreated : undefined}
       />
+      )}
     </PageLayout>
   )
 }

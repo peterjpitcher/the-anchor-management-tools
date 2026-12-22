@@ -27,13 +27,13 @@
     "brand-ramp-outside-shell": 1
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohBookingDetailModal.tsx": {
-    "rounded-md": 7
+    "rounded-md": 6
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohChangeTimeModal.tsx": {
-    "rounded-md": 3
+    "rounded-md": 2
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohCreateBookingModal.tsx": {
-    "rounded-md": 11
+    "rounded-md": 10
   },
   "src/app/(authenticated)/table-bookings/foh/components/FohTimeline.tsx": {
     "raw-palette": 1,

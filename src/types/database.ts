@@ -63,6 +63,8 @@ export interface Event {
   gbp_event_title?: string | null;
   gbp_event_description?: string | null;
   promo_sms_enabled?: boolean;
+  /** Event override for the marketing checklist. Null follows the category. */
+  marketing_checklist_enabled?: boolean | null;
   bookings_enabled?: boolean;
   booking_cutoff_at?: string | null;
   // Kitchen covers for pacing (owner decision D29): guests eat, how many, and when.

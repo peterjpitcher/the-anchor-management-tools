@@ -3,16 +3,11 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import type { ReactNode } from 'react'
 import { EventDrawer } from '../EventDrawer'
 import { updateEvent } from '@/app/actions/events'
-import { cancelEvent, getEventLifecycleImpact } from '@/app/actions/event-lifecycle'
 import type { Event } from '@/types/database'
 import { ACCESSIBILITY_NOTES_MAX_LENGTH } from '@/lib/events/field-limits'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 vi.mock('@/app/actions/events', () => ({ createEvent: vi.fn(), updateEvent: vi.fn() }))
-vi.mock('@/app/actions/event-checklist', () => ({
-  getEventChecklist: vi.fn().mockResolvedValue({ success: true, items: [] }),
-  toggleEventChecklistTask: vi.fn(),
-}))
 vi.mock('@/app/actions/event-content', () => ({ generateEventSeoContent: vi.fn() }))
 vi.mock('@/app/actions/event-lifecycle', () => ({
   getEventLifecycleImpact: vi.fn(),
@@ -349,8 +344,22 @@ describe('EventDrawer confirmations and cancelling', () => {
     const status = screen.getByRole('combobox', { name: 'Status' })
     expect(status.querySelector('option[value="cancelled"]')).toBeNull()
     expect(status.querySelector('option[value="postponed"]')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Cancel Event' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Postpone Event' })).toBeInTheDocument()
+    // Cancelling and postponing happen from the event page header, the one place for them.
+    expect(screen.queryByRole('button', { name: 'Cancel Event' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the event page' })).toHaveAttribute('href', '/events/event-1')
+  })
+
+  it('points to the event page for the checklist and closes with Close', () => {
+    const onClose = vi.fn()
+    render(<EventDrawer open onClose={onClose} onSave={vi.fn()} categories={[]} event={{
+      id: 'event-1', name: 'Quiz Night', date: '2026-09-25', time: '19:00',
+      capacity: 60, created_at: '2026-09-01T12:00:00Z', slug: 'quiz-night',
+      is_free: true, payment_mode: 'free', booking_mode: 'general', event_status: 'scheduled',
+    } as Event} />)
+    expect(screen.getByRole('link', { name: 'Open the checklist' })).toHaveAttribute('href', '/events/event-1')
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('still shows the status of an event that is already cancelled', () => {
@@ -381,27 +390,6 @@ describe('EventDrawer confirmations and cancelling', () => {
   it('says the Accept bookings switch also stops text-reply bookings', () => {
     renderEvent()
     expect(screen.getByText('When off, the website hides the booking form and text replies cannot book. Staff can still add bookings.')).toBeInTheDocument()
-  })
-
-  it('cancels only after showing who is affected and what is refunded', async () => {
-    vi.mocked(getEventLifecycleImpact).mockResolvedValue({
-      success: true,
-      data: {
-        lines: ['3 bookings (7 seats) will be cancelled.', '1 booking was paid online, and £40.00 will be refunded in full.'],
-        impact: {} as never,
-        allowed: true,
-        blockedReason: null,
-        pendingCancellation: null,
-        cancellationNotQueued: false,
-      },
-    })
-    vi.mocked(cancelEvent).mockResolvedValue({ success: true, data: { scheduledFor: '2026-09-20T10:10:00Z', impact: {} as never } })
-    renderEvent()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel Event' }))
-    expect(await screen.findByText('1 booking was paid online, and £40.00 will be refunded in full.')).toBeInTheDocument()
-    expect(cancelEvent).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel Event and Refund' }))
-    await waitFor(() => expect(cancelEvent).toHaveBeenCalledWith('event-1', { confirmed: true }))
   })
 })
 

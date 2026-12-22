@@ -24,11 +24,23 @@ vi.mock('@/lib/supabase/admin', () => ({
     },
   }),
 }))
-vi.mock('@/services/event-marketing', () => ({
-  EventMarketingService: {
-    generateLinks: vi.fn(async (eventId: string) => ({ failedChannels: state.failedChannels.get(eventId) ?? [] })),
-  },
-}))
+vi.mock('@/services/event-marketing', () => {
+  class EventMarketingLinksPartialError extends Error {
+    constructor(public readonly failedChannels: string[]) {
+      super('partial')
+    }
+  }
+  return {
+    EventMarketingLinksPartialError,
+    EventMarketingService: {
+      generateLinks: vi.fn(async (eventId: string) => {
+        const failed = state.failedChannels.get(eventId) ?? []
+        if (failed.length > 0) throw new EventMarketingLinksPartialError(failed)
+        return []
+      }),
+    },
+  }
+})
 
 import { EVENT_MARKETING_CHANNELS, shouldAutoGenerateEventMarketingChannel } from '@/lib/event-marketing-links'
 import { GET } from '@/app/api/cron/backfill-marketing-links/route'

@@ -75,7 +75,7 @@ import {
 const mockedCreateClient = createClient as unknown as Mock
 const mockedGetCancellationOutcome = getPrivateBookingCancellationOutcome as unknown as Mock
 
-function mockCancelBookingSupabase(status = 'confirmed'): Mock {
+function mockCancelBookingSupabase(status = 'confirmed', options: { onlyFirstWriteLands?: boolean } = {}): Mock {
   const fetchSingle = vi.fn().mockResolvedValue({
     data: {
       id: 'booking-1',
@@ -93,9 +93,16 @@ function mockCancelBookingSupabase(status = 'confirmed'): Mock {
   const fetchEq = vi.fn().mockReturnValue({ single: fetchSingle })
   const fetchSelect = vi.fn().mockReturnValue({ eq: fetchEq })
 
-  const cancelMaybeSingle = vi.fn().mockResolvedValue({ data: { id: 'booking-1' }, error: null })
+  // onlyFirstWriteLands: the status guard on the write lets one cancel through; a second one that
+  // read the booking before the first landed changes no row.
+  const cancelMaybeSingle = options.onlyFirstWriteLands
+    ? vi.fn()
+        .mockResolvedValueOnce({ data: { id: 'booking-1' }, error: null })
+        .mockResolvedValue({ data: null, error: null })
+    : vi.fn().mockResolvedValue({ data: { id: 'booking-1' }, error: null })
   const cancelSelect = vi.fn().mockReturnValue({ maybeSingle: cancelMaybeSingle })
-  const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect })
+  const cancelNot = vi.fn().mockReturnValue({ select: cancelSelect })
+  const cancelEq = vi.fn().mockReturnValue({ select: cancelSelect, not: cancelNot })
   const update = vi.fn().mockReturnValue({ eq: cancelEq })
 
   mockedCreateClient.mockResolvedValue({
@@ -166,7 +173,7 @@ describe('PrivateBookingService SMS side-effect meta', () => {
       error: null,
     })
     const updateSelect = vi.fn().mockReturnValue({ maybeSingle: updateMaybeSingle })
-    const updateEq = vi.fn().mockReturnValue({ select: updateSelect })
+    const updateEq = vi.fn().mockReturnValue({ select: updateSelect, not: vi.fn().mockReturnValue({ select: updateSelect }) })
     const update = vi.fn().mockReturnValue({ eq: updateEq })
 
     mockedCreateClient.mockResolvedValue({
@@ -408,6 +415,31 @@ describe('PrivateBookingService SMS side-effect meta', () => {
         error: 'SMS blocked by idempotency safety guard',
       }),
     ])
+  })
+
+  it('a double cancel sends the cancellation message once and refuses the second', async () => {
+    const update = mockCancelBookingSupabase('confirmed', { onlyFirstWriteLands: true })
+    mockedGetCancellationOutcome.mockResolvedValue({
+      outcome: 'no_money',
+      refund_amount: 0,
+      retained_amount: 0,
+      deposit_deduction: 0,
+      max_retainable: 0,
+    })
+    ;(SmsQueueService.queueAndSend as unknown as Mock).mockResolvedValue({ success: true, sent: true, queueId: 'q1' })
+
+    const [first, second] = await Promise.allSettled([
+      PrivateBookingService.cancelBooking('booking-1', 'Customer requested', 'user-1'),
+      PrivateBookingService.cancelBooking('booking-1', 'Customer requested', 'user-1'),
+    ])
+
+    expect(first.status).toBe('fulfilled')
+    expect(second.status).toBe('rejected')
+    expect((second as PromiseRejectedResult).reason.message).toMatch('already been cancelled')
+    expect(SmsQueueService.queueAndSend as unknown as Mock).toHaveBeenCalledTimes(1)
+    // The write itself carries the status guard.
+    const eqResult = (update.mock.results[0].value as { eq: Mock }).eq.mock.results[0].value as { not: Mock }
+    expect(eqResult.not).toHaveBeenCalledWith('status', 'in', '(cancelled,completed)')
   })
 
   it('cancelBooking returns smsSideEffects when queueAndSend throws', async () => {

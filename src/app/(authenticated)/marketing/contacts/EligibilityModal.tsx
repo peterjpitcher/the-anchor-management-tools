@@ -273,7 +273,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             onChange={(event) =>
               update('eligibilityStatus', event.target.value as EligibilityStatus | '')
             }
-            fullWidth
           />
         </Field>
 
@@ -282,7 +281,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             options={SUBSCRIBER_TYPE_OPTIONS}
             value={form.subscriberType}
             onChange={(event) => update('subscriberType', event.target.value as SubscriberType)}
-            fullWidth
           />
         </Field>
 
@@ -296,7 +294,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             options={BASIS_OPTIONS}
             value={form.marketingBasis}
             onChange={(event) => update('marketingBasis', event.target.value)}
-            fullWidth
           />
         </Field>
 
@@ -310,7 +307,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             value={form.basisEvidence}
             onChange={(event) => update('basisEvidence', event.target.value)}
             rows={3}
-            fullWidth
           />
         </Field>
 
@@ -319,7 +315,6 @@ export function EligibilityModal({ contacts, onClose, onSaved }: EligibilityModa
             value={form.note}
             onChange={(event) => update('note', event.target.value)}
             rows={2}
-            fullWidth
           />
         </Field>
 

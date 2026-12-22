@@ -124,7 +124,10 @@ describe('GET /api/table-bookings/load records each availability answer', () => 
     expect(logError).toHaveBeenCalledWith('Could not record a booking funnel event', expect.anything())
   })
 
-  it('records nothing without a party size, as nothing was checked', async () => {
+  it('records nothing without a party size, as no party was checked', async () => {
+    // The legacy covers-only slots are still worked out from the database's answer for a party of
+    // two, but that is not a guest's question and is not counted.
+    db.onRpc(() => ({ data: { contract_version: 1, calculation_state: 'complete', slots: [] }, error: null }))
     await GET(load('date=2026-11-07'))
     expect(db.rows('booking_funnel_events')).toHaveLength(0)
   })

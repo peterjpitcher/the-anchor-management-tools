@@ -1,11 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getPayPalOrder, isPayPalOrderNotFoundError } from '@/lib/paypal'
+import { checkPayPalCapture, completedCaptureFromOrder } from '@/lib/payments/paypal-capture-checks'
+import { isLapsedHold, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
 import { logger } from '@/lib/logger'
 import { logAuditEvent } from '@/app/actions/audit'
 import {
   buildPayPalDepositCompletedUpdate,
-  parsePayPalAmountGbp,
-  payPalAmountsMatch,
   sendTableBookingDepositCapturedNotifications,
 } from '@/lib/table-bookings/paypal-deposit'
 import { getCanonicalDeposit } from '@/lib/table-bookings/deposit'
@@ -48,19 +48,28 @@ export type TableDepositOrderBooking = {
   booking_type: string | null
   /** Christmas bookings: how many of the seats are having Christmas dinner. Null means every seat. */
   christmas_diner_count?: number | null
+  /** Read to tell a lapsed hold, whose tables must be checked before a capture confirms it. */
+  hold_expires_at?: string | null
 }
 
 /** The columns reconcileTableDepositOrder reads, for callers that select a booking for it. */
 export const TABLE_DEPOSIT_ORDER_BOOKING_COLUMNS =
-  'id, booking_reference, customer_id, status, payment_status, paypal_deposit_order_id, paypal_deposit_capture_id, party_size, deposit_amount, deposit_amount_locked, deposit_waived, booking_type, christmas_diner_count'
+  'id, booking_reference, customer_id, status, payment_status, paypal_deposit_order_id, paypal_deposit_capture_id, party_size, deposit_amount, deposit_amount_locked, deposit_waived, booking_type, christmas_diner_count, hold_expires_at'
 
 export type TableDepositOrderOutcome =
-  /** No completed capture on the order, or an order PayPal has never heard of: nothing was paid. */
-  | { outcome: 'not_paid' }
+  /**
+   * No completed capture on the order, or an order PayPal has never heard of: nothing was paid.
+   * `terminal` when the order can never be paid (unknown to PayPal, or VOIDED), so a sweep can stop
+   * asking about it.
+   */
+  | { outcome: 'not_paid'; terminal?: boolean }
   /** PayPal could not be read. Nothing is known either way. */
   | { outcome: 'lookup_failed' }
-  /** PayPal took money that cannot be recorded automatically. A person has been told. */
-  | { outcome: 'needs_attention' }
+  /**
+   * PayPal took money that cannot be recorded automatically. A person has been told. `retryable`
+   * when the cause was a failed write, which a later delivery or run may get through.
+   */
+  | { outcome: 'needs_attention'; retryable?: boolean }
   /** Another path recorded the capture first. */
   | { outcome: 'already_recorded' }
   /** The capture is now recorded and the booking confirmed. */
@@ -71,6 +80,18 @@ export type TableDepositOrderOutcome =
    * (BK-047). Never confirmed.
    */
   | { outcome: 'closed_booking'; settled: ClosedBookingDepositOutcome }
+
+/** A completed PayPal capture, as every recording path sees it. */
+export type TableDepositCapture = {
+  id: string
+  orderId: string
+  /** custom_id from the capture or its order; null when PayPal sent none. */
+  customId: string | null
+  currency: string | null
+  amountValue: string | number | null | undefined
+  /** PayPal's create_time for the capture, stamped on the booking as when it was paid. */
+  createTime: string | null
+}
 
 export async function reconcileTableDepositOrder(
   supabase: SupabaseClient<any, 'public', any>,
@@ -83,15 +104,84 @@ export async function reconcileTableDepositOrder(
   const orderId = booking.paypal_deposit_order_id
   if (!orderId) return { outcome: 'not_paid' }
 
-  /*
-   * A booking that needs a person: tell the manager once (BK-114), and write its audit row only
-   * the first time. Every case below except a recorded capture leaves the booking a candidate for
-   * the next run, which used to add a fresh audit row for the same booking every hour and tell
-   * nobody.
-   */
+  let order: any
+  try {
+    order = await getPayPalOrder(orderId)
+  } catch (err) {
+    // An order PayPal has never heard of is an abandoned checkout, which is the normal case and
+    // not worth an alert. It can never be paid now.
+    if (isPayPalOrderNotFoundError(err)) return { outcome: 'not_paid', terminal: true }
+    logger.warn('Table booking PayPal reconciliation could not read an order', {
+      error: err instanceof Error ? err : new Error(String(err)),
+      metadata: { bookingId: booking.id, orderId, source: options.source },
+    })
+    return { outcome: 'lookup_failed' }
+  }
+
+  const capture = completedCaptureFromOrder(order)
+  if (!capture) {
+    const status = typeof order?.status === 'string' ? order.status.toUpperCase() : null
+    return { outcome: 'not_paid', terminal: status === 'VOIDED' }
+  }
+
+  // custom_id here is the bare booking id, read from the order itself, so it is always required.
+  return recordTableDepositCapture(supabase, booking, { ...capture, orderId }, {
+    source: options.source,
+    requireCustomId: true,
+  })
+}
+
+/** What this booking owes, from the single deposit rule. */
+export function expectedTableDepositGbp(
+  booking: Pick<
+    TableDepositOrderBooking,
+    'party_size' | 'deposit_amount' | 'deposit_amount_locked' | 'status' | 'payment_status' | 'deposit_waived' | 'booking_type' | 'christmas_diner_count'
+  >,
+): number {
+  return Number(
+    getCanonicalDeposit({
+      party_size: Math.max(1, Number(booking.party_size || 1)),
+      deposit_amount: booking.deposit_amount ?? null,
+      deposit_amount_locked: booking.deposit_amount_locked ?? null,
+      status: booking.status ?? null,
+      payment_status: booking.payment_status ?? null,
+      deposit_waived: booking.deposit_waived ?? null,
+      // Christmas bookings owe a deposit at any party size.
+      booking_type: booking.booking_type ?? null,
+      christmas_diner_count: booking.christmas_diner_count ?? null,
+    }).toFixed(2),
+  )
+}
+
+/**
+ * Records a completed PayPal capture on its table booking: the one recording step behind the
+ * webhook and both sweeps (bookings review, 19 December 2026; the webhook used to record any
+ * amount, in any currency, for any booking). It never captures.
+ *
+ * In order: the capture must name this booking (custom_id), be in pounds and have a readable
+ * amount; a closed booking is settled and never confirmed (BK-047); the amount must match what the
+ * booking owes; a lapsed hold is confirmed only while its tables are still free; then the write,
+ * guarded on no capture recorded yet and the booking still open, then the audit row and the guest.
+ * Anything that needs a person tells the manager once (BK-114).
+ */
+export async function recordTableDepositCapture(
+  supabase: SupabaseClient<any, 'public', any>,
+  booking: TableDepositOrderBooking,
+  capture: TableDepositCapture,
+  options: {
+    source: string
+    /** False only for a webhook event, which can arrive without custom_id (see checkPayPalCapture). */
+    requireCustomId: boolean
+    now?: Date
+  },
+): Promise<TableDepositOrderOutcome> {
+  const { orderId } = capture
+  const now = options.now ?? new Date()
+
   async function flag(
     alert: { kind: string; title: string; summary: string; context: Record<string, unknown> },
     audit: Parameters<typeof logAuditEvent>[0],
+    extra: { retryable?: boolean } = {},
   ): Promise<TableDepositOrderOutcome> {
     const outcome = await alertMoneyNeedsAPerson(supabase, {
       domain: 'table_bookings',
@@ -104,35 +194,31 @@ export async function reconcileTableDepositOrder(
     if (!outcome.duplicate) {
       await logAuditEvent(audit).catch(() => undefined)
     }
-    return { outcome: 'needs_attention' }
+    // An unpaid hold that needs a person is flagged "deposit to check": staff see it on the back
+    // office, and the timeout cron stops asking PayPal about it every five minutes.
+    if (!extra.retryable && booking.status === 'pending_payment') {
+      const { error: flagError } = await supabase
+        .from('table_bookings')
+        .update({ deposit_review_needed_at: new Date().toISOString(), deposit_review_note: alert.summary })
+        .eq('id', booking.id)
+        .is('deposit_review_needed_at', null)
+      if (flagError) {
+        logger.error('Could not flag a table deposit for a manager', {
+          error: new Error(flagError.message),
+          metadata: { bookingId: booking.id, kind: alert.kind },
+        })
+      }
+    }
+    return extra.retryable ? { outcome: 'needs_attention', retryable: true } : { outcome: 'needs_attention' }
   }
 
-  let order: any
-  try {
-    order = await getPayPalOrder(orderId)
-  } catch (err) {
-    // An order PayPal has never heard of is an abandoned checkout, which is the normal case and
-    // not worth an alert.
-    if (isPayPalOrderNotFoundError(err)) return { outcome: 'not_paid' }
-    logger.warn('Table booking PayPal reconciliation could not read an order', {
-      error: err instanceof Error ? err : new Error(String(err)),
-      metadata: { bookingId: booking.id, orderId, source: options.source },
-    })
-    return { outcome: 'lookup_failed' }
-  }
+  const facts = checkPayPalCapture(capture, {
+    bookingId: booking.id,
+    expectedGbp: null,
+    requireCustomId: options.requireCustomId,
+  })
 
-  const capture = order?.purchase_units?.[0]?.payments?.captures?.find(
-    (c: { status?: string }) => c?.status === 'COMPLETED',
-  )
-  if (!capture?.id) return { outcome: 'not_paid' }
-
-  /*
-   * The order must belong to THIS booking before anything from it is written. custom_id here is
-   * the bare booking id, with no prefix. Without this check a mis-stored order id would quietly
-   * record another booking's payment against this one.
-   */
-  const orderCustomId = order?.purchase_units?.[0]?.custom_id
-  if (typeof orderCustomId !== 'string' || orderCustomId !== booking.id) {
+  if (!facts.ok && facts.reason === 'booking_mismatch') {
     return flag({
       kind: 'capture_booking_mismatch',
       title: 'A PayPal deposit names a different booking',
@@ -147,7 +233,7 @@ export async function reconcileTableDepositOrder(
         source: options.source,
         order_id: orderId,
         capture_id: capture.id,
-        actual_custom_id: orderCustomId ?? null,
+        actual_custom_id: facts.customId,
         action_needed: 'PayPal order custom_id does not match this booking. Manual investigation required.',
       },
     })
@@ -155,14 +241,11 @@ export async function reconcileTableDepositOrder(
 
   // Everything downstream assumes pounds: deposit_amount_locked has no currency column, so a
   // non-GBP capture would be stored as though it were sterling.
-  const captureCurrency = typeof capture?.amount?.currency_code === 'string'
-    ? capture.amount.currency_code.toUpperCase()
-    : null
-  if (captureCurrency !== 'GBP') {
+  if (!facts.ok && facts.reason === 'currency_mismatch') {
     return flag({
       kind: 'capture_currency_mismatch',
       title: 'A PayPal deposit was taken in the wrong currency',
-      summary: `PayPal took this table deposit in ${captureCurrency ?? 'an unknown currency'}, not pounds, so it was not recorded on the booking. Refund it, or record it by hand.`,
+      summary: `PayPal took this table deposit in ${facts.currency ?? 'an unknown currency'}, not pounds, so it was not recorded on the booking. Refund it, or record it by hand.`,
       context: { 'PayPal order': orderId, 'PayPal capture': capture.id },
     }, {
       operation_type: 'payment.capture_currency_mismatch',
@@ -173,15 +256,13 @@ export async function reconcileTableDepositOrder(
         source: options.source,
         order_id: orderId,
         capture_id: capture.id,
-        currency: captureCurrency,
+        currency: facts.currency,
         action_needed: 'PayPal captured in a currency other than GBP, so it was not recorded.',
       },
     })
   }
 
-  // PayPal took the money and we never recorded it.
-  const lockedAmountGbp = parsePayPalAmountGbp(capture?.amount?.value ?? null)
-  if (lockedAmountGbp === null) {
+  if (!facts.ok) {
     return flag({
       kind: 'capture_amount_unreadable',
       title: 'A PayPal deposit could not be read',
@@ -196,17 +277,17 @@ export async function reconcileTableDepositOrder(
         source: options.source,
         order_id: orderId,
         capture_id: capture.id,
-        raw_amount: capture?.amount?.value ?? null,
+        raw_amount: capture.amountValue ?? null,
         action_needed: 'PayPal shows a completed capture but the amount was unreadable, so it was not recorded',
       },
     })
   }
 
+  const lockedAmountGbp = facts.amountGbp
+
   /*
    * A booking that had closed before the money landed is never confirmed by a payment (BK-047,
-   * owner decision D19). This sweep used to mark a cancelled booking paid and "confirmed", leave its
-   * cancelled stamps, skip any check that the table was still free, and send the guest a "deposit
-   * confirmed" message. The guest is refunded in full instead, and a person is told.
+   * owner decision D19). The guest is refunded in full instead, and a person is told.
    */
   if (isClosedTableBookingStatus(booking.status)) {
     const settled = await settleDepositOnClosedBooking(supabase, {
@@ -214,7 +295,7 @@ export async function reconcileTableDepositOrder(
       captureId: capture.id,
       orderId,
       amountGbp: lockedAmountGbp,
-      capturedAtIso: capture?.create_time ?? null,
+      capturedAtIso: capture.createTime,
       source: options.source,
     })
     return { outcome: 'closed_booking', settled }
@@ -224,24 +305,15 @@ export async function reconcileTableDepositOrder(
    * The captured figure is about to be written into deposit_amount_locked, which is what the venue
    * then treats as owed and what any refund is measured against. It must agree with what this
    * booking actually owes: a stale order created before the party size changed would otherwise
-   * lock the old, wrong amount. The browser capture path refuses this case, so the sweeps backing
-   * it up refuse it too rather than being the more permissive.
+   * lock the old, wrong amount.
    */
-  const expectedAmount = Number(
-    getCanonicalDeposit({
-      party_size: Math.max(1, Number(booking.party_size || 1)),
-      deposit_amount: booking.deposit_amount ?? null,
-      deposit_amount_locked: booking.deposit_amount_locked ?? null,
-      status: booking.status ?? null,
-      payment_status: booking.payment_status ?? null,
-      deposit_waived: booking.deposit_waived ?? null,
-      // Christmas bookings owe a deposit at any party size.
-      booking_type: booking.booking_type ?? null,
-      christmas_diner_count: booking.christmas_diner_count ?? null,
-    }).toFixed(2),
-  )
-
-  if (!payPalAmountsMatch(lockedAmountGbp, expectedAmount)) {
+  const expectedAmount = expectedTableDepositGbp(booking)
+  const amountCheck = checkPayPalCapture(capture, {
+    bookingId: booking.id,
+    expectedGbp: expectedAmount,
+    requireCustomId: options.requireCustomId,
+  })
+  if (!amountCheck.ok) {
     return flag({
       kind: 'capture_amount_mismatch',
       title: `A PayPal deposit of ${formatPounds(lockedAmountGbp)} does not match its booking`,
@@ -263,13 +335,30 @@ export async function reconcileTableDepositOrder(
     })
   }
 
+  /*
+   * A lapsed hold no longer holds its table (public.is_booking_live), so another party may have it.
+   * Confirm only while the tables are still free. Otherwise the money is recorded on the booking
+   * without confirming it, the booking is flagged "deposit to check", and a person decides whether to
+   * re-seat the guest or refund them. Never confirm a double-booked table.
+   */
+  if (isLapsedHold(booking, now)) {
+    const free = await lapsedHoldTablesStillFree(supabase, booking.id, now)
+    if (free !== true) {
+      return recordPaidLapsedHoldForReview(supabase, booking, capture, lockedAmountGbp, {
+        source: options.source,
+        unknown: free === null,
+        flag,
+      })
+    }
+  }
+
   const { data: updated, error: updateError } = await supabase
     .from('table_bookings')
     .update(
       buildPayPalDepositCompletedUpdate({
         captureId: capture.id,
         lockedAmountGbp,
-        capturedAtIso: capture?.create_time ?? undefined,
+        capturedAtIso: capture.createTime ?? undefined,
       }),
     )
     .eq('id', booking.id)
@@ -302,10 +391,48 @@ export async function reconcileTableDepositOrder(
         db_error: updateError.message,
         action_needed: 'PayPal took this deposit but it could not be recorded on the booking.',
       },
-    })
+    }, { retryable: true })
   }
 
-  if (!updated) return { outcome: 'already_recorded' }
+  // Nothing written: another path recorded it first, or the booking closed in between. Only the
+  // first is a success; the second must not pass silently.
+  if (!updated) {
+    const { data: current } = await supabase
+      .from('table_bookings')
+      .select('status, paypal_deposit_capture_id')
+      .eq('id', booking.id)
+      .maybeSingle()
+    if (current?.paypal_deposit_capture_id) return { outcome: 'already_recorded' }
+    if (current && isClosedTableBookingStatus(current.status)) {
+      const settled = await settleDepositOnClosedBooking(supabase, {
+        bookingId: booking.id,
+        captureId: capture.id,
+        orderId,
+        amountGbp: lockedAmountGbp,
+        capturedAtIso: capture.createTime,
+        source: options.source,
+      })
+      return { outcome: 'closed_booking', settled }
+    }
+    return flag({
+      kind: 'capture_not_recorded',
+      title: `A PayPal deposit of ${formatPounds(lockedAmountGbp)} could not be recorded`,
+      summary: `PayPal took ${formatPounds(lockedAmountGbp)} for this table booking but the booking changed while it was being recorded, so nothing was written. Check the booking and record it by hand.`,
+      context: { 'PayPal order': orderId, 'PayPal capture': capture.id },
+    }, {
+      operation_type: 'payment.capture_local_update_failed',
+      resource_type: 'table_booking',
+      resource_id: booking.id,
+      operation_status: 'failure',
+      additional_info: {
+        source: options.source,
+        order_id: orderId,
+        capture_id: capture.id,
+        db_error: 'no row updated',
+        action_needed: 'PayPal took this deposit but it could not be recorded on the booking.',
+      },
+    }, { retryable: true })
+  }
 
   await logAuditEvent({
     operation_type: 'payment.captured',
@@ -321,17 +448,88 @@ export async function reconcileTableDepositOrder(
     },
   }).catch(() => undefined)
 
-  await sendTableBookingDepositCapturedNotifications(supabase, {
-    tableBookingId: booking.id,
-    customerId: booking.customer_id,
-    createdVia: options.source,
-  }).catch((err) => {
+  try {
+    await sendTableBookingDepositCapturedNotifications(supabase, {
+      tableBookingId: booking.id,
+      customerId: booking.customer_id,
+      createdVia: options.source,
+    })
+  } catch (err) {
     // Error, not warn: production drops warn, and this guest has paid without being told.
-    logger.error('Reconciled a table booking deposit but the confirmation failed to send', {
+    logger.error('Recorded a table booking deposit but the confirmation failed to send', {
       error: err instanceof Error ? err : new Error(String(err)),
       metadata: { bookingId: booking.id, source: options.source },
     })
-  })
+  }
 
   return { outcome: 'recorded', amountGbp: lockedAmountGbp }
+}
+
+/**
+ * PayPal took the deposit after the hold lapsed and the table has gone (or could not be checked).
+ * The money goes on the booking so a refund can find it; the booking is NOT confirmed, keeps an
+ * unpaid status so it holds no table, and is flagged "deposit to check" for a manager to re-seat or
+ * refund. The guest is not sent a confirmation.
+ */
+async function recordPaidLapsedHoldForReview(
+  supabase: SupabaseClient<any, 'public', any>,
+  booking: TableDepositOrderBooking,
+  capture: TableDepositCapture,
+  amountGbp: number,
+  options: {
+    source: string
+    unknown: boolean
+    flag: (
+      alert: { kind: string; title: string; summary: string; context: Record<string, unknown> },
+      audit: Parameters<typeof logAuditEvent>[0],
+      extra?: { retryable?: boolean },
+    ) => Promise<TableDepositOrderOutcome>
+  },
+): Promise<TableDepositOrderOutcome> {
+  const nowIso = new Date().toISOString()
+  const why = options.unknown
+    ? 'its hold had run out and the tables could not be checked'
+    : 'its hold had run out and its table has since been booked by another party'
+  const note = `PayPal took ${formatPounds(amountGbp)} after ${why}. Not confirmed: re-seat the guest and confirm, or refund the deposit.`
+
+  const { data: recorded, error } = await supabase
+    .from('table_bookings')
+    .update({
+      paypal_deposit_capture_id: capture.id,
+      deposit_amount_locked: amountGbp,
+      payment_method: 'paypal',
+      card_capture_completed_at: capture.createTime ?? nowIso,
+      deposit_review_needed_at: nowIso,
+      deposit_review_note: note,
+      updated_at: nowIso,
+    })
+    .eq('id', booking.id)
+    .is('paypal_deposit_capture_id', null)
+    .select('id')
+    .maybeSingle()
+
+  const recordedHere = !error && Boolean(recorded)
+  if (!error && !recorded) return { outcome: 'already_recorded' }
+
+  return options.flag({
+    kind: 'paid_after_hold_table_taken',
+    title: `A ${formatPounds(amountGbp)} deposit arrived after the hold ran out`,
+    summary: `PayPal took ${formatPounds(amountGbp)} for this table booking after ${why}, so the booking was not confirmed. ${recordedHere ? 'The payment is recorded on the booking, which is flagged "deposit to check".' : 'The payment could not be recorded on the booking.'} Re-seat the guest and confirm the booking, or refund the deposit.`,
+    context: { 'PayPal order': capture.orderId, 'PayPal capture': capture.id },
+  }, {
+    operation_type: 'payment.captured_after_hold_lapsed',
+    resource_type: 'table_booking',
+    resource_id: booking.id,
+    operation_status: 'failure',
+    additional_info: {
+      source: options.source,
+      order_id: capture.orderId,
+      capture_id: capture.id,
+      amount_gbp: amountGbp,
+      recorded: recordedHere,
+      tables_unknown: options.unknown,
+      db_error: error?.message ?? null,
+      action_needed: 'Re-seat the guest and confirm, or refund the deposit.',
+    },
+  }, { retryable: Boolean(error) })
 }

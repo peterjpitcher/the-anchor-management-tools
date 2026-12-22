@@ -301,7 +301,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                   setName(event.target.value)
                   setBasicsErrors((prev) => ({ ...prev, name: undefined }))
                 }}
-                fullWidth
               />
               <Input
                 label="Subject line"
@@ -312,7 +311,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                   setSubject(event.target.value)
                   setBasicsErrors((prev) => ({ ...prev, subject: undefined }))
                 }}
-                fullWidth
               />
               <Input
                 label="Preheader"
@@ -324,7 +322,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                   setPreheader(event.target.value)
                   setBasicsErrors((prev) => ({ ...prev, preheader: undefined }))
                 }}
-                fullWidth
               />
             </div>
           </CardBody>
@@ -369,7 +366,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                   rows={14}
                   className="font-mono text-xs"
                   spellCheck={false}
-                  fullWidth
                 />
               </Field>
 

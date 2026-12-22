@@ -22,6 +22,7 @@ import {
   Alert,
   Empty,
   Avatar,
+  TablePagination,
 } from '@/ds'
 import { getQuotesPageData } from '@/app/actions/quotes'
 import type { QuoteListItem, QuoteStatus } from '@/types/invoices'
@@ -68,6 +69,8 @@ const STATUS_OPTIONS = [
 
 const FALLBACK_SUMMARY: QuoteSummary = emptyQuoteSummary()
 
+const QUOTES_PAGE_SIZE = 50
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -102,41 +105,41 @@ export default function QuotesClient({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(initialError)
 
-  // The status the quotes on screen were loaded for. The server sends the first page, so the
-  // first render does not fetch again; a later filter change does. Keyed on the filter rather
-  // than on "first run" because loadData also changes when permissions finish loading. When the
-  // server load failed there is nothing to keep, so the mount load runs as a retry.
-  const loadedStatusRef = useRef<QuoteStatus | 'all' | null>(initialError ? null : initialStatus)
+  // The server sends every quote with the page; the status filter, search and paging all run
+  // here, so changing the filter never goes back to the server. Only a failed server load is
+  // retried, once, when the page mounts.
+  const loadedRef = useRef(!initialError)
 
-  // Reload data when filter changes
   const loadData = useCallback(async () => {
     if (permissionsLoading) return
-    if (loadedStatusRef.current === statusFilter) return
-    loadedStatusRef.current = statusFilter
+    if (loadedRef.current) return
+    loadedRef.current = true
     setLoading(true)
     setError(null)
     try {
-      const result = await getQuotesPageData(statusFilter === 'all' ? undefined : statusFilter)
+      const result = await getQuotesPageData()
       if (result.error || !result.quotes) {
         throw new Error(result.error || 'Failed to load quotes')
       }
       setQuotes(result.quotes)
       setSummary(result.summary ?? FALLBACK_SUMMARY)
     } catch (err) {
-      // A failed load keeps nothing on screen for this filter, so the next run of loadData retries.
-      loadedStatusRef.current = null
       setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
       setLoading(false)
     }
-  }, [permissionsLoading, statusFilter])
+  }, [permissionsLoading])
 
   useEffect(() => { void loadData() }, [loadData])
 
-  // Client-side search filter
+  const [page, setPage] = useState(1)
+  useEffect(() => { setPage(1) }, [statusFilter, searchTerm])
+
+  // Status (as the list shows it: a lapsed sent quote is expired) and search, in the browser.
   const filteredQuotes = useMemo(
     () =>
       quotes.filter((q) => {
+        if (statusFilter !== 'all' && q.status !== statusFilter) return false
         if (!searchTerm) return true
         const s = searchTerm.toLowerCase()
         return (
@@ -145,8 +148,12 @@ export default function QuotesClient({
           q.reference?.toLowerCase().includes(s)
         )
       }),
-    [quotes, searchTerm],
+    [quotes, searchTerm, statusFilter],
   )
+
+  const totalPages = Math.max(1, Math.ceil(filteredQuotes.length / QUOTES_PAGE_SIZE))
+  const currentPage = Math.min(page, totalPages)
+  const pagedQuotes = filteredQuotes.slice((currentPage - 1) * QUOTES_PAGE_SIZE, currentPage * QUOTES_PAGE_SIZE)
 
   return (
     <PageLayout
@@ -228,8 +235,8 @@ export default function QuotesClient({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredQuotes.map((q) => (
-                      <TableRow key={q.id} onClick={() => router.push(`/quotes/${q.id}`)}>
+                    {pagedQuotes.map((q) => (
+                      <TableRow key={q.id} href={`/quotes/${q.id}`}>
                         <TableCell>
                           <div className="font-medium text-xs font-mono">{q.quote_number}</div>
                           {q.reference && <div className="text-xs text-text-muted">{q.reference}</div>}
@@ -274,7 +281,7 @@ export default function QuotesClient({
 
               {/* Mobile cards */}
               <div className="sm:hidden divide-y divide-border">
-                {filteredQuotes.map((q) => (
+                {pagedQuotes.map((q) => (
                   <div
                     key={q.id}
                     role="button"
@@ -326,6 +333,16 @@ export default function QuotesClient({
                   </div>
                 ))}
               </div>
+
+              {totalPages > 1 && (
+                <TablePagination
+                  page={currentPage}
+                  totalPages={totalPages}
+                  pageSize={QUOTES_PAGE_SIZE}
+                  totalItems={filteredQuotes.length}
+                  onPageChange={setPage}
+                />
+              )}
             </>
           )}
         </Card>

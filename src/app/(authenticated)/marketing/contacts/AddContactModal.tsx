@@ -132,25 +132,21 @@ export function AddContactModal({ onClose, onAdded, knownTags = [] }: AddContact
           error={emailError ?? undefined}
           warning={freemailWarning}
           onChange={(event) => update('email', event.target.value)}
-          fullWidth
         />
         <Input
           label="Contact name"
           value={form.contactName}
           onChange={(event) => update('contactName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Company name"
           value={form.companyName}
           onChange={(event) => update('companyName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Job title"
           value={form.jobTitle}
           onChange={(event) => update('jobTitle', event.target.value)}
-          fullWidth
         />
         <TagsField
           value={form.tags}
@@ -162,7 +158,6 @@ export function AddContactModal({ onClose, onAdded, knownTags = [] }: AddContact
           label="Notes"
           value={form.notes}
           onChange={(event) => update('notes', event.target.value)}
-          fullWidth
         />
       </form>
     </Modal>

@@ -56,8 +56,9 @@ export function EventAttendeesEditor({ bookingId, seats, attendees, questions, c
       const result = await updateEventAttendees({ bookingId, attendees: guests.map(guest => ({ id: guest.id, name: guest.name, phone: guest.phone ?? '', answers: Object.fromEntries(guest.answers.map(answer => [answer.question_id, answer.value])) })) })
       if (result.error) { setError(result.error); return }
       setEditing(false)
-      onSaved?.()
-      router.refresh()
+      // The caller reloads what it shows; a full page refresh is only the fallback.
+      if (onSaved) onSaved()
+      else router.refresh()
     } catch { setError('Guest details could not be saved. Please try again.') }
     finally { setSaving(false) }
   }

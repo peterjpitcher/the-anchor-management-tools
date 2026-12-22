@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { settleWrite } from '@/lib/supabase/settle-write';
 import { getTodayIsoDate, toLocalIsoDate } from '@/lib/dateUtils';
-import { EventMarketingService } from '@/services/event-marketing';
+import { generateEventMarketingLinks } from '@/app/actions/event-marketing-links';
 import { z } from 'zod';
 import { sendSMS } from '@/lib/twilio';
 import { buildEventCancelledSms, buildRefundNote } from '@/lib/sms/templates';
@@ -137,6 +137,7 @@ export type CreateEventInput = {
   gallery_image_urls?: string[];
   faqs?: Array<{ question: string; answer: string; sort_order?: number }>;
   promo_sms_enabled?: boolean;
+  marketing_checklist_enabled?: boolean | null;
   bookings_enabled?: boolean;
   booking_cutoff_at?: string | null;
 };
@@ -261,6 +262,32 @@ async function updateEventBookingCutoff(
   return data
 }
 
+// Written after the event transaction, which only saves the columns it names.
+async function updateEventMarketingChecklist(
+  eventId: string,
+  input: Pick<UpdateEventInput, 'marketing_checklist_enabled'>
+) {
+  if (input.marketing_checklist_enabled === undefined) return null
+
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('events')
+    .update({ marketing_checklist_enabled: input.marketing_checklist_enabled })
+    .eq('id', eventId)
+    .select('*')
+    .maybeSingle()
+
+  if (error) {
+    logger.error('Failed to update the event marketing checklist setting', {
+      error: error instanceof Error ? error : new Error(String(error)),
+      metadata: { eventId }
+    })
+    throw new Error('Failed to update the event marketing checklist setting')
+  }
+
+  return data
+}
+
 async function updateEventOnlineDiscountFields(
   eventId: string,
   input: Pick<UpdateEventInput, 'online_discount_type' | 'online_discount_value'>
@@ -287,6 +314,64 @@ async function updateEventOnlineDiscountFields(
   }
 
   return data
+}
+
+/**
+ * Saves the online discount, the booking cutoff and the marketing checklist setting after the
+ * main event write has committed. They are separate writes, so a failure here must not turn a saved event into a reported
+ * failure (and skip the audit, reschedule messages and calendar sync that follow): each failure
+ * is logged by its writer and comes back as a warning instead.
+ */
+async function applyPostSaveEventFields(
+  eventId: string,
+  pricing: Pick<UpdateEventInput, 'online_discount_type' | 'online_discount_value'>,
+  input: Pick<UpdateEventInput, 'booking_cutoff_at' | 'marketing_checklist_enabled'>
+) {
+  const warnings: string[] = []
+  let discountEvent: Awaited<ReturnType<typeof updateEventOnlineDiscountFields>> = null
+  let cutoffEvent: Awaited<ReturnType<typeof updateEventBookingCutoff>> = null
+  try {
+    discountEvent = await updateEventOnlineDiscountFields(eventId, pricing)
+  } catch {
+    warnings.push('Event saved, but the online discount could not be saved. Check it on the event and save again.')
+  }
+  try {
+    cutoffEvent = await updateEventBookingCutoff(eventId, input)
+  } catch {
+    warnings.push('Event saved, but the booking cutoff could not be saved. Check it on the event and save again.')
+  }
+  let checklistEvent: Awaited<ReturnType<typeof updateEventMarketingChecklist>> = null
+  try {
+    checklistEvent = await updateEventMarketingChecklist(eventId, input)
+  } catch {
+    warnings.push('Event saved, but the marketing checklist setting could not be saved. Check it on the event and save again.')
+  }
+  return { savedEvent: checklistEvent || cutoffEvent || discountEvent, warnings }
+}
+
+/**
+ * Generates the event's marketing links after a save. The action answers a failure (including
+ * some channels failing) with success false rather than throwing, so the result is what decides
+ * the warning; a throw is caught too. Never fails the save.
+ */
+async function refreshMarketingLinksForSave(eventId: string): Promise<string | null> {
+  const warning = 'Event saved but marketing links failed to generate. You can retry from the event detail page.'
+  try {
+    const result = await generateEventMarketingLinks(eventId)
+    if (result && result.success === false) {
+      logger.warn('Failed to generate marketing links', {
+        metadata: { eventId, error: result.error ?? null }
+      })
+      return warning
+    }
+    return null
+  } catch (e) {
+    logger.warn('Failed to generate marketing links', {
+      error: e instanceof Error ? e : new Error(String(e)),
+      metadata: { eventId }
+    })
+    return warning
+  }
 }
 
 export function isWorldCup2026Event(input: { name?: string | null; slug?: string | null }): boolean {
@@ -543,38 +628,13 @@ export const eventSchema = z.object({
   }),
   faqs: z.array(eventFaqSchema).default([]),
   promo_sms_enabled: z.boolean().optional(),
+  marketing_checklist_enabled: z.boolean().nullable().optional(),
   bookings_enabled: z.boolean().optional(),
   booking_cutoff_at: z.preprocess(
     (val) => (val === '' || val === undefined ? null : val),
     z.string().datetime({ offset: true }).nullable()
   ).optional()
 })
-
-const MARKETING_LINKS_WARNING =
-  'Event saved but marketing links failed to generate. You can retry from the event detail page.'
-
-/**
- * Creates or refreshes an event's automatic marketing links after a save. Never throws: a link
- * problem must not fail the save, so it returns a warning for the person instead. The caller
- * has already checked events.manage, so the service is called directly rather than through
- * the server action (which re-checked it and reported failure as a value, not a throw).
- */
-export async function refreshMarketingLinksAfterSave(eventId: string): Promise<string | null> {
-  try {
-    const { failedChannels } = await EventMarketingService.generateLinks(eventId)
-    if (failedChannels.length === 0) return null
-    logger.warn('Some marketing links failed to generate', {
-      metadata: { eventId, failedChannels },
-    })
-    return MARKETING_LINKS_WARNING
-  } catch (e) {
-    logger.warn('Failed to generate marketing links', {
-      error: e instanceof Error ? e : new Error(String(e)),
-      metadata: { eventId },
-    })
-    return MARKETING_LINKS_WARNING
-  }
-}
 
 export class EventService {
   static async createEvent(input: CreateEventInput) {
@@ -672,17 +732,18 @@ export class EventService {
       throw new Error('Failed to create event');
     }
 
-    const discountEvent = await updateEventOnlineDiscountFields(event.id, {
-      online_discount_type: pricing.online_discount_type,
-      online_discount_value: pricing.online_discount_value,
-    })
-    const cutoffEvent = await updateEventBookingCutoff(event.id, {
-      booking_cutoff_at: input.booking_cutoff_at,
-    })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const postSave = await applyPostSaveEventFields(
+      event.id,
+      { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
+      { booking_cutoff_at: input.booking_cutoff_at, marketing_checklist_enabled: input.marketing_checklist_enabled }
+    )
+    const savedEvent = postSave.savedEvent || event
 
-    // Marketing link generation: non-blocking for the save, but failures become a warning.
-    const marketingLinksWarning = await refreshMarketingLinksAfterSave(savedEvent.id)
+    // Attempt marketing link generation — non-blocking for save, but capture failures
+    const createWarnings = [...postSave.warnings]
+    const linksWarning = await refreshMarketingLinksForSave(savedEvent.id)
+    if (linksWarning) createWarnings.push(linksWarning)
+    const marketingLinksWarning: string | null = createWarnings.length > 0 ? createWarnings.join(' ') : null
 
     return { ...savedEvent, marketingLinksWarning };
   }
@@ -980,17 +1041,15 @@ export class EventService {
       event = updated as Record<string, any>
     }
 
-    const discountEvent = await updateEventOnlineDiscountFields(id, {
-      online_discount_type: pricing.online_discount_type,
-      online_discount_value: pricing.online_discount_value,
-    })
-    const cutoffEvent = await updateEventBookingCutoff(id, {
-      booking_cutoff_at: input.booking_cutoff_at,
-    })
-    const savedEvent = cutoffEvent || discountEvent || event
+    const postSave = await applyPostSaveEventFields(
+      id,
+      { online_discount_type: pricing.online_discount_type, online_discount_value: pricing.online_discount_value },
+      { booking_cutoff_at: input.booking_cutoff_at, marketing_checklist_enabled: input.marketing_checklist_enabled }
+    )
+    const savedEvent = postSave.savedEvent || event
 
-    // Marketing link refresh: non-blocking for the save, but failures become a warning.
-    const marketingLinksWarning = await refreshMarketingLinksAfterSave(savedEvent.id)
+    // Attempt marketing link refresh — non-blocking for save, but capture failures
+    const marketingLinksWarning: string | null = await refreshMarketingLinksForSave(savedEvent.id)
 
     const before: EventChangeSnapshot = {}
     for (const field of AUDITED_EVENT_FIELDS) {
@@ -1001,7 +1060,7 @@ export class EventService {
       ...savedEvent,
       _before: before,
       _impact: impact,
-      _warnings: assessment.warnings,
+      _warnings: [...assessment.warnings, ...postSave.warnings],
       _oldDate: currentEvent.date as string | null,
       _oldTime: currentEvent.time as string | null,
       _oldName: currentEvent.name as string | null,
@@ -1069,6 +1128,45 @@ export class EventService {
     if (checkIns && checkIns > 0) {
       return {
         error: `Cannot delete this event — it has ${checkIns} check-in record${checkIns !== 1 ? 's' : ''}.`
+      }
+    }
+
+    // The promo rows below reference the event with no cascade, so they must go before the event
+    // does, and that cleanup cannot be undone. Check first what the database would refuse: the
+    // paid-booking delete guard (migration 20260927155048) stops the cascade onto a booking that
+    // still holds a payment, which would otherwise leave the event with its promo history wiped.
+    const { data: eventBookings, error: eventBookingsError } = await supabase
+      .from('bookings')
+      .select('id')
+      .eq('event_id', id);
+
+    if (eventBookingsError) {
+      logger.error('Event deletion booking lookup error', {
+        error: new Error(getSupabaseErrorMessage(eventBookingsError)),
+        metadata: { eventId: id },
+      });
+      throw new Error('Failed to check event bookings');
+    }
+
+    const eventBookingIds = (eventBookings ?? []).map((row: { id: string }) => row.id);
+    if (eventBookingIds.length > 0) {
+      const { count: paidBookings, error: paidBookingsError } = await supabase
+        .from('payments')
+        .select('id', { count: 'exact', head: true })
+        .in('event_booking_id', eventBookingIds)
+        .or('charge_type.is.null,charge_type.neq.refund')
+        .in('status', ['succeeded', 'partially_refunded']);
+
+      if (paidBookingsError) {
+        logger.error('Event deletion payment check error', {
+          error: new Error(getSupabaseErrorMessage(paidBookingsError)),
+          metadata: { eventId: id },
+        });
+        throw new Error('Failed to check event payments');
+      }
+
+      if (paidBookings && paidBookings > 0) {
+        return { error: 'Cannot delete this event: some of its bookings still hold a payment. Refund them first, or keep the event.' };
       }
     }
 

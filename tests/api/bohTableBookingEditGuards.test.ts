@@ -79,9 +79,11 @@ function setup(existing: Record<string, unknown> = EXISTING) {
       if (table === 'booking_table_assignments') return { select: assignmentSelect, update: assignmentUpdate }
       throw new Error(`Unexpected table: ${table}`)
     }),
+    // A move goes through reschedule_table_booking_v07 (review of 19 December 2026).
+    rpc: vi.fn().mockResolvedValue({ data: { state: 'updated', high_chairs_granted: 0 }, error: null }),
   }
   ;(requireBohTableBookingPermission as unknown as Mock).mockResolvedValue({ ok: true, supabase, userId: 'user-1' })
-  return { bookingUpdate, assignmentUpdate }
+  return { bookingUpdate, assignmentUpdate, rpc: supabase.rpc }
 }
 
 async function save(body: Record<string, unknown>) {
@@ -133,14 +135,15 @@ describe('back-office edit: reschedule guards', () => {
   })
 
   it('leaves omitted optional fields untouched, and clears one only when it is sent as null', async () => {
-    const { bookingUpdate } = setup()
+    const { bookingUpdate, rpc } = setup()
     const { status } = await save({ ...SAME, booking_time: '19:00' })
     expect(status).toBe(200)
     const written = bookingUpdate.mock.calls[0][0] as Record<string, unknown>
     for (const key of ['customer_id', 'special_requirements', 'dietary_requirements', 'allergies', 'celebration_type', 'internal_notes']) {
       expect(written).not.toHaveProperty(key)
     }
-    expect(written).toMatchObject({ booking_time: '19:00', duration_minutes: 90 })
+    // The time and length went to the move function, not this update.
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({ p_booking_time: '19:00:00', p_duration_minutes: 90 }))
 
     bookingUpdate.mockClear()
     await save({ ...SAME, booking_time: '19:00', internal_notes: null, allergies: [] })
@@ -150,7 +153,7 @@ describe('back-office edit: reschedule guards', () => {
   })
 
   it('happy paths are unchanged: an in-hours move, a full-body save, and a notes edit on a past booking', async () => {
-    const { bookingUpdate } = setup()
+    const { bookingUpdate, rpc } = setup()
     const moved = await save({
       ...SAME,
       booking_date: '2026-12-16',
@@ -163,8 +166,8 @@ describe('back-office edit: reschedule guards', () => {
       internal_notes: 'VIP',
     })
     expect(moved.status).toBe(200)
+    expect(rpc).toHaveBeenCalledWith('reschedule_table_booking_v07', expect.objectContaining({ p_booking_date: '2026-12-16' }))
     expect(bookingUpdate.mock.calls[0][0]).toMatchObject({
-      booking_date: '2026-12-16',
       customer_id: CUSTOMER_ID,
       internal_notes: 'VIP',
     })

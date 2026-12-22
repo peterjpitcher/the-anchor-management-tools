@@ -101,7 +101,6 @@ export async function markMessageAsRead(messageId: string) {
   }
 
   revalidatePath('/messages')
-  revalidatePath('/', 'layout')
   revalidateTag('dashboard', { expire: 0 })
 }
 
@@ -113,7 +112,6 @@ export async function markAllMessagesAsRead() {
 
   await CommunicationsService.markAllRead()
   revalidatePath('/messages')
-  revalidatePath('/', 'layout')
   revalidateTag('dashboard', { expire: 0 })
 }
 
@@ -125,7 +123,6 @@ export async function markConversationAsRead(customerId: string) {
 
   await CommunicationsService.markConversationRead(customerId)
   revalidatePath('/messages')
-  revalidatePath('/', 'layout')
   revalidatePath(`/customers/${customerId}`)
   revalidateTag('dashboard', { expire: 0 })
 }
@@ -138,7 +135,6 @@ export async function markConversationAsUnread(customerId: string) {
 
   await CommunicationsService.markConversationUnread(customerId)
   revalidatePath('/messages')
-  revalidatePath('/', 'layout')
   revalidatePath(`/customers/${customerId}`)
   revalidateTag('dashboard', { expire: 0 })
   return { success: true }

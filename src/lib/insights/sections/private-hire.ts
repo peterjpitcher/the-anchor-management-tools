@@ -5,7 +5,7 @@ import { paperworkWarning, PAPERWORK_WARNING_DAYS, type PaperworkWarning } from 
 import { readStalePendingOutcomes, type StalePendingOutcome } from '@/lib/private-bookings/stale-outcomes'
 import { isBookingDateTbd } from '@/lib/private-bookings/tbd-detection'
 import { hasOutstandingBalance, type WeeklyDigestBookingRow } from '@/lib/private-bookings/weekly-digest-classifier'
-import { fetchAllRows } from '@/lib/supabase/paged-read'
+import { fetchAllRows, type PagedReadResult } from '@/lib/supabase/paged-read'
 import { formatCount, formatDayDate, formatLondonClock, formatMoney, formatTimeOfDay, plural } from '../format'
 import { PRIVATE_HIRE } from '../thresholds'
 import { addDays, isInRange, londonDateOf } from '../windows'
@@ -56,7 +56,7 @@ const VIEW_COLUMNS = 'id, customer_name, customer_first_name, customer_last_name
  * The view ignores deposit waivers and carries no invoice link, deposit confirmation, contract
  * dates or food agreement state, so they come from the table.
  */
-const TABLE_COLUMNS = 'id, deposit_waived, deposit_confirmed_at, contract_sent_at, contract_accepted_at, contract_terms, end_time_next_day, discount_type, discount_amount, outside_food, waiver_status, invoice_id, invoice:invoices!private_bookings_invoice_id_fkey(id, invoice_number, status, due_date, total_amount, paid_amount, deleted_at, credits:credit_notes(status, amount_inc_vat)), items:private_booking_items(space_id, quantity, unit_price, line_total, vat_rate, discount_type, discount_value)'
+const TABLE_COLUMNS = 'id, deposit_waived, deposit_confirmed_at, contract_sent_at, contract_accepted_at, contract_terms, end_time_next_day, discount_type, discount_amount, outside_food, waiver_status, invoice_id, invoice:invoices!private_bookings_invoice_id_fkey(id, invoice_number, status, due_date, total_amount, paid_amount, deleted_at, credits:credit_notes(status, amount_inc_vat)), items:private_booking_items(item_type, space_id, quantity, unit_price, line_total, vat_rate, discount_type, discount_value, package:catering_packages(requires_waiver))'
 
 
 interface ViewRow {
@@ -108,7 +108,7 @@ interface TableRow {
   end_time_next_day?: boolean | null
   discount_type?: string | null
   discount_amount?: number | string | null
-  items?: ContractTermsItem[] | null
+  items?: Array<ContractTermsItem & { item_type?: string | null; package?: { requires_waiver?: boolean | null } | null }> | null
 }
 
 interface PendingTextRow {
@@ -288,6 +288,7 @@ function toBooking(view: ViewRow, table: TableRow, pendingTexts: number, today: 
       }, table.items) !== null,
       outside_food: table.outside_food,
       waiver_status: table.waiver_status,
+      items: table.items,
     }, today),
     balanceDueDate: view.balance_due_date ? view.balance_due_date.slice(0, 10) : null,
     balanceOutstanding: hasOutstandingBalance(classifierRow) && balance !== null ? roundPence(balance) : null,
@@ -716,7 +717,7 @@ export async function buildPrivateHireSection(ctx: SectionContext): Promise<Sect
         .gte('event_date', today)
         .neq('status', 'cancelled')
         .order('id', { ascending: true })
-        .range(from, to),
+        .range(from, to) as unknown as PromiseLike<PagedReadResult<TableRow>>,
       { label: 'private hire deposits and invoices' },
     ),
     fetchAllRows<PendingTextRow>(

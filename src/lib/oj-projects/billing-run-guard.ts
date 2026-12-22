@@ -32,3 +32,15 @@ export function shouldSkipConcurrentBillingRun({
 
   return nowMs - startedAtMs < graceMs
 }
+
+/**
+ * Whether the invoice a billing run points at no longer bills anything: voided,
+ * soft-deleted, or gone. Written-off invoices were issued, so they still count.
+ */
+export function isInvoiceGoneForBilling(
+  invoice: { status?: unknown; deleted_at?: unknown } | null | undefined
+): boolean {
+  if (!invoice) return true
+  if (invoice.deleted_at) return true
+  return String(invoice.status || '') === 'void'
+}

@@ -104,7 +104,11 @@ export async function getEmployeeDetailData(employeeId: string): Promise<Employe
   const canAccessHealth = canEdit;
 
   try {
-    const employeeData = await EmployeeService.getEmployeeByIdWithDetails(employeeId);
+    // Bank and health rows are not even read for a viewer who may not see them.
+    const employeeData = await EmployeeService.getEmployeeByIdWithDetails(employeeId, {
+      includeFinancial: canAccessFinancial,
+      includeHealth: canAccessHealth,
+    });
 
     // Filter attachments and categories based on permissions
     const filteredAttachments = canViewDocuments ? employeeData.attachments : [];
@@ -138,6 +142,7 @@ export async function getEmployeeDetailData(employeeId: string): Promise<Employe
         healthRecord: filteredHealthRecord,
         rightToWork: filteredRightToWork,
         attachments: filteredAttachments,
+        attachmentsHasMore: canViewDocuments && employeeData.attachmentsHasMore,
         attachmentCategories: filteredCategories,
         loadErrors,
         permissions,

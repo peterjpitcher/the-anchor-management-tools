@@ -54,7 +54,7 @@ describe('getHourlyRate', () => {
       employee_rate_overrides: { data: null, error: READ_FAILED },
       employees: { data: { date_of_birth: '2000-01-01' }, error: null },
       pay_age_bands: { data: [{ id: 'band-1', min_age: 21, max_age: null }], error: null },
-      pay_band_rates: { data: { hourly_rate: 12.21 }, error: null },
+      pay_band_rates: { data: [{ band_id: 'band-1', hourly_rate: 12.21, effective_from: '2026-04-01' }], error: null },
     })
 
     const result = await getHourlyRate('employee-1', '2026-11-02')
@@ -78,10 +78,10 @@ describe('getHourlyRate', () => {
   it('reads the optional rows with maybeSingle, never single', async () => {
     const calls = clientWith({
       employee_pay_settings: { data: null, error: null },
-      employee_rate_overrides: { data: null, error: null },
+      employee_rate_overrides: { data: [], error: null },
       employees: { data: { date_of_birth: '2000-01-01' }, error: null },
       pay_age_bands: { data: [{ id: 'band-1', min_age: 21, max_age: null }], error: null },
-      pay_band_rates: { data: { hourly_rate: 12.21 }, error: null },
+      pay_band_rates: { data: [{ band_id: 'band-1', hourly_rate: 12.21, effective_from: '2026-04-01' }], error: null },
     })
 
     const result = await getHourlyRate('employee-1', '2026-11-02')
@@ -90,9 +90,7 @@ describe('getHourlyRate', () => {
     expect(calls.filter((call) => call.method === 'single')).toEqual([])
     expect(calls.filter((call) => call.method === 'maybeSingle').map((call) => call.table)).toEqual([
       'employee_pay_settings',
-      'employee_rate_overrides',
       'employees',
-      'pay_band_rates',
     ])
     consoleError.mockRestore()
   })
@@ -100,12 +98,42 @@ describe('getHourlyRate', () => {
   it('returns the override when one is in force', async () => {
     clientWith({
       employee_pay_settings: { data: { pay_type: 'hourly' }, error: null },
-      employee_rate_overrides: { data: { hourly_rate: 13.5 }, error: null },
+      employee_rate_overrides: { data: [{ hourly_rate: 13.5, effective_from: '2026-01-01' }], error: null },
     })
 
     const result = await getHourlyRate('employee-1', '2026-11-02')
 
     expect(result).toEqual({ success: true, data: { rate: 13.5, source: 'override' } })
+    consoleError.mockRestore()
+  })
+
+  it('pays the age-band rate when it has overtaken the personal rate', async () => {
+    clientWith({
+      employee_pay_settings: { data: { pay_type: 'hourly' }, error: null },
+      employee_rate_overrides: { data: [{ hourly_rate: '12.00', effective_from: '2025-01-01' }], error: null },
+      employees: { data: { date_of_birth: '2000-01-01' }, error: null },
+      pay_age_bands: { data: [{ id: 'band-1', min_age: 21, max_age: null }], error: null },
+      pay_band_rates: { data: [{ band_id: 'band-1', hourly_rate: '12.71', effective_from: '2026-04-01' }], error: null },
+    })
+
+    const result = await getHourlyRate('employee-1', '2026-11-02')
+
+    expect(result).toEqual({ success: true, data: { rate: 12.71, source: 'age_band' } })
+    consoleError.mockRestore()
+  })
+
+  it('returns an error when the band rates read fails', async () => {
+    clientWith({
+      employee_pay_settings: { data: null, error: null },
+      employee_rate_overrides: { data: [], error: null },
+      employees: { data: { date_of_birth: '2000-01-01' }, error: null },
+      pay_age_bands: { data: [{ id: 'band-1', min_age: 21, max_age: null }], error: null },
+      pay_band_rates: { data: null, error: READ_FAILED },
+    })
+
+    const result = await getHourlyRate('employee-1', '2026-11-02')
+
+    expect(result.success).toBe(false)
     consoleError.mockRestore()
   })
 

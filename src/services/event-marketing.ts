@@ -307,14 +307,17 @@ async function insertShortLinkWithRetries(event: EventRecord, payload: EventMark
   throw new Error(`Failed to create short link for channel ${payload.channel}`);
 }
 
-export interface GenerateEventMarketingLinksResult {
-  /** Channels whose link could not be created or refreshed. Empty when everything worked. */
-  failedChannels: EventMarketingChannelKey[];
-}
-
 export interface GetEventMarketingLinksOptions {
   /** Build QR data URLs for the QR channels. Off for callers that only need the rows. */
   includeQr?: boolean;
+}
+
+/** Some channels' links could not be written; the others were. */
+export class EventMarketingLinksPartialError extends Error {
+  constructor(public readonly failedChannels: EventMarketingChannelKey[], labels: string[]) {
+    super(`Some marketing links could not be generated (${labels.join(', ')}). Try regenerating them.`);
+    this.name = 'EventMarketingLinksPartialError';
+  }
 }
 
 export class EventMarketingService {
@@ -451,12 +454,11 @@ export class EventMarketingService {
   }
 
   /**
-   * Creates or refreshes the event's automatic links. Reports the channels that failed rather
-   * than throwing for them, so a save can say links need a retry. Returns no link rows: the
-   * save and the cron do not need them, and building QR images for them was wasted work. Call
-   * getLinks for the rows.
+   * Creates or refreshes the event's automatic links and returns the rows. Throws
+   * EventMarketingLinksPartialError naming the channels that failed (the others are written).
+   * The rows include QR images, as the event page shows them.
    */
-  static async generateLinks(eventId: string): Promise<GenerateEventMarketingLinksResult> {
+  static async generateLinks(eventId: string): Promise<EventMarketingLink[]> {
     const supabase = createAdminClient();
 
     const { data: event, error: eventError } = await supabase
@@ -482,8 +484,6 @@ export class EventMarketingService {
       throw new Error('Failed to load existing marketing links');
     }
 
-    const failedChannels: EventMarketingChannelKey[] = [];
-
     const existingByChannel = new Map<EventMarketingChannelKey, ExistingShortLink>();
     for (const link of existingLinks || []) {
       // A per-ad or per-post variant shares the event id and, for ads, the channel; taking it for
@@ -495,7 +495,10 @@ export class EventMarketingService {
       }
     }
 
-    for (const channel of EVENT_MARKETING_CHANNELS.filter(shouldAutoGenerateEventMarketingChannel)) {
+    // Each channel is its own short link with its own code prefix, so they are written in
+    // parallel. A channel that fails is collected rather than only logged, so the caller can warn.
+    const failedChannels: EventMarketingChannelKey[] = [];
+    await Promise.all(EVENT_MARKETING_CHANNELS.filter(shouldAutoGenerateEventMarketingChannel).map(async (channel) => {
       const payload = buildEventMarketingLinkPayload(event, channel);
       const metadata = buildMetadata(payload, event);
       const existing = existingByChannel.get(channel.key);
@@ -508,7 +511,7 @@ export class EventMarketingService {
           console.error('Failed to create short link for channel', channel.key, error);
           failedChannels.push(channel.key);
         }
-        continue;
+        return;
       }
 
       if (needsUpdate(existing, payload, metadata)) {
@@ -539,9 +542,14 @@ export class EventMarketingService {
           }
         }
       }
+    }));
+
+    if (failedChannels.length > 0) {
+      const labels = failedChannels.map((key) => EVENT_MARKETING_CHANNEL_MAP.get(key)?.label ?? key);
+      throw new EventMarketingLinksPartialError(failedChannels, labels);
     }
 
-    return { failedChannels };
+    return await this.getLinks(eventId);
   }
 
   static async getLinks(

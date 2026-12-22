@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { authorizeCronRequest } from '@/lib/cron-auth'
-import { EventMarketingService } from '@/services/event-marketing'
+import { EventMarketingLinksPartialError, EventMarketingService } from '@/services/event-marketing'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { EVENT_MARKETING_CHANNELS, shouldAutoGenerateEventMarketingChannel } from '@/lib/event-marketing-links'
 import { isShortLinkVariant } from '@/lib/short-links/variants'
@@ -123,18 +123,18 @@ export async function GET(request: Request) {
       await Promise.all(
         chunk.map(async event => {
           try {
-            const { failedChannels } = await EventMarketingService.generateLinks(event.id)
-            if (failedChannels.length > 0) {
+            await EventMarketingService.generateLinks(event.id)
+            processed++
+          } catch (err) {
+            if (err instanceof EventMarketingLinksPartialError) {
               failed++
               failures.push({
                 id: event.id,
                 name: event.name,
-                error: `Channels failed: ${failedChannels.join(', ')}`
+                error: `Channels failed: ${err.failedChannels.join(', ')}`
               })
               return
             }
-            processed++
-          } catch (err) {
             failed++
             failures.push({
               id: event.id,

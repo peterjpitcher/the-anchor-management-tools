@@ -43,8 +43,13 @@ const ACCEPTED: Array<{ file: string; contains: string; reason: string }> = [
   },
   {
     file: 'src/services/receipts/receiptQueries.ts',
-    contains: "receipt_rules!receipt_transactions_rule_applied_id_fkey(id,name)', { count: 'exact' }",
+    contains: "receipt_rules!receipt_transactions_rule_applied_id_fkey(id,name)`,\n        { count: 'exact' }",
     reason: 'The workspace page: .range(offset, offset + pageSize - 1) is applied after the sort keys, and the page size is capped at 100.',
+  },
+  {
+    file: 'src/services/receipts/receiptQueries.ts',
+    contains: ".select('id, transaction_date, amount_in, amount_out, balance', { count: 'exact' })",
+    reason: 'The bank balance history: the shared query is paged by readPage, which adds .range to every read.',
   },
 ]
 

@@ -108,7 +108,8 @@ describe('employees pages on the page contract', () => {
     render(<FinancialDetailsTab employeeId="e1" financialDetails={null} canEdit />)
     render(<HealthRecordsTab employeeId="e1" healthRecord={null} canEdit />)
     render(<EmergencyContactsTab employeeId="e1" contacts={[]} canEdit />)
-    render(<EmployeeRecentChanges employeeId="e1" />)
+    // A server component: it loads on the server, so the test awaits it.
+    render(await EmployeeRecentChanges({ employeeId: 'e1' }))
     expect(await screen.findByText('No changes in the last 30 days')).toBeInTheDocument()
     expect(screen.getByText('No emergency contacts yet')).toBeInTheDocument()
   })
@@ -125,13 +126,14 @@ describe('employees pages on the page contract', () => {
     const user = userEvent.setup()
     render(<NewEmployeeOnboardingClient />)
     expect(screen.getByRole('button', { name: /Create Employee/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/employees')
+    // Cancel is a button now: it asks first when something has been typed.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Health Information' }))
     expect(screen.getByRole('radio', { name: 'Yes' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Agreement & Setup' }))
     expect(screen.getByText('Zero Tolerance')).toBeInTheDocument()
     render(
-      <EmployeeEditClient employee={employee} financialDetails={null} healthRecord={null} rightToWork={null} canViewDocuments canUploadDocuments canDeleteDocuments />,
+      <EmployeeEditClient employee={employee} financialDetails={null} healthRecord={null} />,
     )
     expect(screen.getAllByRole('heading', { level: 1, name: 'Edit Employee' }).length).toBeGreaterThan(0)
     // The employee's name is the subtitle, as their page is titled.

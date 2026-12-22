@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
 import { getDashboardDataAction, getWeeklyProgressAction } from '@/app/actions/cashing-up'
 import { getTodayIsoDate } from '@/lib/dateUtils'
+import { getDefaultSite } from '@/lib/cashing-up/default-site'
+import { parseCashupYearParam } from '@/lib/cashing-up/search-params'
 import { DashboardClient } from './_components/DashboardClient'
 
 interface PageProps {
@@ -10,7 +12,7 @@ interface PageProps {
 export default async function CashupDashboardPage({ searchParams }: PageProps) {
   const params = await searchParams
   const supabase = await createClient()
-  const { data: site } = await supabase.from('sites').select('id, name').limit(1).single()
+  const site = await getDefaultSite(supabase)
   const siteId = site?.id
   // Sessions are filtered to this one site, so it is the only name the dashboard can show.
   // Passed down so each dashboard call (selected and comparison year) does not re-read sites.
@@ -18,8 +20,8 @@ export default async function CashupDashboardPage({ searchParams }: PageProps) {
 
   const todayIso = getTodayIsoDate()
   const currentYear = Number(todayIso.slice(0, 4))
-  const selectedYear = params.year ? parseInt(params.year, 10) : currentYear
-  const compareYear = params.compareYear ? parseInt(params.compareYear, 10) : undefined
+  const selectedYear = parseCashupYearParam(params.year) ?? currentYear
+  const compareYear = parseCashupYearParam(params.compareYear)
 
   const fromDate = `${selectedYear}-01-01`
   const toDate = `${selectedYear}-12-31`

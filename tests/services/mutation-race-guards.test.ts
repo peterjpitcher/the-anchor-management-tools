@@ -262,6 +262,44 @@ describe('Mutation race/row-effect guards', () => {
     })
   })
 
+  it('EventService.deleteEvent refuses a paid booking before wiping the promo history', async () => {
+    const fetchEq = vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: { name: 'Live Jazz', date: '2026-03-01' }, error: null }) })
+    const zeroCountEq = vi.fn().mockResolvedValue({ count: 0, error: null })
+    const bookingsSelect = vi.fn((_columns: string, options?: { count?: string }) => (
+      options?.count
+        ? { eq: vi.fn().mockReturnValue({ in: vi.fn().mockResolvedValue({ count: 0, error: null }) }) }
+        : { eq: vi.fn().mockResolvedValue({ data: [{ id: 'b-1' }, { id: 'b-2' }], error: null }) }
+    ))
+    const paymentsIn = vi.fn()
+    const paymentsChain = {
+      in: paymentsIn,
+      or: vi.fn(() => paymentsChain),
+    }
+    paymentsIn
+      .mockReturnValueOnce(paymentsChain)
+      .mockResolvedValueOnce({ count: 1, error: null })
+    const cleanupDelete = vi.fn()
+    const eventDelete = vi.fn()
+
+    mockedCreateAdminClient.mockReturnValue({
+      from: vi.fn((table: string) => {
+        if (table === 'bookings') return { select: bookingsSelect }
+        if (table === 'payments') return { select: vi.fn().mockReturnValue(paymentsChain) }
+        if (table === 'event_check_ins') return { select: vi.fn().mockReturnValue({ eq: zeroCountEq }) }
+        if (table === 'sms_promo_context' || table === 'promo_sequence') return { delete: cleanupDelete }
+        if (table !== 'events') throw new Error(`Unexpected table: ${table}`)
+        return { select: vi.fn().mockReturnValue({ eq: fetchEq }), delete: eventDelete }
+      }),
+    })
+
+    await expect(EventService.deleteEvent('event-1')).resolves.toEqual({
+      error: 'Cannot delete this event: some of its bookings still hold a payment. Refund them first, or keep the event.',
+    })
+    expect(paymentsIn).toHaveBeenCalledWith('event_booking_id', ['b-1', 'b-2'])
+    expect(cleanupDelete).not.toHaveBeenCalled()
+    expect(eventDelete).not.toHaveBeenCalled()
+  })
+
   it('InvoiceService.deleteCatalogItem throws not-found when soft-delete update affects no rows', async () => {
     const updateMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const updateSelect = vi.fn().mockReturnValue({ maybeSingle: updateMaybeSingle })

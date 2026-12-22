@@ -38,6 +38,9 @@ export function EmailInvoiceModal({ invoice, greetingName, privateHire, isOpen, 
   const [body, setBody] = useState(defaultBody)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A paid invoice is resent only after a second, deliberate click: the customer owes nothing.
+  const [paidResendConfirmed, setPaidResendConfirmed] = useState(false)
+  const isPaid = invoice.status === 'paid'
 
   const vendorId = invoice.vendor?.id
 
@@ -55,6 +58,7 @@ export function EmailInvoiceModal({ invoice, greetingName, privateHire, isOpen, 
    */
   useEffect(() => {
     if (!isOpen) return
+    setPaidResendConfirmed(false)
     setSubject(defaultSubject)
     setBody(defaultBody)
   }, [isOpen, defaultSubject, defaultBody])
@@ -87,6 +91,10 @@ export function EmailInvoiceModal({ invoice, greetingName, privateHire, isOpen, 
   async function handleSend() {
     if (!toEmails && !ccEmails) {
       setError('Please enter a recipient email address')
+      return
+    }
+    if (isPaid && !paidResendConfirmed) {
+      setPaidResendConfirmed(true)
       return
     }
 
@@ -152,7 +160,7 @@ export function EmailInvoiceModal({ invoice, greetingName, privateHire, isOpen, 
             loading={sending}
             leftIcon={<Icon name="send" size={16} />}
           >
-            Send Email
+            {isPaid && paidResendConfirmed ? 'Send Anyway' : 'Send Email'}
           </Button>
         </>
       }
@@ -160,6 +168,12 @@ export function EmailInvoiceModal({ invoice, greetingName, privateHire, isOpen, 
       <div className="space-y-4">
         {error && (
           <Alert tone="danger">{error}</Alert>
+        )}
+
+        {isPaid && paidResendConfirmed && (
+          <Alert tone="warning">
+            This invoice is already paid. Send it again only if the customer has asked for a copy.
+          </Alert>
         )}
 
         <Field label="To" required hint="Primary recipient. Usually the vendor's primary contact.">

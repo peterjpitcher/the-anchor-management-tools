@@ -8,6 +8,7 @@ import { currentCalendarMonth, isCalendarMonth } from '@/lib/calendar/month-wind
 import { CAL_MONTH_PARAM } from '@/components/schedule-calendar/url-state'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import EventsClient from './_components/EventsClient'
+import { eventsListKey, parseEventsFilters, parseEventsPage, parseEventsView, readerFromRecord } from './_components/events-url-state'
 import EventTodosPanel, { EventTodosPanelFallback } from './_components/EventTodosPanel'
 
 export const metadata = {
@@ -38,10 +39,31 @@ export default async function EventsPage({
   const requestedMonth = typeof params[CAL_MONTH_PARAM] === 'string' ? params[CAL_MONTH_PARAM] : null
   const calendarMonth = requestedMonth && isCalendarMonth(requestedMonth) ? requestedMonth : currentCalendarMonth()
 
+  // The list is read here only when the page opens on it (the view is in the URL). The calendar,
+  // the default, loads its own month, so reading 25 events with their bookings for it was wasted.
+  const urlParams = readerFromRecord(params)
+  const view = parseEventsView(urlParams)
+  const todayIso = getTodayIsoDate()
+  const listFilters = parseEventsFilters(urlParams, todayIso)
+  const listPage = parseEventsPage(urlParams)
+
   const [eventsResult, categoriesResult, calendarMonthResult] = await Promise.all([
-    getEvents({ status: 'all', dateFrom: getTodayIsoDate(), page: 1, pageSize: 25 }),
+    view === 'list'
+      ? getEvents({
+          status: listFilters.status === 'all' ? 'all' : (listFilters.status as 'scheduled' | 'cancelled' | 'postponed' | 'rescheduled' | 'sold_out'),
+          searchTerm: listFilters.searchTerm || undefined,
+          dateFrom: listFilters.dateFrom || undefined,
+          dateTo: listFilters.dateTo || undefined,
+          categoryId: listFilters.category === 'all' ? undefined : listFilters.category,
+          page: listPage,
+          pageSize: 25,
+        })
+      : Promise.resolve(null),
     getActiveEventCategories(),
-    getVenueCalendarMonth({ month: calendarMonth }).catch(() => ({ data: undefined })),
+    // Only the calendar shows its month on first paint; it loads any month itself when opened later.
+    view === 'calendar'
+      ? getVenueCalendarMonth({ month: calendarMonth }).catch(() => ({ data: undefined }))
+      : Promise.resolve({ data: undefined }),
   ])
 
   // Same rule as the dashboard: write on events:manage, settings:manage kept as
@@ -50,9 +72,10 @@ export default async function EventsPage({
 
   return (
     <EventsClient
-      initialEvents={eventsResult.data ?? []}
-      initialEventsError={eventsResult.data ? null : eventsResult.error ?? null}
-      initialPagination={eventsResult.pagination}
+      initialEvents={eventsResult?.data ?? []}
+      initialEventsError={eventsResult && !eventsResult.data ? eventsResult.error ?? null : null}
+      initialPagination={eventsResult?.pagination}
+      initialListKey={eventsResult?.data ? eventsListKey(listFilters, listPage) : null}
       categories={categoriesResult.data ?? []}
       initialCalendarMonth={calendarMonthResult.data ?? null}
       canManageCalendarNotes={canManageCalendarNotesResolved}

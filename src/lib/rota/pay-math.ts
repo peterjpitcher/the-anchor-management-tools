@@ -442,15 +442,17 @@ export type PaidInterval = {
 /**
  * The paid part of a worked session.
  *
- * Staff are paid for their rota times, not for when they happen to clock in or out: a
+ * Until a manager approves a clock-in, pay is held to the rota times, not to when someone
+ * happened to clock in or out: a
  * clock-in before the rota start is paid from the rota start, a clock-out after the rota
  * end is paid to the rota end, and the paid hours are capped at the rota's paid hours, so
  * an unpaid break taken without clocking out is not paid either. Someone who arrives late
  * or leaves early is paid only for the time they were clocked in.
  *
  * Paid in full, as clocked, when there is no rota shift to hold it to (unrostered work,
- * which payroll flags and a manager checks) or when a manager has agreed the extra time
- * (`payOutsideRota`). Returns null while the session is still open.
+ * which payroll flags and a manager checks) or when a manager has approved the clock-in
+ * (`payOutsideRota`, set when a clock-in is approved on the time clock page or its times
+ * are saved on the payroll screen): the approved times are the times that are paid. Returns null while the session is still open.
  */
 export function rotaBoundedPaidInterval(
   clockInAt: string,

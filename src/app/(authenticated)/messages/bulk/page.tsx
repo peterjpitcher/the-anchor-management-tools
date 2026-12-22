@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getActiveEventCategories } from '@/app/actions/event-categories'
 import { parseBulkMessageCustomerIds } from '@/lib/bulk-messages/customer-selection'
+import { addMonthsToIsoDate, getTodayIsoDate } from '@/lib/dateUtils'
 import { EventCategory } from '@/types/event-categories'
 import BulkMessagesClient from './BulkMessagesClient'
 
@@ -33,17 +34,23 @@ export default async function BulkMessagesPage({ searchParams }: BulkMessagesPag
 
   const supabase = await createClient()
 
-  const { data: eventsData, error: eventsError } = await supabase
-    .from('events')
-    .select('id, name, date')
-    .order('date', { ascending: true })
-    .limit(500)
+  // The event filter offers every future event and the last 12 months, newest first. Oldest
+  // first with a 500 cap used to fill the list with old events and drop the upcoming ones.
+  const eventsFromIso = addMonthsToIsoDate(getTodayIsoDate(), -12)
+  const [{ data: eventsData, error: eventsError }, categoriesResult] = await Promise.all([
+    supabase
+      .from('events')
+      .select('id, name, date')
+      .gte('date', eventsFromIso)
+      .order('date', { ascending: false })
+      .limit(1000),
+    getActiveEventCategories(),
+  ])
 
   if (eventsError) {
     console.error('Error loading events:', eventsError)
   }
 
-  const categoriesResult = await getActiveEventCategories()
   if (categoriesResult.error) {
     console.error('Error loading event categories:', categoriesResult.error)
   }

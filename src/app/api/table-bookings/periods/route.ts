@@ -14,7 +14,7 @@ import {
   type BookingPeriod,
   type BookingPeriodRow,
 } from '@/lib/table-bookings/periods'
-import { resolveTableBookingDeposit } from '@/lib/table-bookings/period-deposit'
+import { depositRejectionMessage } from '@/lib/table-bookings/period-deposit'
 import { readChristmasOnlinePartyLimit, readTableBookingPartyLimit } from '@/lib/table-bookings/party-limit'
 
 /**
@@ -31,8 +31,9 @@ import { readChristmasOnlinePartyLimit, readTableBookingPartyLimit } from '@/lib
  *   * `period.bookable` may be false on a live period, with `not_bookable_message` explaining why in
  *     plain words. The only current cause is a period that needs a pre-order whose menu has not been
  *     published. Show the message; do NOT show an empty menu.
- *   * `deposit` is present only when `party_size` is supplied. Every figure in it is computed on
- *     this server from the stored period row. The website must never compute a deposit itself.
+ *   * `deposit` is present only when `party_size` is supplied. Every figure in it comes from the
+ *     database's resolve_table_booking_deposit, the function the booking charges with. The website
+ *     must never compute a deposit itself.
  *   * `deposit.collect` is the kill switch. When it is false a deposit is still owed under the
  *     rules but AMS is not taking money right now, so do not present a payment step.
  *   * `period.max_party_size` is the period's own limit, which for Christmas is the STAFF limit (60,
@@ -71,66 +72,91 @@ function serialiseMenuItem(item: BookingPeriod['menuItems'][number]) {
   }
 }
 
-function serialiseDeposit(
-  period: BookingPeriod,
+type SqlDepositAnswer = {
+  ok?: boolean
+  error_code?: string
+  required?: boolean
+  amount?: number | string
+  rule?: string
+  basis?: string | null
+  rate?: number | string | null
+  reason?: string
+  refund_cutoff_days?: number | null
+  refund_policy?: string | null
+}
+
+function toNumberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function serialiseSqlDeposit(answer: SqlDepositAnswer) {
+  return {
+    required: answer.required === true,
+    amount: toNumberOrNull(answer.amount) ?? 0,
+    rule: answer.rule ?? null,
+    basis: answer.basis ?? null,
+    rate: toNumberOrNull(answer.rate),
+    reason: answer.reason ?? null,
+    refund_cutoff_days: answer.refund_cutoff_days ?? null,
+    refund_policy: answer.refund_policy ?? null,
+  }
+}
+
+/**
+ * The two deposit answers, asked of resolve_table_booking_deposit, the function the booking charges
+ * with (review of 19 December 2026). This used to price them with the TypeScript twin of that
+ * function, which agreed only as long as nobody changed one without the other; the twin now serves
+ * the settings preview alone. The kill switch is read inside the SQL resolver, so the quote and the
+ * charge cannot disagree about it.
+ *
+ * Two answers, because the guest has not chosen yet. `if_accepted` is null when the period cannot be
+ * accepted at all for this party or date, and the reason is carried alongside it. Throws when either
+ * answer cannot be worked out: quoting a figure the booking might not charge is worse than none.
+ */
+async function quoteDeposits(
+  supabase: ReturnType<typeof createAdminClient>,
+  periodId: string,
   date: string,
+  partySize: number,
+) {
+  const ask = (accepted: boolean) =>
+    supabase.rpc('resolve_table_booking_deposit', {
+      p_party_size: partySize,
+      p_booking_date: date,
+      p_period_id: periodId,
+      p_period_answer: accepted,
+      p_deposit_waived: false,
+    })
+  const [accepted, declined] = await Promise.all([ask(true), ask(false)])
+  if (accepted.error) throw accepted.error
+  if (declined.error) throw declined.error
+  const acceptedAnswer = (accepted.data ?? {}) as SqlDepositAnswer
+  const declinedAnswer = (declined.data ?? {}) as SqlDepositAnswer
+  return { acceptedAnswer, declinedAnswer }
+}
+
+function serialiseDeposit(
+  answers: { acceptedAnswer: SqlDepositAnswer; declinedAnswer: SqlDepositAnswer },
   partySize: number,
   bookable: boolean,
   collect: boolean,
 ) {
-  // Two answers, because the guest has not chosen yet. `if_accepted` is null when the period cannot
-  // be accepted at all for this party or date, and the reason is carried alongside it.
-  //
-  // `collect` is fed INTO the pricing, not merely reported beside it. Without it this endpoint
-  // quoted the full seasonal deposit while the create path, which reads the same switch inside the
-  // resolver, charged nothing: switch off and the guest was shown GBP 30 and charged GBP 0.
-  const accepted = bookable
-    ? resolveTableBookingDeposit({
-        partySize,
-        bookingDate: date,
-        period,
-        periodAccepted: true,
-        collectPeriodDeposits: collect,
-      })
-    : null
-  const declined = resolveTableBookingDeposit({
-    partySize,
-    bookingDate: date,
-    period,
-    periodAccepted: false,
-    collectPeriodDeposits: collect,
-  })
-
+  const { acceptedAnswer, declinedAnswer } = answers
+  const accepted = bookable ? acceptedAnswer : null
   return {
     party_size: partySize,
     collect,
-    if_accepted:
-      accepted && accepted.ok
+    if_accepted: accepted && accepted.ok === true ? serialiseSqlDeposit(accepted) : null,
+    if_accepted_rejection:
+      accepted && accepted.ok !== true
         ? {
-            required: accepted.deposit.required,
-            amount: accepted.deposit.amount,
-            rule: accepted.deposit.rule,
-            basis: accepted.deposit.basis,
-            rate: accepted.deposit.rate,
-            reason: accepted.deposit.reason,
-            refund_cutoff_days: accepted.deposit.refundCutoffDays,
-            refund_policy: accepted.deposit.refundPolicy,
+            code: accepted.error_code ?? 'unknown',
+            message: depositRejectionMessage(accepted.error_code ?? 'unknown'),
           }
         : null,
-    if_accepted_rejection:
-      accepted && !accepted.ok ? { code: accepted.code, message: accepted.message } : null,
-    if_declined: declined.ok
-      ? {
-          required: declined.deposit.required,
-          amount: declined.deposit.amount,
-          rule: declined.deposit.rule,
-          basis: declined.deposit.basis,
-          rate: declined.deposit.rate,
-          reason: declined.deposit.reason,
-          refund_cutoff_days: declined.deposit.refundCutoffDays,
-          refund_policy: declined.deposit.refundPolicy,
-        }
-      : null,
+    if_declined: declinedAnswer.ok === true ? serialiseSqlDeposit(declinedAnswer) : null,
   }
 }
 
@@ -212,13 +238,22 @@ export async function GET(request: NextRequest) {
 
         // BK-152: one retry before giving up. A failed read here makes the website treat the date
         // as having no seasonal period, so a guest could be offered the ordinary menu at Christmas.
-        let { data: periodRow, error: periodError } = await readPeriod()
-        if (periodError) {
-          logger.warn('Seasonal booking period read failed; retrying once', {
-            metadata: { date, ...errorLogFields(periodError) },
-          })
-          ;({ data: periodRow, error: periodError } = await readPeriod())
+        const readPeriodWithRetry = async () => {
+          let result = await readPeriod()
+          if (result.error) {
+            logger.warn('Seasonal booking period read failed; retrying once', {
+              metadata: { date, ...errorLogFields(result.error) },
+            })
+            result = await readPeriod()
+          }
+          return result
         }
+
+        // The kill switch does not depend on the period, so it is read alongside it rather than after.
+        const [{ data: periodRow, error: periodError }, collect] = await Promise.all([
+          readPeriodWithRetry(),
+          isDepositCollectionEnabled(supabase),
+        ])
 
         if (periodError) throw periodError
 
@@ -227,36 +262,40 @@ export async function GET(request: NextRequest) {
         }
 
         const rawPeriod = periodRow as unknown as BookingPeriodRow
+        const isChristmas = rawPeriod.period_kind === 'christmas'
 
-        const { data: menuRows, error: menuError } = await supabase
-          .from('booking_period_menu_items')
-          .select('id, course, name, description, price_gbp, allergens, sort_order, is_active')
-          .eq('period_id', rawPeriod.id)
-          .eq('is_active', true)
-          .order('sort_order', { ascending: true })
-          .order('name', { ascending: true })
+        // Everything else hangs off the period row and not off each other, so it is read in one go
+        // (review of 19 December 2026: these were five round trips one after another).
+        const [menuResult, onlinePartyLimit, coursePolicyResult, depositAnswers] = await Promise.all([
+          supabase
+            .from('booking_period_menu_items')
+            .select('id, course, name, description, price_gbp, allergens, sort_order, is_active')
+            .eq('period_id', rawPeriod.id)
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('name', { ascending: true }),
+          // Never throws: an unreadable setting answers the default the booking functions use.
+          isChristmas ? readChristmasOnlinePartyLimit(supabase) : readTableBookingPartyLimit(supabase),
+          // Optional capability: an older database keeps the existing seasonal journey.
+          // A missing RPC never advertises unsupported one-course booking.
+          isChristmas
+            ? supabase.rpc('christmas_course_policy_v01', { p_booking_date: date })
+            : Promise.resolve({ data: null, error: null }),
+          partySize === null
+            ? Promise.resolve(null)
+            : quoteDeposits(supabase, rawPeriod.id, date, partySize),
+        ])
 
-        if (menuError) throw menuError
+        if (menuResult.error) throw menuResult.error
+        const coursePolicy: unknown = coursePolicyResult.error ? null : coursePolicyResult.data
 
         const period: BookingPeriod = mapBookingPeriodRow({
           ...rawPeriod,
-          menu_items: menuRows ?? [],
+          menu_items: menuResult.data ?? [],
         })
 
         const offerability = getPeriodOfferability(period, date)
         const bookable = offerability.offerable
-        const [collect, onlinePartyLimit] = await Promise.all([
-          isDepositCollectionEnabled(supabase),
-          // Never throws: an unreadable setting answers the default the booking functions use.
-          period.periodKind === 'christmas' ? readChristmasOnlinePartyLimit(supabase) : readTableBookingPartyLimit(supabase),
-        ])
-        // Optional capability: an older database keeps the existing seasonal journey.
-        // A missing RPC never advertises unsupported one-course booking.
-        let coursePolicy: unknown = null
-        if (period.periodKind === 'christmas') {
-          const { data, error } = await supabase.rpc('christmas_course_policy_v01', { p_booking_date: date })
-          if (!error) coursePolicy = data
-        }
 
         return createApiResponse(
           {
@@ -287,9 +326,9 @@ export async function GET(request: NextRequest) {
               menu: bookable && period.requiresPreorder ? period.menuItems.map(serialiseMenuItem) : [],
             },
             deposit:
-              partySize === null
+              partySize === null || depositAnswers === null
                 ? null
-                : serialiseDeposit(period, date, partySize, bookable, collect),
+                : serialiseDeposit(depositAnswers, partySize, bookable, collect),
           },
           200,
           {},

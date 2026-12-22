@@ -56,7 +56,6 @@ export function TagsField({ value, onChange, knownTags, error }: TagsFieldProps)
         error={error}
         autoComplete="off"
         onChange={(event) => onChange(event.target.value)}
-        fullWidth
       />
       {suggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-2" aria-label="Existing tags">

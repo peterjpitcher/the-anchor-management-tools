@@ -208,3 +208,20 @@ describe('what the panel shows', () => {
     expect(screen.queryByText(/area mapping/)).toBeNull()
   })
 })
+
+describe('Flag walkout', () => {
+  it('is offered only once the party has sat down', () => {
+    renderPanel(makeBooking(), { now: AFTER })
+    expect(button('Flag walkout')).toBeNull()
+  })
+
+  it('is offered for a seated party', () => {
+    renderPanel(makeBooking({ seated_at: '2026-11-21T19:05:00.000Z' }), { now: AFTER })
+    expect(button('Flag walkout')).not.toBeNull()
+  })
+
+  it('is offered for a party that has left', () => {
+    renderPanel(makeBooking({ seated_at: '2026-11-21T19:05:00.000Z', left_at: '2026-11-21T20:30:00.000Z' }), { now: AFTER })
+    expect(button('Flag walkout')).not.toBeNull()
+  })
+})

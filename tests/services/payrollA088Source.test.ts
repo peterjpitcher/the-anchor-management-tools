@@ -24,7 +24,9 @@ describe('A-088 payroll wiring', () => {
 
   it('invalidates approved snapshots when payroll notes change', () => {
     const body = functionBody(payrollActions, 'upsertShiftNote')
-    expect(body).toContain('await invalidatePayrollApproval(createAdminClient(), year, month)')
+    // The month on screen, and the month the shift is actually in.
+    expect(body).toContain('invalidatePayrollApproval(admin, screenMonth.year, screenMonth.month)')
+    expect(body).toContain('clearPayrollApprovalsForDate(admin, shift.shift_date, { shiftId })')
     expect(payrollClient).toContain('upsertShiftNote(shiftId, editNoteValue, year, month)')
   })
 

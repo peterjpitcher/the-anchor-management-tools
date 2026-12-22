@@ -64,6 +64,8 @@ import {
 } from '@/lib/recruitment/communications'
 import type { RecruitmentAppointmentType, RecruitmentTemplateType } from '@/types/recruitment'
 import type { ActionType } from '@/types/rbac'
+import { applicationsToCsv } from '@/lib/recruitment/csv'
+import { recruitmentErrorMessage } from '@/lib/recruitment/errors'
 
 type ActionResult<T = unknown> =
   /** `warning`: it was done, but staff must read this (an email that may have gone). */
@@ -132,16 +134,19 @@ async function requireSuperAdmin() {
 }
 
 async function getRecruitmentPermissionFlags(userId: string) {
-  const [canCreate, canEdit, canManage, canSend, canDelete, canExport] = await Promise.all([
+  const [canCreate, canEdit, canManage, canSend, canDelete, canExport, isSuperAdmin] = await Promise.all([
     checkUserPermission('recruitment', 'create', userId),
     checkUserPermission('recruitment', 'edit', userId),
     checkUserPermission('recruitment', 'manage', userId),
     checkUserPermission('recruitment', 'send', userId),
     checkUserPermission('recruitment', 'delete', userId),
     checkUserPermission('recruitment', 'export', userId),
+    // Erasure needs this as well as delete (requireSuperAdmin), so the page hides Erase without it.
+    // A failed role lookup only hides the button; it must not take the whole page down.
+    userHasRole(userId, 'super_admin').catch(() => false),
   ])
 
-  return { canCreate, canEdit, canManage, canSend, canDelete, canExport }
+  return { canCreate, canEdit, canManage, canSend, canDelete, canExport, isSuperAdmin }
 }
 
 async function auditRecruitmentMutation(input: {
@@ -230,30 +235,6 @@ function formIds(formData: FormData, key = 'ids'): string[] {
     .filter(Boolean)
 }
 
-function csvCell(value: unknown): string {
-  const text = value == null ? '' : String(value)
-  return `"${text.replace(/"/g, '""')}"`
-}
-
-function applicationsToCsv(applications: any[]) {
-  const headers = ['candidate', 'email', 'phone', 'role', 'score', 'recommendation', 'status', 'applied_at']
-  const rows = applications.map(application => [
-    [application.candidate?.first_name, application.candidate?.last_name].filter(Boolean).join(' '),
-    application.candidate?.email,
-    application.candidate?.phone_e164 || application.candidate?.phone,
-    application.job_posting?.title,
-    application.ai_score,
-    application.ai_recommendation,
-    application.status,
-    application.created_at,
-  ])
-
-  return [
-    headers.map(csvCell).join(','),
-    ...rows.map(row => row.map(csvCell).join(',')),
-  ].join('\n')
-}
-
 export async function getRecruitmentPageData(): Promise<ActionResult> {
   try {
     const user = await requireRecruitmentPermission('view')
@@ -266,7 +247,7 @@ export async function getRecruitmentPageData(): Promise<ActionResult> {
 
     return { success: true, data: { dashboard, ...adminData, permissions } }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to load recruitment data.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to load recruitment data.') }
   }
 }
 
@@ -279,7 +260,7 @@ export async function getRecruitmentCandidates(
     const data = await getRecruitmentCandidatesPage(supabase, params)
     return { success: true, data }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to load candidates.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to load candidates.') }
   }
 }
 
@@ -305,7 +286,7 @@ export async function createRecruitmentPostingAction(_prevState: unknown, formDa
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to create posting.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to create posting.') }
   }
 }
 
@@ -337,7 +318,7 @@ export async function updateRecruitmentPostingAction(_prevState: unknown, formDa
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to update posting.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to update posting.') }
   }
 }
 
@@ -365,7 +346,7 @@ export async function previewRecruitmentDecisionEmailAction(
     const preview = await previewRecruitmentDecisionEmail(applicationId, type)
     return { success: true, data: preview }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to preview email.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to preview email.') }
   }
 }
 
@@ -391,7 +372,7 @@ export async function decideRecruitmentApplicationAction(_prevState: unknown, fo
           bodyOverride: formString(formData, 'email_body'),
         })
       } catch (error) {
-        emailError = error instanceof Error ? error.message : 'Failed to send email.'
+        emailError = recruitmentErrorMessage(error, 'Failed to send email.')
       }
     }
 
@@ -416,7 +397,7 @@ export async function decideRecruitmentApplicationAction(_prevState: unknown, fo
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to record decision.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to record decision.') }
   }
 }
 
@@ -452,7 +433,7 @@ export async function addRecruitmentCandidateNoteAction(_prevState: unknown, for
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to add note.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to add note.') }
   }
 }
 
@@ -465,7 +446,7 @@ export async function getRecruitmentCandidateTrailAction(
     const trail = await getRecruitmentCandidateTrail(candidateId)
     return { success: true, data: trail }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to load trail.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to load trail.') }
   }
 }
 
@@ -494,7 +475,7 @@ export async function duplicateRecruitmentPostingAction(_prevState: unknown, for
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to duplicate posting.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to duplicate posting.') }
   }
 }
 
@@ -554,7 +535,7 @@ export async function createManualRecruitmentApplicationAction(_prevState: unkno
       message: result.duplicateOfApplicationId ? 'Duplicate application recorded.' : 'Application created.',
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to create application.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to create application.') }
   }
 }
 
@@ -608,7 +589,7 @@ export async function updateRecruitmentCandidateAction(_prevState: unknown, form
     revalidatePath('/recruitment')
     return { success: true, data: candidate, message: 'Candidate updated.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to update candidate.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to update candidate.') }
   }
 }
 
@@ -633,7 +614,7 @@ export async function transitionRecruitmentStatusAction(formData: FormData): Pro
     revalidatePath('/recruitment')
     return { success: true, data: application, message: 'Application status updated.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to update status.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to update status.') }
   }
 }
 
@@ -661,7 +642,7 @@ export async function rescoreRecruitmentApplicationAction(formData: FormData): P
       message: result.scoringError ? `Re-score recorded with warning: ${result.scoringError}` : 'Application re-scored.',
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to re-score application.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to re-score application.') }
   }
 }
 
@@ -692,7 +673,7 @@ export async function retryRecruitmentCvExtractionAction(_prevState: unknown, fo
         : `CV extraction retried. Re-scored ${result.rescoredApplications.length} application(s).`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to retry CV extraction.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to retry CV extraction.') }
   }
 }
 
@@ -718,7 +699,7 @@ export async function retryManualReviewCvsAction(_prevState: unknown, formData: 
       message: `Retried ${result.processed.length} CV(s). ${result.failures.length} failed.`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to retry CV reviews.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to retry CV reviews.') }
   }
 }
 
@@ -749,7 +730,7 @@ export async function matchRecruitmentCandidateAction(formData: FormData): Promi
       message: result.duplicateOfApplicationId ? 'Duplicate application recorded.' : 'Candidate matched to posting.',
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to match candidate.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to match candidate.') }
   }
 }
 
@@ -782,7 +763,7 @@ export async function saveRecruitmentEmailTemplateAction(_prevState: unknown, fo
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to save template.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to save template.') }
   }
 }
 
@@ -823,7 +804,7 @@ export async function createRecruitmentSlotAction(_prevState: unknown, formData:
       message: slots.length === 1 ? 'Appointment slot created.' : `${slots.length} appointment slots created.`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to create appointment slot.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to create appointment slot.') }
   }
 }
 
@@ -861,7 +842,7 @@ export async function updateRecruitmentSlotAction(_prevState: unknown, formData:
       status: 'failure',
       error,
     })
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to update slot.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to update slot.') }
   }
 }
 
@@ -882,7 +863,7 @@ export async function cancelRecruitmentSlotAction(formData: FormData): Promise<A
     revalidatePath('/recruitment')
     return { success: true, data: slot, message: 'Slot deleted.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to delete slot.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to delete slot.') }
   }
 }
 
@@ -903,7 +884,7 @@ export async function archiveRecruitmentApplicationAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: application, message: 'Application archived.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to archive application.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to archive application.') }
   }
 }
 
@@ -924,7 +905,7 @@ export async function restoreRecruitmentApplicationAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: application, message: 'Application restored.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to restore application.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to restore application.') }
   }
 }
 
@@ -945,7 +926,7 @@ export async function archiveRecruitmentSlotAction(formData: FormData): Promise<
     revalidatePath('/recruitment')
     return { success: true, data: slot, message: 'Slot archived.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to archive slot.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to archive slot.') }
   }
 }
 
@@ -966,7 +947,7 @@ export async function restoreRecruitmentSlotAction(formData: FormData): Promise<
     revalidatePath('/recruitment')
     return { success: true, data: slot, message: 'Slot restored.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to restore slot.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to restore slot.') }
   }
 }
 
@@ -999,7 +980,7 @@ export async function recordRecruitmentAppointmentOutcomeAction(formData: FormDa
     revalidatePath('/recruitment')
     return { success: true, data: result, message: 'Appointment outcome recorded.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to record appointment outcome.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to record appointment outcome.') }
   }
 }
 
@@ -1020,7 +1001,7 @@ export async function cancelRecruitmentAppointmentAction(formData: FormData): Pr
     revalidatePath('/recruitment')
     return { success: true, data: appointment, message: 'Appointment cancelled.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to cancel appointment.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to cancel appointment.') }
   }
 }
 
@@ -1046,7 +1027,7 @@ export async function rescheduleRecruitmentAppointmentAction(formData: FormData)
     revalidatePath('/recruitment')
     return { success: true, data: appointment, message: 'Appointment rescheduled.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to reschedule appointment.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to reschedule appointment.') }
   }
 }
 
@@ -1115,7 +1096,7 @@ async function scheduleRecruitmentAppointmentForCandidate(
         : `${titleLabel} scheduled, but the confirmation email failed to send — resend it from the candidate's Comms tab.`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : `Failed to schedule ${typeLabel}.` }
+    return { success: false, error: recruitmentErrorMessage(error, `Failed to schedule ${typeLabel}.`) }
   }
 }
 
@@ -1144,7 +1125,7 @@ export async function archiveRecruitmentAppointmentAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: appointment, message: 'Appointment archived.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to archive appointment.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to archive appointment.') }
   }
 }
 
@@ -1165,7 +1146,7 @@ export async function restoreRecruitmentAppointmentAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: appointment, message: 'Appointment restored.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to restore appointment.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to restore appointment.') }
   }
 }
 
@@ -1201,7 +1182,7 @@ export async function recordRecruitmentScorecardAction(_prevState: unknown, form
     revalidatePath('/recruitment')
     return { success: true, data: scorecard, message: 'Scorecard saved.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to save scorecard.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to save scorecard.') }
   }
 }
 
@@ -1222,7 +1203,7 @@ export async function retryRecruitmentCommunicationAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: result, message: 'Communication retried.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to retry communication.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to retry communication.') }
   }
 }
 
@@ -1257,7 +1238,7 @@ export async function bulkRecruitmentApplicationsAction(formData: FormData): Pro
       message: result.failures.length ? `${result.updated} updated, ${result.failures.length} failed.` : `${result.updated} updated.`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to run bulk action.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to run bulk action.') }
   }
 }
 
@@ -1268,7 +1249,7 @@ export async function exportRecruitmentApplicationsCsvAction(formData: FormData)
     const applications = await getRecruitmentApplicationsForCsv(ids.length ? ids : null)
     return { success: true, data: { csv: applicationsToCsv(applications) } }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to export applications.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to export applications.') }
   }
 }
 
@@ -1298,7 +1279,7 @@ export async function issueRecruitmentBookingInviteAction(formData: FormData): P
     revalidatePath('/recruitment')
     return { success: true, data: booking, message: 'Booking invite sent.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to send booking invite.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to send booking invite.') }
   }
 }
 
@@ -1315,7 +1296,7 @@ export async function draftRecruitmentEmailAction(formData: FormData): Promise<A
     })
     return { success: true, data: draft }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to draft recruitment email.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to draft recruitment email.') }
   }
 }
 
@@ -1349,7 +1330,7 @@ export async function sendRecruitmentDecisionEmailAction(formData: FormData): Pr
           actorUserId: user.id,
         })
       } catch (error) {
-        statusUpdateError = error instanceof Error ? error.message : 'Failed to update application status.'
+        statusUpdateError = recruitmentErrorMessage(error, 'Failed to update application status.')
       }
     }
 
@@ -1375,7 +1356,7 @@ export async function sendRecruitmentDecisionEmailAction(formData: FormData): Pr
         : 'Recruitment email sent.',
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to send recruitment email.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to send recruitment email.') }
   }
 }
 
@@ -1385,7 +1366,7 @@ export async function getRecruitmentCvUrlAction(candidateId: string): Promise<Ac
     const url = await getRecruitmentCvSignedUrl(candidateId)
     return { success: true, data: { url } }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to create CV link.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to create CV link.') }
   }
 }
 
@@ -1570,7 +1551,7 @@ export async function runRecruitmentRetentionAction(_prevState?: unknown): Promi
 
     return { success: true, data: result, message: describeRetentionResult(result) }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to run retention cleanup.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to run retention cleanup.') }
   }
 }
 
@@ -1612,6 +1593,6 @@ export async function eraseRecruitmentCandidateAction(formData: FormData): Promi
     revalidatePath('/recruitment')
     return { success: true, data: result, message: 'Candidate PII erased.' }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Failed to erase candidate.' }
+    return { success: false, error: recruitmentErrorMessage(error, 'Failed to erase candidate.') }
   }
 }

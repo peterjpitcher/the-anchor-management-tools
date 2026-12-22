@@ -112,11 +112,23 @@ vi.mock('@/components/features/signing/BookingSigningPanel', () => ({ BookingSig
 import PrivateBookingDetailClient from '@/app/(authenticated)/private-bookings/[id]/PrivateBookingDetailClient'
 import {
   generatePrivateBookingInvoice,
+  previewPrivateBookingInvoice,
   retryPrivateBookingInvoiceEmail,
 } from '@/app/actions/privateBookingInvoice'
 
 const mockedGenerate = generatePrivateBookingInvoice as unknown as Mock
 const mockedRetry = retryPrivateBookingInvoiceEmail as unknown as Mock
+const mockedPreview = previewPrivateBookingInvoice as unknown as Mock
+
+// The invoice dialog loads its code the first time it opens, so open it as staff do.
+async function openInvoiceDialog(): Promise<HTMLElement> {
+  mockedPreview.mockResolvedValue({ preview: { sourceHash: 'hash-1' } })
+  fireEvent.click(screen.getByRole('button', { name: /Generate and Send Invoice/ }))
+  return screen.findByRole('button', { name: 'Confirm and send' })
+}
+
+// A confirmed booking with a priced item and no invoice yet: Generate and Send Invoice is offered.
+const NOT_INVOICED = { invoice_id: null, items: [{ id: 'item-1', booking_id: 'booking-1', item_type: 'other', description: 'Room hire', quantity: 1, unit_price: 100, line_total: 100, display_order: 0 }] }
 
 const WARNING =
   'The invoice was emailed, but the app could not record that it was sent, so it may still show as draft or unsent. Do not send it again: the customer already has it.'
@@ -169,11 +181,11 @@ const permissions = {
   canViewPricing: false,
 }
 
-function renderBooking(): void {
+function renderBooking(overrides: Record<string, unknown> = {}): void {
   render(
     <PrivateBookingDetailClient
       bookingId="booking-1"
-      initialBooking={booking()}
+      initialBooking={booking(overrides)}
       permissions={permissions}
       paymentHistory={[]}
       depositRefunds={[]}
@@ -188,9 +200,9 @@ beforeEach(() => {
 describe('private booking page: invoice emailed but not recorded', () => {
   it('warns, rather than reporting plain success, when a first send was not recorded', async () => {
     mockedGenerate.mockResolvedValue({ invoiceId: 'invoice-1', invoiceNumber: 'INV-1', sent: true, warning: WARNING })
-    renderBooking()
+    renderBooking(NOT_INVOICED)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    fireEvent.click(await openInvoiceDialog())
 
     await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(WARNING, { duration: 12000 }))
     expect(toast.success).not.toHaveBeenCalled()
@@ -199,9 +211,9 @@ describe('private booking page: invoice emailed but not recorded', () => {
 
   it('still reports plain success when the first send was recorded', async () => {
     mockedGenerate.mockResolvedValue({ invoiceId: 'invoice-1', invoiceNumber: 'INV-1', sent: true })
-    renderBooking()
+    renderBooking(NOT_INVOICED)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    fireEvent.click(await openInvoiceDialog())
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Invoice INV-1 sent'))
     expect(toast.warning).not.toHaveBeenCalled()

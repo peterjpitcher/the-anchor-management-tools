@@ -301,6 +301,15 @@ export async function deleteOJClient(formData: FormData) {
   if (error) return { error: error.message }
   if (!data) return { error: 'Client not found' }
 
+  // A deactivated client is never billed again (the billing run skips it), so
+  // its recurring charges are ended here rather than left switched on, and the
+  // months they queued but never invoiced are removed. Unbilled time, mileage
+  // and one-off entries are kept, and counted for the confirmation message.
+  let endedCharges: DeactivationSummary | null = null
+  if (operation === 'deactivate') {
+    endedCharges = await endChargesForDeactivatedClient(supabase, id)
+  }
+
   await logAuditEvent({
     user_id: user?.id,
     user_email: user?.email,
@@ -308,9 +317,61 @@ export async function deleteOJClient(formData: FormData) {
     resource_type: 'oj_client',
     resource_id: id,
     operation_status: 'success',
-    additional_info: hasLinkedRecords ? { reason: 'Client has linked projects or invoices' } : undefined,
+    additional_info: hasLinkedRecords
+      ? { reason: 'Client has linked projects or invoices', ...(endedCharges ? { deactivation: endedCharges } : {}) }
+      : undefined,
   })
 
   revalidateOJClientPaths()
-  return { success: true as const, action: operation }
+  return { success: true as const, action: operation, deactivation: endedCharges ?? undefined }
+}
+
+export type DeactivationSummary = {
+  endedChargeCount: number
+  discardedInstanceCount: number
+  unbilledEntryCount: number
+  error?: string
+}
+
+async function endChargesForDeactivatedClient(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  vendorId: string
+): Promise<DeactivationSummary> {
+  const summary: DeactivationSummary = { endedChargeCount: 0, discardedInstanceCount: 0, unbilledEntryCount: 0 }
+  const nowIso = new Date().toISOString()
+
+  const { data: ended, error: endError } = await supabase
+    .from('oj_vendor_recurring_charges')
+    .update({ is_active: false, updated_at: nowIso })
+    .eq('vendor_id', vendorId)
+    .eq('is_active', true)
+    .select('id')
+  if (endError) {
+    console.error('Failed to end recurring charges for deactivated OJ client', endError)
+    return { ...summary, error: endError.message }
+  }
+  summary.endedChargeCount = ended?.length ?? 0
+
+  const { data: discarded, error: discardError } = await supabase
+    .from('oj_recurring_charge_instances')
+    .delete()
+    .eq('vendor_id', vendorId)
+    .eq('status', 'unbilled')
+    .is('invoice_id', null)
+    .select('id')
+  if (discardError) {
+    console.error('Failed to discard unbilled recurring charge instances for deactivated OJ client', discardError)
+    return { ...summary, error: discardError.message }
+  }
+  summary.discardedInstanceCount = discarded?.length ?? 0
+
+  const { count, error: countError } = await supabase
+    .from('oj_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('vendor_id', vendorId)
+    .eq('status', 'unbilled')
+    .eq('billable', true)
+  if (!countError) summary.unbilledEntryCount = count ?? 0
+
+  return summary
 }

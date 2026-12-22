@@ -99,14 +99,15 @@ function ResultsTable({ title, rows, total }: { title: string; rows: ResultsRow[
 export default async function VouchersOverviewPage() {
   // getVoucherSummary checks vouchers:manage itself, so the page relies on that one check rather
   // than asking the same question twice, and sends anyone it refuses to /unauthorized as before.
-  const summaryResult = await getVoucherSummary()
+  // The tab row is read alongside the summary rather than after it.
+  const [summaryResult, navItems] = await Promise.all([getVoucherSummary(), getVouchersNav()])
   if (summaryResult.forbidden) redirect('/unauthorized')
 
   // Hand-Out Mode and Generate are tabs in the row above, so the header repeats neither.
   const layoutProps = {
     title: 'Vouchers',
     subtitle: 'Overview: prize voucher stock, hand-outs and redemptions',
-    navItems: await getVouchersNav(),
+    navItems,
   }
 
   if (summaryResult.error || !summaryResult.data) {

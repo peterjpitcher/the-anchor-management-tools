@@ -16,6 +16,7 @@ import {
   toNum,
 } from '@/lib/private-bookings/item-labels'
 import { logger } from '@/lib/logger'
+import { bookingNeedsWaiver } from '@/lib/private-bookings/waiver-status'
 import { initialsSlot, signatureSlot } from '@/lib/signing/signature-slots'
 
 /** Signature slot keys, used when the contract is rendered for signing online. */
@@ -99,10 +100,11 @@ export function bookingRequiresWaiverAnnex(booking: {
   // The "Outside food" tick on the booking is itself the statement that outside food is coming.
   // It counted for nothing here until 13 October 2026, so a booking with the tick and no
   // self-catering package printed a contract with no annex (src/lib/private-bookings/waiver-status.ts).
-  if (booking.outside_food === true) return true
+  // The tick and the requires_waiver flag are the one shared rule (bookingNeedsWaiver), so the
+  // annex, the waiver status and the chasing can never disagree on those inputs.
+  if (bookingNeedsWaiver(booking)) return true
   return (booking.items || []).some((item: PrivateBookingItem) => {
     if (item.item_type !== 'catering') return false
-    if (item.package?.requires_waiver === true) return true
     if (item.package?.id === BYO_FOOD_PACKAGE_ID) return true
     if (matchesSelfCateringPackageName(item.package?.name)) {
       // The name reads as self-catering but neither the waiver flag nor the

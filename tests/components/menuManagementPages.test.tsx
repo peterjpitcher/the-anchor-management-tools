@@ -367,6 +367,19 @@ describe('Menu tabs follow the page contract', () => {
     expect(header.getAllByRole('button', { name: 'New Dish' }).length).toBeGreaterThan(0)
   })
 
+  it('Dishes and Recipes: read ingredients without usage, not through the ingredients route', async () => {
+    pathnameMock.current = '/menu-management/dishes'
+    render(<MenuDishesPage />)
+    await waitFor(() => expect(listMenuIngredientsMock).toHaveBeenCalledWith({ includeUsage: false }))
+    cleanup()
+
+    listMenuIngredientsMock.mockClear()
+    pathnameMock.current = '/menu-management/recipes'
+    render(<MenuRecipesPage />)
+    await waitFor(() => expect(listMenuIngredientsMock).toHaveBeenCalledWith({ includeUsage: false }))
+    expect(fetch).not.toHaveBeenCalledWith('/api/menu-management/ingredients')
+  })
+
   it('Dishes: the costing figures carry their colour', async () => {
     pathnameMock.current = '/menu-management/dishes'
     listMenuDishesMock.mockResolvedValue({

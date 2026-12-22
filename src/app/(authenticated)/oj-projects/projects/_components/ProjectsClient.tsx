@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import {
   Alert,
@@ -78,7 +78,6 @@ interface ProjectsClientProps {
 }
 
 export function ProjectsClient({ initialProjects, clients, loadError }: ProjectsClientProps): React.ReactElement {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const { hasPermission } = usePermissions()
   const canCreate = hasPermission('oj_projects', 'create')
@@ -122,10 +121,18 @@ export function ProjectsClient({ initialProjects, clients, loadError }: Projects
     return list
   }, [projects, search, statusFilter])
 
+  // Archived projects are not loaded until someone asks to see them.
+  const includeArchived = statusFilter === 'archived' || statusFilter === 'all'
+
   const reload = useCallback(async () => {
-    const res = await getProjects({ status: 'all' })
+    const res = await getProjects({ status: 'all', withDetails: true, includeArchived })
+    if (res.error) toast.error(res.error)
     if (res.projects) setProjects(res.projects)
-  }, [])
+  }, [includeArchived])
+
+  useEffect(() => {
+    if (includeArchived) void reload()
+  }, [includeArchived, reload])
 
   useEffect(() => {
     const editId = searchParams.get('edit')
@@ -361,8 +368,7 @@ export function ProjectsClient({ initialProjects, clients, loadError }: Projects
                 return (
                   <TableRow
                     key={project.id}
-                    className="cursor-pointer"
-                    onClick={() => router.push(`/oj-projects/projects/${project.id}`)}
+                    href={`/oj-projects/projects/${project.id}`}
                   >
                     <TableCell>
                       <div>

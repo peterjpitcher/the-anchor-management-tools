@@ -20,6 +20,7 @@ import { separationCancelRotaSentence, separationCancelledToast } from '@/lib/em
 import { finalizeEmployeeSeparation } from '@/lib/employees/separation'
 import { syncRotaWeekToCalendar } from '@/lib/google-calendar-rota'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { fetchAllRows } from '@/lib/supabase/paged-read'
 
 export type SeparationShiftPolicy = 'work_remaining' | 'release_remaining'
 
@@ -190,7 +191,7 @@ export async function getEmployeeSeparationPreview(
   const today = getTodayIsoDate()
   const now = new Date()
 
-  const [employeeResult, shiftsResult, leaveResult] = await Promise.all([
+  const [employeeResult, shiftsResult] = await Promise.all([
     admin
       .from('employees')
       .select('employment_start_date, status')
@@ -205,12 +206,6 @@ export async function getEmployeeSeparationPreview(
       .gte('shift_date', today)
       .order('shift_date', { ascending: true })
       .order('start_time', { ascending: true }),
-    admin
-      .from('leave_days')
-      .select('leave_date, leave_requests!inner(status)')
-      .eq('employee_id', employeeId)
-      .in('leave_requests.status', ['approved', 'pending'])
-      .order('leave_date', { ascending: true }),
   ])
 
   if (employeeResult.error) {
@@ -222,7 +217,35 @@ export async function getEmployeeSeparationPreview(
   if (shiftsResult.error) {
     return { success: false, error: 'Failed to load remaining scheduled shifts.' }
   }
-  if (leaveResult.error) {
+
+  type LeaveDayRow = {
+    leave_date: string
+    leave_requests: { status: string } | { status: string }[] | null
+  }
+
+  // Past leave is still read (see futureLeaveDates), but only from the start of their employment:
+  // the last working day must be after it, so nothing earlier can matter. Paged, because a single
+  // read stops at 1,000 rows without an error and, in date order, would drop the latest leave.
+  const startDate = employeeResult.data.employment_start_date
+  let leaveRows: LeaveDayRow[]
+  try {
+    leaveRows = await fetchAllRows<LeaveDayRow>(
+      (from, to) => {
+        let query = admin
+          .from('leave_days')
+          .select('leave_date, leave_requests!inner(status)')
+          .eq('employee_id', employeeId)
+          .in('leave_requests.status', ['approved', 'pending'])
+        if (startDate) query = query.gte('leave_date', startDate)
+        return query
+          .order('leave_date', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      },
+      { label: 'separation preview leave days' },
+    )
+  } catch (error) {
+    console.error('[getEmployeeSeparationPreview] Failed to load leave days:', error)
     return { success: false, error: 'Failed to load future booked leave.' }
   }
 
@@ -230,12 +253,8 @@ export async function getEmployeeSeparationPreview(
     .filter((shift) => isNotStartedShift(shift, now))
     .map(mapShift)
 
-  type LeaveDayRow = {
-    leave_date: string
-    leave_requests: { status: string } | { status: string }[] | null
-  }
   const leaveDatesWithStatus = (status: string): string[] => [...new Set(
-    ((leaveResult.data ?? []) as LeaveDayRow[])
+    leaveRows
       .filter((row) => {
         const request = Array.isArray(row.leave_requests) ? row.leave_requests[0] : row.leave_requests
         return request?.status === status

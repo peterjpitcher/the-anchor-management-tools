@@ -9,7 +9,7 @@ import { Button, Input, SearchInput, Select } from '@/ds';
  * dietary filters as free-text boxes the table could not use.
  */
 
-export interface MenuFilterOption {
+interface MenuFilterOption {
   value: string;
   label: string;
 }

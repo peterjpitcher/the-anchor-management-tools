@@ -25,7 +25,8 @@ describe('placeholder customers are filtered out', () => {
     // The list's total now comes from its data query (spec C1), so three chains, not four.
     ['the customer list and its counts', 'src/app/actions/customers.ts', 3],
     ['the front-of-house customer search', 'src/app/api/foh/customers/search/route.ts', 1],
-    ['the dashboard customer tiles', 'src/app/(authenticated)/dashboard/dashboard-data.ts', 4],
+    // The dashboard shows only new customers this month, so one chain (December 2026).
+    ['the dashboard customer tiles', 'src/app/(authenticated)/dashboard/dashboard-data.ts', 1],
     ['the insights new-customer figures', 'src/lib/insights/sections/customers.ts', 2],
   ])('%s', (_label, file, expected) => {
     const filtered = customerQueries(source(file)).filter((chain) => chain.includes(".eq('is_placeholder', false)"))

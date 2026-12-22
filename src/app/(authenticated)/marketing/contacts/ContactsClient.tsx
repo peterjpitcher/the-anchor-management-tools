@@ -401,7 +401,6 @@ export function ContactsClient({
                 options={tagOptions}
                 value={filters.tag}
                 onChange={(event) => applyFilters({ ...filters, tag: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -410,7 +409,6 @@ export function ContactsClient({
                 options={clusterOptions}
                 value={filters.cluster}
                 onChange={(event) => applyFilters({ ...filters, cluster: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -419,7 +417,6 @@ export function ContactsClient({
                 options={ELIGIBILITY_OPTIONS}
                 value={filters.eligibility}
                 onChange={(event) => applyFilters({ ...filters, eligibility: event.target.value })}
-                fullWidth
               />
             </div>
             <div className="w-full sm:w-48">
@@ -428,7 +425,6 @@ export function ContactsClient({
                 options={STATUS_OPTIONS}
                 value={filters.status}
                 onChange={(event) => applyFilters({ ...filters, status: event.target.value })}
-                fullWidth
               />
             </div>
             {hasFilters && (
@@ -1001,21 +997,18 @@ function EditContactModal({
           value={form.contactName}
           maxLength={200}
           onChange={(event) => update('contactName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Company name"
           value={form.companyName}
           maxLength={200}
           onChange={(event) => update('companyName', event.target.value)}
-          fullWidth
         />
         <Input
           label="Job title"
           value={form.jobTitle}
           maxLength={200}
           onChange={(event) => update('jobTitle', event.target.value)}
-          fullWidth
         />
         <TagsField
           value={form.tags}

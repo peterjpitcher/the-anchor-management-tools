@@ -20,6 +20,10 @@ export type ShiftTemplate = {
   updated_at: string;
 };
 
+// Exactly the ShiftTemplate fields, so reads never pull columns the UI does not use.
+const SHIFT_TEMPLATE_COLUMNS =
+  'id, name, start_time, end_time, unpaid_break_minutes, department, colour, is_active, day_of_week, employee_id, created_at, updated_at';
+
 const TemplateSchema = z.object({
   name: z.string().min(1).max(80),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
@@ -40,7 +44,7 @@ export async function getShiftTemplates(): Promise<
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('rota_shift_templates')
-    .select('*')
+    .select(SHIFT_TEMPLATE_COLUMNS)
     .eq('is_active', true)
     .order('department')
     .order('start_time');
@@ -75,7 +79,7 @@ export async function createShiftTemplate(input: z.infer<typeof TemplateSchema>)
       employee_id: parsed.data.employeeId ?? null,
       created_by: user?.id,
     })
-    .select('*')
+    .select(SHIFT_TEMPLATE_COLUMNS)
     .single();
 
   if (error) return { success: false, error: error.message };
@@ -105,7 +109,7 @@ export async function updateShiftTemplate(
     .from('rota_shift_templates')
     .update(updates)
     .eq('id', templateId)
-    .select('*')
+    .select(SHIFT_TEMPLATE_COLUMNS)
     .single();
 
   if (error) return { success: false, error: error.message };

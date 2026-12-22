@@ -178,7 +178,6 @@ export function CampaignHeaderActions({ campaign }: { campaign: CampaignActionTa
               setScheduledLocal(event.target.value)
               setScheduleError(null)
             }}
-            fullWidth
           />
           <p className="text-sm text-text-muted">
             It still waits for the send window and for sending to be switched on.

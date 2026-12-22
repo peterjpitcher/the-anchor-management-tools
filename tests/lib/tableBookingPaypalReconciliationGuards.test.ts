@@ -82,9 +82,13 @@ function order(opts: { amount?: string; currency?: string; customId?: string } =
 
 /** Captures what, if anything, was written to the booking. */
 let lastUpdate: Record<string, unknown> | null = null
+let visitStamps: Record<string, unknown>[] = []
+let reviewFlags: Record<string, unknown>[] = []
 
 function mockDb(rows: Record<string, unknown>[]) {
   lastUpdate = null
+  visitStamps = []
+  reviewFlags = []
   vi.mocked(createAdminClient).mockReturnValue({
     from: vi.fn(() => {
       const chain: Record<string, unknown> = {}
@@ -93,7 +97,13 @@ function mockDb(rows: Record<string, unknown>[]) {
       }
       ;(chain as any).then = (resolve: (v: unknown) => void) => resolve({ data: rows, error: null })
       chain.update = vi.fn((payload: Record<string, unknown>) => {
-        lastUpdate = payload
+        // The sweep stamps each visit (paypal_deposit_checked_at); that is not a money write.
+        const isVisitStamp = Object.keys(payload).every((key) => key.startsWith('paypal_deposit_checked_at') || key === 'paypal_deposit_order_closed_at')
+        // A hold that needs a person is flagged "deposit to check": not a money write either.
+        const isReviewFlag = Object.keys(payload).every((key) => key.startsWith('deposit_review_'))
+        if (isVisitStamp) visitStamps.push(payload)
+        else if (isReviewFlag) reviewFlags.push(payload)
+        else lastUpdate = payload
         const u: Record<string, unknown> = {}
         for (const m of ['eq', 'is', 'neq', 'not', 'in', 'select']) u[m] = vi.fn().mockReturnValue(u)
         u.maybeSingle = vi.fn().mockResolvedValue({ data: { id: BOOKING_ID }, error: null })
@@ -273,5 +283,58 @@ describe('table booking reconciliation guards', () => {
     const chain = from.mock.results[bookingsRead].value
     expect(chain.gte).toHaveBeenCalledWith('updated_at', expect.any(String))
     expect(chain.gte).not.toHaveBeenCalledWith('created_at', expect.any(String))
+  })
+
+  it('stamps the confirmed time with when PayPal took the money, not when the sweep ran', async () => {
+    mockDb([booking()])
+    const paid = order()
+    ;(paid.purchase_units[0].payments.captures[0] as Record<string, unknown>).create_time = '2026-12-18T19:04:05Z'
+    vi.mocked(getPayPalOrder).mockResolvedValue(paid as any)
+
+    await GET(request())
+
+    expect(lastUpdate).toMatchObject({
+      confirmed_at: '2026-12-18T19:04:05Z',
+      card_capture_completed_at: '2026-12-18T19:04:05Z',
+    })
+  })
+
+  it('visits the oldest-checked bookings first and stamps every visit', async () => {
+    mockDb([booking()])
+    vi.mocked(getPayPalOrder).mockResolvedValue({ status: 'CREATED', purchase_units: [{ custom_id: BOOKING_ID }] } as any)
+
+    await GET(request())
+
+    const from = vi.mocked(createAdminClient).mock.results[0].value.from
+    const bookingsRead = from.mock.calls.findIndex(([table]: [string]) => table === 'table_bookings')
+    const chain = from.mock.results[bookingsRead].value
+    expect(chain.order).toHaveBeenCalledWith('paypal_deposit_checked_at', { ascending: true, nullsFirst: true })
+    expect(chain.is).toHaveBeenCalledWith('paypal_deposit_order_closed_at', null)
+    expect(visitStamps).toEqual([{ paypal_deposit_checked_at: expect.any(String) }])
+  })
+
+  it('stops asking about an order PayPal says can never be paid', async () => {
+    mockDb([booking({ status: 'cancelled' })])
+    vi.mocked(getPayPalOrder).mockResolvedValue({ status: 'VOIDED', purchase_units: [{ custom_id: BOOKING_ID }] } as any)
+
+    const response = await GET(request())
+
+    expect(visitStamps).toEqual([
+      { paypal_deposit_checked_at: expect.any(String), paypal_deposit_order_closed_at: expect.any(String) },
+    ])
+    expect(await response.json()).toMatchObject({ closedOrders: 1 })
+    expect(lastUpdate).toBeNull()
+  })
+
+  it('flags an unpaid hold whose PayPal money needs a person as "deposit to check"', async () => {
+    mockDb([booking()])
+    vi.mocked(getPayPalOrder).mockResolvedValue(order({ amount: '80.00' }) as any)
+
+    await GET(request())
+
+    expect(lastUpdate).toBeNull()
+    expect(reviewFlags).toEqual([
+      { deposit_review_needed_at: expect.any(String), deposit_review_note: expect.stringContaining('£80.00') },
+    ])
   })
 })

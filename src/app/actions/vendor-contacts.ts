@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -31,6 +32,36 @@ export async function getVendorContacts(vendorId: string) {
 
   if (error) return { error: error.message }
   return { contacts: data || [] }
+}
+
+export type VendorPrimaryContact = { name: string | null; email: string | null }
+
+/**
+ * The primary contact of every vendor, keyed by vendor id, for the Vendors list. One query for
+ * the whole list instead of one per row from the browser. The contact table is readable by
+ * super admins only, so it is read with the admin client after the invoices view check.
+ */
+export async function getVendorPrimaryContacts(): Promise<{
+  contacts?: Record<string, VendorPrimaryContact>
+  error?: string
+}> {
+  const hasPermission = await checkUserPermission('invoices', 'view')
+  if (!hasPermission) return { error: 'Insufficient permissions' }
+
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('invoice_vendor_contacts')
+    .select('vendor_id, name, email')
+    .eq('is_primary', true)
+
+  if (error) return { error: error.message }
+
+  const contacts: Record<string, VendorPrimaryContact> = {}
+  for (const row of data || []) {
+    if (!row.vendor_id || contacts[row.vendor_id]) continue
+    contacts[row.vendor_id] = { name: row.name || null, email: row.email || null }
+  }
+  return { contacts }
 }
 
 export async function createVendorContact(formData: FormData) {

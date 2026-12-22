@@ -341,7 +341,8 @@ describe('emails carrying an app link', () => {
     const shift: Row = {
       id: SHIFT_ID,
       employee_id: null,
-      shift_date: '2026-10-03',
+      // Far ahead: a shift that has already started cannot be requested.
+      shift_date: '2099-10-03',
       start_time: '17:00:00',
       end_time: '23:00:00',
       unpaid_break_minutes: 0,
@@ -352,21 +353,20 @@ describe('emails carrying an app link', () => {
       status: 'scheduled',
       employees: null,
     }
-    vi.mocked(createClient).mockResolvedValue(
-      fixtureDb({
-        employees: {
-          employee_id: 'employee-1',
-          first_name: 'Sam',
-          last_name: 'Taylor',
-          preferred_name: null,
-          email_address: 'sam@example.com',
-          status: 'Active',
-          employment_end_date: null,
-        },
-      }) as never
-    )
+    const employeeRow = {
+      employee_id: 'employee-1',
+      first_name: 'Sam',
+      last_name: 'Taylor',
+      preferred_name: null,
+      email_address: 'sam@example.com',
+      status: 'Active',
+      employment_end_date: null,
+    }
+    vi.mocked(createClient).mockResolvedValue(fixtureDb({ employees: employeeRow }) as never)
+    // The portal worker is resolved with the service role (src/lib/portal/worker.ts).
     vi.mocked(createAdminClient).mockReturnValue(
       fixtureDb({
+        employees: employeeRow,
         rota_published_shifts: shift,
         rota_open_shift_requests: {
           id: 'request-1',
@@ -385,7 +385,7 @@ describe('emails carrying an app link', () => {
     expect(result.success).toBe(true)
     const email = sentEmail()
     expectAppLink(email.html, '/api/rota/open-shift-requests/approve?token=')
-    expectAppLink(email.html, `/rota?week=2026-10-03&amp;shift=${SHIFT_ID}`)
+    expectAppLink(email.html, `/rota?week=2099-10-03&amp;shift=${SHIFT_ID}`)
     expect(email.html).not.toMatch(/undefined|Invalid Date|NaN/)
   })
 })

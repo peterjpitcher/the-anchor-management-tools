@@ -161,7 +161,7 @@ async function runDomainHandler(
 
     case 'table_bookings': {
       if (eventType === 'PAYMENT.CAPTURE.COMPLETED') {
-        await handleTableBookingCapture(supabase, event)
+        await handleTableBookingCapture(supabase, event, decision.key)
       } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
         await handleTableBookingDenied(supabase, event, decision.key)
       } else if (isRefund || isReversal) {

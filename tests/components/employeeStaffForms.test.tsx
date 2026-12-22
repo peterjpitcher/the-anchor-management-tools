@@ -22,6 +22,7 @@ vi.mock('@/components/providers/SupabaseProvider', () => ({
 
 vi.mock('@/app/actions/employeeActions', () => ({
   addEmployee: vi.fn(),
+  createEmployeeWithSetup: vi.fn(),
   addEmergencyContact: vi.fn(),
   addEmployeeAttachment: vi.fn(),
   createRightToWorkDocumentUploadUrl: vi.fn(),
@@ -48,6 +49,7 @@ import {
   addEmergencyContact,
   addEmployee,
   addEmployeeAttachment,
+  createEmployeeWithSetup,
   createRightToWorkDocumentUploadUrl,
   deleteEmployee,
   getRightToWorkPhotoUrl,
@@ -99,7 +101,7 @@ describe('emergency contacts (FF-22)', () => {
     phone_number: null, mobile_number: '+447561773635', address: null,
   } as unknown as EmployeeEmergencyContact
 
-  it('refreshes once after adding a contact, and the add form opens again afterwards', async () => {
+  it('closes after adding a contact without a second refresh, and the add form opens again afterwards', async () => {
     ;(addEmergencyContact as Mock).mockResolvedValue({ type: 'success', message: 'Emergency contact added successfully.' })
 
     const { rerender } = render(<EmergencyContactsTab employeeId="e1" contacts={[]} canEdit />)
@@ -110,13 +112,14 @@ describe('emergency contacts (FF-22)', () => {
     fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '07561 773635' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add Contact' }))
 
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    // The refresh hands the tab new contacts; that re-render must not refresh again.
+    // The action revalidates the page, which hands the tab new contacts; the client does not
+    // refresh the page a second time, before or after that re-render.
     rerender(<EmergencyContactsTab employeeId="e1" contacts={[contact]} canEdit />)
     rerender(<EmergencyContactsTab employeeId="e1" contacts={[contact]} canEdit />)
     await act(async () => {})
-    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Add Contact' }))
@@ -290,6 +293,7 @@ describe('EmployeeNotesList (FF-38)', () => {
   it('shows the date and the London time each note was added', () => {
     render(
       <EmployeeNotesList
+        employeeId="e1"
         notes={[{ note_id: 'n1', note_text: 'Spoke about shifts', created_at: '2026-07-14T23:30:00.000Z', author_name: 'Peter' } as never]}
       />
     )
@@ -364,7 +368,7 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect((toast.error as Mock).mock.calls[0][0]).toContain('Primary contact telephone or mobile')
     expect((toast.error as Mock).mock.calls[0][0]).toContain('Nothing has been saved yet')
-    expect(addEmployee).not.toHaveBeenCalled()
+    expect(createEmployeeWithSetup).not.toHaveBeenCalled()
   })
 
   it('checks a contact number is a real phone number before creating anyone', async () => {
@@ -379,16 +383,14 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect((toast.error as Mock).mock.calls[0][0]).toContain('Primary contact mobile (not a valid phone number)')
-    expect(addEmployee).not.toHaveBeenCalled()
+    expect(createEmployeeWithSetup).not.toHaveBeenCalled()
   })
 
   it('names a preferred name that did not save, after the employee is created', async () => {
-    ;(addEmployee as Mock).mockResolvedValue({
+    ;(createEmployeeWithSetup as Mock).mockResolvedValue({
       type: 'success',
-      message: 'Employee created successfully. The preferred name could not be saved. Please set it from the employee record.',
       employeeId: 'employee-9',
-      warning: true,
-      followUpError: 'Preferred name: The preferred name could not be saved. Please set it from the employee record.',
+      followUpErrors: ['Preferred name: The preferred name could not be saved. Please set it from the employee record.'],
     })
     render(<NewEmployeeOnboardingClient />)
     fillRequired()
@@ -410,13 +412,13 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect((toast.error as Mock).mock.calls[0][0]).toContain('Right to work document type')
-    expect(addEmployee).not.toHaveBeenCalled()
+    expect(createEmployeeWithSetup).not.toHaveBeenCalled()
   })
 
   it('says the scan could not be uploaded, without storage\'s own text (security#4)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    ;(addEmployee as Mock).mockResolvedValue({ type: 'success', message: 'Employee created successfully.', employeeId: 'employee-9' })
+    ;(createEmployeeWithSetup as Mock).mockResolvedValue({ type: 'success', employeeId: 'employee-9', followUpErrors: [] })
     ;(createRightToWorkDocumentUploadUrl as Mock).mockResolvedValue({ type: 'success', path: 'employee-9/rtw_1_passport.pdf', token: 'token' })
     uploadToSignedUrl.mockResolvedValue({ data: null, error: { name: 'StorageUnknownError', message: 'Failed to fetch' } })
     ;(upsertRightToWork as Mock).mockResolvedValue({ type: 'success', message: 'Right to work information saved successfully.' })
@@ -425,6 +427,7 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
     fillRequired()
     fireEvent.click(screen.getByRole('tab', { name: 'Right to Work' }))
     fireEvent.click(screen.getByRole('checkbox', { name: /right to work/i }))
+    fireEvent.change(screen.getByLabelText(/Check method/), { target: { value: 'manual' } })
     fireEvent.change(screen.getByLabelText(/Document type/), { target: { value: 'Passport' } })
     fireEvent.change(screen.getByLabelText(/Verification date/), { target: { value: '2026-11-02' } })
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -435,6 +438,82 @@ describe('NewEmployeeOnboardingClient (FF-26, FF-27, FF-30)', () => {
     const summary = (toast.error as Mock).mock.calls[0][0] as string
     expect(summary).toContain('Right to work document: it could not be uploaded')
     expect(summary).not.toContain('Failed to fetch')
+  })
+
+  // Someone entered here is Active: Onboarding is reached through Invite, and Former is never a
+  // way to start.
+  it('has no status choice: a new employee entered here is Active', async () => {
+    ;(createEmployeeWithSetup as Mock).mockResolvedValue({ type: 'success', employeeId: 'employee-9', followUpErrors: [] })
+    render(<NewEmployeeOnboardingClient />)
+    expect(screen.queryByLabelText(/^Status/)).toBeNull()
+    fillRequired()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Employee' }))
+
+    await waitFor(() => expect(createEmployeeWithSetup).toHaveBeenCalledTimes(1))
+    const form = (createEmployeeWithSetup as Mock).mock.calls[0][0] as FormData
+    expect(form.get('status')).toBe('Active')
+  })
+
+  // One server action does every setup step; the page no longer calls one action per section.
+  it('saves the contacts and checklist ticks in the one setup call', async () => {
+    ;(createEmployeeWithSetup as Mock).mockResolvedValue({ type: 'success', employeeId: 'employee-9', followUpErrors: [] })
+    render(<NewEmployeeOnboardingClient />)
+    fillRequired()
+    fireEvent.click(screen.getByRole('tab', { name: 'Emergency Contacts' }))
+    fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Alex Rowe' } })
+    fireEvent.change(screen.getAllByLabelText(/Mobile/)[0], { target: { value: '07561 773635' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Agreement & Setup' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Added to team WhatsApp' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Employee' }))
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/employees/employee-9'))
+    const setup = (createEmployeeWithSetup as Mock).mock.calls[0][1]
+    expect(setup.contacts).toEqual([
+      expect.objectContaining({ priority: 'Primary', name: 'Alex Rowe', mobile_number: '07561 773635' }),
+    ])
+    expect(setup.checklist).toEqual(['team_whatsapp_added'])
+    expect(setup.rightToWork).toBeNull()
+    expect(addEmergencyContact).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('keeps what was typed in a section after moving to another tab and back', () => {
+    render(<NewEmployeeOnboardingClient />)
+    fireEvent.change(screen.getByLabelText(/First Name/), { target: { value: 'Jo' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Bank Details' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Employee Details' }))
+    expect(screen.getByLabelText(/First Name/)).toHaveValue('Jo')
+  })
+
+  it('asks before Cancel throws away what was typed, and leaves straight away when nothing was', async () => {
+    const { unmount } = render(<NewEmployeeOnboardingClient />)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(push).toHaveBeenCalledWith('/employees')
+    unmount()
+    push.mockClear()
+
+    render(<NewEmployeeOnboardingClient />)
+    fireEvent.change(screen.getByLabelText(/First Name/), { target: { value: 'Jo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(push).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Leave without saving?')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Leave without saving' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/employees'))
+  })
+
+  it('warns the browser before unloading once something is typed', () => {
+    render(<NewEmployeeOnboardingClient />)
+    const before = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(before)
+    expect(before.defaultPrevented).toBe(false)
+
+    fireEvent.change(screen.getByLabelText(/First Name/), { target: { value: 'Jo' } })
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(true)
   })
 
   it('has no hand-ticked agreement box, and points to Send for Signature', () => {

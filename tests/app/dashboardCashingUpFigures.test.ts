@@ -50,6 +50,10 @@ function fakeDb(tables: Record<string, Row[]>) {
         const rows = run()
         return Promise.resolve(rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { code: 'PGRST116' } })
       },
+      maybeSingle() {
+        const rows = run()
+        return Promise.resolve(rows.length <= 1 ? { data: rows[0] ?? null, error: null } : { data: null, error: { code: 'PGRST116' } })
+      },
       then(resolve: (value: unknown) => unknown) { return Promise.resolve({ data: run(), error: null }).then(resolve) },
     }
     return api

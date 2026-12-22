@@ -1,5 +1,4 @@
-import { Suspense } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { PrivateBookingWithDetails } from '@/types/private-bookings'
 
@@ -18,19 +17,15 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/private-bookings/new',
 }))
 
-const mockGetPrivateBooking = vi.fn()
-
 vi.mock('@/app/actions/privateBookingActions', () => ({
   createPrivateBooking: vi.fn(),
-  getPrivateBooking: (...args: unknown[]) => mockGetPrivateBooking(...args),
   updatePrivateBooking: vi.fn(),
 }))
 
-vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn(async () => true) }))
 vi.mock('@/components/features/customers/CustomerSearchInput', () => ({ default: () => null }))
 
-import NewPrivateBookingPage from '@/app/(authenticated)/private-bookings/new/page'
-import EditPrivateBookingPage from '@/app/(authenticated)/private-bookings/[id]/edit/page'
+import { NewPrivateBookingForm } from '@/app/(authenticated)/private-bookings/new/NewPrivateBookingForm'
+import { EditPrivateBookingForm } from '@/app/(authenticated)/private-bookings/[id]/edit/EditPrivateBookingForm'
 
 const booking = {
   id: 'booking-1',
@@ -67,24 +62,14 @@ function expectFullWidth(body: HTMLElement): void {
 
 describe('private booking forms use the full page width', () => {
   it('does not put the New Booking form in the narrow form column', async () => {
-    const { container } = render(<NewPrivateBookingPage />)
+    const { container } = render(<NewPrivateBookingForm />)
 
     expect(await screen.findByRole('button', { name: 'Create Booking' })).toBeTruthy()
     expectFullWidth(pageBodyOf(container))
   })
 
   it('does not put the Edit Booking form in the narrow form column', async () => {
-    mockGetPrivateBooking.mockResolvedValue({ data: booking })
-
-    // The page reads its params with use(), so it suspends once before its first render.
-    let container: HTMLElement = document.body
-    await act(async () => {
-      container = render(
-        <Suspense fallback={null}>
-          <EditPrivateBookingPage params={Promise.resolve({ id: 'booking-1' })} />
-        </Suspense>,
-      ).container
-    })
+    const { container } = render(<EditPrivateBookingForm bookingId="booking-1" initialBooking={booking} />)
 
     expect(await screen.findByRole('button', { name: 'Save Changes' })).toBeTruthy()
     expectFullWidth(pageBodyOf(container))

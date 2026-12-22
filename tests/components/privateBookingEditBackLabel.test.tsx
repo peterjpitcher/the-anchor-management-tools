@@ -1,32 +1,28 @@
-import { Suspense } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { PrivateBookingWithDetails } from '@/types/private-bookings'
 
 /**
  * The edit page is titled with its action ("Edit Booking") and goes back to the booking page,
  * naming it as that page is titled: the customer's name, with "Back to Private Booking" only
- * until the booking has loaded (docs/standards/UI_UX.md, back labels).
+ * when the booking could not be loaded (docs/standards/UI_UX.md, back labels). The server page
+ * loads the booking, so the form arrives filled in.
  */
 
-// One router object for the whole test: the page reloads the booking whenever it changes.
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
 }))
 
-const mockGetPrivateBooking = vi.fn()
-
 vi.mock('@/app/actions/privateBookingActions', () => ({
-  getPrivateBooking: (...args: unknown[]) => mockGetPrivateBooking(...args),
   updatePrivateBooking: vi.fn(),
 }))
 
 vi.mock('@/components/features/customers/CustomerSearchInput', () => ({ default: () => null }))
 vi.mock('@/components/private-bookings/EventDetailsRiskSection', () => ({ EventDetailsRiskSection: () => null }))
 
-import EditPrivateBookingPage from '@/app/(authenticated)/private-bookings/[id]/edit/page'
+import { EditPrivateBookingForm } from '@/app/(authenticated)/private-bookings/[id]/edit/EditPrivateBookingForm'
 
 const booking = {
   id: 'booking-1',
@@ -50,28 +46,21 @@ const booking = {
 } as unknown as PrivateBookingWithDetails
 
 describe('edit private booking page header', () => {
-  it('names the booking page it goes back to once the booking has loaded', async () => {
-    let resolveBooking: (value: { data: PrivateBookingWithDetails }) => void = () => {}
-    mockGetPrivateBooking.mockReturnValue(new Promise((resolve) => { resolveBooking = resolve }))
-
-    // The page reads its params with use(), so it suspends once before its first render.
-    await act(async () => {
-      render(
-        <Suspense fallback={null}>
-          <EditPrivateBookingPage params={Promise.resolve({ id: 'booking-1' })} />
-        </Suspense>,
-      )
-    })
+  it('names the booking page it goes back to, with the form filled in from the first render', () => {
+    render(<EditPrivateBookingForm bookingId="booking-1" initialBooking={booking} />)
 
     // The title and the back button render in the desktop header and again in the phone header.
-    expect((await screen.findAllByRole('button', { name: 'Back to Private Booking' })).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Back to Jane Doe' }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('heading', { level: 1, name: 'Edit Booking' }).length).toBeGreaterThan(0)
+    expect((screen.getByLabelText(/First Name/) as HTMLInputElement).value).toBe('Jane')
+  })
 
-    await act(async () => {
-      resolveBooking({ data: booking })
-    })
+  it('keeps the header and shows the error when the booking could not be loaded', () => {
+    render(<EditPrivateBookingForm bookingId="booking-1" initialBooking={null} loadError="Booking not found" />)
 
-    expect((await screen.findAllByRole('button', { name: 'Back to Jane Doe' })).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Back to Private Booking' }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('heading', { level: 1, name: 'Edit Booking' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Booking not found').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Save Changes' })).toBeNull()
   })
 })

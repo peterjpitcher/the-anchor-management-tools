@@ -208,7 +208,6 @@ export function MarketingSettingsClient({
                       setForm((prev) => ({ ...prev, startHour: event.target.value }))
                       setWindowErrors((prev) => ({ ...prev, endHour: undefined }))
                     }}
-                    fullWidth
                   />
                 </Field>
                 <Field label="Send window ends" error={windowErrors.endHour}>
@@ -219,7 +218,6 @@ export function MarketingSettingsClient({
                       setForm((prev) => ({ ...prev, endHour: event.target.value }))
                       setWindowErrors((prev) => ({ ...prev, endHour: undefined }))
                     }}
-                    fullWidth
                   />
                 </Field>
               </div>
@@ -261,7 +259,6 @@ export function MarketingSettingsClient({
                     setForm((prev) => ({ ...prev, frequencyCapDays: event.target.value }))
                     setWindowErrors((prev) => ({ ...prev, frequencyCapDays: undefined }))
                   }}
-                  fullWidth
                 />
                 <Input
                   label="Emails per batch"
@@ -275,7 +272,6 @@ export function MarketingSettingsClient({
                     setForm((prev) => ({ ...prev, batchSize: event.target.value }))
                     setWindowErrors((prev) => ({ ...prev, batchSize: undefined }))
                   }}
-                  fullWidth
                 />
               </div>
 
