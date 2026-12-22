@@ -21,11 +21,12 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }
 vi.mock('@/lib/timeclock/pin', () => ({
   normalizeTimeclockPin: (pin: string) => pin ?? '',
   verifyTimeclockPin: () => true,
-  phoneLastFourMatchesPin: () => true,
 }));
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient as createServerClient } from '@/lib/supabase/server';
 import { clockIn, clockOut, getOpenSessions } from '../timeclock';
+import { loadOpenSessions } from '@/lib/timeclock/open-sessions';
 
 /** Columns that must never leave the database on a kiosk-reachable read. */
 const FORBIDDEN = [
@@ -143,11 +144,22 @@ describe('kiosk-reachable timeclock reads never select pay or review columns', (
     }
   });
 
-  it('getOpenSessions selects only the kiosk-safe columns plus the employee name join', async () => {
+  it('getOpenSessions refuses a caller who is not signed in, without reading anything', async () => {
+    const mock = createCapturingMock(null);
+    vi.mocked(createAdminClient).mockReturnValue(mock as never);
+    vi.mocked(createServerClient).mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }) },
+    } as never);
+
+    await expect(getOpenSessions()).resolves.toEqual({ success: false, error: 'Unauthorized' });
+    expect(mock.from).not.toHaveBeenCalled();
+  });
+
+  it('loadOpenSessions (the kiosk page read) selects only the kiosk-safe columns plus the employee name join', async () => {
     const mock = createCapturingMock(null);
     vi.mocked(createAdminClient).mockReturnValue(mock as never);
 
-    await getOpenSessions();
+    await loadOpenSessions();
 
     const asked = sessionSelects(mock.selects);
     expect(asked).not.toMatch(/\*/);

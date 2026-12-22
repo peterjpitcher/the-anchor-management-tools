@@ -40,7 +40,7 @@ function fakeAdmin(tables: Tables) {
   const from = vi.fn((table: string) => {
     const c: Record<string, unknown> = {}
     let action = 'select'
-    for (const method of ['select', 'eq', 'is', 'limit', 'order']) c[method] = () => c
+    for (const method of ['select', 'eq', 'is', 'limit', 'order', 'gte', 'lte']) c[method] = () => c
     c.insert = (row: unknown) => {
       action = 'insert'
       inserts.push(row)

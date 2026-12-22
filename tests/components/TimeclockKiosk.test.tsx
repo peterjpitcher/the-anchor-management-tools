@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TimeclockClient from '@/app/(timeclock)/timeclock/_components/TimeclockClient'
 
 const refresh = vi.fn()
@@ -141,5 +142,59 @@ describe('timeclock kiosk', () => {
     render(<TimeclockClient employees={EMPLOYEES} openSessions={[]} />)
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  describe('keeping the screen current', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('fetches who is clocked in every minute and when the screen wakes', () => {
+      vi.useFakeTimers()
+      render(<TimeclockClient employees={EMPLOYEES} openSessions={[]} />)
+      expect(refresh).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(60_000)
+      })
+      expect(refresh).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(refresh).toHaveBeenCalledTimes(2)
+    })
+
+    it('shows the right action when the server says the person is not clocked in after all', async () => {
+      clockOut.mockResolvedValue({ success: false, error: 'No open clock-in session found.' })
+      render(
+        <TimeclockClient
+          employees={EMPLOYEES}
+          openSessions={[{ employee_id: EMPLOYEES[0].employee_id, clock_in_at: '2026-09-26T11:00:00Z', employee_name: 'Mandy' }]}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: /Mandy/ }))
+      await screen.findByRole('dialog', { name: 'Mandy' })
+      fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '1234' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+      await waitFor(() => expect(refresh).toHaveBeenCalled())
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.getByRole('button', { name: /Mandy/ })).toHaveTextContent('Not clocked in')
+    })
+
+    it('closes the dialog and refreshes when the server says the person is already clocked in', async () => {
+      clockIn.mockResolvedValue({ success: false, error: 'Already clocked in. Please clock out first.' })
+      render(<TimeclockClient employees={EMPLOYEES} openSessions={[]} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /Billy/ }))
+      await screen.findByRole('dialog', { name: 'Billy' })
+      fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '1234' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+      await waitFor(() => expect(refresh).toHaveBeenCalled())
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
   })
 })

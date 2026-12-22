@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getOpenSessions } from '@/app/actions/timeclock'
+import { loadOpenSessions } from '@/lib/timeclock/open-sessions'
 import TimeclockClient, { type KioskSession } from './_components/TimeclockClient'
 import { onClockScreen } from '@/lib/employees/current-staff'
 
@@ -18,7 +18,7 @@ export default async function TimeclockPage() {
       .in('status', ['Active', 'Started Separation'])
       .order('first_name')
       .order('last_name'),
-    getOpenSessions(),
+    loadOpenSessions(),
   ])
 
   const clockedInIds = new Set(sessionsResult.success ? sessionsResult.data.map((session) => session.employee_id) : [])
@@ -36,7 +36,7 @@ export default async function TimeclockPage() {
     }[],
     clockedInIds,
   ).map(({ employee_id, first_name, last_name, preferred_name }) => ({ employee_id, first_name, last_name, preferred_name }))
-  // getOpenSessions() selects the whole row for the authenticated FOH screens.
+  // loadOpenSessions() selects only kiosk-safe columns, but the list is still narrowed
   // This page is public, and anything handed to a client component lands in the
   // RSC payload, so the session is narrowed to the fields the kiosk renders
   // before it crosses that boundary. Sending the row as-is would publish
