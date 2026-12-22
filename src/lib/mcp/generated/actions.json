@@ -4606,24 +4606,6 @@
   "readOnly": false
  },
  {
-  "name": "invoicePayPalActions.describeUnpayable",
-  "module": "invoicePayPalActions",
-  "export": "describeUnpayable",
-  "params": [
-   {
-    "name": "invoice",
-    "type": "PayableInvoice | null",
-    "optional": false
-   }
-  ],
-  "typeRefs": {
-   "PayableInvoice": "type PayableInvoice = InvoiceBalanceInput & {\n  id: string\n  invoice_number: string\n  status: string\n  total_amount: number\n  paid_amount: number\n  due_date: string\n  vendor_id: string\n  paypal_order_id: string | null\n  sent_at: string | null\n  updated_at: string | null\n  vendor: {\n    name: string | null\n    email: string | null\n    paypal_payments_enabled?: boolean | null\n  } | null\n}",
-   "InvoiceBalanceInput": "interface InvoiceBalanceInput {\n  total_amount?: number | string | null\n  paid_amount?: number | string | null\n  credits?: Array<{ status: string; amount_inc_vat: number | string }> | null\n}"
-  },
-  "doc": "Why this invoice cannot be paid online, or null when it can.",
-  "readOnly": true
- },
- {
   "name": "invoicePayPalActions.getInvoicePortalLink",
   "module": "invoicePayPalActions",
   "export": "getInvoicePortalLink",
@@ -4969,10 +4951,15 @@
     "name": "reason",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "options",
+    "type": "{ force?: boolean }",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Voids an invoice. The one void path: the invoice page (through updateInvoiceStatus) and agents\nboth come here, so the same rules apply to both.\n\n- Needs invoices delete, and a reason, which is kept in the internal notes and the audit log.\n- Refused once any payment has been recorded (paid_amount or an invoice_payments row): issue a\n  credit note instead.\n- Refused from a status that cannot move to void (paid, written off, already void).\n- An invoice with linked OJ Projects items also needs oj_projects manage, and is refused with\n  code OJ_LINKED_ITEMS until the caller confirms with `force: true`; those items then go back\n  to unbilled.\n- The update only applies if the status is still the one checked, so a payment or another\n  change that lands in between is not overwritten.",
   "readOnly": false
  },
  {
@@ -10232,7 +10219,7 @@
   "typeRefs": {
    "QuoteStatus": "type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired'"
   },
-  "doc": "The Quotes page in one read: the list (optionally one stored status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the stored status, as getQuotes does: \"sent\" still\nincludes lapsed sent quotes (shown as expired) and \"expired\" only quotes stored as expired.",
+  "doc": "The Quotes page in one read: the list (optionally one status) and the summary figures.\n\nEvery quote is read once with only the fields the list draws. The summary is totalled from the\nstored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary\nexactly. The status filter is applied to the status the list shows: a sent quote past its\nvalid-until date counts as expired, not sent. The Quotes page loads every quote once and\nfilters and pages in the browser, so changing the filter costs no round trip.",
   "readOnly": true
  },
  {
@@ -14809,6 +14796,15 @@
   ],
   "typeRefs": {},
   "doc": "",
+  "readOnly": true
+ },
+ {
+  "name": "vendor-contacts.getVendorPrimaryContacts",
+  "module": "vendor-contacts",
+  "export": "getVendorPrimaryContacts",
+  "params": [],
+  "typeRefs": {},
+  "doc": "The primary contact of every vendor, keyed by vendor id, for the Vendors list. One query for\nthe whole list instead of one per row from the browser. The contact table is readable by\nsuper admins only, so it is read with the admin client after the invoices view check.",
   "readOnly": true
  },
  {

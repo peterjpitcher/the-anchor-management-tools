@@ -217,11 +217,19 @@ describe('Invoice actions', () => {
 
     it('should return invoice on success', async () => {
       mockedPermission.mockResolvedValue(true)
-      const invoice = { id: 'inv-1', invoice_number: 'INV-001' }
+      const invoice = { id: '11111111-1111-4111-8111-111111111111', invoice_number: 'INV-001' }
       ;(InvoiceService.getInvoiceById as Mock).mockResolvedValue(invoice)
 
-      const result = await getInvoice('inv-1')
+      const result = await getInvoice(invoice.id)
       expect(result).toEqual({ invoice })
+    })
+
+    it('answers not found for a malformed id without querying', async () => {
+      mockedPermission.mockResolvedValue(true)
+
+      const result = await getInvoice('not-a-uuid')
+      expect(result).toEqual({ invoice: null })
+      expect(InvoiceService.getInvoiceById).not.toHaveBeenCalledWith('not-a-uuid')
     })
   })
 

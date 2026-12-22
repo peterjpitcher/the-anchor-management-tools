@@ -9,6 +9,14 @@ import type { RecurringInvoiceWithDetails, RecurringFrequency, InvoiceLineItemIn
 import { InvoiceService } from '@/services/invoices'
 import { addDaysIsoDate, calculateNextInvoiceIsoDate } from '@/lib/recurringInvoiceSchedule'
 import { getErrorMessage } from '@/lib/errors';
+import { parseLineItems } from '@/lib/invoices/line-item-validation'
+import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  claimIdempotencyKey,
+  computeIdempotencyRequestHash,
+  persistIdempotencyResponse,
+  releaseIdempotencyClaim
+} from '@/lib/api/idempotency'
 
 // Validation schemas
 const RecurringInvoiceSchemaBase = z.object({
@@ -199,6 +207,12 @@ export async function createRecurringInvoice(formData: FormData) {
       internal_notes: formData.get('internal_notes') || undefined
     })
 
+    // Lines are checked before anything is written, so a bad line never leaves a half-made schedule.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
+    }
+
     const nextInvoiceDate = validatedData.next_invoice_date || validatedData.start_date
     
     // Create recurring invoice
@@ -218,37 +232,31 @@ export async function createRecurringInvoice(formData: FormData) {
     }
 
     // Add line items
-    const lineItemsJson = formData.get('line_items')
-    if (lineItemsJson) {
-      const lineItems = JSON.parse(lineItemsJson as string)
-      
-      if (lineItems.length > 0) {
-        const { error: lineItemsError } = await supabase
-          .from('recurring_invoice_line_items')
-          .insert(
-            lineItems.map((item: InvoiceLineItemInput) => ({
-              recurring_invoice_id: recurringInvoice.id,
-              catalog_item_id: item.catalog_item_id || null,
-              description: item.description,
-              quantity: item.quantity,
-              unit_price: item.unit_price,
-              discount_percentage: item.discount_percentage || 0,
-              vat_rate: item.vat_rate
-            }))
-          )
+    const lineItems = parsedLines.lineItems
+    const { error: lineItemsError } = await supabase
+      .from('recurring_invoice_line_items')
+      .insert(
+        lineItems.map((item: InvoiceLineItemInput) => ({
+          recurring_invoice_id: recurringInvoice.id,
+          catalog_item_id: item.catalog_item_id || null,
+          description: item.description,
+          quantity: item.quantity,
+          unit_price: item.unit_price,
+          discount_percentage: item.discount_percentage || 0,
+          vat_rate: item.vat_rate
+        }))
+      )
 
-        if (lineItemsError) {
-          console.error('Error creating line items:', lineItemsError)
-          const { error: rollbackError } = await supabase
-            .from('recurring_invoices')
-            .delete()
-            .eq('id', recurringInvoice.id)
-          if (rollbackError) {
-            console.error('Failed to roll back recurring invoice after line-item insert failure:', rollbackError)
-          }
-          return { error: 'Failed to create line items' }
-        }
+    if (lineItemsError) {
+      console.error('Error creating line items:', lineItemsError)
+      const { error: rollbackError } = await supabase
+        .from('recurring_invoices')
+        .delete()
+        .eq('id', recurringInvoice.id)
+      if (rollbackError) {
+        console.error('Failed to roll back recurring invoice after line-item insert failure:', rollbackError)
       }
+      return { error: 'Failed to create line items' }
     }
 
     await logAuditEvent({
@@ -303,6 +311,12 @@ export async function updateRecurringInvoice(formData: FormData) {
       is_active: formData.get('is_active') === 'true'
     })
 
+    // Lines are checked before anything is written, so a bad line never empties the schedule.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
+    }
+
     const { id, ...updateData } = validatedData
     const { data: priorLineItems, error: priorLineItemsError } = await supabase
       .from('recurring_invoice_line_items')
@@ -342,33 +356,8 @@ export async function updateRecurringInvoice(formData: FormData) {
       return { error: 'Failed to update line items' }
     }
 
-    const lineItemsJson = formData.get('line_items')
-    if (lineItemsJson) {
-      let lineItems: InvoiceLineItemInput[]
-      try {
-        lineItems = JSON.parse(lineItemsJson as string)
-      } catch {
-        if (Array.isArray(priorLineItems) && priorLineItems.length > 0) {
-          const { error: restoreError } = await supabase
-            .from('recurring_invoice_line_items')
-            .insert(
-              priorLineItems.map((item: any) => ({
-                recurring_invoice_id: id,
-                catalog_item_id: item.catalog_item_id || null,
-                description: item.description,
-                quantity: item.quantity,
-                unit_price: item.unit_price,
-                discount_percentage: item.discount_percentage || 0,
-                vat_rate: item.vat_rate
-              }))
-            )
-          if (restoreError) {
-            console.error('Failed restoring prior recurring invoice line items after parse error:', restoreError)
-          }
-        }
-        return { error: 'Invalid line items payload' }
-      }
-
+    {
+      const lineItems = parsedLines.lineItems
       if (lineItems.length > 0) {
         const { error: lineItemsError } = await supabase
           .from('recurring_invoice_line_items')
@@ -529,19 +518,61 @@ export async function generateInvoiceFromRecurring(
       vat_rate: Number(item.vat_rate) || 0
     }))
 
-    // Use InvoiceService to create the invoice
-    const newInvoice = await InvoiceService.createInvoice({
-      vendor_id: recurringInvoice.vendor_id,
-      invoice_date: invoiceDateIso,
-      due_date: dueDateIso,
-      reference: recurringInvoice.reference,
-      invoice_discount_percentage: Number(recurringInvoice.invoice_discount_percentage) || 0,
-      notes: recurringInvoice.notes,
-      internal_notes: recurringInvoice.internal_notes,
-      line_items: lineItems
+    // The same claim the nightly cron takes for this schedule and date, so "Generate now" and the
+    // cron (or two clicks) can never both raise an invoice for the same date.
+    const admin = createAdminClient()
+    const claimKey = `cron:recurring-invoice:${recurringInvoiceId}:${invoiceDateIso}`
+    const claimHash = computeIdempotencyRequestHash({
+      recurring_invoice_id: recurringInvoiceId,
+      scheduled_invoice_date: invoiceDateIso
+    })
+    const claim = await claimIdempotencyKey(admin, claimKey, claimHash, 24 * 90)
+    if (claim.state === 'in_progress') {
+      return { error: 'This invoice is already being generated. Refresh in a moment.' }
+    }
+    if (claim.state === 'replay' || claim.state === 'conflict') {
+      return { error: `An invoice has already been generated for ${invoiceDateIso}. Refresh the page to see the schedule's next date.` }
+    }
+
+    let newInvoice: { id: string; invoice_number: string } & Record<string, unknown>
+    try {
+      // Use InvoiceService to create the invoice
+      newInvoice = await InvoiceService.createInvoice({
+        vendor_id: recurringInvoice.vendor_id,
+        invoice_date: invoiceDateIso,
+        due_date: dueDateIso,
+        reference: recurringInvoice.reference,
+        invoice_discount_percentage: Number(recurringInvoice.invoice_discount_percentage) || 0,
+        notes: recurringInvoice.notes,
+        internal_notes: recurringInvoice.internal_notes,
+        line_items: lineItems
+      })
+    } catch (createError) {
+      // Nothing was raised, so the date is free to try again.
+      await releaseIdempotencyClaim(admin, claimKey, claimHash).catch((releaseError: unknown) => {
+        console.error('Failed releasing recurring invoice claim:', releaseError)
+      })
+      throw createError
+    }
+
+    // From here an invoice exists for this date: the claim is kept whatever happens next.
+    await persistIdempotencyResponse(
+      admin,
+      claimKey,
+      claimHash,
+      {
+        state: 'processed',
+        source: 'generate_now',
+        recurring_invoice_id: recurringInvoiceId,
+        invoice_id: newInvoice.id,
+        invoice_number: newInvoice.invoice_number
+      },
+      24 * 90
+    ).catch((persistError: unknown) => {
+      console.error('Failed sealing recurring invoice claim:', persistError)
     })
 
-    // Update recurring invoice next date
+    // Update recurring invoice next date, only if nobody else has moved it on meanwhile.
     const nextDateIso = calculateNextInvoiceIsoDate(
       invoiceDateIso,
       recurringInvoice.frequency as RecurringFrequency
@@ -556,15 +587,16 @@ export async function generateInvoiceFromRecurring(
       })
       .eq('id', recurringInvoiceId)
       .eq('is_active', true)
+      .eq('next_invoice_date', invoiceDateIso)
       .select('id')
       .maybeSingle()
 
     if (recurringUpdateError) {
       console.error('Error updating recurring invoice schedule:', recurringUpdateError)
-      return { error: 'Failed to update recurring invoice schedule' }
+      return { error: `Invoice ${newInvoice.invoice_number} was created, but the schedule could not move to its next date (${nextDateIso}). Edit the schedule and set it by hand.` }
     }
     if (!recurringUpdate) {
-      return { error: 'Recurring invoice was changed before schedule update completed' }
+      return { error: `Invoice ${newInvoice.invoice_number} was created, but the schedule had been changed meanwhile so its next date was left alone. Check the schedule.` }
     }
 
     await logAuditEvent({
