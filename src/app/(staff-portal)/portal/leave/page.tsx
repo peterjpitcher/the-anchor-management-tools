@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Alert, Badge, Card, CardHeader, Empty, LinkButton, Stat, StatGrid } from '@/ds';
 import { StandalonePageHeader } from '@/components/shells/StandaloneShell';
 import { getLeaveRequests, getHolidayUsage } from '@/app/actions/leave';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { readRotaSettings } from '@/lib/rota/rota-settings';
 import type { LeaveRequest } from '@/app/actions/leave';
 import { CancelLeaveRequestButton } from './CancelLeaveRequestButton';
 import { formatHolidayYear, getHolidayYear } from '@/lib/leave/working-days';
@@ -50,7 +50,7 @@ export default async function MyLeavePage() {
     );
   }
 
-  const rotaSettings = await getRotaSettings();
+  const rotaSettings = await readRotaSettings();
   const holidayYear = getHolidayYear(getTodayIsoDate(), rotaSettings.holidayYearStartMonth, rotaSettings.holidayYearStartDay);
 
   const [requestsResult, usageResult] = await Promise.all([

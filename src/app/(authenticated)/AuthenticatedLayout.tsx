@@ -147,7 +147,7 @@ export default function AuthenticatedLayout({
   isSuperAdmin?: boolean;
 }) {
   return (
-    <PermissionProvider initialPermissions={initialPermissions}>
+    <PermissionProvider initialPermissions={initialPermissions} isSuperAdmin={isSuperAdmin}>
       <AuthenticatedLayoutContent
         user={user}
         fohEmployeeId={fohEmployeeId}

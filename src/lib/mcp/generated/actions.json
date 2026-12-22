@@ -4497,6 +4497,21 @@
   "readOnly": false
  },
  {
+  "name": "gdpr.previewGuestErasure",
+  "module": "gdpr",
+  "export": "previewGuestErasure",
+  "params": [
+   {
+    "name": "subjectIdentifier",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Read-only: what an erasure for this identifier would reach, so the screen can show the\nresolved guest and their record counts before anyone confirms. Super admins only, like the\nerasure itself. Changes nothing.",
+  "readOnly": true
+ },
+ {
   "name": "import-messages.importMissedMessages",
   "module": "import-messages",
   "export": "importMissedMessages",
@@ -6317,6 +6332,11 @@
     "name": "id",
     "type": "string",
     "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
+    "optional": false
    }
   ],
   "typeRefs": {},
@@ -6331,6 +6351,11 @@
    {
     "name": "id",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "isActive",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -6351,6 +6376,11 @@
    {
     "name": "flag",
     "type": "string",
+    "optional": false
+   },
+   {
+    "name": "enabled",
+    "type": "boolean",
     "optional": false
    }
   ],
@@ -10103,11 +10133,14 @@
   "params": [
    {
     "name": "{\n  field,\n  value,\n}",
-    "type": "{\n  field: 'sms_notifications' | 'email_notifications'\n  value: boolean\n}",
+    "type": "{\n  field: NotificationField\n  value: boolean\n}",
     "optional": false
    }
   ],
-  "typeRefs": {},
+  "typeRefs": {
+   "NotificationField": "type NotificationField = (typeof NOTIFICATION_FIELDS)[number]",
+   "NOTIFICATION_FIELDS": "const NOTIFICATION_FIELDS = ['sms_notifications', 'email_notifications'] as const"
+  },
   "doc": "",
   "readOnly": false
  },
@@ -12463,7 +12496,7 @@
   "export": "getRotaSettings",
   "params": [],
   "typeRefs": {},
-  "doc": "",
+  "doc": "The rota settings for the settings screen. Needs settings view or manage, because the result\ncarries the manager and accountant email addresses. Server code that needs the settings\n(rota, leave, payroll, the staff portal) reads them through `readRotaSettings` instead.",
   "readOnly": true
  },
  {

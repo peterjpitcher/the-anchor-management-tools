@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function BudgetsPage() {
   const canManage = await checkUserPermission('settings', 'manage');
-  if (!canManage) redirect('/');
+  if (!canManage) redirect('/unauthorized');
 
   const currentYear = new Date().getFullYear();
   const [result, deptResult] = await Promise.all([

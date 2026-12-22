@@ -556,7 +556,7 @@ export default function MenuIngredientsPage(): React.ReactElement {
               isActive={ingredient.is_active}
               entityName={ingredient.name}
               onToggle={async () => {
-                const result = await toggleIngredientActive(ingredient.id);
+                const result = await toggleIngredientActive(ingredient.id, !ingredient.is_active);
                 if (!result.error && result.data) {
                   updateIngredientLocally(ingredient.id, { is_active: result.data.is_active });
                 }

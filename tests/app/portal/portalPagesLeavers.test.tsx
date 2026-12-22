@@ -34,8 +34,8 @@ vi.mock('@/app/actions/leave', () => ({
   }),
   getHolidayUsage: vi.fn(),
 }))
-vi.mock('@/app/actions/rota-settings', () => ({
-  getRotaSettings: vi.fn(() => {
+vi.mock('@/lib/rota/rota-settings', () => ({
+  readRotaSettings: vi.fn(() => {
     throw new Error('the page went past the employee check')
   }),
 }))

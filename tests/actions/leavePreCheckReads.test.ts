@@ -13,7 +13,7 @@ vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }))
-vi.mock('@/app/actions/rota-settings', () => ({ getRotaSettings: vi.fn() }))
+vi.mock('@/lib/rota/rota-settings', () => ({ readRotaSettings: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/rota/email-templates', () => ({
   buildHolidaySubmittedEmailHtml: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('@/services/employee-reliability', () => ({
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { readRotaSettings } from '@/lib/rota/rota-settings'
 import { recordHolidayReliabilityEvents } from '@/services/employee-reliability'
 import {
   bookApprovedHoliday,
@@ -40,7 +40,7 @@ import {
 const mockedPermission = checkUserPermission as unknown as Mock
 const mockedCreateClient = createClient as unknown as Mock
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
-const mockedGetRotaSettings = getRotaSettings as unknown as Mock
+const mockedGetRotaSettings = readRotaSettings as unknown as Mock
 const mockedRecordHoliday = recordHolidayReliabilityEvents as unknown as Mock
 
 const EMPLOYEE_ID = '33333333-3333-3333-3333-333333333333'

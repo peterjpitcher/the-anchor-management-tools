@@ -11,7 +11,7 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import { z } from 'zod';
 import { logAuditEvent } from '@/app/actions/audit';
 import { sendRotaWeekEmails, sendRotaWeekChangeEmails, type DiffShiftRow } from '@/lib/rota/send-rota-emails';
-import { getRotaSettings } from '@/app/actions/rota-settings';
+import { readRotaSettings } from '@/lib/rota/rota-settings';
 import { sendEmail } from '@/lib/email/emailService';
 import { formatDate, formatDateInLondon, parseLondonDateTimeLocal } from '@/lib/dateUtils';
 import { hasPremium } from '@/lib/rota/pay-calculator';
@@ -1407,7 +1407,7 @@ export async function getRotaSummaryForWeek(
     checkUserPermission('payroll', 'view'),
     checkUserPermission('cashing_up', 'view'),
     checkUserPermission('cashing_up', 'edit'),
-    getRotaSettings(),
+    readRotaSettings(),
     getPayrollPeriodForDate(weekStart),
   ]);
 
