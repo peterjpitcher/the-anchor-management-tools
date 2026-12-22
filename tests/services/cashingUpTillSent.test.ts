@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   CashingUpService,
+  CASHUP_DELETE_DRAFT_ONLY_MESSAGE,
   TILL_SENT_CASHUP_DELETE_MESSAGE,
   TILL_SENT_CASHUP_MESSAGE,
   TILL_TAKEN_OVER_DELETE_MESSAGE,
@@ -34,7 +35,7 @@ function client(options: {
   deleted?: boolean
   rpcError?: { message: string } | null
 }) {
-  const calls = { rpc: vi.fn(), delete: vi.fn(), reads: [] as string[] }
+  const calls = { rpc: vi.fn(), delete: vi.fn(), reads: [] as string[], deleteFilters: [] as Array<[string, unknown]> }
   const readChain = {
     select: (columns: string) => {
       calls.reads.push(columns)
@@ -47,7 +48,10 @@ function client(options: {
     delete: () => {
       calls.delete()
       const del = {
-        eq: () => del,
+        eq: (column: string, value: unknown) => {
+          calls.deleteFilters.push([column, value])
+          return del
+        },
         neq: () => del,
         select: () => del,
         maybeSingle: async () => ({ data: options.deleted === false ? null : { id: 'session-1' }, error: null }),
@@ -207,6 +211,14 @@ describe('deleteSession on a till-sent cash-up', () => {
     const { supabase, calls } = client({ readError: { message: 'read failed' } })
     await expect(CashingUpService.deleteSession(supabase, 'session-1')).rejects.toEqual({ message: 'read failed' })
     expect(calls.delete).not.toHaveBeenCalled()
+  })
+})
+
+describe('deleteSession on a day past draft', () => {
+  it('deletes only a draft, and says to void any other day', async () => {
+    const { supabase, calls } = client({ source: { source: 'manual' }, deleted: false })
+    await expect(CashingUpService.deleteSession(supabase, 'session-1')).rejects.toThrow(CASHUP_DELETE_DRAFT_ONLY_MESSAGE)
+    expect(calls.deleteFilters).toContainEqual(['status', 'draft'])
   })
 })
 

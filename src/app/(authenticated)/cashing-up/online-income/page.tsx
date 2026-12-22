@@ -32,14 +32,12 @@ import {
 } from '@/lib/finance/online-income'
 import { resolveOnlineIncomeRange } from '@/lib/finance/online-income-range'
 import { formatDateInLondon } from '@/lib/dateUtils'
+import { formatCashupMoney } from '@/lib/cashing-up/format'
 
 export const dynamic = 'force-dynamic'
 
 const SUBTITLE = 'Online Income: deposits, tickets, hire payments and parking taken online'
 
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(value)
-}
 
 function formatDay(value: string | null): string {
   if (!value) return '-'
@@ -112,17 +110,17 @@ export default async function OnlineIncomePage({ searchParams }: PageProps) {
       ) : (
         <>
           <StatGrid columns={5}>
-            <Stat label="Taken online" value={formatCurrency(summary.total.gross)} hint={`${summary.total.count} payments`} />
-            <Stat label="Refunded" value={formatCurrency(summary.total.refunded)} />
-            <Stat label="Net" value={formatCurrency(summary.total.net)} />
+            <Stat label="Taken online" value={formatCashupMoney(summary.total.gross)} hint={`${summary.total.count} payments`} />
+            <Stat label="Refunded" value={formatCashupMoney(summary.total.refunded)} />
+            <Stat label="Net" value={formatCashupMoney(summary.total.net)} />
             <Stat
               label="Online booking income"
-              value={formatCurrency(summary.bookingMoneyNet)}
+              value={formatCashupMoney(summary.bookingMoneyNet)}
               hint="The P&L line: not in till sales"
             />
             <Stat
               label="PayPal fees"
-              value={formatCurrency(summary.total.paypalFees)}
+              value={formatCashupMoney(summary.total.paypalFees)}
               hint={summary.total.feesUnknown > 0 ? `Not recorded for ${summary.total.feesUnknown} older payments` : 'An expense'}
             />
           </StatGrid>
@@ -154,9 +152,9 @@ export default async function OnlineIncomePage({ searchParams }: PageProps) {
                       <TableRow key={line.source}>
                         <TableCell>{line.label}</TableCell>
                         <TableCell align="right">{line.totals.count}</TableCell>
-                        <TableCell align="right">{formatCurrency(line.totals.gross)}</TableCell>
-                        <TableCell align="right">{formatCurrency(line.totals.refunded)}</TableCell>
-                        <TableCell align="right">{formatCurrency(line.totals.net)}</TableCell>
+                        <TableCell align="right">{formatCashupMoney(line.totals.gross)}</TableCell>
+                        <TableCell align="right">{formatCashupMoney(line.totals.refunded)}</TableCell>
+                        <TableCell align="right">{formatCashupMoney(line.totals.net)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -182,7 +180,7 @@ export default async function OnlineIncomePage({ searchParams }: PageProps) {
                       <TableRow key={line.status}>
                         <TableCell>{line.label}</TableCell>
                         <TableCell align="right">{line.count}</TableCell>
-                        <TableCell align="right">{formatCurrency(line.net)}</TableCell>
+                        <TableCell align="right">{formatCashupMoney(line.net)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -220,10 +218,10 @@ export default async function OnlineIncomePage({ searchParams }: PageProps) {
                       </TableCell>
                       <TableCell>{row.reference ?? '-'}</TableCell>
                       <TableCell>{formatDay(row.visitDate)}</TableCell>
-                      <TableCell align="right">{formatCurrency(row.gross)}</TableCell>
-                      <TableCell align="right">{row.refunded > 0 ? formatCurrency(row.refunded) : '-'}</TableCell>
-                      <TableCell align="right">{formatCurrency(row.net)}</TableCell>
-                      <TableCell align="right">{row.paypalFee === null ? '-' : formatCurrency(row.paypalFee)}</TableCell>
+                      <TableCell align="right">{formatCashupMoney(row.gross)}</TableCell>
+                      <TableCell align="right">{row.refunded > 0 ? formatCashupMoney(row.refunded) : '-'}</TableCell>
+                      <TableCell align="right">{formatCashupMoney(row.net)}</TableCell>
+                      <TableCell align="right">{row.paypalFee === null ? '-' : formatCashupMoney(row.paypalFee)}</TableCell>
                       <TableCell>
                         <Badge tone={ONLINE_INCOME_STATUS_TONE[row.status] ?? 'neutral'} size="sm">{ONLINE_INCOME_STATUS_LABELS[row.status] ?? row.status}</Badge>
                       </TableCell>

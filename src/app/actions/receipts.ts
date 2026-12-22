@@ -218,7 +218,6 @@ function revalidateReceiptPaths(): void {
   revalidatePath('/receipts/vendors')
   revalidatePath('/receipts/monthly')
   revalidatePath('/receipts/bank-balance')
-  revalidatePath('/receipts/missing-expense')
   revalidatePath('/receipts/pnl')
   revalidateTag('dashboard', { expire: 0 })
 }
@@ -560,8 +559,13 @@ export async function previewReceiptRule(formData: FormData): Promise<{ success:
     return { success: false, error: 'Expense auto-tagging rules must use outgoing direction' }
   }
 
-  const preview = await queryPreviewReceiptRule(parsed.data)
-  return { success: true, preview }
+  try {
+    const preview = await queryPreviewReceiptRule(parsed.data)
+    return { success: true, preview }
+  } catch (error) {
+    console.error('Failed to preview a receipt rule:', error)
+    return { success: false, error: 'The preview could not be worked out. Please try again.' }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -736,7 +740,6 @@ export async function updateReceiptClassification(input: {
     })
     revalidatePath('/receipts')
     revalidatePath('/receipts/monthly')
-    revalidatePath('/receipts/missing-expense')
     revalidatePath('/receipts/vendors')
     revalidatePath('/receipts/pnl')
     revalidateTag('dashboard', { expire: 0 })

@@ -286,7 +286,7 @@ describe('OJ Projects billing reminders cron', () => {
     ]
     const email = { subject: message.subject, text: message.body.content }
 
-    expect(email.subject).toBe('[REMINDER] OJ Projects: finalise timesheets (billing on 2026-10-01)')
+    expect(email.subject).toBe('[REMINDER] OJ Projects: finalise timesheets (billing on Thursday 1 October 2026)')
     expect(email.text).toContain('Billing period: 2026-09-01 to 2026-09-30')
     expect(email.text).toContain(`Review and update entries here: ${APP_URL}/oj-projects`)
     expect(linksIn(email.text)).toEqual([`${APP_URL}/oj-projects`])

@@ -22,6 +22,8 @@ SUITES = [
     'tests/db/service-window-walk-ins.sql',
     # Event bookings with dining requests (create_event_booking_with_requests_v01).
     'tests/database/event-booking-dining-requests.sql',
+    # Finance / invoices RPC fixes: credit note VAT and numbering, line order, summary, quote update.
+    'tests/db/finance-invoices-rpc-fixes.sql',
 ]
 
 

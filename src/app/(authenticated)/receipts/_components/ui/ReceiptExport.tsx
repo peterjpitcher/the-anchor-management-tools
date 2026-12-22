@@ -3,6 +3,7 @@
 import { FormEvent, useState } from 'react'
 import { Button, Select, Card, CardBody, CardHeader, FormFooter, toast, Icon } from '@/ds'
 import { getLastCompletedQuarter } from '@/lib/receipts/export/default-period'
+import { zipListsEntry } from '@/lib/receipts/zip-entries'
 
 export function ReceiptExport({ canExport = false, bare = false }: { canExport?: boolean; bare?: boolean }) {
   const [isExporting, setIsExporting] = useState(false)
@@ -49,11 +50,17 @@ export function ReceiptExport({ canExport = false, bare = false }: { canExport?:
       link.remove()
       URL.revokeObjectURL(objectUrl)
 
+      // The header only counts files known to be missing before the pack started streaming. A
+      // download that failed later, or a missing expense image, is still listed in
+      // MISSING_FILES.txt, so the pack itself is checked for that file too.
       const missing = Number(response.headers.get('X-Receipts-Missing-Files') ?? 0)
+      const packListsMissingFiles = await zipListsEntry(blob, 'MISSING_FILES.txt')
       if (missing > 0) {
         toast.warning(
           `${missing} file${missing === 1 ? '' : 's'} could not be included. ${missing === 1 ? 'It is' : 'They are'} listed in MISSING_FILES.txt in the pack.`
         )
+      } else if (packListsMissingFiles) {
+        toast.warning('Some files could not be included. They are listed in MISSING_FILES.txt in the pack.')
       } else {
         toast.success('Export downloaded')
       }

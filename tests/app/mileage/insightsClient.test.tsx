@@ -18,6 +18,7 @@ describe('MileageInsightsClient', () => {
           bars: [],
           totals: { totalMiles: 0, totalAmountDue: 0, tripCount: 0 },
           byDestination: [],
+          barsByGranularity: { monthly: [], quarterly: [], annually: [], all: [] },
         }}
       />
     )
@@ -38,6 +39,7 @@ describe('MileageInsightsClient', () => {
             { destinationName: 'Booker Slough', totalMiles: 20, amountDue: 9, tripCount: 1 },
             { destinationName: 'Costco Watford', totalMiles: 118, amountDue: 53.1, tripCount: 5 },
           ],
+          barsByGranularity: { monthly: [], quarterly: [], annually: [], all: [] },
         }}
       />
     )
@@ -62,25 +64,27 @@ describe('MileageInsightsClient', () => {
     expect(destinationCells()).toEqual(['Booker Slough', 'Costco Watford'])
   })
 
-  it('shows a period that fails to load as a failure, not as the previous figures', async () => {
-    vi.mocked(getMileageInsights).mockResolvedValue({ success: false, error: 'Database unavailable' })
+  it('switches period from the bars it was given, without reading every trip again', () => {
+    const monthly = [
+      { label: 'Jan 2026', periodStart: '2026-01-01', totalMiles: 10, amountDue: 4.5 },
+      { label: 'Feb 2026', periodStart: '2026-02-01', totalMiles: 20, amountDue: 9 },
+    ]
+    const quarterly = [{ label: 'Q1 2026', periodStart: '2026-01-01', totalMiles: 30, amountDue: 13.5 }]
     render(
       <MileageInsightsClient
         initialData={{
-          bars: [],
-          totals: { totalMiles: 118, totalAmountDue: 53.1, tripCount: 5 },
-          byDestination: [{ destinationName: 'Costco Watford', totalMiles: 118, amountDue: 53.1, tripCount: 5 }],
+          bars: monthly,
+          totals: { totalMiles: 30, totalAmountDue: 13.5, tripCount: 2 },
+          byDestination: [{ destinationName: 'Costco Watford', totalMiles: 30, amountDue: 13.5, tripCount: 2 }],
+          barsByGranularity: { monthly, quarterly, annually: quarterly, all: monthly },
         }}
       />
     )
-    expect(screen.getByText('Costco Watford')).toBeInTheDocument()
 
     // The period switch is a header action, rendered in the desktop header and the phone nav row.
     fireEvent.click(screen.getAllByRole('radio', { name: 'Quarterly' })[0])
 
-    expect(await screen.findByText('Database unavailable')).toBeInTheDocument()
-    expect(screen.getByText("Couldn't load this period")).toBeInTheDocument()
-    expect(getMileageInsights).toHaveBeenCalledWith('quarterly')
-    expect(screen.queryByText('Costco Watford')).not.toBeInTheDocument()
+    expect(getMileageInsights).not.toHaveBeenCalled()
+    expect(screen.getByText('Costco Watford')).toBeInTheDocument()
   })
 })

@@ -16,6 +16,7 @@ import {
   signedAmountTextClass,
   signedAmountTone,
 } from '../../_shared/status-ui'
+import { formatCashupAmount } from '@/lib/cashing-up/format'
 
 interface WeeklyRow {
   session_date: string
@@ -34,8 +35,7 @@ interface Props {
   initialError?: string
 }
 
-const fmt = (num: number): string =>
-  num.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fmt = formatCashupAmount
 
 const amount = (value: number | string | null | undefined): number => {
   const parsed = Number(value ?? 0)

@@ -4,18 +4,22 @@ import { getDailyTargetAction } from '@/app/actions/cashing-up'
 import { getWeeklyDataAction } from '@/app/actions/cashing-up'
 import { getMissingCashupDatesAction } from '@/app/actions/missing-cashups'
 import { CashingUpService } from '@/services/cashing-up.service'
-import { getTodayIsoDate } from '@/lib/dateUtils'
+import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
+import { getDefaultSite } from '@/lib/cashing-up/default-site'
 import { getErrorMessage } from '@/lib/errors'
 import { Alert, PageLayout } from '@/ds'
 import { CASHING_UP_DAILY_SUBTITLE, cashingUpLayout } from '../_shared/nav'
 import { DailyClient } from './_components/DailyClient'
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export default async function DailyCashupPage(props: { searchParams: Promise<{ date?: string; siteId?: string; edit?: string }> }) {
   const searchParams = await props.searchParams
 
   const supabase = await createClient()
-  const { data: site } = await supabase.from('sites').select('id, name').limit(1).single()
-  const siteId = searchParams.siteId || site?.id
+  const site = await getDefaultSite(supabase)
+  const requestedSiteId = searchParams.siteId && UUID_PATTERN.test(searchParams.siteId) ? searchParams.siteId : undefined
+  const siteId = requestedSiteId || site?.id
   const siteName = site?.name || 'Default Site'
 
   const layoutProps = cashingUpLayout(CASHING_UP_DAILY_SUBTITLE)
@@ -31,7 +35,8 @@ export default async function DailyCashupPage(props: { searchParams: Promise<{ d
   }
 
   const todayIso = getTodayIsoDate()
-  const sessionDate = searchParams.date || todayIso
+  // A date that is not a real YYYY-MM-DD falls back to today rather than reaching the queries.
+  const sessionDate = searchParams.date && isValidIsoDate(searchParams.date) ? searchParams.date : todayIso
   const initialEditMode = searchParams.edit === '1' || searchParams.edit === 'true'
 
   // Calculate week start (Monday)

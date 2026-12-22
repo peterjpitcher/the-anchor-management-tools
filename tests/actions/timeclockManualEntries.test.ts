@@ -55,7 +55,7 @@ function fakeAdmin(setup: Setup): Captured {
       }
       return c
     }
-    for (const method of ['eq', 'neq', 'is', 'or', 'lt', 'gte', 'lte', 'order', 'limit']) c[method] = record(method)
+    for (const method of ['eq', 'neq', 'not', 'is', 'or', 'lt', 'gte', 'lte', 'order', 'limit']) c[method] = record(method)
     c.select = (cols?: string) => {
       if (action === 'select') columns = cols ?? ''
       return c

@@ -25097,6 +25097,12 @@ export type Database = {
         }[]
       }
       get_receipt_ai_usage: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_receipt_card_settlement_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          transaction_id: string
+        }[]
+      }
       get_receipt_detail_groups: {
         Args: {
           include_statuses?: string[]
@@ -26331,6 +26337,10 @@ export type Database = {
         }
         Returns: Json
       }
+      revise_oj_draft_invoice_transaction: {
+        Args: { p_invoice_data: Json; p_invoice_id: string; p_line_items: Json }
+        Returns: Json
+      }
       rota_shift_leave_dates: {
         Args: {
           p_end_time: string
@@ -26369,6 +26379,15 @@ export type Database = {
           p_token: string
         }
         Returns: Json
+      }
+      save_pl_values: {
+        Args: { p_entries: Json; p_table: string }
+        Returns: {
+          metric_key: string
+          new_value: number
+          old_value: number
+          timeframe: string
+        }[]
       }
       save_private_booking_charge_batch: {
         Args: {
@@ -26924,6 +26943,24 @@ export type Database = {
           p_user_id: string
         }
         Returns: Json
+      }
+      voucher_summary_groups: {
+        Args: { p_results_from: string; p_today: string }
+        Returns: {
+          age_0_30: number
+          age_181_plus: number
+          age_31_90: number
+          age_91_180: number
+          batch_id: string
+          expiring_soon: number
+          redeemed_this_month: number
+          results_handed_out: number
+          results_past_due: number
+          status: string
+          type_id: string
+          value_pence: number
+          voucher_count: number
+        }[]
       }
       voucher_till_issue_balance: {
         Args: {
