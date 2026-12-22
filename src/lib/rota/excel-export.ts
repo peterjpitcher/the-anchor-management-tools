@@ -36,7 +36,7 @@ export type PayrollRow = {
   premiumPay?: number | null;
   // Pay sticks to rota times. Optional so snapshots frozen before it still read.
   clockedHours?: number | null;   // clock-in to clock-out, before holding to the rota
-  payOutsideRota?: boolean;       // a manager agreed to pay clocked time outside the rota
+  payOutsideRota?: boolean;       // a manager approved the clock-in, so its clocked times are paid in full
   sessionReviewed?: boolean | null; // the clock-in has been checked by a manager
 };
 
