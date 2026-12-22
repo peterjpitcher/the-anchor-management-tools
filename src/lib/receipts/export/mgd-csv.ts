@@ -12,6 +12,7 @@ import {
   buildCsvBuffer,
 } from './csv-helpers'
 import { getCalendarQuarterMgdOverlap } from '@/lib/mgd/quarterMapping'
+import { mgdDutyForNetTake } from '@/lib/mgd/hmrcFormat'
 
 export interface MgdCollectionRow {
   id: string
@@ -78,7 +79,8 @@ export async function buildMgdCsv(
 
   const totalCollections = rows.length
   const totalNetTake = rows.reduce((sum, c) => sum + Number(c.net_take), 0)
-  const totalMgd = rows.reduce((sum, c) => sum + Number(c.mgd_amount), 0)
+  // Duty on the period total, as on the HMRC return, not the sum of each collection's rounded duty.
+  const totalMgd = mgdDutyForNetTake(totalNetTake)
   const totalVatOnSupplier = rows.reduce((sum, c) => sum + Number(c.vat_on_supplier), 0)
 
   const periodLabel = mgdPeriodLongLabel(periodStart, periodEnd)
