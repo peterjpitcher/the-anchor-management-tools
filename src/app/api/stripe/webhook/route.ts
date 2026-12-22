@@ -15,6 +15,7 @@ import {
   sendTableBookingConfirmedAfterDepositSmsIfAllowed,
 } from '@/lib/table-bookings/bookings'
 import { settleWrite } from '@/lib/supabase/settle-write'
+import { syncTillBillPaymentRefundsFromStripe } from '@/lib/till/bill-payments-service'
 
 export const runtime = 'nodejs'
 
@@ -339,6 +340,12 @@ async function handleChargeRefunded(
 ): Promise<void> {
   const paymentIntentId = typeof charge?.payment_intent === 'string' ? charge.payment_intent : null
   if (!paymentIntentId) {
+    return
+  }
+
+  // A till bill payment (A18) refunded in the Stripe dashboard: record it on the till ledger, which
+  // is kept apart from `payments`. Nothing else here applies to those intents.
+  if (await syncTillBillPaymentRefundsFromStripe(supabase, paymentIntentId, charge?.refunds)) {
     return
   }
 

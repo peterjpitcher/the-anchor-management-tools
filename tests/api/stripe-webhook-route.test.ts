@@ -23,10 +23,16 @@ vi.mock('@/lib/api/idempotency', () => ({
   releaseIdempotencyClaim: vi.fn(),
 }))
 
-vi.mock('@/lib/payments/stripe', () => ({
-  createStripeRefund: vi.fn(),
-  verifyStripeWebhookSignature: vi.fn(),
-}))
+vi.mock('@/lib/payments/stripe', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/payments/stripe')>()
+  return {
+    createStripeRefund: vi.fn(),
+    verifyStripeWebhookSignature: vi.fn(),
+    // The till's dashboard refund sync reads refunds off the charge; it never calls Stripe here.
+    readStripeListedRefund: actual.readStripeListedRefund,
+    listStripeRefundsForPaymentIntent: vi.fn().mockResolvedValue([]),
+  }
+})
 
 vi.mock('@/lib/analytics/events', () => ({
   recordAnalyticsEvent: vi.fn(),
@@ -58,6 +64,7 @@ import { recordAnalyticsEvent } from '@/lib/analytics/events'
 import { logger } from '@/lib/logger'
 import { POST } from '@/app/api/stripe/webhook/route'
 import { schemaCheckedTable } from '../helpers/schemaCheckedTable'
+import { createFakeDb } from '../helpers/fakeSupabaseDb'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -506,6 +513,8 @@ describe('Stripe webhook route', () => {
         { id: 'pay-1', table_booking_id: 'tb-1', stripe_payment_intent_id: 'pi_refund_1', status: 'succeeded' },
       ])
       const tableBookings = schemaCheckedTable('table_bookings', [{ id: 'tb-1', customer_id: 'cust-1' }])
+      // The till's phone payments are checked first; this intent is not one of them.
+      const tillBillPayments = schemaCheckedTable('till_bill_payments', [])
       const webhookLogInsert = vi.fn().mockResolvedValue({ error: null })
 
       ;(createAdminClient as unknown as Mock).mockReturnValue({
@@ -513,6 +522,7 @@ describe('Stripe webhook route', () => {
           if (table === 'webhook_logs') return { insert: webhookLogInsert }
           if (table === 'payments') return payments.query()
           if (table === 'table_bookings') return tableBookings.query()
+          if (table === 'till_bill_payments') return tillBillPayments.query()
           throw new Error(`Unexpected table: ${table}`)
         }),
         rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
@@ -560,6 +570,46 @@ describe('Stripe webhook route', () => {
         expect.anything(),
         expect.objectContaining({ customerId: 'cust-1', eventType: 'payment_partially_refunded' }),
       )
+    })
+
+    // A till phone payment (A18) refunded in the Stripe dashboard goes to the till ledger, and
+    // nothing in payments is touched (cross-app review, 19 December 2026).
+    it('records a dashboard refund of a till phone payment on the till ledger, not on payments', async () => {
+      const fake = createFakeDb({
+        till_bill_payments: [
+          {
+            id: 'bp-1',
+            till_online_payment_id: '11111111-1111-4111-8111-111111111111',
+            label: 'Order 3',
+            stripe_payment_intent_id: 'pi_till_1',
+            stripe_charge_id: 'ch_till_1',
+            amount_pence: 1500,
+            currency: 'GBP',
+            state: 'completed',
+            refunded_pence: 0,
+            fee_pence: 20,
+            problem: null,
+          },
+        ],
+        till_bill_payment_refunds: [],
+        webhook_logs: [],
+      })
+      const payments = schemaCheckedTable('payments', [])
+      ;(createAdminClient as unknown as Mock).mockReturnValue({
+        from: vi.fn((table: string) => (table === 'payments' ? payments.query() : fake.client.from(table))),
+        rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+      })
+
+      const res = await deliverRefund({
+        payment_intent: 'pi_till_1',
+        refunded: true,
+        refunds: { data: [{ id: 're_dash_1', status: 'succeeded', amount: 1500, metadata: {} }] },
+      })
+
+      expect(res.status).toBe(200)
+      expect(payments.log).toEqual([])
+      expect(fake.rows('till_bill_payment_refunds')).toHaveLength(1)
+      expect(fake.rows('till_bill_payments')[0]).toMatchObject({ state: 'refunded', refunded_pence: 1500 })
     })
 
     // The analytics event is best effort. The payment status is the part that must be saved.
