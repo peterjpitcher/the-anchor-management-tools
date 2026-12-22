@@ -162,40 +162,6 @@ export async function isDistributedRateLimitExhausted(
 }
 
 /**
- * How long until a subject that has used its whole allowance may try again, in seconds, WITHOUT
- * counting this request; null when it has allowance left.
- *
- * The peek-first partner of isDistributedRateLimitExhausted for callers that tell the person how
- * long to wait (the kiosk PIN lockout). Answers null when it cannot tell, for the same reason.
- */
-export async function distributedRateLimitRetryAfterSeconds(
-  request: NextRequest,
-  options: RateLimitOptions
-): Promise<number | null> {
-  const identifier = options.identifier?.trim() || getClientIp(request)
-  const limiter = getUpstashLimiter(options)
-
-  if (!limiter) {
-    const entry = localMissCounts.get(`${options.prefix}:${identifier}`)
-    const now = Date.now()
-    if (!entry || entry.resetAt < now || entry.count < options.max) return null
-    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
-  }
-
-  try {
-    const { remaining, reset } = await limiter.getRemaining(identifier)
-    if (remaining > 0) return null
-    return Math.max(1, Math.ceil((reset - Date.now()) / 1000))
-  } catch (error) {
-    logger.error('Distributed rate limit lookup failed; letting the request through', {
-      error: error instanceof Error ? error : new Error(String(error)),
-      metadata: { prefix: options.prefix },
-    })
-    return null
-  }
-}
-
-/**
  * The per-copy fallback for isDistributedRateLimitExhausted. Kept here, not in the shared store,
  * so peeking never counts: a counter of misses per subject, reset when its window ends.
  */

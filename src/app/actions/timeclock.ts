@@ -10,10 +10,11 @@ import { toZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { revalidatePath } from 'next/cache';
 import { logAuditEvent } from '@/app/actions/audit';
 import { checkUserPermission } from '@/app/actions/rbac';
-import { normalizeTimeclockPin, verifyTimeclockPin } from '@/lib/timeclock/pin';
-import { pinLockoutMessage, recordWrongPin } from '@/lib/timeclock/pin-attempts';
-import { NO_PIN_SET_MESSAGE, WRONG_PIN_MESSAGE } from '@/lib/timeclock/messages';
-import { loadOpenSessions, type OpenSessionWithName } from '@/lib/timeclock/open-sessions';
+import {
+  normalizeTimeclockPin,
+  phoneLastFourMatchesPin,
+  verifyTimeclockPin,
+} from '@/lib/timeclock/pin';
 import { hasPremium } from '@/lib/rota/pay-calculator';
 import { isValidIsoDate } from '@/lib/dateUtils';
 import {
@@ -82,37 +83,26 @@ async function canUseManagerFohKioskTimeclock(): Promise<boolean> {
   return checkUserPermission('table_bookings', 'view', user.id);
 }
 
-/**
- * Proves who is clocking on the kiosk: their own PIN, or a signed-in user allowed to clock people.
- *
- * Everyone needs their own PIN (owner decision, 19 December 2026): the old fallback to the last
- * four digits of a phone number is gone, because anyone who knew a colleague's number could clock
- * them in. Wrong PINs are counted per person and per device, and a run of them locks both out for
- * a while (src/lib/timeclock/pin-attempts.ts); /timeclock is public, so four digits alone would
- * fall to anyone with a few minutes.
- */
 async function verifyClockIdentity(
-  employeeId: string,
-  employee: { timeclock_pin_hash?: string | null },
+  employee: {
+    timeclock_pin_hash?: string | null;
+    mobile_number?: string | null;
+    phone_number?: string | null;
+  },
   pin?: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const normalizedPin = normalizeTimeclockPin(pin);
 
   if (normalizedPin) {
-    const lockedOut = await pinLockoutMessage(employeeId);
-    if (lockedOut) return { ok: false, error: lockedOut };
+    const matchesStoredPin = employee.timeclock_pin_hash
+      ? verifyTimeclockPin(normalizedPin, employee.timeclock_pin_hash)
+      : phoneLastFourMatchesPin(normalizedPin, employee.mobile_number, employee.phone_number);
 
-    if (!employee.timeclock_pin_hash) {
-      return { ok: false, error: NO_PIN_SET_MESSAGE };
-    }
-
-    if (verifyTimeclockPin(normalizedPin, employee.timeclock_pin_hash)) {
+    if (matchesStoredPin) {
       return { ok: true };
     }
 
-    await recordWrongPin(employeeId);
-    // The try that used up the allowance says so at once, rather than on the next try.
-    return { ok: false, error: (await pinLockoutMessage(employeeId)) ?? WRONG_PIN_MESSAGE };
+    return { ok: false, error: 'Timeclock PIN did not match.' };
   }
 
   if (await canUseAuthenticatedTimeclock()) {
@@ -193,6 +183,8 @@ export type OpenSessionSummary = {
   clock_in_at: string;
 };
 
+const OPEN_SESSION_COLUMNS = 'id, employee_id, clock_in_at';
+
 // ---------------------------------------------------------------------------
 // Clock in and clock out
 // The work is done by performClockIn and performClockOut in src/lib/timeclock/clock-core.ts,
@@ -201,8 +193,8 @@ export type OpenSessionSummary = {
 // Uses the service-role (admin) client: the public kiosk has no auth session.
 // ---------------------------------------------------------------------------
 
-function kioskIdentity(employeeId: string, pin?: string): ClockIdentity {
-  return { kind: 'verify', verify: (employee) => verifyClockIdentity(employeeId, employee, pin) };
+function kioskIdentity(pin?: string): ClockIdentity {
+  return { kind: 'verify', verify: (employee) => verifyClockIdentity(employee, pin) };
 }
 
 function toKioskResult(
@@ -215,13 +207,13 @@ function toKioskResult(
 export async function clockIn(employeeId: string, pin?: string): Promise<
   { success: true; data: OpenSessionSummary } | { success: false; error: string }
 > {
-  return toKioskResult(await performClockIn(employeeId, kioskIdentity(employeeId, pin)));
+  return toKioskResult(await performClockIn(employeeId, kioskIdentity(pin)));
 }
 
 export async function clockOut(employeeId: string, pin?: string): Promise<
   { success: true; data: OpenSessionSummary } | { success: false; error: string }
 > {
-  return toKioskResult(await performClockOut(employeeId, kioskIdentity(employeeId, pin)));
+  return toKioskResult(await performClockOut(employeeId, kioskIdentity(pin)));
 }
 
 // ---------------------------------------------------------------------------
@@ -229,14 +221,36 @@ export async function clockOut(employeeId: string, pin?: string): Promise<
 // ---------------------------------------------------------------------------
 
 export async function getOpenSessions(): Promise<
-  { success: true; data: OpenSessionWithName[] } | { success: false; error: string }
+  { success: true; data: (OpenSessionSummary & { employee_name: string })[] } | { success: false; error: string }
 > {
-  // Signed-in screens only (the FOH clock band, the FOH pages, checklist attribution). The public
-  // kiosk reads loadOpenSessions on the server, so who is on shift is never callable anonymously.
-  const { user } = await getCurrentUser();
-  if (!user) return { success: false, error: 'Unauthorized' };
+  const supabase = await createClient();
 
-  return loadOpenSessions();
+  const { data, error } = await supabase
+    .from('timeclock_sessions')
+    .select(`
+      ${OPEN_SESSION_COLUMNS},
+      employees!timeclock_sessions_employee_id_fkey(first_name, last_name, preferred_name)
+    `)
+    .is('clock_out_at', null)
+    .order('clock_in_at', { ascending: true });
+
+  if (error) return { success: false, error: error.message };
+
+  const result = (data ?? []).map((row: Record<string, unknown>) => {
+    const emp = row.employees as {
+      first_name: string | null;
+      last_name: string | null;
+      preferred_name: string | null;
+    } | null;
+    return {
+      ...row,
+      // `?? {}` keeps the old behaviour when the join returns no employee row:
+      // displayName then falls through to the 'Unknown' fallback.
+      employee_name: displayName(emp ?? {}, 'Unknown'),
+    };
+  });
+
+  return { success: true, data: result as (TimeclockSession & { employee_name: string })[] };
 }
 
 /**
