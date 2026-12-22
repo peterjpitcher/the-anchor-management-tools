@@ -58,6 +58,8 @@ const mockedPermission = checkUserPermission as unknown as Mock
 const mockedSendEmail = sendEmail as unknown as Mock
 const mockedAudit = logAuditEvent as unknown as Mock
 
+const CUSTOMER_ID = '6f1c2b9e-4d3a-4b8e-9c1f-2a3b4c5d6e7f'
+
 describe('sendCustomerEmail', () => {
   beforeEach(() => {
     mockedPermission.mockReset()
@@ -75,7 +77,7 @@ describe('sendCustomerEmail', () => {
     mockedPermission.mockResolvedValue(true)
     mockedSendEmail.mockResolvedValue({ success: true, messageId: 'msg-1' })
 
-    const result = await sendCustomerEmail('cust-1', '  Hello there  ', '  Body text  ')
+    const result = await sendCustomerEmail(CUSTOMER_ID, '  Hello there  ', '  Body text  ')
 
     expect(result).toEqual({ success: true })
     expect(mockedSendEmail).toHaveBeenCalledTimes(1)
@@ -84,12 +86,12 @@ describe('sendCustomerEmail', () => {
         to: 'customer@example.com',
         subject: 'Hello there',
         text: 'Body text',
-        customerId: 'cust-1',
+        customerId: CUSTOMER_ID,
         commType: 'customer_direct',
       }),
     )
     expect(mockedAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ operation_type: 'send', operation_status: 'success', resource_id: 'cust-1' }),
+      expect.objectContaining({ operation_type: 'send', operation_status: 'success', resource_id: CUSTOMER_ID }),
     )
   })
 
@@ -97,7 +99,7 @@ describe('sendCustomerEmail', () => {
     mockedPermission.mockResolvedValue(true)
     customerLookup.data = { email: null, first_name: 'Jane', last_name: 'Doe' }
 
-    const result = await sendCustomerEmail('cust-1', 'Hello', 'Body')
+    const result = await sendCustomerEmail(CUSTOMER_ID, 'Hello', 'Body')
 
     expect(result).toEqual({ error: 'This customer has no email address on file' })
     expect(mockedSendEmail).not.toHaveBeenCalled()
@@ -106,7 +108,7 @@ describe('sendCustomerEmail', () => {
   it('should return an error and not send when the user lacks messaging permissions', async () => {
     mockedPermission.mockResolvedValue(false)
 
-    const result = await sendCustomerEmail('cust-1', 'Hello', 'Body')
+    const result = await sendCustomerEmail(CUSTOMER_ID, 'Hello', 'Body')
 
     expect(result).toEqual({ error: 'Insufficient permissions' })
     expect(mockedSendEmail).not.toHaveBeenCalled()
@@ -117,11 +119,31 @@ describe('sendCustomerEmail', () => {
     mockedPermission.mockResolvedValue(true)
     mockedSendEmail.mockResolvedValue({ success: false, error: 'Recipient email address is suppressed' })
 
-    const result = await sendCustomerEmail('cust-1', 'Hello', 'Body')
+    const result = await sendCustomerEmail(CUSTOMER_ID, 'Hello', 'Body')
 
     expect(result).toEqual({ error: 'Recipient email address is suppressed' })
     expect(mockedAudit).toHaveBeenCalledWith(
       expect.objectContaining({ operation_type: 'send', operation_status: 'failure' }),
     )
+  })
+
+  it('refuses an over-long subject or body before sending', async () => {
+    mockedPermission.mockResolvedValue(true)
+
+    const longSubject = await sendCustomerEmail(CUSTOMER_ID, 'x'.repeat(201), 'Body')
+    const longBody = await sendCustomerEmail(CUSTOMER_ID, 'Hello', 'x'.repeat(10_001))
+
+    expect(longSubject).toEqual({ error: 'Subject must be 200 characters or fewer' })
+    expect(longBody).toEqual({ error: 'Message must be 10,000 characters or fewer' })
+    expect(mockedSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses a customer id that is not a uuid', async () => {
+    mockedPermission.mockResolvedValue(true)
+
+    const result = await sendCustomerEmail('not-a-uuid', 'Hello', 'Body')
+
+    expect(result).toEqual({ error: 'Customer not found' })
+    expect(mockedSendEmail).not.toHaveBeenCalled()
   })
 })

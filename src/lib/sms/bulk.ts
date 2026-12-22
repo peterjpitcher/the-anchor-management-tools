@@ -55,6 +55,53 @@ function normalizeNonNegativeInt(value: number | undefined, fallback: number, ma
 
 export { getSmartFirstName,  } from '@/lib/sms/name-utils'
 
+/** The customer columns the marketing SMS eligibility check reads. */
+export interface MarketingSmsEligibilityFields {
+  mobile_number?: string | null
+  mobile_e164?: string | null
+  sms_opt_in?: boolean | null
+  marketing_sms_opt_in?: boolean | null
+  marketing_sms_opted_out_at?: string | null
+  sms_status?: string | null
+}
+
+/** The columns to select so `getMarketingSmsIneligibleReason` has everything it reads. */
+export const MARKETING_SMS_ELIGIBILITY_COLUMNS =
+  'mobile_number, mobile_e164, sms_opt_in, marketing_sms_opt_in, marketing_sms_opted_out_at, sms_status'
+
+export type MarketingSmsIneligibleReason =
+  | 'no_mobile'
+  | 'no_sms_opt_in'
+  | 'no_marketing_sms_opt_in'
+  | 'marketing_sms_refused'
+  | 'sms_status_blocked'
+
+/**
+ * The one rule for who may receive a marketing (bulk) SMS. sendBulkSms applies it at send
+ * time, and any screen that previews a marketing audience must apply the same rule, so the
+ * count staff approve is the number of people who will actually be texted. Returns null when
+ * the customer is eligible.
+ */
+export function getMarketingSmsIneligibleReason(
+  customer: MarketingSmsEligibilityFields
+): MarketingSmsIneligibleReason | null {
+  const recipient = customer.mobile_e164?.trim() || customer.mobile_number?.trim()
+  if (!recipient) return 'no_mobile'
+  if (customer.sms_opt_in !== true) return 'no_sms_opt_in'
+  if (customer.marketing_sms_opt_in !== true) return 'no_marketing_sms_opt_in'
+  // A recorded refusal (NOEVENTS, NOPROMO, a written request) wins even if the opt-in flag
+  // was switched back on by mistake.
+  if (customer.marketing_sms_opted_out_at) return 'marketing_sms_refused'
+  // sms_status is nullable on older rows; only an explicit non-active value blocks.
+  const smsStatus = customer.sms_status ?? null
+  if (smsStatus !== null && smsStatus !== 'active') return 'sms_status_blocked'
+  return null
+}
+
+export function isEligibleForMarketingSms(customer: MarketingSmsEligibilityFields): boolean {
+  return getMarketingSmsIneligibleReason(customer) === null
+}
+
 function applySmartVariables(
   base: string,
   customer: { first_name: string; last_name: string | null },
@@ -248,40 +295,13 @@ export async function sendBulkSms(request: BulkSmsRequest): Promise<BulkSmsResul
     }
 
     const validCustomers = customers.filter(customer => {
-      const recipient =
-        typeof customer.mobile_e164 === 'string' && customer.mobile_e164.trim().length > 0
-          ? customer.mobile_e164
-          : typeof customer.mobile_number === 'string' && customer.mobile_number.trim().length > 0
-            ? customer.mobile_number
-            : null
-
-      if (!recipient) {
-        logger.debug('Skipping customer with no mobile number', { metadata: { customerId: customer.id } })
-        return false
-      }
-      if (customer.sms_opt_in !== true) {
-        logger.debug('Skipping customer without SMS opt-in', { metadata: { customerId: customer.id } })
-        return false
-      }
-      if (customer.marketing_sms_opt_in !== true) {
-        logger.debug('Skipping customer without marketing SMS opt-in', { metadata: { customerId: customer.id } })
-        return false
-      }
-      // A recorded refusal (NOEVENTS, NOPROMO, a written request) wins even if the opt-in flag
-      // was switched back on by mistake.
-      if (customer.marketing_sms_opted_out_at) {
-        logger.debug('Skipping customer who refused marketing SMS', { metadata: { customerId: customer.id } })
-        return false
-      }
-
-      const smsStatus = (customer.sms_status ?? null) as string | null
-      if (smsStatus !== null && smsStatus !== 'active') {
-        logger.debug('Skipping customer with blocked sms_status', {
-          metadata: { customerId: customer.id, smsStatus },
+      const reason = getMarketingSmsIneligibleReason(customer)
+      if (reason) {
+        logger.debug('Skipping customer not eligible for marketing SMS', {
+          metadata: { customerId: customer.id, reason, smsStatus: customer.sms_status ?? null },
         })
         return false
       }
-
       return true
     })
 
