@@ -15,6 +15,11 @@ import { NextRequest } from 'next/server'
 import { createFakeSupabase, type FakeSupabase } from '../helpers/fakeSupabase'
 
 vi.mock('@/lib/foh/api-auth', () => ({ requireFohPermission: vi.fn() }))
+// The route also reads through the admin client (day load, repeating events, allergy flags,
+// private hires). Left real, those reads go out over the network to whatever Supabase URL the
+// environment names, and CI's placeholder host can take longer than the test timeout to fail.
+// They read the same fake database instead.
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => db }))
 
 import { requireFohPermission } from '@/lib/foh/api-auth'
 import { GET as getSchedule } from '@/app/api/foh/schedule/route'
@@ -74,7 +79,14 @@ function seed(tables: Record<string, Row[]> = {}) {
   })
   // business_hours_for_date: the one weekly row in force, as a set.
   db.rpc = vi.fn((fn: string) =>
-    Promise.resolve(fn === 'business_hours_for_date' ? { data: [WEEKLY], error: null } : { data: null, error: { message: `unexpected rpc ${fn}` } }),
+    Promise.resolve(
+      fn === 'business_hours_for_date'
+        ? { data: [WEEKLY], error: null }
+        : // Kitchen covers and private hire blocks: none on these days.
+          fn === 'kitchen_food_loads' || fn === 'private_hire_table_blocks'
+          ? { data: [], error: null }
+          : { data: null, error: { message: `unexpected rpc ${fn}` } },
+    ),
   )
   vi.mocked(requireFohPermission).mockResolvedValue({ ok: true, userId: 'user-1', supabase: db } as never)
 }

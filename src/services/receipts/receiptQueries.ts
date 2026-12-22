@@ -9,6 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { summarizeReceiptVendorCostReview } from '@/lib/openai'
 import { getRuleMatch } from '@/lib/receipts/rule-matching'
+import { canAutomationChangeStatus, canRuleWriteField } from '@/lib/receipts/field-protection'
 import { recordAIUsage } from '@/lib/receipts/ai-classification'
 import { buildDailyBankBalanceSeries, type BankBalanceRow } from '@/lib/receipts/bank-balance'
 import type { ReceiptRule, ReceiptTransaction } from '@/types/database'
@@ -575,6 +576,19 @@ async function loadVendorGroupTotals(
   }
 }
 
+/**
+ * The payment columns the workspace screen reads. Audit columns (who marked it, rule ids, update
+ * times), import bookkeeping (batch, dedupe hash, card account, merchant details) and AI keywords
+ * are left out: nothing on the screen shows them, and they made every page heavier.
+ */
+const WORKSPACE_TRANSACTION_COLUMNS =
+  'id, transaction_date, details, transaction_type, amount_in, amount_out, amount_total, balance, source_type, card_member, status, receipt_required, marked_method, rule_applied_id, auto_completed_reason, completed_reason, vendor_id, vendor_name, vendor_source, expense_category, no_category_applies, expense_category_source, notes, created_at, updated_at'
+const WORKSPACE_FILE_COLUMNS =
+  'id, transaction_id, storage_path, file_name, mime_type, file_size_bytes, content_hash, uploaded_at, source, invoice_id'
+
+// The workspace names its columns rather than `*`, so a wide column added to the table later is
+// not shipped with every page. The count stays exact: the pager shows "page x of y" over a filtered
+// set of a few thousand rows at most, which counts quickly on the indexed filters.
 export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters = {}): Promise<ReceiptWorkspaceData> {
   const supabase = createAdminClient()
 
@@ -606,7 +620,10 @@ export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters
   let baseQuery: any = applyWorkspaceFilters(
     supabase
       .from('receipt_transactions')
-      .select('*, receipt_files(*), receipt_rules!receipt_transactions_rule_applied_id_fkey(id,name)', { count: 'exact' }),
+      .select(
+        `${WORKSPACE_TRANSACTION_COLUMNS}, receipt_files(${WORKSPACE_FILE_COLUMNS}), receipt_rules!receipt_transactions_rule_applied_id_fkey(id,name)`,
+        { count: 'exact' }
+      ),
     filters,
     monthRange,
     lockDate
@@ -723,13 +740,15 @@ export async function queryReceiptWorkspaceData(filters: ReceiptWorkspaceFilters
       : Promise.resolve(null),
   ])
 
-  const shapedTransactions = (transactions ?? []).map((tx: any) => ({
+  // The embedded rows are reshaped into `files` and `autoRule`, and not sent a second time.
+  const shapedTransactions = (transactions ?? []).map(({ receipt_files: _files, receipt_rules: _rules, ...tx }: any) => ({
     ...tx,
-    files: ((tx.receipt_files ?? []) as Array<{ content_hash: string | null; source?: string | null }>).map((file) => ({
+    files: ((_files ?? []) as Array<{ content_hash: string | null; source?: string | null }>).map((file) => ({
       ...file,
       shared_with: file.content_hash && file.source !== 'invoice' ? sharedFileCounts.get(file.content_hash) ?? 0 : 0,
     })),
-    autoRule: tx.receipt_rules?.[0] ?? null,
+    // A to-one embed comes back as an object; older mocks and callers used a one-row array.
+    autoRule: (Array.isArray(_rules) ? _rules[0] : _rules) ?? null,
     ...describeAiAttempts(tx, attemptsByTransaction.get(String(tx.id)) ?? []),
   }))
 
@@ -1048,30 +1067,53 @@ export async function queryReceiptTransactionHistory(transactionId: string): Pro
 // getReceiptBankBalanceHistory
 // ---------------------------------------------------------------------------
 
+const BANK_BALANCE_PAGE_CONCURRENCY = 4
+
 export async function queryReceiptBankBalanceHistory(): Promise<ReceiptBankBalanceHistory> {
   const supabase = createAdminClient()
-  const rows: BankBalanceRow[] = []
-
-  for (let from = 0; ; from += RECEIPT_HISTORY_PAGE_SIZE) {
-    const { data, error } = await supabase
+  const balanceRows = () =>
+    supabase
       .from('receipt_transactions')
-      .select('id, transaction_date, amount_in, amount_out, balance')
+      .select('id, transaction_date, amount_in, amount_out, balance', { count: 'exact' })
       .eq('source_type', 'bank')
       .not('balance', 'is', null)
+
+  const readPage = async (pageIndex: number): Promise<{ rows: BankBalanceRow[]; count: number | null }> => {
+    const from = pageIndex * RECEIPT_HISTORY_PAGE_SIZE
+    const { data, error, count } = await balanceRows()
       .order('transaction_date', { ascending: true })
       .order('id', { ascending: true })
       .range(from, from + RECEIPT_HISTORY_PAGE_SIZE - 1)
-
     if (error) {
       console.error('Failed to load bank balance history', error)
       throw error
     }
-
-    const pageRows = (data ?? []) as BankBalanceRow[]
-    rows.push(...pageRows)
-    if (pageRows.length < RECEIPT_HISTORY_PAGE_SIZE) break
+    return { rows: (data ?? []) as BankBalanceRow[], count: count ?? null }
   }
 
+  // The first page also says how many rows there are, so the rest are read side by side rather
+  // than one after another (every bank row since 2019 is about a dozen pages).
+  const first = await readPage(0)
+  const pages: BankBalanceRow[][] = [first.rows]
+  const knownPages = first.count === null ? 1 : Math.max(1, Math.ceil(first.count / RECEIPT_HISTORY_PAGE_SIZE))
+
+  for (let start = 1; start < knownPages; start += BANK_BALANCE_PAGE_CONCURRENCY) {
+    const indexes = Array.from(
+      { length: Math.min(BANK_BALANCE_PAGE_CONCURRENCY, knownPages - start) },
+      (_, offset) => start + offset
+    )
+    const batch = await Promise.all(indexes.map((index) => readPage(index)))
+    pages.push(...batch.map((page) => page.rows))
+  }
+
+  // Rows imported since the count are picked up one page at a time, as before.
+  let nextPage = pages.length
+  while ((pages.at(-1)?.length ?? 0) === RECEIPT_HISTORY_PAGE_SIZE) {
+    pages.push((await readPage(nextPage)).rows)
+    nextPage += 1
+  }
+
+  const rows = pages.flat()
   return {
     points: buildDailyBankBalanceSeries(rows),
     sourceRowCount: rows.length,
@@ -2107,8 +2149,25 @@ function readAiUsage(data: unknown): AIUsageBreakdown {
 
 type RulePreviewTransactionRow = Pick<
   ReceiptTransaction,
-  'id' | 'details' | 'transaction_type' | 'amount_in' | 'amount_out' | 'status' | 'vendor_name' | 'expense_category'
->
+  | 'id'
+  | 'transaction_date'
+  | 'details'
+  | 'transaction_type'
+  | 'amount_in'
+  | 'amount_out'
+  | 'status'
+  | 'marked_method'
+  | 'vendor_name'
+  | 'vendor_source'
+  | 'expense_category'
+  | 'expense_category_source'
+> & { no_category_applies?: boolean | null }
+
+/**
+ * Far above any history this app holds (about 8,200 payments in late 2026), so the preview never
+ * stops short. Reaching it is reported to the person rather than thrown as an unexplained error.
+ */
+const RULE_PREVIEW_MAX_ROWS = 250_000
 
 export async function queryPreviewReceiptRule(ruleData: {
   name: string
@@ -2122,6 +2181,7 @@ export async function queryPreviewReceiptRule(ruleData: {
   auto_status: string
   set_vendor_name?: string
   set_expense_category?: string
+  set_no_category?: boolean
 }): Promise<RulePreviewResult> {
   const supabase = createAdminClient()
 
@@ -2129,24 +2189,31 @@ export async function queryPreviewReceiptRule(ruleData: {
   // 1,000 of 8,202, so the "would change" figures described about 12% of the
   // history while an "all" retro run applies the rule to the lot. `id` is the
   // unique tiebreak that keeps the page boundaries stable.
-  const [{ data: activeRules }, txRows] = await Promise.all([
+  // The settings give the matcher and the lock date, so the preview counts what a real run would
+  // change: the same keyword matcher, nothing on or before the lock date, and no field a person,
+  // the import or invoice pairing has decided.
+  const [{ data: activeRules }, settings, txRows] = await Promise.all([
     supabase
       .from('receipt_rules')
       .select('*')
       .eq('is_active', true),
+    loadReceiptSettings(supabase),
     fetchAllRows<RulePreviewTransactionRow>(
       (from, to) =>
         supabase
           .from('receipt_transactions')
-          .select('id, details, transaction_type, amount_in, amount_out, status, vendor_name, expense_category')
+          .select(
+            'id, transaction_date, details, transaction_type, amount_in, amount_out, status, marked_method, vendor_name, vendor_source, expense_category, expense_category_source, no_category_applies'
+          )
           .order('transaction_date', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to),
-      { maxRows: 20000, label: 'receipt rule preview transactions' },
+      { maxRows: RULE_PREVIEW_MAX_ROWS, label: 'receipt rule preview transactions' },
     ),
   ])
 
   const rules = (activeRules ?? []) as ReceiptRule[]
+  const { matcher, lockDate } = settings
 
   const candidateRule = {
     id: '__preview__',
@@ -2162,6 +2229,9 @@ export async function queryPreviewReceiptRule(ruleData: {
     name: ruleData.name,
   } as ReceiptRule
 
+  const ruleCategory = ruleData.set_no_category ? null : ruleData.set_expense_category ?? null
+  const setsCategory = Boolean(ruleData.set_no_category || ruleData.set_expense_category)
+
   let totalMatching = 0
   let pendingMatching = 0
   let wouldChangeStatus = 0
@@ -2173,7 +2243,7 @@ export async function queryPreviewReceiptRule(ruleData: {
   for (const tx of txRows) {
     const direction = getTransactionDirection(tx as ReceiptTransaction)
     const amountValue = guessAmountValue(tx as ReceiptTransaction)
-    const matchContext = { direction, amountValue }
+    const matchContext = { direction, amountValue, matcher }
 
     const match = getRuleMatch(candidateRule, tx, matchContext)
     if (!match.matched) continue
@@ -2181,9 +2251,29 @@ export async function queryPreviewReceiptRule(ruleData: {
     totalMatching++
     if (tx.status === 'pending') pendingMatching++
 
-    if (ruleData.auto_status && tx.status !== ruleData.auto_status) wouldChangeStatus++
-    if (ruleData.set_vendor_name && tx.vendor_name !== ruleData.set_vendor_name) wouldChangeVendor++
-    if (ruleData.set_expense_category && tx.expense_category !== ruleData.set_expense_category) wouldChangeExpense++
+    // A run leaves everything on or before the lock date alone.
+    const locked = Boolean(lockDate && tx.transaction_date && tx.transaction_date <= lockDate)
+    if (!locked) {
+      // A run changes a status only on a pending payment no person put back to pending.
+      if (ruleData.auto_status && tx.status !== ruleData.auto_status && canAutomationChangeStatus(tx)) {
+        wouldChangeStatus++
+      }
+      if (
+        ruleData.set_vendor_name &&
+        tx.vendor_name !== ruleData.set_vendor_name &&
+        canRuleWriteField(tx.vendor_source)
+      ) {
+        wouldChangeVendor++
+      }
+      if (
+        setsCategory &&
+        direction === 'out' &&
+        ((tx.expense_category ?? null) !== ruleCategory || Boolean(tx.no_category_applies) !== Boolean(ruleData.set_no_category)) &&
+        canRuleWriteField(tx.expense_category_source)
+      ) {
+        wouldChangeExpense++
+      }
+    }
 
     // Check which existing rules also match (overlap detection)
     for (const existingRule of rules) {

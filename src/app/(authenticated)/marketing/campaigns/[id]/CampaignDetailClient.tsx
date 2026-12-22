@@ -653,7 +653,6 @@ export function CampaignDetailClient({
             label="Send at (London time)"
             value={scheduledLocal}
             onChange={(event) => setScheduledLocal(event.target.value)}
-            fullWidth
           />
           <p className="text-sm text-text-muted">
             It still waits for the send window and for sending to be switched on.

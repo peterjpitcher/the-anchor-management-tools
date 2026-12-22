@@ -4795,6 +4795,7 @@ export type Database = {
         Row: {
           address: string | null
           auth_user_id: string | null
+          calendar_token_version: number
           created_at: string
           date_of_birth: string | null
           email_address: string
@@ -4826,6 +4827,7 @@ export type Database = {
         Insert: {
           address?: string | null
           auth_user_id?: string | null
+          calendar_token_version?: number
           created_at?: string
           date_of_birth?: string | null
           email_address: string
@@ -4856,6 +4858,7 @@ export type Database = {
         Update: {
           address?: string | null
           auth_user_id?: string | null
+          calendar_token_version?: number
           created_at?: string
           date_of_birth?: string | null
           email_address?: string
@@ -4971,6 +4974,7 @@ export type Database = {
           default_image_url: string | null
           default_is_free: boolean | null
           default_last_entry_time: string | null
+          default_marketing_checklist_enabled: boolean
           default_payment_mode: string
           default_performer_name: string | null
           default_performer_type: string | null
@@ -5021,6 +5025,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -5070,6 +5075,7 @@ export type Database = {
           default_image_url?: string | null
           default_is_free?: boolean | null
           default_last_entry_time?: string | null
+          default_marketing_checklist_enabled?: boolean
           default_payment_mode?: string
           default_performer_name?: string | null
           default_performer_type?: string | null
@@ -6246,6 +6252,7 @@ export type Database = {
           last_entry_time: string | null
           local_seo_keywords: Json | null
           long_description: string | null
+          marketing_checklist_enabled: boolean | null
           meta_description: string | null
           meta_title: string | null
           name: string
@@ -6319,6 +6326,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name: string
@@ -6391,6 +6399,7 @@ export type Database = {
           last_entry_time?: string | null
           local_seo_keywords?: Json | null
           long_description?: string | null
+          marketing_checklist_enabled?: boolean | null
           meta_description?: string | null
           meta_title?: string | null
           name?: string
@@ -11940,6 +11949,7 @@ export type Database = {
           id: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since: string | null
           year: number
         }
         ComputedFields: never
@@ -11951,6 +11961,7 @@ export type Database = {
           id?: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since?: string | null
           year: number
         }
         Update: {
@@ -11961,6 +11972,7 @@ export type Database = {
           id?: string
           month?: number
           snapshot?: NonNullable<Json>
+          stale_since?: string | null
           year?: number
         }
         Relationships: [
@@ -13668,6 +13680,7 @@ export type Database = {
           full_name: string | null
           id: string
           last_name: string | null
+          rota_feed_token_version: number
           sms_notifications: boolean | null
           updated_at: string
         }
@@ -13681,6 +13694,7 @@ export type Database = {
           full_name?: string | null
           id: string
           last_name?: string | null
+          rota_feed_token_version?: number
           sms_notifications?: boolean | null
           updated_at?: string
         }
@@ -13693,6 +13707,7 @@ export type Database = {
           full_name?: string | null
           id?: string
           last_name?: string | null
+          rota_feed_token_version?: number
           sms_notifications?: boolean | null
           updated_at?: string
         }
@@ -24439,6 +24454,11 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      current_user_has_permission: {
+        Args: { p_actions: string[]; p_module: string }
+        Returns: boolean
+      }
+      current_user_has_role: { Args: { p_role: string }; Returns: boolean }
       customer_contact_hash: {
         Args: { p_kind: string; p_value: string }
         Returns: string
@@ -25125,6 +25145,12 @@ export type Database = {
         }[]
       }
       get_receipt_ai_usage: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_receipt_card_settlement_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          transaction_id: string
+        }[]
+      }
       get_receipt_detail_groups: {
         Args: {
           include_statuses?: string[]
@@ -26372,6 +26398,10 @@ export type Database = {
         }
         Returns: Json
       }
+      revise_oj_draft_invoice_transaction: {
+        Args: { p_invoice_data: Json; p_invoice_id: string; p_line_items: Json }
+        Returns: Json
+      }
       rota_shift_leave_dates: {
         Args: {
           p_end_time: string
@@ -26410,6 +26440,15 @@ export type Database = {
           p_token: string
         }
         Returns: Json
+      }
+      save_pl_values: {
+        Args: { p_entries: Json; p_table: string }
+        Returns: {
+          metric_key: string
+          new_value: number
+          old_value: number
+          timeframe: string
+        }[]
       }
       save_private_booking_charge_batch: {
         Args: {
@@ -26768,8 +26807,21 @@ export type Database = {
         }
         Returns: Json
       }
+      update_quote_transaction: {
+        Args: { p_line_items: Json; p_quote_data: Json; p_quote_id: string }
+        Returns: Json
+      }
       update_recipe_transaction: {
         Args: { p_ingredients?: Json; p_recipe_data: Json; p_recipe_id: string }
+        Returns: Json
+      }
+      update_review_feedback_status: {
+        Args: {
+          p_feedback_id: string
+          p_handled_by: string
+          p_note_line?: string
+          p_status: string
+        }
         Returns: Json
       }
       upsert_booking_period_menu_item: {
@@ -26965,6 +27017,24 @@ export type Database = {
           p_user_id: string
         }
         Returns: Json
+      }
+      voucher_summary_groups: {
+        Args: { p_results_from: string; p_today: string }
+        Returns: {
+          age_0_30: number
+          age_181_plus: number
+          age_31_90: number
+          age_91_180: number
+          batch_id: string
+          expiring_soon: number
+          redeemed_this_month: number
+          results_handed_out: number
+          results_past_due: number
+          status: string
+          type_id: string
+          value_pence: number
+          voucher_count: number
+        }[]
       }
       voucher_till_issue_balance: {
         Args: {

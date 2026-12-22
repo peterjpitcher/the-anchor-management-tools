@@ -187,7 +187,6 @@ export function MarketingSettingsClient({
                     onChange={(event) =>
                       setForm((prev) => ({ ...prev, startHour: event.target.value }))
                     }
-                    fullWidth
                   />
                 </Field>
                 <Field label="Send window ends">
@@ -197,7 +196,6 @@ export function MarketingSettingsClient({
                     onChange={(event) =>
                       setForm((prev) => ({ ...prev, endHour: event.target.value }))
                     }
-                    fullWidth
                   />
                 </Field>
               </div>
@@ -236,7 +234,6 @@ export function MarketingSettingsClient({
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, frequencyCapDays: event.target.value }))
                   }
-                  fullWidth
                 />
                 <Input
                   label="Emails per batch"
@@ -248,7 +245,6 @@ export function MarketingSettingsClient({
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, batchSize: event.target.value }))
                   }
-                  fullWidth
                 />
               </div>
 

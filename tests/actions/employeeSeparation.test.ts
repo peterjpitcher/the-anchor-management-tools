@@ -47,13 +47,14 @@ function shiftsQuery(data: unknown, error: unknown = null) {
   return { select: vi.fn().mockReturnValue({ eq: firstEq }) }
 }
 
-// No lower date bound: a last working day can be set in the past, and leave between it and today
-// is removed when they are marked as Former, so the preview has to see it too.
+// No bound at today: a last working day can be set in the past, and leave between it and today
+// is removed when they are marked as Former, so the preview has to see it too. It is bounded below
+// by the employment start date instead, and read in pages.
 function leaveQuery(data: unknown, error: unknown = null) {
-  const order = vi.fn().mockResolvedValue({ data, error })
-  const statusIn = vi.fn().mockReturnValue({ order })
-  const firstEq = vi.fn().mockReturnValue({ in: statusIn })
-  return { select: vi.fn().mockReturnValue({ eq: firstEq }), statusIn }
+  const builder: Record<string, ReturnType<typeof vi.fn>> = {}
+  for (const method of ['select', 'eq', 'in', 'gte', 'order']) builder[method] = vi.fn(() => builder)
+  builder.range = vi.fn().mockResolvedValue({ data, error })
+  return builder
 }
 
 function mutationClient(rpcData: unknown, rpcError: unknown = null) {
@@ -91,6 +92,7 @@ describe('employee separation actions', () => {
   })
 
   it('loads only assigned shifts which have not started yet', async () => {
+    let leave: ReturnType<typeof leaveQuery> | undefined
     const from = vi.fn((table: string) => {
       if (table === 'employees') return employeeQuery({ employment_start_date: '2099-05-01', status: 'Active' })
       if (table === 'rota_shifts') {
@@ -120,10 +122,11 @@ describe('employee separation actions', () => {
         ])
       }
       if (table === 'leave_days') {
-        return leaveQuery([
+        leave = leaveQuery([
           { leave_date: '2099-05-20', leave_requests: { status: 'approved' } },
           { leave_date: '2099-05-27', leave_requests: [{ status: 'pending' }] },
         ])
+        return leave
       }
       throw new Error(`Unexpected table: ${table}`)
     })
@@ -150,6 +153,9 @@ describe('employee separation actions', () => {
         pendingLeaveDates: ['2099-05-27'],
       },
     })
+    // Bounded below by the start of their employment, not by today, and read in pages.
+    expect(leave!.gte).toHaveBeenCalledWith('leave_date', '2099-05-01')
+    expect(leave!.range).toHaveBeenCalledWith(0, 999)
   })
 
   it('rejects a last working day on or before the employment start date', async () => {

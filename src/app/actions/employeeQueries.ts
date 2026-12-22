@@ -2,6 +2,7 @@
 
 import { checkUserPermission } from './rbac'
 import { EmployeeService, type EmployeeRosterEmployee } from '@/services/employees'
+import { clampEmployeeRosterPageSize } from '@/lib/employees/roster-paging'
 
 type EmployeeStatus = 'all' | 'Active' | 'Former' | 'Onboarding' | 'Started Separation'
 
@@ -21,10 +22,13 @@ interface EmployeeRosterPagination {
 
 interface EmployeeStatusCounts {
   all: number
+  /** The Active status only; staff on notice are in startedSeparation, not here. */
   active: number
   former: number
   onboarding: number
   startedSeparation: number
+  /** Active plus on notice: everyone still working. Optional so older callers and fixtures still fit. */
+  working?: number
 }
 
 interface EmployeeRosterFilters {
@@ -45,7 +49,7 @@ export async function getEmployeesRoster(
 ): Promise<EmployeeRosterResult> {
   const canView = await checkUserPermission('employees', 'view')
 
-  const pageSize = typeof request.pageSize === 'number' && request.pageSize > 0 ? request.pageSize : 50
+  const pageSize = clampEmployeeRosterPageSize(request.pageSize)
   const requestedPage = typeof request.page === 'number' && request.page > 0 ? request.page : 1
   const rawStatus = request.statusFilter ?? 'Active'
   const statusFilter: EmployeeStatus = rawStatus === 'all' ? 'all' : (['Active', 'Former', 'Onboarding', 'Started Separation'].includes(rawStatus) ? rawStatus : 'Active')
@@ -64,7 +68,8 @@ export async function getEmployeesRoster(
       active: 0,
       former: 0,
       onboarding: 0,
-      startedSeparation: 0
+      startedSeparation: 0,
+      working: 0
     },
     filters: {
       statusFilter,

@@ -78,6 +78,7 @@ vi.mock('@/lib/logger', () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }))
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -254,6 +255,8 @@ describe('refundEventBookingManual', () => {
         resource_id: 'booking-1',
       })
     )
+    expect(revalidatePath).toHaveBeenCalledWith('/events/event-1')
+    expect(revalidatePath).toHaveBeenCalledWith('/table-bookings/foh')
   })
 
   it('works on cancelled bookings (after-the-fact refunds)', async () => {

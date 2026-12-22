@@ -22,6 +22,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { approvePayrollMonth, getPayrollMonthData, updatePayrollRowTimes } from '@/app/actions/payroll'
 import { called, createRecordingSupabase, firstArgsOf } from '../mocks/recordingSupabase'
+import { updateTimeclockSession } from '@/app/actions/timeclock'
 
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
 const mockedCreateClient = createClient as unknown as Mock
@@ -102,7 +103,7 @@ describe('payroll pays rota times', () => {
 
     expect(result.success).toBe(false)
     if (result.success) return
-    expect(result.error).toContain('1 clock-in not checked (Ryan Bond on 2026-12-09)')
+    expect(result.error).toContain('1 × clock-in not checked (Ryan Bond on 2026-12-09)')
   })
 
   it('refuses approval for a missed shift with no note, and allows it once explained', async () => {
@@ -115,14 +116,49 @@ describe('payroll pays rota times', () => {
     expect(allowed.success).toBe(true)
   })
 
-  it('marks a clock-in as checked, with the extra-time choice, when times are saved on payroll', async () => {
+  it('marks a clock-in as checked, and its saved times as the times to pay, when times are saved on payroll', async () => {
     const db = buildDatabase({})
 
-    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', '22:15', 2026, 12, true)
+    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', '22:15', 2026, 12)
 
     expect(result).toEqual({ success: true })
     const update = db.queries.find(q => q.table === 'timeclock_sessions' && called(q, 'update'))
     expect(update && firstArgsOf(update, 'update')).toEqual([{ is_reviewed: true, pay_outside_rota: true }])
+  })
+
+  it('leaves a clock-in unchecked when it is saved without a clock-out', async () => {
+    const db = buildDatabase({})
+
+    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', null, 2026, 12)
+
+    expect(result).toEqual({ success: true })
+    // No finish time has been agreed yet, so a later clock-out must still be checked.
+    const flagged = db.queries
+      .filter(q => q.table === 'timeclock_sessions' && called(q, 'update'))
+      .some(q => JSON.stringify(firstArgsOf(q, 'update')).includes('is_reviewed'))
+    expect(flagged).toBe(false)
+  })
+
+  it('keeps a session on its own work date when its row shows the previous evening\'s shift date', async () => {
+    // Clocked in at 00:05 on the 10th, linked to a 23:00 shift on the 9th: the payroll row says the
+    // 9th, but the times must still be read on the 10th or the session moves back a whole day.
+    const db = createRecordingSupabase({
+      tables: {
+        payroll_periods: () => ({
+          data: { id: 'p', year: 2026, month: 12, period_start: '2026-11-25', period_end: '2026-12-17' },
+          error: null,
+        }),
+        timeclock_sessions: () => ({ data: { work_date: '2026-12-10' }, error: null }),
+      },
+    })
+    const client = { ...db.client, auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }) } }
+    mockedCreateAdminClient.mockReturnValue(client)
+    mockedCreateClient.mockResolvedValue(client)
+
+    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '00:05', '02:00', 2026, 12)
+
+    expect(result).toEqual({ success: true })
+    expect(vi.mocked(updateTimeclockSession).mock.calls.at(-1)?.slice(0, 4)).toEqual(['session-1', '2026-12-10', '00:05', '02:00'])
   })
 
   it('pays unrelated work on the same day as clocked instead of holding it to the rota shift', async () => {

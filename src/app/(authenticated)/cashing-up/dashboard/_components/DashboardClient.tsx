@@ -13,6 +13,7 @@ import {
   targetPerformanceTone,
   weeklyProgressTone,
 } from '../../_shared/status-ui'
+import { formatCashupAmount } from '@/lib/cashing-up/format'
 
 interface DashboardData {
   kpis: {
@@ -58,8 +59,7 @@ interface Props {
   error?: string
 }
 
-const fmt = (num: number): string =>
-  num.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fmt = formatCashupAmount
 
 function formatSessionDate(date: string): string {
   const parsed = new Date(`${date}T12:00:00`)

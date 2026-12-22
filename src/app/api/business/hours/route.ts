@@ -13,6 +13,14 @@ import { getLocalIsoDateDaysAhead, isValidIsoDate, shiftIsoDate, toLocalIsoDate 
 
 const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
+/**
+ * How far ahead special hours are served. The website takes table bookings up to twelve months
+ * out, so a closure or change already entered for a day in that window must reach it; 90 days left
+ * later closures out, and the website typed the festive kitchen closure in by hand to cover the gap
+ * (cross-app review, 19 December 2026). A `?date=` further out still gets its own day's row.
+ */
+const SPECIAL_HOURS_DAYS_AHEAD = 366;
+
 export async function GET(request: NextRequest) {
   try {
     // This endpoint can be public for SEO purposes
@@ -52,9 +60,12 @@ export async function GET(request: NextRequest) {
       return createErrorResponse('Failed to fetch business hours', 'DATABASE_ERROR', 500);
     }
 
-    // Get special hours for the next 90 days, and yesterday's: from midnight until an
-    // after-midnight close, yesterday's hours are the ones in force. Yesterday's row is
-    // only used for that, never returned in specialHours.
+    // Get special hours for the booking horizon (SPECIAL_HOURS_DAYS_AHEAD), reaching the requested
+    // date if that is further, and yesterday's: from midnight until an after-midnight close,
+    // yesterday's hours are the ones in force. Yesterday's row is only used for that, never
+    // returned in specialHours.
+    const horizonIso = getLocalIsoDateDaysAhead(SPECIAL_HOURS_DAYS_AHEAD);
+    const specialHoursUntil = requestedDate && requestedDate > horizonIso ? requestedDate : horizonIso;
     let specialHours = [];
     let yesterdaySpecial;
     try {
@@ -62,7 +73,7 @@ export async function GET(request: NextRequest) {
         .from('special_hours')
         .select('*')
         .gte('date', yesterdayIso)
-        .lte('date', getLocalIsoDateDaysAhead(90))
+        .lte('date', specialHoursUntil)
         .order('date', { ascending: true });
 
       if (error) {

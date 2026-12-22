@@ -291,3 +291,26 @@ describe('calculateInvoiceTotals', () => {
     })
   })
 })
+
+describe('calculateInvoiceTotals header adds up to the penny', () => {
+  it('rounds subtotal and discount so subtotal - discount + VAT equals the total', () => {
+    const cases: Array<[InvoiceLineInput[], number]> = [
+      [[{ quantity: 1, unit_price: 1.01, discount_percentage: 0, vat_rate: 20 }], 50],
+      [[{ quantity: 3, unit_price: 3.33, discount_percentage: 12.5, vat_rate: 20 }, { quantity: 1, unit_price: 7.77, discount_percentage: 0, vat_rate: 5 }], 7.5],
+      [[{ quantity: 1.5, unit_price: 6.67, discount_percentage: 0, vat_rate: 20 }], 0],
+      [[{ quantity: 7, unit_price: 0.99, discount_percentage: 33, vat_rate: 0 }], 15],
+    ]
+    for (const [lines, discount] of cases) {
+      const r = calculateInvoiceTotals(lines, discount)
+      const pence = (v: number) => Math.round(v * 100)
+      expect(pence(r.subtotalBeforeInvoiceDiscount) / 100).toBe(r.subtotalBeforeInvoiceDiscount)
+      expect(pence(r.invoiceDiscountAmount) / 100).toBe(r.invoiceDiscountAmount)
+      expect(pence(r.subtotalBeforeInvoiceDiscount) - pence(r.invoiceDiscountAmount) + pence(r.vatAmount)).toBe(pence(r.totalAmount))
+    }
+  })
+
+  it('keeps the total charged unchanged (50% off £1.01 at 20% VAT is £0.61)', () => {
+    const r = calculateInvoiceTotals([{ quantity: 1, unit_price: 1.01, discount_percentage: 0, vat_rate: 20 }], 50)
+    expect(r).toMatchObject({ subtotalBeforeInvoiceDiscount: 1.01, invoiceDiscountAmount: 0.5, vatAmount: 0.1, totalAmount: 0.61 })
+  })
+})

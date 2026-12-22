@@ -135,6 +135,12 @@ describe('OJ client CRUD actions', () => {
   })
 
   it('deactivates clients with linked projects instead of hard deleting', async () => {
+    const chargeVendorEq = vi.fn(() => ({
+      eq: vi.fn(() => ({
+        select: vi.fn().mockResolvedValue({ data: [{ id: 'charge-1' }, { id: 'charge-2' }], error: null }),
+      })),
+    }))
+    const chargeUpdate = vi.fn(() => ({ eq: chargeVendorEq }))
     const update = vi.fn(() => ({
       eq: vi.fn(() => ({
         select: vi.fn(() => ({
@@ -155,14 +161,50 @@ describe('OJ client CRUD actions', () => {
         if (table === 'invoices') {
           return { select: vi.fn(() => ({ eq: vi.fn(() => ({ is: vi.fn(() => ({ limit: vi.fn().mockResolvedValue({ data: [], error: null }) })) })) })) }
         }
+        if (table === 'oj_vendor_recurring_charges') {
+          return {
+            update: chargeUpdate,
+          }
+        }
+        if (table === 'oj_recurring_charge_instances') {
+          return {
+            delete: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  is: vi.fn(() => ({
+                    select: vi.fn().mockResolvedValue({ data: [{ id: 'instance-1' }], error: null }),
+                  })),
+                })),
+              })),
+            })),
+          }
+        }
+        if (table === 'oj_entries') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  eq: vi.fn().mockResolvedValue({ count: 3, error: null }),
+                })),
+              })),
+            })),
+          }
+        }
         return { update }
       }),
     } as any)
 
     const result = await deleteOJClient(form({ id: '550e8400-e29b-41d4-a716-446655440000' }))
 
-    expect(result).toMatchObject({ success: true, action: 'deactivate' })
+    expect(result).toMatchObject({
+      success: true,
+      action: 'deactivate',
+      deactivation: { endedChargeCount: 2, discardedInstanceCount: 1, unbilledEntryCount: 3 },
+    })
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ is_active: false }))
+    // A deactivated client is no longer billed, so its recurring charges are ended.
+    expect(chargeUpdate).toHaveBeenCalledWith(expect.objectContaining({ is_active: false }))
+    expect(chargeVendorEq).toHaveBeenCalledWith('vendor_id', '550e8400-e29b-41d4-a716-446655440000')
     expect(mockedAudit).toHaveBeenCalledWith(expect.objectContaining({
       operation_type: 'deactivate',
       resource_type: 'oj_client',

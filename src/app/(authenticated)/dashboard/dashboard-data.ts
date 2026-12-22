@@ -1,43 +1,30 @@
-'use server'
+import 'server-only'
 
-import { invoiceBalanceDue } from '@/lib/invoices/balance'
-
+import { cache } from 'react'
 import { unstable_cache } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadDayLoads } from '@/services/day-load'
 import { PrivateBookingService } from '@/services/private-bookings'
-import { getLocalIsoDateDaysAgo, getLocalIsoDateDaysAhead, getTodayIsoDate } from '@/lib/dateUtils'
+import { getLocalIsoDateDaysAhead, getTodayIsoDate, parseLondonDateTimeLocal } from '@/lib/dateUtils'
 import { displayName } from '@/lib/employees/display-name'
 import { DEFAULT_CALENDAR_NOTE_COLOUR } from '@/lib/rota/shift-template-colours'
-import type { ScheduleDailyOps } from '@/components/schedule-calendar'
 import { readSpecialHours } from '@/lib/calendar/datasets'
-import { startOfWeek, subWeeks, format, addDays, differenceInCalendarDays } from 'date-fns'
 import {
   buildPrivateBookingBalanceDueSummaries,
   type DashboardPrivateBookingBalanceDueSummary as PrivateBookingBalanceDueSummary,
 } from './private-booking-balances'
 import { loadCashingUpFigures } from './cashing-up-figures'
 
+// Only what the dashboard renders. The calendar reads its own month through
+// getVenueCalendarMonth, so nothing here feeds it.
 type EventSummary = {
   id: string
   name: string
   date: string | null
   time: string | null
   capacity: number | null
-  price: number | null
-  eventStatus: string | null
   bookedSeatsCount: number
-  /**
-   * Publishable-content readiness, derived server-side from the readiness
-   * columns. The columns themselves are deliberately NOT carried on this type:
-   * `brief` and `long_description` are large, and the calendar only needs the
-   * booleans. Without these the calendar cannot tell "not loaded" from "missing"
-   * and reports every event as needing artwork, a brief and a description.
-   */
-  hasImage: boolean
-  hasBrief: boolean
-  hasDescription: boolean
 }
 
 type CalendarNoteSummary = {
@@ -45,12 +32,6 @@ type CalendarNoteSummary = {
   note_date: string
   end_date: string
   title: string
-  notes: string | null
-  source: string
-  start_time: string | null
-  end_time: string | null
-  color: string
-  show_to_staff: boolean
 }
 
 type SpecialHoursSummary = {
@@ -69,17 +50,12 @@ type EventsSnapshot = {
   upcoming: EventSummary[]
   calendarNotes: CalendarNoteSummary[]
   specialHours: SpecialHoursSummary[]
-  totalUpcoming: number
-  nextUpcoming?: EventSummary
   error?: string
 }
 
 type CustomersSnapshot = {
   permitted: boolean
-  total: number
-  newThisWeek: number
   newThisMonth: number
-  newLastMonth: number
   error?: string
 }
 
@@ -94,22 +70,15 @@ type PrivateBookingSummary = {
   customer_name: string | null
   event_date: string | null
   start_time: string | null
-  end_time: string | null
-  end_time_next_day: boolean | null
-  guest_count: number | null
   status: string | null
-  customer_id: string | null
   hold_expiry: string | null
-  deposit_status: 'Paid' | 'Required' | 'Not Required' | null
-  balance_due_date: string | null
-  days_until_event: number | null
 }
 
 type PrivateBookingsSnapshot = {
   permitted: boolean
   upcoming: PrivateBookingSummary[]
+  /** Unsettled balances due today to 14 days ahead, the window the page counts. */
   balanceDueDates: PrivateBookingBalanceDueSummary[]
-  totalUpcoming: number
   /**
    * The private hire to-do counts (BK-062, BK-064, BK-065, BK-131). Optional: a snapshot cached
    * before this field existed has none, and the page reads it as nothing to do.
@@ -120,23 +89,17 @@ type PrivateBookingsSnapshot = {
 
 type DashboardParkingBookingSummary = {
   id: string
-  reference: string | null
   customer_first_name: string | null
   customer_last_name: string | null
   vehicle_registration: string | null
   start_at: string | null
-  end_at: string | null
-  status: string | null
   payment_status: string | null
 }
 
 type ParkingSnapshot = {
   permitted: boolean
   upcoming: DashboardParkingBookingSummary[]
-  totalUpcoming: number
-  arrivalsToday: number
   pendingPayments: number
-  nextBooking?: DashboardParkingBookingSummary
   error?: string
 }
 
@@ -155,60 +118,16 @@ type InvoiceSummary = {
 
 type InvoicesSnapshot = {
   permitted: boolean
-  unpaid: InvoiceSummary[]
-  unpaidCount: number
   overdueCount: number
-  totalUnpaidValue: number
   overdue: InvoiceSummary[]
   dueToday: InvoiceSummary[]
   error?: string
 }
 
-type EmployeesSnapshot = {
-  permitted: boolean
-  activeCount: number
-  error?: string
-}
-
 type ReceiptsSnapshot = {
   permitted: boolean
-  pendingCount: number
-  cantFindCount: number
   needsAttention: number
-  lastImportAt: string | null
-  openAiCost: number | null
   error?: string
-}
-
-type QuotesSnapshot = {
-  permitted: boolean
-  totalPendingValue: number
-  totalExpiredValue: number
-  totalAcceptedValue: number
-  draftCount: number
-  error?: string
-}
-
-type RolesSnapshot = {
-  permitted: boolean
-  totalRoles: number
-  error?: string
-}
-
-type ShortLinksSnapshot = {
-  permitted: boolean
-  activeCount: number
-  error?: string
-}
-
-type UsersSnapshot = {
-  permitted: boolean
-  totalUsers: number
-  error?: string
-}
-
-type LoyaltySnapshot = {
-  permitted: boolean
 }
 
 type CashingUpDailySession = {
@@ -239,10 +158,6 @@ type TableBookingsSnapshot = {
    * a snapshot cached before it existed has none.
    */
   todayPrivateHireGuests?: number
-  thisWeekTotal: number
-  lastWeekTotal: number
-  thisMonthTotal: number
-  lastMonthTotal: number
   error?: string
 }
 
@@ -259,34 +174,19 @@ type RotaTodaySnapshot = {
   error?: string
 }
 
-type ProfileSnapshot = {
-  permitted: boolean
-  email: string | null
-  lastSignInAt: string | null
-}
-
 export type DashboardSnapshot = {
   generatedAt: string
-  user: ProfileSnapshot
   events: EventsSnapshot
   customers: CustomersSnapshot
   messages: MessagesSnapshot
   privateBookings: PrivateBookingsSnapshot
   parking: ParkingSnapshot
   invoices: InvoicesSnapshot
-  employees: EmployeesSnapshot
   receipts: ReceiptsSnapshot
-  quotes: QuotesSnapshot
-  roles: RolesSnapshot
-  shortLinks: ShortLinksSnapshot
-  users: UsersSnapshot
-  loyalty: LoyaltySnapshot
   cashingUp: CashingUpSnapshot
   tableBookings: TableBookingsSnapshot
   systemHealth: SystemHealthSnapshot
   rotaToday: RotaTodaySnapshot
-  /** Per-day covers booked + staff on rota, for the schedule operational notes */
-  dailyOps: ScheduleDailyOps
 }
 
 type PermissionRecord = {
@@ -324,6 +224,13 @@ function hasModuleAccess(permissions: Map<string, Set<string>>, module: string) 
   return false
 }
 
+/** The first instant of the current London calendar month, as a UTC ISO string. */
+function startOfLondonMonthIso(todayIso: string): string {
+  const start = parseLondonDateTimeLocal(`${todayIso.slice(0, 7)}-01T00:00:00`)
+  if (!start) throw new Error(`Invalid London date ${todayIso}`)
+  return start.toISOString()
+}
+
 async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnapshot> {
     const supabase = await createAdminClient()
     // The user lookup and the permissions read are independent (both keyed on the id the caller
@@ -343,17 +250,12 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
       throw new Error('Not authenticated')
     }
 
+    // Every date here is a London calendar date (dateUtils), never the server's own clock.
     const todayIso = getTodayIsoDate()
-    const eventsLookbackIso = getLocalIsoDateDaysAgo(90)
     const calendarNotesHorizonIso = getLocalIsoDateDaysAhead(180)
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    const balanceDueHorizonIso = getLocalIsoDateDaysAhead(14)
+    const startOfThisMonth = startOfLondonMonthIso(todayIso)
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    
-    // Calculate month ranges
-    const now = new Date()
-    const startOfThisMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
-    const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString()
-    const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0).toISOString() // Last day of previous month
 
     const permissionsMap = new Map<string, Set<string>>()
     if (!permissionsError && Array.isArray(permissionsData)) {
@@ -372,7 +274,6 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
       upcoming: [],
       calendarNotes: [],
       specialHours: [],
-      totalUpcoming: 0,
     }
     const canViewCalendarNotes = events.permitted || hasModuleAccess(permissionsMap, 'settings')
     // Exact action, not module-level access: this one guards money on screen.
@@ -382,10 +283,7 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
     const customers: CustomersSnapshot = {
       permitted: hasModuleAccess(permissionsMap, 'customers'),
-      total: 0,
-      newThisWeek: 0,
       newThisMonth: 0,
-      newLastMonth: 0,
     }
 
     const messages: MessagesSnapshot = {
@@ -397,89 +295,41 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
       permitted: hasModuleAccess(permissionsMap, 'private_bookings'),
       upcoming: [],
       balanceDueDates: [],
-      totalUpcoming: 0,
     }
 
     const parking: ParkingSnapshot = {
       permitted: hasModuleAccess(permissionsMap, 'parking'),
       upcoming: [],
-      totalUpcoming: 0,
-      arrivalsToday: 0,
       pendingPayments: 0,
     }
 
     const invoices: InvoicesSnapshot = {
       permitted: hasModuleAccess(permissionsMap, 'invoices'),
-      unpaid: [],
-      unpaidCount: 0,
       overdueCount: 0,
-      totalUnpaidValue: 0,
       overdue: [],
       dueToday: [],
     }
 
-    const employees: EmployeesSnapshot = {
-      permitted: hasModuleAccess(permissionsMap, 'employees'),
-      activeCount: 0,
-    }
-
     const receipts: ReceiptsSnapshot = {
       permitted: hasModuleAccess(permissionsMap, 'receipts'),
-      pendingCount: 0,
-      cantFindCount: 0,
       needsAttention: 0,
-      lastImportAt: null,
-      openAiCost: null,
     }
 
-    const quotes: QuotesSnapshot = {
-      permitted:
-        hasModuleAccess(permissionsMap, 'quotes') ||
-        hasModuleAccess(permissionsMap, 'invoices'),
-      totalPendingValue: 0,
-      totalExpiredValue: 0,
-      totalAcceptedValue: 0,
-      draftCount: 0,
+    const cashingUp: CashingUpSnapshot = {
+      permitted: hasModuleAccess(permissionsMap, 'cashing_up'),
+      thisWeekTotal: 0,
+      thisWeekTarget: 0,
+      lastWeekTotal: 0,
+      lastYearTotal: 0,
+      sessionsSubmittedCount: 0,
+      completedThrough: null,
+      dailySessions: [],
     }
-
-    const roles: RolesSnapshot = {
-      permitted: hasModuleAccess(permissionsMap, 'roles'),
-      totalRoles: 0,
-    }
-
-    const shortLinks: ShortLinksSnapshot = {
-      permitted: hasModuleAccess(permissionsMap, 'short_links'),
-      activeCount: 0,
-    }
-
-    const usersSnapshot: UsersSnapshot = {
-      permitted: hasModuleAccess(permissionsMap, 'users'),
-      totalUsers: 0,
-    }
-
-    const loyalty: LoyaltySnapshot = {
-      permitted: hasModuleAccess(permissionsMap, 'loyalty'),
-    }
-
-  const cashingUp: CashingUpSnapshot = {
-    permitted: hasModuleAccess(permissionsMap, 'cashing_up'),
-    thisWeekTotal: 0,
-    thisWeekTarget: 0,
-    lastWeekTotal: 0,
-    lastYearTotal: 0,
-    sessionsSubmittedCount: 0,
-    completedThrough: null,
-    dailySessions: [],
-  }
 
     const tableBookings: TableBookingsSnapshot = {
       permitted: hasModuleAccess(permissionsMap, 'table_bookings'),
       todayTotal: 0,
       todayCovers: 0,
-      thisWeekTotal: 0,
-      lastWeekTotal: 0,
-      thisMonthTotal: 0,
-      lastMonthTotal: 0,
     }
 
     const systemHealth: SystemHealthSnapshot = {
@@ -493,13 +343,8 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
       staffOnRota: [],
     }
 
-    // Per-day covers + staff for the schedule operational notes. Populated in
-    // the permission-gated table-booking and rota blocks below.
-    const dailyOps: ScheduleDailyOps = { coversByDate: {}, staffByDate: {} }
-    const opsHorizonIso = getLocalIsoDateDaysAhead(90)
-
     // Execute all permitted fetches in parallel
-    const results = await Promise.allSettled([
+    await Promise.allSettled([
       cashingUp.permitted ? (async () => {
         try {
           // Site, then one parallel batch with a single 14-day sessions read (cashing-up-figures.ts).
@@ -514,78 +359,22 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       tableBookings.permitted ? (async () => {
         try {
-          const today = new Date(todayIso)
-          const thisWeekStart = startOfWeek(today, { weekStartsOn: 1 })
-          const dayOffsetInWeek = Math.max(0, differenceInCalendarDays(today, thisWeekStart))
-
-          const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1)
-          const dayOffsetInMonth = Math.max(0, differenceInCalendarDays(today, thisMonthStart))
-
-          const lastWeekStart = subWeeks(thisWeekStart, 1)
-          const lastWeekEnd = addDays(lastWeekStart, dayOffsetInWeek)
-
-          const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1)
-          const lastMonthNaturalEnd = addDays(thisMonthStart, -1)
-          const comparableLastMonthEndCandidate = addDays(lastMonthStart, dayOffsetInMonth)
-          const lastMonthEnd =
-            comparableLastMonthEndCandidate.getTime() > lastMonthNaturalEnd.getTime()
-              ? lastMonthNaturalEnd
-              : comparableLastMonthEndCandidate
-
-          const [todayResult, dayLoads, thisWeekResult, lastWeekResult, thisMonthResult, lastMonthResult] = await Promise.all([
+          const [todayResult, dayLoads] = await Promise.all([
             supabase
               .from('table_bookings')
               .select('id', { count: 'exact', head: true })
               .not('status', 'in', '(cancelled,no_show)')
               .eq('booking_date', todayIso),
-            // Covers and private-hire guests per day, as the FOH screen, calendar and rota count them.
-            loadDayLoads(todayIso, opsHorizonIso, { db: supabase, withHours: false }),
-            supabase
-              .from('table_bookings')
-              .select('id', { count: 'exact', head: true })
-              .not('status', 'in', '(cancelled,no_show)')
-              .gte('booking_date', format(thisWeekStart, 'yyyy-MM-dd'))
-              .lte('booking_date', format(today, 'yyyy-MM-dd')),
-            supabase
-              .from('table_bookings')
-              .select('id', { count: 'exact', head: true })
-              .not('status', 'in', '(cancelled,no_show)')
-              .gte('booking_date', format(lastWeekStart, 'yyyy-MM-dd'))
-              .lte('booking_date', format(lastWeekEnd, 'yyyy-MM-dd')),
-            supabase
-              .from('table_bookings')
-              .select('id', { count: 'exact', head: true })
-              .not('status', 'in', '(cancelled,no_show)')
-              .gte('booking_date', format(thisMonthStart, 'yyyy-MM-dd'))
-              .lte('booking_date', format(today, 'yyyy-MM-dd')),
-            supabase
-              .from('table_bookings')
-              .select('id', { count: 'exact', head: true })
-              .not('status', 'in', '(cancelled,no_show)')
-              .gte('booking_date', format(lastMonthStart, 'yyyy-MM-dd'))
-              .lte('booking_date', format(lastMonthEnd, 'yyyy-MM-dd')),
+            // Today's covers and private-hire guests, as the FOH screen, calendar and rota count them.
+            loadDayLoads(todayIso, todayIso, { db: supabase, withHours: false }),
           ])
 
           if (todayResult.error) throw todayResult.error
-          if (thisWeekResult.error) throw thisWeekResult.error
-          if (lastWeekResult.error) throw lastWeekResult.error
-          if (thisMonthResult.error) throw thisMonthResult.error
-          if (lastMonthResult.error) throw lastMonthResult.error
 
           tableBookings.todayTotal = todayResult.count ?? 0
           const todayLoad = dayLoads.get(todayIso)
           tableBookings.todayCovers = todayLoad?.covers ?? 0
           tableBookings.todayPrivateHireGuests = todayLoad?.privateHireGuests ?? 0
-          const hireGuestsByDate: Record<string, number> = {}
-          for (const load of dayLoads.values()) {
-            if (load.covers > 0) dailyOps.coversByDate[load.date] = load.covers
-            if (load.privateHireGuests > 0) hireGuestsByDate[load.date] = load.privateHireGuests
-          }
-          dailyOps.hireGuestsByDate = hireGuestsByDate
-          tableBookings.thisWeekTotal = thisWeekResult.count ?? 0
-          tableBookings.lastWeekTotal = lastWeekResult.count ?? 0
-          tableBookings.thisMonthTotal = thisMonthResult.count ?? 0
-          tableBookings.lastMonthTotal = lastMonthResult.count ?? 0
         } catch (error) {
           console.error('Failed to load dashboard table booking metrics:', error)
           tableBookings.error = 'Failed to load table booking metrics'
@@ -594,30 +383,15 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       events.permitted ? (async () => {
         try {
+          // Today's events and the next few: the page shows today's and the next five. Ordered by
+          // date, so today's always come first inside the cap.
           const upcomingResult = await supabase
             .from('events')
-            .select(
-              `
-                id,
-                name,
-                date,
-                time,
-                capacity,
-                price,
-                event_status,
-                brief,
-                short_description,
-                long_description,
-                hero_image_url,
-                poster_image_url,
-                thumbnail_image_url
-              `,
-              { count: 'exact' }
-            )
+            .select('id, name, date, time, capacity')
             .gte('date', todayIso)
             .order('date', { ascending: true })
             .order('time', { ascending: true })
-            .range(0, 199)
+            .range(0, 49)
 
           if (upcomingResult.error) throw upcomingResult.error
 
@@ -634,15 +408,14 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
             'review_clicked',
             'completed',
           ]
-          const summaryEventIds = [
-            ...(upcomingResult.data ?? []).map((event) => event.id as string),
-          ]
+          const summaryEventIds = (upcomingResult.data ?? []).map((event) => event.id as string)
 
           const bookedSeatsByEvent = new Map<string, number>()
           if (summaryEventIds.length > 0) {
             // No limit: these rows are summed, so a cap would undercount. Measured 18 November
-            // 2026 at 92 rows, far below PostgREST's 1,000-row response cap. The explicit order
-            // keeps the read stable; if this ever nears 1,000 rows, move the sum into SQL.
+            // 2026 at 92 rows for 200 events, far below PostgREST's 1,000-row response cap. The
+            // explicit order keeps the read stable; if this ever nears 1,000 rows, move the sum
+            // into SQL.
             const { data: bookingRows, error: bookingRowsError } = await supabase
               .from('bookings')
               .select('event_id, seats, is_reminder_only')
@@ -666,51 +439,17 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
             }
           }
 
-          const hasText = (value: unknown): boolean =>
-            typeof value === 'string' && value.trim().length > 0
-
-          const toSummary = (event: {
-            id: string
-            name: string | null
-            date: string | null
-            time: string | null
-            capacity: number | null
-            price: number | null
-            event_status?: string | null
-            brief?: string | null
-            short_description?: string | null
-            long_description?: string | null
-            hero_image_url?: string | null
-            poster_image_url?: string | null
-            thumbnail_image_url?: string | null
-          }): EventSummary => {
-            return {
-              id: event.id as string,
-              name: (event.name as string) ?? 'Untitled event',
-              date: (event.date as string) ?? null,
-              time: (event.time as string) ?? null,
-              capacity: event.capacity ?? null,
-              price: event.price ?? null,
-              eventStatus: (event.event_status as string) ?? null,
-              bookedSeatsCount: bookedSeatsByEvent.get(event.id as string) ?? 0,
-              // Derived here, not in the browser: the source columns are large
-              // and the calendar only ever needs the booleans.
-              hasImage:
-                hasText(event.hero_image_url) ||
-                hasText(event.poster_image_url) ||
-                hasText(event.thumbnail_image_url),
-              hasBrief: hasText(event.brief),
-              hasDescription:
-                hasText(event.short_description) || hasText(event.long_description),
-            }
-          }
-
-          const upcoming = (upcomingResult.data ?? []).map(toSummary)
+          const upcoming: EventSummary[] = (upcomingResult.data ?? []).map((event) => ({
+            id: event.id as string,
+            name: (event.name as string) ?? 'Untitled event',
+            date: (event.date as string) ?? null,
+            time: (event.time as string) ?? null,
+            capacity: event.capacity ?? null,
+            bookedSeatsCount: bookedSeatsByEvent.get(event.id as string) ?? 0,
+          }))
 
           events.today = upcoming.filter((event) => event.date === todayIso)
           events.upcoming = upcoming.filter((event) => event.date !== todayIso)
-          events.totalUpcoming = typeof upcomingResult.count === 'number' ? upcomingResult.count : events.upcoming.length
-          events.nextUpcoming = events.upcoming[0]
         } catch (error) {
           console.error('Failed to load dashboard events:', error)
           events.error = 'Failed to load events'
@@ -719,22 +458,21 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       canViewCalendarNotes ? (async () => {
         try {
+          // Only today's notes and opening-hours changes are shown here; the calendar loads its
+          // own month.
           const [notesResult, specialHoursResult] = await Promise.all([
             supabase
               .from('calendar_notes')
-              .select('id, note_date, end_date, title, notes, source, start_time, end_time, color, show_to_staff')
-              // Calendar notes are deliberate long-range reminders. Load the
-              // complete note set so future dates remain visible when users
-              // navigate the calendar; the rolling horizon still applies to
-              // operational dashboard datasets below.
+              .select('id, note_date, end_date, title')
+              .lte('note_date', todayIso)
+              .gte('end_date', todayIso)
               .order('note_date', { ascending: true })
-              .order('end_date', { ascending: true })
               .order('start_time', { ascending: true, nullsFirst: true })
               .order('title', { ascending: true })
-              .range(0, 999),
+              .range(0, 99),
             // Shared reader, so the dashboard and /events cannot drift apart on
             // what an opening-hours change looks like.
-            readSpecialHours(supabase, eventsLookbackIso, calendarNotesHorizonIso),
+            readSpecialHours(supabase, todayIso, todayIso),
           ])
 
           if (notesResult.error) throw notesResult.error
@@ -745,12 +483,6 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
             note_date: String(note.note_date),
             end_date: typeof note.end_date === 'string' ? note.end_date : String(note.note_date),
             title: typeof note.title === 'string' ? note.title : 'Calendar note',
-            notes: typeof note.notes === 'string' ? note.notes : null,
-            source: typeof note.source === 'string' ? note.source : 'manual',
-            start_time: typeof note.start_time === 'string' ? note.start_time : null,
-            end_time: typeof note.end_time === 'string' ? note.end_time : null,
-            color: typeof note.color === 'string' ? note.color : DEFAULT_CALENDAR_NOTE_COLOUR,
-            show_to_staff: note.show_to_staff !== false,
           }))
 
           events.specialHours = specialHoursResult.data
@@ -761,36 +493,16 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       customers.permitted ? (async () => {
         try {
-          const [totalResult, newWeekResult, newMonthResult, lastMonthResult] = await Promise.all([
-            // Walk-in and anonymised placeholders are not customers to count (BK-082).
-            supabase.from('customers').select('id', { count: 'exact', head: true }).eq('is_placeholder', false),
-            supabase
-              .from('customers')
-              .select('id', { count: 'exact', head: true })
-              .eq('is_placeholder', false)
-              .gte('created_at', sevenDaysAgo),
-            supabase
-              .from('customers')
-              .select('id', { count: 'exact', head: true })
-              .eq('is_placeholder', false)
-              .gte('created_at', startOfThisMonth),
-            supabase
-              .from('customers')
-              .select('id', { count: 'exact', head: true })
-              .eq('is_placeholder', false)
-              .gte('created_at', startOfLastMonth)
-              .lt('created_at', startOfThisMonth),
-          ])
+          // Walk-in and anonymised placeholders are not customers to count (BK-082).
+          const { count, error } = await supabase
+            .from('customers')
+            .select('id', { count: 'exact', head: true })
+            .eq('is_placeholder', false)
+            .gte('created_at', startOfThisMonth)
 
-          if (totalResult.error) throw totalResult.error
-          if (newWeekResult.error) throw newWeekResult.error
-          if (newMonthResult.error) throw newMonthResult.error
-          if (lastMonthResult.error) throw lastMonthResult.error
+          if (error) throw error
 
-          customers.total = totalResult.count ?? 0
-          customers.newThisWeek = newWeekResult.count ?? 0
-          customers.newThisMonth = newMonthResult.count ?? 0
-          customers.newLastMonth = lastMonthResult.count ?? 0
+          customers.newThisMonth = count ?? 0
         } catch (error) {
           console.error('Failed to load dashboard customer metrics:', error)
           customers.error = 'Failed to load customer metrics'
@@ -833,63 +545,25 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       privateBookings.permitted ? (async () => {
         try {
-          const toPbSummary = (booking: {
-            id: string
-            customer_name?: string | null
-            event_date?: string | null
-            start_time?: string | null
-            end_time?: string | null
-            end_time_next_day?: boolean | null
-            guest_count?: number | null
-            status?: string | null
-            customer_id?: string | null
-            hold_expiry?: string | null
-            deposit_status?: PrivateBookingSummary['deposit_status']
-            balance_due_date?: string | null
-            days_until_event?: number | string | null
-          }): PrivateBookingSummary => ({
-            id: booking.id as string,
-            customer_name: (booking.customer_name as string) ?? null,
-            event_date: (booking.event_date as string) ?? null,
-            start_time: (booking.start_time as string) ?? null,
-            end_time: (booking.end_time as string) ?? null,
-            end_time_next_day:
-              typeof booking.end_time_next_day === 'boolean' ? booking.end_time_next_day : null,
-            guest_count:
-              typeof booking.guest_count === 'number'
-                ? booking.guest_count
-                : booking.guest_count != null
-                  ? Number(booking.guest_count)
-                  : null,
-            status: (booking.status as string) ?? null,
-            customer_id: (booking.customer_id as string) ?? null,
-            hold_expiry: (booking.hold_expiry as string) ?? null,
-            deposit_status: (booking.deposit_status as PrivateBookingSummary['deposit_status']) ?? null,
-            balance_due_date: (booking.balance_due_date as string) ?? null,
-            days_until_event:
-              typeof booking.days_until_event === 'number'
-                ? booking.days_until_event
-                : booking.days_until_event != null
-                  ? Number(booking.days_until_event)
-                  : null,
-          })
-
-          // Upcoming and balance-due markers run in parallel.
+          // Upcoming and balance-due markers run in parallel. Balances are read only for the
+          // window the page counts (today to 14 days ahead), and only with pricing access.
           const [upcomingPb, balanceDueResult] = await Promise.all([
             PrivateBookingService.getBookings({
               fromDate: todayIso,
               limit: 200,
               useAdmin: true,
             }),
-            supabase
-              .from('private_bookings_with_details')
-              .select('id, customer_name, customer_first_name, customer_last_name, balance_due_date, event_date, status, total_amount, calculated_total, gross_total, balance_remaining, final_payment_date')
-              .in('status', ['confirmed'])
-              .not('balance_due_date', 'is', null)
-              .gte('balance_due_date', eventsLookbackIso)
-              .lte('balance_due_date', calendarNotesHorizonIso)
-              .order('balance_due_date', { ascending: true })
-              .range(0, 999),
+            canViewPrivateBookingPricing
+              ? supabase
+                  .from('private_bookings_with_details')
+                  .select('id, customer_name, customer_first_name, customer_last_name, balance_due_date, event_date, status, total_amount, calculated_total, gross_total, balance_remaining, final_payment_date')
+                  .in('status', ['confirmed'])
+                  .not('balance_due_date', 'is', null)
+                  .gte('balance_due_date', todayIso)
+                  .lte('balance_due_date', balanceDueHorizonIso)
+                  .order('balance_due_date', { ascending: true })
+                  .range(0, 999)
+              : Promise.resolve({ data: [], error: null }),
           ])
 
           if (balanceDueResult.error) throw balanceDueResult.error
@@ -912,18 +586,19 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
             balancePayments = paymentRows ?? []
           }
 
-          const filtered = (upcomingPb.data ?? []).filter((booking) => {
-            const status = (booking.status as string) ?? null
-            return status === 'draft' || status === 'confirmed'
-          })
+          privateBookings.upcoming = (upcomingPb.data ?? [])
+            .filter((booking) => booking.status === 'draft' || booking.status === 'confirmed')
+            .map((booking) => ({
+              id: booking.id as string,
+              customer_name: (booking.customer_name as string) ?? null,
+              event_date: (booking.event_date as string) ?? null,
+              start_time: (booking.start_time as string) ?? null,
+              status: (booking.status as string) ?? null,
+              hold_expiry: (booking.hold_expiry as string) ?? null,
+            }))
 
-          privateBookings.upcoming = filtered.map(toPbSummary)
-          privateBookings.totalUpcoming = privateBookings.upcoming.length
-
-          // Balance markers show the AMOUNT as their subtitle, so they need
-          // pricing access, not just private-bookings access. The staff role
-          // holds view without view_pricing, and used to see private-hire totals
-          // on this calendar.
+          // Balance markers show the AMOUNT, so they need pricing access, not just
+          // private-bookings access. The staff role holds view without view_pricing.
           privateBookings.balanceDueDates = canViewPrivateBookingPricing
             ? buildPrivateBookingBalanceDueSummaries(balanceDueRows, balancePayments)
             : []
@@ -935,44 +610,9 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       parking.permitted ? (async () => {
         try {
-          const toParkingSummary = (booking: {
-            id: string
-            reference: string | null
-            customer_first_name: string | null
-            customer_last_name: string | null
-            vehicle_registration: string | null
-            start_at: string | null
-            end_at: string | null
-            status: string | null
-            payment_status: string | null
-          }): DashboardParkingBookingSummary => ({
-            id: booking.id as string,
-            reference: (booking.reference as string) ?? null,
-            customer_first_name: (booking.customer_first_name as string) ?? null,
-            customer_last_name: (booking.customer_last_name as string) ?? null,
-            vehicle_registration: (booking.vehicle_registration as string) ?? null,
-            start_at: (booking.start_at as string) ?? null,
-            end_at: (booking.end_at as string) ?? null,
-            status: (booking.status as string) ?? null,
-            payment_status: (booking.payment_status as string) ?? null,
-          })
-
           const upcomingRes = await supabase
             .from('parking_bookings')
-            .select(
-              `
-                id,
-                reference,
-                customer_first_name,
-                customer_last_name,
-                vehicle_registration,
-                start_at,
-                end_at,
-                status,
-                payment_status
-              `,
-              { count: 'exact' }
-            )
+            .select('id, customer_first_name, customer_last_name, vehicle_registration, start_at, payment_status')
             .gte('end_at', todayIso)
             .lte('start_at', calendarNotesHorizonIso)
             .in('status', ['pending_payment', 'confirmed'])
@@ -981,15 +621,15 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
           if (upcomingRes.error) throw upcomingRes.error
 
-          parking.upcoming = (upcomingRes.data ?? []).map(toParkingSummary)
-
-          parking.totalUpcoming =
-            typeof upcomingRes.count === 'number' ? upcomingRes.count : parking.upcoming.length
-          parking.arrivalsToday = parking.upcoming.filter(
-            (booking) => booking.start_at && booking.start_at.slice(0, 10) === todayIso
-          ).length
+          parking.upcoming = (upcomingRes.data ?? []).map((booking) => ({
+            id: booking.id as string,
+            customer_first_name: (booking.customer_first_name as string) ?? null,
+            customer_last_name: (booking.customer_last_name as string) ?? null,
+            vehicle_registration: (booking.vehicle_registration as string) ?? null,
+            start_at: (booking.start_at as string) ?? null,
+            payment_status: (booking.payment_status as string) ?? null,
+          }))
           parking.pendingPayments = parking.upcoming.filter((booking) => booking.payment_status === 'pending').length
-          parking.nextBooking = parking.upcoming[0]
         } catch (error) {
           console.error('Failed to load dashboard parking bookings:', error)
           parking.error = 'Failed to load parking bookings'
@@ -998,44 +638,12 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
 
       invoices.permitted ? (async () => {
         try {
-          const unpaidStatuses: Array<InvoiceSummary['status']> = [
-            'draft',
-            'sent',
-            'partially_paid',
-            'overdue',
-          ]
           const scheduleStatuses: Array<InvoiceSummary['status']> = [
             'sent',
             'partially_paid',
             'overdue',
           ]
-          const [unpaidResult, allUnpaidResult, overdueListResult, dueTodayListResult] = await Promise.all([
-            // Limited unpaid for display in lists
-            supabase
-              .from('invoices')
-              .select(
-                `
-                  id,
-                  invoice_number,
-                  total_amount,
-                  status,
-                  due_date,
-                  vendor:invoice_vendors(name)
-                `,
-                { count: 'exact' }
-              )
-              .is('deleted_at', null)
-              .in('status', unpaidStatuses)
-              .order('due_date', { ascending: true })
-              .range(0, 4),
-            // Total unpaid value — fetches all rows for JS-side summation.
-            // No limit applied since we need the full sum. This should become
-            // an RPC aggregate (e.g. get_unpaid_invoice_totals) for efficiency.
-            supabase
-              .from('invoices')
-              .select('total_amount, paid_amount, credits:credit_notes(status, amount_inc_vat)')
-              .is('deleted_at', null)
-              .in('status', unpaidStatuses),
+          const [overdueListResult, dueTodayListResult] = await Promise.all([
             // Overdue invoices list (up to 5 for display in today's schedule). Its exact count is
             // the overdue count: one query with one filter, so the two cannot disagree.
             supabase
@@ -1056,7 +664,7 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
               .lt('due_date', todayIso)
               .order('due_date', { ascending: true })
               .range(0, 4),
-            // NEW: Invoices due today list (up to 5 for display in today's schedule)
+            // Invoices due today (up to 5 for display in today's schedule)
             supabase
               .from('invoices')
               .select(
@@ -1076,206 +684,57 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
               .range(0, 4),
           ])
 
-          if (unpaidResult.error) throw unpaidResult.error
-          if (allUnpaidResult.error) throw allUnpaidResult.error
           if (overdueListResult.error) throw overdueListResult.error
           if (dueTodayListResult.error) throw dueTodayListResult.error
 
-          invoices.unpaid = (unpaidResult.data ?? []).map((invoice) => ({
+          const toInvoiceSummary = (invoice: {
+            id: unknown
+            invoice_number: unknown
+            total_amount: unknown
+            status: unknown
+            due_date: unknown
+            vendor: unknown
+          }): InvoiceSummary => ({
             id: invoice.id as string,
             invoice_number: (invoice.invoice_number as string) ?? null,
             total_amount: invoice.total_amount != null ? Number(invoice.total_amount) : null,
             status: (invoice.status as string) ?? null,
             due_date: (invoice.due_date as string) ?? null,
-            vendor: invoice.vendor ?? null,
-          }))
-          invoices.unpaidCount = unpaidResult.count ?? invoices.unpaid.length
+            vendor: (invoice.vendor as InvoiceSummary['vendor']) ?? null,
+          })
+
           invoices.overdueCount = overdueListResult.count ?? 0
-          
-          invoices.totalUnpaidValue = (allUnpaidResult.data ?? []).reduce((sum, inv) => {
-            const outstanding = invoiceBalanceDue(inv)
-            return sum + (Number.isFinite(outstanding) ? outstanding : 0)
-          }, 0)
-
-          invoices.overdue = (overdueListResult.data ?? []).map((invoice) => ({
-            id: invoice.id as string,
-            invoice_number: (invoice.invoice_number as string) ?? null,
-            total_amount: invoice.total_amount != null ? Number(invoice.total_amount) : null,
-            status: (invoice.status as string) ?? null,
-            due_date: (invoice.due_date as string) ?? null,
-            vendor: invoice.vendor ?? null,
-          }))
-
-          invoices.dueToday = (dueTodayListResult.data ?? []).map((invoice) => ({
-            id: invoice.id as string,
-            invoice_number: (invoice.invoice_number as string) ?? null,
-            total_amount: invoice.total_amount != null ? Number(invoice.total_amount) : null,
-            status: (invoice.status as string) ?? null,
-            due_date: (invoice.due_date as string) ?? null,
-            vendor: invoice.vendor ?? null,
-          }))
+          invoices.overdue = (overdueListResult.data ?? []).map(toInvoiceSummary)
+          invoices.dueToday = (dueTodayListResult.data ?? []).map(toInvoiceSummary)
         } catch (error) {
           console.error('Failed to load dashboard invoices:', error)
           invoices.error = 'Failed to load invoices'
         }
       })() : Promise.resolve(),
 
-      employees.permitted ? (async () => {
-        try {
-          const activeCountResult = await supabase
-            .from('employees')
-            .select('employee_id', { count: 'exact', head: true })
-            .in('status', ['Active', 'Started Separation'])
-
-          if (activeCountResult.error) throw activeCountResult.error
-
-          employees.activeCount = activeCountResult.count ?? 0
-        } catch (error) {
-          console.error('Failed to load dashboard employee metrics:', error)
-          employees.error = 'Failed to load employee metrics'
-        }
-      })() : Promise.resolve(),
-
       receipts.permitted ? (async () => {
         try {
-          const admin = createAdminClient()
-          const [{ data: statusCounts, error: statusError }, lastBatchResult, openAiResult] = await Promise.all([
-            admin.rpc('count_receipt_statuses'),
-            admin
-              .from('receipt_batches')
-              .select('*')
-              .order('uploaded_at', { ascending: false })
-              .limit(1)
-              .maybeSingle(),
-            admin.rpc('get_openai_usage_total'),
-          ])
+          const { data: statusCounts, error: statusError } = await supabase.rpc('count_receipt_statuses')
 
           if (statusError) throw statusError
 
           const countsRecord = Array.isArray(statusCounts) ? statusCounts[0] : statusCounts
-          const pending = Number(countsRecord?.pending ?? 0)
-          const cantFind = Number(countsRecord?.cant_find ?? 0)
-
-          receipts.pendingCount = pending
-          receipts.cantFindCount = cantFind
-          receipts.needsAttention = pending
-          receipts.lastImportAt = lastBatchResult.data?.uploaded_at ?? null
-
-          if (openAiResult.error) {
-            console.error('Failed to load OpenAI usage total for receipts:', openAiResult.error)
-            receipts.openAiCost = null
-          } else {
-            receipts.openAiCost = openAiResult.data != null ? Number(openAiResult.data) : null
-          }
+          receipts.needsAttention = Number(countsRecord?.pending ?? 0)
         } catch (error) {
           console.error('Failed to load dashboard receipt metrics:', error)
           receipts.error = 'Failed to load receipt metrics'
         }
       })() : Promise.resolve(),
 
-      quotes.permitted ? (async () => {
-        try {
-          // Replace full-table fetch + JS-side aggregation with four targeted queries.
-          // todayIso is already computed in the outer scope.
-          const sumAmounts = (rows: Array<{ total_amount?: number | null }> | null) =>
-            (rows ?? []).reduce((acc, r) => acc + Number(r.total_amount ?? 0), 0)
-
-          // MED-010: Removed .limit(1000) caps that silently truncated sums.
-          // These queries only select total_amount for aggregation so row size
-          // is minimal. Ideally these should become a single RPC aggregate, but
-          // for now fetching all rows without a cap ensures correct sums.
-          // Note: quotes has no soft-delete column, so no deleted_at filter.
-          const [draftRes, pendingRes, expiredRes, acceptedRes] = await Promise.all([
-            supabase.from('quotes').select('id', { count: 'exact', head: true }).eq('status', 'draft'),
-            supabase.from('quotes').select('total_amount').eq('status', 'sent').or(`valid_until.is.null,valid_until.gte.${todayIso}`),
-            supabase.from('quotes').select('total_amount').eq('status', 'sent').lt('valid_until', todayIso),
-            supabase.from('quotes').select('total_amount').eq('status', 'accepted'),
-          ])
-
-          if (draftRes.error) throw draftRes.error
-          if (pendingRes.error) throw pendingRes.error
-          if (expiredRes.error) throw expiredRes.error
-          if (acceptedRes.error) throw acceptedRes.error
-
-          quotes.draftCount = draftRes.count ?? 0
-          quotes.totalPendingValue = sumAmounts(pendingRes.data as Array<{ total_amount?: number | null }> | null)
-          quotes.totalExpiredValue = sumAmounts(expiredRes.data as Array<{ total_amount?: number | null }> | null)
-          quotes.totalAcceptedValue = sumAmounts(acceptedRes.data as Array<{ total_amount?: number | null }> | null)
-        } catch (error) {
-          const supabaseError = error as {
-            code?: string
-            message?: string
-            details?: string
-            hint?: string
-          }
-          console.error('Failed to load dashboard quote metrics:', {
-            code: supabaseError?.code,
-            message: supabaseError?.message,
-            details: supabaseError?.details,
-            hint: supabaseError?.hint,
-          })
-          quotes.error = 'Failed to load quote metrics'
-        }
-      })() : Promise.resolve(),
-
-      roles.permitted ? (async () => {
-        try {
-          const admin = createAdminClient()
-          const { count, error } = await admin
-            .from('roles')
-            .select('id', { count: 'exact', head: true })
-
-          if (error) throw error
-
-          roles.totalRoles = count ?? 0
-        } catch (error) {
-          console.error('Failed to load dashboard role metrics:', error)
-          roles.error = 'Failed to load role metrics'
-        }
-      })() : Promise.resolve(),
-
-      shortLinks.permitted ? (async () => {
-        try {
-          const { count, error } = await supabase
-            .from('short_links')
-            .select('id', { count: 'exact', head: true })
-
-          if (error) throw error
-
-          shortLinks.activeCount = count ?? 0
-        } catch (error) {
-          console.error('Failed to load dashboard short link metrics:', error)
-          shortLinks.error = 'Failed to load short link metrics'
-        }
-      })() : Promise.resolve(),
-
-      usersSnapshot.permitted ? (async () => {
-        try {
-          const { data, error } = await supabase.auth.admin.listUsers({
-            perPage: 1,
-            page: 1,
-          })
-
-          if (error) throw error
-
-          const total = (data && 'total' in data ? data.total : undefined) ?? data?.users?.length ?? 0
-          usersSnapshot.totalUsers = total
-        } catch (error) {
-          console.error('Failed to load dashboard user metrics:', error)
-          usersSnapshot.error = 'Failed to load user metrics'
-        }
-      })() : Promise.resolve(),
-
       systemHealth.permitted ? (async () => {
         try {
-          const admin = createAdminClient()
           const [smsResult, cronResult] = await Promise.all([
-            admin
+            supabase
               .from('messages')
               .select('id', { count: 'exact', head: true })
               .eq('status', 'failed')
               .gte('created_at', oneDayAgo),
-            admin
+            supabase
               .from('cron_job_runs')
               .select('id', { count: 'exact', head: true })
               .eq('status', 'failed')
@@ -1283,16 +742,15 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
           ])
 
           if (smsResult.error) throw smsResult.error
-          
-          systemHealth.smsFailures24h = smsResult.count ?? 0
-          
-          if (cronResult.error) {
-             console.warn('Failed to fetch cron job runs, possibly table missing:', cronResult.error)
-             systemHealth.failedCronJobs24h = 0
-          } else {
-             systemHealth.failedCronJobs24h = cronResult.count ?? 0
-          }
 
+          systemHealth.smsFailures24h = smsResult.count ?? 0
+
+          if (cronResult.error) {
+            console.warn('Failed to fetch cron job runs, possibly table missing:', cronResult.error)
+            systemHealth.failedCronJobs24h = 0
+          } else {
+            systemHealth.failedCronJobs24h = cronResult.count ?? 0
+          }
         } catch (error) {
           console.error('Failed to load dashboard system health:', error)
           systemHealth.error = 'Failed to load system health'
@@ -1306,16 +764,15 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
         try {
           const { data: shifts, error: rotaErr } = await supabase
             .from('rota_shifts')
-            .select('employee_id, shift_date, start_time')
-            .gte('shift_date', todayIso)
-            .lte('shift_date', opsHorizonIso)
+            .select('employee_id, start_time')
+            .eq('shift_date', todayIso)
             .eq('status', 'scheduled')
             .eq('is_open_shift', false)
             .not('employee_id', 'is', null)
 
           if (rotaErr) throw rotaErr
 
-          const shiftRows = (shifts ?? []) as { employee_id: string; shift_date: string; start_time: string | null }[]
+          const shiftRows = (shifts ?? []) as { employee_id: string; start_time: string | null }[]
           const empIds = [...new Set(shiftRows.map((s) => s.employee_id))]
           if (empIds.length > 0) {
             const { data: emps } = await supabase
@@ -1323,7 +780,7 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
               .select('employee_id, first_name, last_name, preferred_name')
               .in('employee_id', empIds)
 
-            const firstNameById = new Map<string, string>()
+            const nameById = new Map<string, string>()
             for (const e of (emps ?? []) as {
               employee_id: string
               first_name: string | null
@@ -1333,34 +790,28 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
               // Empty fallback keeps the existing behaviour: an employee with no
               // usable name is skipped rather than rendered as a blank entry.
               const name = displayName(e, '')
-              if (name) firstNameById.set(e.employee_id, name)
+              if (name) nameById.set(e.employee_id, name)
             }
 
-            // Per day, list each staff member once, ordered by their earliest
-            // shift start time (start_time is a zero-padded HH:MM:SS string, so
-            // lexical compare == chronological). Names without a start sort last.
-            const earliestByDate = new Map<string, Map<string, string | null>>()
+            // List each staff member once, ordered by their earliest shift start
+            // (start_time is a zero-padded HH:MM:SS string, so lexical compare ==
+            // chronological). Names without a start sort last.
+            const earliestByName = new Map<string, string | null>()
             for (const s of shiftRows) {
-              const name = firstNameById.get(s.employee_id)
-              if (!name || !s.shift_date) continue
-              if (!earliestByDate.has(s.shift_date)) earliestByDate.set(s.shift_date, new Map())
-              const perName = earliestByDate.get(s.shift_date)!
-              const existing = perName.get(name)
-              if (!perName.has(name)) perName.set(name, s.start_time ?? null)
-              else if (s.start_time && (!existing || s.start_time < existing)) perName.set(name, s.start_time)
+              const name = nameById.get(s.employee_id)
+              if (!name) continue
+              const existing = earliestByName.get(name)
+              if (!earliestByName.has(name)) earliestByName.set(name, s.start_time ?? null)
+              else if (s.start_time && (!existing || s.start_time < existing)) earliestByName.set(name, s.start_time)
             }
-            for (const [date, perName] of earliestByDate) {
-              dailyOps.staffByDate[date] = [...perName.entries()]
-                .sort(([nameA, startA], [nameB, startB]) => {
-                  if (startA && startB) return startA < startB ? -1 : startA > startB ? 1 : nameA.localeCompare(nameB)
-                  if (startA) return -1
-                  if (startB) return 1
-                  return nameA.localeCompare(nameB)
-                })
-                .map(([name]) => name)
-            }
-
-            rotaToday.staffOnRota = dailyOps.staffByDate[todayIso] ?? []
+            rotaToday.staffOnRota = [...earliestByName.entries()]
+              .sort(([nameA, startA], [nameB, startB]) => {
+                if (startA && startB) return startA < startB ? -1 : startA > startB ? 1 : nameA.localeCompare(nameB)
+                if (startA) return -1
+                if (startB) return 1
+                return nameA.localeCompare(nameB)
+              })
+              .map(([name]) => name)
           }
         } catch (error) {
           console.error('Failed to load rota:', error)
@@ -1369,67 +820,57 @@ async function fetchDashboardSnapshotImpl(userId: string): Promise<DashboardSnap
       })() : Promise.resolve(),
     ])
 
-    const profile: ProfileSnapshot = {
-      permitted: true,
-      email: user.email ?? null,
-      lastSignInAt: user.last_sign_in_at ?? null,
-    }
-
     return {
       generatedAt: new Date().toISOString(),
-      user: profile,
       events,
       customers,
       messages,
       privateBookings,
       parking,
       invoices,
-      employees,
       receipts,
-      quotes,
-      roles,
-      shortLinks,
-      users: usersSnapshot,
-      loyalty,
       cashingUp,
       tableBookings,
       systemHealth,
       rotaToday,
-      dailyOps,
     }
 }
 
-export async function loadDashboardSnapshot(userId?: string): Promise<DashboardSnapshot> {
-  let resolvedUserId = userId
+/** The cache tag for one user's snapshot. The Refresh button clears only this one. */
+export function dashboardUserTag(userId: string): string {
+  return `dashboard-user-${userId}`
+}
 
-  if (!resolvedUserId) {
-    const supabase = await createClient()
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser()
+/**
+ * The snapshot for the signed-in user. Wrapped in React's cache so the page's streamed sections,
+ * which each ask for it, share one read per request.
+ */
+export const loadDashboardSnapshot = cache(async (): Promise<DashboardSnapshot> => {
+  const supabase = await createClient()
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
 
-    if (error || !user) {
-      throw new Error('Not authenticated')
-    }
-
-    resolvedUserId = user.id
+  if (error || !user) {
+    throw new Error('Not authenticated')
   }
+
+  const userId = user.id
 
   // Wrap unstable_cache with the userId baked into the key array so each user
   // gets their own isolated cache entry. Without this, Next.js may serve one
   // user's dashboard data to another user sharing the same cache tag.
   const fetchForUser = unstable_cache(
-    async () => fetchDashboardSnapshotImpl(resolvedUserId!),
-    ['dashboard-snapshot', resolvedUserId],
+    async () => fetchDashboardSnapshotImpl(userId),
+    // v2: the snapshot's shape changed in December 2026 (unused loads removed).
+    ['dashboard-snapshot-v2', userId],
     // LOW-007: The 60s TTL is intentional. It acts as a short-lived fallback;
     // most invalidation happens via revalidateTag('dashboard') calls from
     // mutation server actions (bookings, invoices, rota, etc.), so stale data
-    // is rare in practice. Splitting into hot/cold cache segments was
-    // considered but adds complexity without measurable user-facing benefit
-    // given the tag-based invalidation already in place.
-    { revalidate: 60, tags: ['dashboard', `dashboard-user-${resolvedUserId}`] }
+    // is rare in practice.
+    { revalidate: 60, tags: ['dashboard', dashboardUserTag(userId)] }
   )
 
   return fetchForUser()
-}
+})

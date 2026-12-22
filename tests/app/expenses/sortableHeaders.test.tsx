@@ -65,6 +65,7 @@ describe('sortable expense table headers', () => {
       <ExpensesClient
         initialExpenses={[expense]}
         initialStats={{ quarterTotal: 120.5, vatReclaimable: 20.08, missingReceipts: 0, supplierSpend: [] }}
+        canManage
       />,
     )
 

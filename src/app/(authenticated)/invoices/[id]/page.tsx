@@ -3,6 +3,8 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { getInvoice } from '@/app/actions/invoices'
 import { getEmailConfigStatus, getInvoiceEmailDraftContext } from '@/app/actions/email'
 import InvoiceDetailClient from './InvoiceDetailClient'
+import { PageLayout, Alert } from '@/ds'
+import { BACK_TO_INVOICES } from '../_shared/nav'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +29,19 @@ export default async function InvoicePage({ params }: Props) {
     getInvoiceEmailDraftContext(id)
   ])
 
-  if (invoiceResult.error || !invoiceResult.invoice) {
+  // Only a missing invoice is "not found". Any other failure says so, so a database or
+  // permission fault is not mistaken for an invoice that does not exist.
+  if (invoiceResult.error) {
+    return (
+      <PageLayout title="Invoice" backButton={BACK_TO_INVOICES}>
+        <Alert tone="danger" title="This invoice could not be loaded">
+          {invoiceResult.error}. Refresh the page to try again.
+        </Alert>
+      </PageLayout>
+    )
+  }
+
+  if (!invoiceResult.invoice) {
     notFound()
   }
 

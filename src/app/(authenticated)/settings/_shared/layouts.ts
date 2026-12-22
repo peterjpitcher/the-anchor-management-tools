@@ -4,7 +4,7 @@
  * server page can import it.
  */
 
-export const BACK_TO_SETTINGS = { label: 'Back to Settings', href: '/settings' } as const
+const BACK_TO_SETTINGS = { label: 'Back to Settings', href: '/settings' } as const
 
 export const CUSTOMER_LABELS_LAYOUT = {
   title: 'Customer Labels',

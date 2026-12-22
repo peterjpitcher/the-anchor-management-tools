@@ -73,7 +73,19 @@ const RESERVED_TOP_LEVEL_ROUTES = new Set([
 // and would otherwise be one click from deletion. 'feedback' is kept protected
 // as well: it is still printed and shared, even though a real /feedback route
 // means the host serves that page directly and its clicks are never counted.
-export const PROTECTED_SHORT_LINK_SLUGS = new Set(['feedback', 'review'])
+//
+// '148ep7' is printed as the QR code on every receipt the till (OJ-EPOS) prints
+// (oj-epos src/lib/print/layouts/qr.ts). Deleting or repointing it would break,
+// or misdirect, every receipt already in a customer's hand.
+export const TILL_RECEIPT_SHORT_LINK_SLUG = '148ep7'
+export const PROTECTED_SHORT_LINK_SLUGS = new Set(['feedback', 'review', TILL_RECEIPT_SHORT_LINK_SLUG])
+
+/** Why a protected slug cannot be changed, for the message staff see. */
+export function protectedShortLinkReason(code: string): string {
+  return code.trim().toLowerCase() === TILL_RECEIPT_SHORT_LINK_SLUG
+    ? 'is printed as the QR code on every till receipt'
+    : 'powers the guest review funnel'
+}
 
 export function isProtectedShortLinkSlug(code: string | null | undefined): boolean {
   if (!code) return false

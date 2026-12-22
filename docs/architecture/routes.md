@@ -137,7 +137,7 @@ Auth legend: **session** = `auth.getUser()`; **rbac** = `checkUserPermission`; *
 | `/api/marketing/event-booking-conversions` | GET, OPTIONS | `src/app/api/marketing/event-booking-conversions/route.ts` |
 | `/api/marketing/meta-ads-link` | POST, OPTIONS | `src/app/api/marketing/meta-ads-link/route.ts` |
 | `/api/marketing/social-post-links` | POST, OPTIONS | `src/app/api/marketing/social-post-links/route.ts` |
-| `/api/menu`, `/api/menu/dietary/[type]`, `/api/menu/specials`, `/api/menu/sunday-lunch` | GET, OPTIONS | `src/app/api/menu/**/route.ts` |
+| `/api/menu`, `/api/menu/sunday-lunch` | GET, OPTIONS | `src/app/api/menu/**/route.ts` |
 | `/api/parking/availability`, `/api/parking/rates`, `/api/parking/bookings`, `/api/parking/bookings/[id]`, `/api/parking/payment/capture` | GET / POST | `src/app/api/parking/**/route.ts` |
 | `/api/recruitment/applications` | POST, OPTIONS (+ratelimit) | `src/app/api/recruitment/applications/route.ts` |
 | `/api/table-bookings` | POST, OPTIONS | `src/app/api/table-bookings/route.ts` |
@@ -148,7 +148,7 @@ Auth legend: **session** = `auth.getUser()`; **rbac** = `checkUserPermission`; *
 |---|---|---|---|
 | `/auth/callback` | GET | Supabase OAuth callback | `src/app/auth/callback/route.ts` |
 | `/auth/confirm` | GET, POST, HEAD | Supabase email token | `src/app/auth/confirm/route.ts` |
-| `/api/business-hours`, `/api/business/hours`, `/api/business/amenities` | GET, OPTIONS | public (CORS) | `src/app/api/business*/**/route.ts` |
+| `/api/business-hours`, `/api/business/hours` | GET, OPTIONS | public (CORS) | `src/app/api/business*/**/route.ts` |
 | `/api/parking/payment/return` | GET | public (PayPal return URL) | `src/app/api/parking/payment/return/route.ts` |
 | `/api/portal/calendar-feed` | GET | HMAC token (`verifyCalendarToken`) | `src/app/api/portal/calendar-feed/route.ts` |
 | `/api/private-booking-enquiry` | POST | API key with `create:bookings` + ratelimit | `src/app/api/private-booking-enquiry/route.ts` |

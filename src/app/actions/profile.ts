@@ -21,8 +21,13 @@ function normalizeExportEmail(value: string | null | undefined): string | null {
   return trimmed || null
 }
 
-function uniqueExportEmails(values: Array<string | null | undefined>): string[] {
-  return Array.from(new Set(values.map(normalizeExportEmail).filter((value): value is string => Boolean(value))))
+const MAX_FULL_NAME_LENGTH = 100
+
+const NOTIFICATION_FIELDS = ['sms_notifications', 'email_notifications'] as const
+type NotificationField = (typeof NOTIFICATION_FIELDS)[number]
+
+function isNotificationField(value: unknown): value is NotificationField {
+  return typeof value === 'string' && (NOTIFICATION_FIELDS as readonly string[]).includes(value)
 }
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024
@@ -136,10 +141,15 @@ export async function updateProfile({
     return { error: 'Not authenticated' }
   }
 
+  const trimmedName = typeof fullName === 'string' ? fullName.trim() : ''
+  if (trimmedName.length > MAX_FULL_NAME_LENGTH) {
+    return { error: `Name must be ${MAX_FULL_NAME_LENGTH} characters or fewer` }
+  }
+
   const { data: updatedProfile, error } = await supabase
     .from('profiles')
     .update({
-      full_name: fullName,
+      full_name: trimmedName,
       updated_at: new Date().toISOString(),
     })
     .eq('id', user.id)
@@ -163,9 +173,18 @@ export async function toggleNotification({
   field,
   value,
 }: {
-  field: 'sms_notifications' | 'email_notifications'
+  field: NotificationField
   value: boolean
 }) {
+  // Server actions take whatever the client sends, so the column name is
+  // checked at runtime: it is interpolated into the update payload.
+  if (!isNotificationField(field)) {
+    return { error: 'Invalid notification setting' }
+  }
+  if (typeof value !== 'boolean') {
+    return { error: 'Invalid notification value' }
+  }
+
   const supabase = await createClient()
   const {
     data: { user },
@@ -219,10 +238,14 @@ export async function exportProfileData() {
     return { error: 'Failed to export data' }
   }
 
-  const emails = uniqueExportEmails([profile.email, user.email])
+  // Only the auth account's email is trusted. profiles.email is editable by
+  // the user, so matching on it would let anyone export another person's
+  // customer record and messages through the service-role client below.
+  const authEmail = normalizeExportEmail(user.email)
+  const emails = authEmail ? [authEmail] : []
   let customerIds: string[] = []
 
-  // Scoped entirely to the signed-in user's own email addresses, so this is a
+  // Scoped entirely to the signed-in user's own auth email address, so this is a
   // subject-access export rather than a staff view. It runs through the
   // service-role client because authorisation here is "this is my data", not
   // customers:view or messages:view: staff-portal and FOH accounts hold neither

@@ -47,6 +47,37 @@ export function tradingDayInForce(
   return { date: today, until: window && window.closesAt > midnight ? window.closesAt : midnight }
 }
 
+export interface TradingDayBounds {
+  /** London midnight that starts the date, or the previous date's after-midnight close if later. */
+  start: Date
+  /** London midnight that ends the date, or the date's own after-midnight close if later. */
+  end: Date
+}
+
+/**
+ * The span of time that belongs to a trading date, with the same rule as tradingDayInForce: from
+ * midnight until the previous date's after-midnight close it is still the previous date, and a
+ * date whose hours run past midnight keeps the time until its close. On ordinary days (both close
+ * before midnight) this is midnight to midnight. Null when the date is not a valid ISO date.
+ */
+export function tradingDayBounds(
+  date: string,
+  rows: { day: TradingHours | null | undefined; previous: TradingHours | null | undefined },
+): TradingDayBounds | null {
+  const previousDate = shiftIsoDate(date, -1)
+  const nextDate = shiftIsoDate(date, 1)
+  if (!previousDate || !nextDate) return null
+  const midnightStart = whenLondonClockReaches(date, '00:00')
+  const midnightEnd = whenLondonClockReaches(nextDate, '00:00')
+  if (!midnightStart || !midnightEnd) return null
+
+  const previousWindow = tradingWindowFor(previousDate, rows.previous)
+  const dayWindow = tradingWindowFor(date, rows.day)
+  const start = previousWindow && previousWindow.closesAt > midnightStart ? previousWindow.closesAt : midnightStart
+  const end = dayWindow && dayWindow.closesAt > midnightEnd ? dayWindow.closesAt : midnightEnd
+  return { start, end }
+}
+
 /**
  * The instant a clock time ('HH:MM' or 'HH:MM:SS') on a service date refers to, or null when
  * either is not valid.

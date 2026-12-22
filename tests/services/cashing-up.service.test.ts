@@ -353,6 +353,43 @@ describe('CashingUpService.getWeeklyData', () => {
   });
 });
 
+describe('CashingUpService.getWeeklyData: a day the till sent', () => {
+  function query(response: { data: unknown[]; error: null }, terminalMethod: 'lte' | 'order') {
+    const chain: Record<string, ReturnType<typeof vi.fn>> = {};
+    chain.select = vi.fn(() => chain);
+    chain.eq = vi.fn(() => chain);
+    chain.is = vi.fn(() => chain);
+    chain.gte = vi.fn(() => chain);
+    chain.lte = vi.fn(() => (terminalMethod === 'lte' ? response : chain));
+    chain.order = vi.fn(() => (terminalMethod === 'order' ? response : chain));
+    return chain;
+  }
+
+  it('counts the till ONLINE row (phone payments) as Stripe, so cash plus non-cash equals the total', async () => {
+    const queries = {
+      cashup_weekly_view: query({
+        data: [{ site_id: 'site-1', week_start_date: '2027-01-04', session_date: '2027-01-08', status: 'submitted', total_expected_amount: 500, total_counted_amount: 500 }],
+        error: null,
+      }, 'order'),
+      cashup_targets: query({ data: [], error: null }, 'order'),
+      cashup_payment_breakdowns: query({
+        data: [
+          { payment_type_code: 'CASH', counted_amount: 100, cashup_sessions: { session_date: '2027-01-08' } },
+          { payment_type_code: 'CARD', counted_amount: 350, cashup_sessions: { session_date: '2027-01-08' } },
+          { payment_type_code: 'ONLINE', counted_amount: 50, cashup_sessions: { session_date: '2027-01-08' } },
+        ],
+        error: null,
+      }, 'lte'),
+    };
+    const supabase = { from: vi.fn((table: keyof typeof queries) => queries[table]) } as unknown as SupabaseClient;
+
+    const rows = await CashingUpService.getWeeklyData(supabase, 'site-1', '2027-01-04');
+
+    expect(rows[0]).toEqual(expect.objectContaining({ stripe_counted_amount: 50, non_cash_counted_amount: 400 }));
+    expect(rows[0].cash_counted_amount + rows[0].non_cash_counted_amount).toBe(rows[0].total_counted_amount);
+  });
+});
+
 describe('CashingUpService.getWeeklyReportData', () => {
   function createWeeklyReportQuery(response: { data: unknown[]; error: null }, terminalMethod: 'order') {
     const chain: Record<string, ReturnType<typeof vi.fn>> = {};
@@ -381,6 +418,8 @@ describe('CashingUpService.getWeeklyReportData', () => {
               { payment_type_code: 'CASH', expected_amount: 168.1, counted_amount: 154.2, variance_amount: -13.9 },
               { payment_type_code: 'CARD', expected_amount: 1674.23, counted_amount: 1674.23, variance_amount: 0 },
               { payment_type_code: 'STRIPE', expected_amount: 0, counted_amount: 0, variance_amount: 0 },
+              // A till-sent day's phone payments count as Stripe in the weekly print.
+              { payment_type_code: 'ONLINE', expected_amount: 12.5, counted_amount: 12.5, variance_amount: 0 },
             ],
             cashup_cash_counts: [
               { denomination: 20, quantity: 4, total_amount: 80 },
@@ -411,7 +450,7 @@ describe('CashingUpService.getWeeklyReportData', () => {
       cash_actual: 154.2,
       card_expected: 1674.23,
       card_actual: 1674.23,
-      stripe_actual: 0,
+      stripe_actual: 12.5,
       total_expected: 1842.33,
       total_actual: 1828.43,
       total_variance: -13.9,

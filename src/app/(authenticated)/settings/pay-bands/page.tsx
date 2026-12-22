@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function PayBandsPage() {
   const canManage = await checkUserPermission('settings', 'manage');
-  if (!canManage) redirect('/');
+  if (!canManage) redirect('/unauthorized');
 
   const bandsResult = await getPayAgeBands();
   const bands = bandsResult.success ? bandsResult.data : [];

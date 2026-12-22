@@ -220,6 +220,8 @@ describe('what the body may hold', () => {
     ['an extra field', { ...RELAY_RAISED, message: 'Please ring Alice Booker' }, 'body'],
     ['a date on a check that has none', { ...TABLES_RAISED, date: '2027-02-15' }, 'date'],
     ['no date on a cash-up check', { ...REFUSED_CLEARED, date: null }, 'date'],
+    ['no date on day_not_closed', { ...REFUSED_CLEARED, check: 'day_not_closed', date: null }, 'date'],
+    ['a date on online_capture_stuck', { ...TABLES_RAISED, check: 'online_capture_stuck', date: '2027-02-15' }, 'date'],
     ['a date that is not real', { ...REFUSED_CLEARED, date: '2027-02-30' }, 'date'],
     ['minutes below zero', { ...RELAY_RAISED, minutes: -1 }, 'minutes'],
     ['minutes with a fraction', { ...RELAY_RAISED, minutes: 1.5 }, 'minutes'],
@@ -330,6 +332,42 @@ describe('a good request', () => {
     expect(state.sendSMS).not.toHaveBeenCalled()
   })
 
+  it.each(['raised', 'cleared'] as const)('day_not_closed %s: one dated email, no text, sms not_needed', async (alertState) => {
+    const res = await POST(
+      makeRequest({ check: 'day_not_closed', state: alertState, minutes: 0, date: '2027-02-14', raised_at: RAISED_AT })
+    )
+    expect(res.status).toBe(202)
+    expect((await res.json()).data).toEqual({
+      check: 'day_not_closed',
+      state: alertState,
+      email: 'sent',
+      sms: 'not_needed',
+    })
+    const text = buildTillAlertText('day_not_closed', alertState, 0, '2027-02-14')
+    expect(text).not.toMatch(/undefined|\{m\}|\{d\}/)
+    expect(state.reportPaymentAlert).toHaveBeenCalledTimes(1)
+    expect(state.reportPaymentAlert.mock.calls[0][0].summary).toBe(text)
+    expect(state.sendSMS).not.toHaveBeenCalled()
+  })
+
+  it.each(['raised', 'cleared'] as const)('online_capture_stuck %s: one email, no text, sms not_needed', async (alertState) => {
+    const res = await POST(
+      makeRequest({ check: 'online_capture_stuck', state: alertState, minutes: 15, date: null, raised_at: RAISED_AT })
+    )
+    expect(res.status).toBe(202)
+    expect((await res.json()).data).toEqual({
+      check: 'online_capture_stuck',
+      state: alertState,
+      email: 'sent',
+      sms: 'not_needed',
+    })
+    const text = buildTillAlertText('online_capture_stuck', alertState, 15, null)
+    expect(text).not.toMatch(/undefined|\{m\}|\{d\}/)
+    expect(state.reportPaymentAlert).toHaveBeenCalledTimes(1)
+    expect(state.reportPaymentAlert.mock.calls[0][0].summary).toBe(text)
+    expect(state.sendSMS).not.toHaveBeenCalled()
+  })
+
   it('cashup_refused cleared: subject tag TILL ALERT CLEARED and one text', async () => {
     const res = await POST(makeRequest(REFUSED_CLEARED))
     expect(res.status).toBe(202)
@@ -339,7 +377,7 @@ describe('a good request', () => {
   })
 
   it.each(TILL_ALERT_CHECKS)('texts %s only when it is one of the two texted checks', async (check) => {
-    const dated = check === 'cashup_waiting' || check === 'cashup_refused'
+    const dated = check === 'cashup_waiting' || check === 'cashup_refused' || check === 'day_not_closed'
     const res = await POST(
       makeRequest({ check, state: 'raised', minutes: 3, date: dated ? '2027-02-14' : null, raised_at: RAISED_AT })
     )

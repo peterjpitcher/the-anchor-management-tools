@@ -21,60 +21,6 @@ export async function sendBirthdayReminders(daysAhead: number = 7): Promise<Birt
 }
 
 /**
- * Get upcoming birthdays without sending emails (for preview)
- */
-async function getUpcomingBirthdays(daysAhead: number = 30) {
-  try {
-    const supabase = await createClient();
-    
-    // Check permission
-    const hasPermission = await checkUserPermission('employees', 'view');
-    if (!hasPermission) {
-      return { error: 'You do not have permission to view employee birthdays' };
-    }
-
-    // Get all active employees with date of birth
-    const { data: employees, error } = await supabase
-      .from('employees')
-      .select('employee_id, first_name, last_name, preferred_name, job_title, date_of_birth, email_address')
-      .in('status', ['Active', 'Started Separation'])
-      .not('date_of_birth', 'is', null);
-
-    if (error) {
-      return { error: 'Failed to fetch employees' };
-    }
-
-    if (!employees || employees.length === 0) {
-      return { success: true, birthdays: [] };
-    }
-
-    // Find employees with upcoming birthdays
-    const upcomingBirthdays: EmployeeWithBirthday[] = [];
-    
-    for (const employee of employees) {
-      const birthday = getUpcomingBirthday(employee.date_of_birth, daysAhead);
-      
-      if (birthday.isUpcoming) {
-        const age = calculateAge(employee.date_of_birth);
-        upcomingBirthdays.push({
-          ...employee,
-          days_until_birthday: birthday.daysUntil,
-          turning_age: (age || 0) + 1
-        });
-      }
-    }
-
-    // Sort by days until birthday
-    upcomingBirthdays.sort((a, b) => a.days_until_birthday - b.days_until_birthday);
-
-    return { success: true, birthdays: upcomingBirthdays };
-  } catch (error) {
-    console.error('Error getting upcoming birthdays:', error);
-    return { error: 'An unexpected error occurred' };
-  }
-}
-
-/**
  * Get all employee birthdays sorted by upcoming date
  */
 export async function getAllBirthdays() {

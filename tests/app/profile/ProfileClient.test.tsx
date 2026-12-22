@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event'
 const actions = vi.hoisted(() => ({
   loadProfile: vi.fn(),
   updateProfile: vi.fn(),
-  toggleNotification: vi.fn(),
   exportProfileData: vi.fn(),
   requestAccountDeletion: vi.fn(),
   uploadAvatar: vi.fn(),

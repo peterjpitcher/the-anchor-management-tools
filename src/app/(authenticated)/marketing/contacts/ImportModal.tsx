@@ -26,6 +26,7 @@ import {
 import type { ImportContactsResult } from '@/services/marketing-contacts'
 
 import { CONTACT_IMPORT_FLAG_TONES } from '../_shared/marketing-ui'
+import { EMAIL_PATTERN, isFreemail } from './email-hints'
 
 interface ImportModalProps {
   onClose: () => void
@@ -39,33 +40,6 @@ const TEMPLATE_CSV = [
   'orders@exampleltd.co.uk,Jane Smith,Example Ltd,Office Manager,"christmas,corporate"',
   'hello@anotherfirm.co.uk,Sam Patel,Another Firm,Director,corporate',
 ].join('\n')
-
-/**
- * Mirrors `FREEMAIL_LABELS` in `src/services/marketing-contacts.ts`. Duplicated because that
- * module pulls in the service-role client and must never reach the browser bundle. This copy
- * only powers a review hint, never a decision: a free-mail domain has no effect on whether a
- * contact can be emailed, so the two lists drifting apart is cosmetic rather than a bug.
- */
-const FREEMAIL_LABELS = new Set([
-  'gmail',
-  'googlemail',
-  'hotmail',
-  'outlook',
-  'live',
-  'yahoo',
-  'ymail',
-  'icloud',
-  'me',
-  'aol',
-  'btinternet',
-  'sky',
-  'talktalk',
-  'virginmedia',
-  'msn',
-])
-
-/** Deliberately loose, matching the service. A bounce is what really proves an address. */
-export const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
 
 interface PreviewRow {
   rowNumber: number
@@ -82,12 +56,6 @@ interface PreviewRow {
 
 function normalise(value: string | undefined | null): string {
   return (value ?? '').trim()
-}
-
-export function isFreemail(email: string): boolean {
-  const domain = email.toLowerCase().split('@')[1]
-  if (!domain) return false
-  return FREEMAIL_LABELS.has(domain.split('.')[0] ?? '')
 }
 
 function parseTags(raw: string): string[] {

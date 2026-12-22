@@ -107,7 +107,7 @@ describe('employee header "More" menu on a phone', () => {
       await user.click(triggers[0])
       const menu = screen.getByRole('menu')
       const items = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
-      expect(items).toEqual(['New Starter PDF', 'Casual Worker Agreement', 'Begin Separation'])
+      expect(items).toEqual(['New Starter PDF', 'Download agreement (unsigned)', 'Begin Separation'])
     } finally {
       window.innerWidth = originalWidth
       window.dispatchEvent(new Event('resize'))

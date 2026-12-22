@@ -6,6 +6,7 @@ import {
   createStripeTillBillPaymentIntent,
   getStripePublishableKey,
   retrieveStripePaymentIntent,
+  retrieveStripeRefund,
 } from '@/lib/payments/stripe'
 
 /**
@@ -141,6 +142,20 @@ describe('Stripe till bill payment calls', () => {
 
     fetchMock.mockRejectedValueOnce(new DOMException('The operation timed out', 'TimeoutError'))
     expect(await attempt()).toMatchObject({ status: 0, isOutage: true })
+  })
+
+  it('reads a refund with a GET and a timeout, and throws StripeApiError when Stripe refuses or does not answer', async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { id: 're_1', status: 'succeeded', amount: 500, currency: 'gbp', payment_intent: 'pi_1' }))
+    expect(await retrieveStripeRefund('re_1')).toEqual({ id: 're_1', status: 'succeeded', amount: 500, currency: 'gbp', payment_intent: 'pi_1' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://api.stripe.com/v1/refunds/re_1')
+    expect(init.method).toBe('GET')
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+
+    fetchMock.mockResolvedValueOnce(reply(404, { error: { code: 'resource_missing', message: 'No such refund' } }))
+    await expect(retrieveStripeRefund('re_x')).rejects.toMatchObject({ status: 404, code: 'resource_missing', isOutage: false })
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation timed out', 'TimeoutError'))
+    await expect(retrieveStripeRefund('re_1')).rejects.toMatchObject({ status: 0, isOutage: true })
   })
 
   it('sends a request timeout signal, and never puts the secret key in an error', async () => {

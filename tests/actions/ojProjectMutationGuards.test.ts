@@ -338,7 +338,7 @@ describe('OJ project action mutation row-effect guards', () => {
     expect(result).toEqual({ error: 'Project not found' })
   })
 
-  it('returns entry-not-found when deleteEntry delete affects no rows after prefetch', async () => {
+  it('refuses a delete that affects no rows because the entry changed after it was read', async () => {
     const ENTRY_UUID = '550e8400-e29b-41d4-a716-446655440010'
 
     const prefetchSingle = vi.fn().mockResolvedValue({
@@ -352,7 +352,9 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const deleteMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const deleteSelect = vi.fn().mockReturnValue({ maybeSingle: deleteMaybeSingle })
-    const deleteEq = vi.fn().mockReturnValue({ select: deleteSelect })
+    // The delete is guarded on id and on the status read just before it.
+    const deleteStatusEq = vi.fn().mockReturnValue({ select: deleteSelect })
+    const deleteEq = vi.fn().mockReturnValue({ eq: deleteStatusEq })
 
     mockedCreateClient.mockResolvedValue({
       auth: mockAuth,
@@ -373,7 +375,8 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const result = await deleteEntry(formData)
 
-    expect(result).toEqual({ error: 'Entry not found' })
+    expect(deleteStatusEq).toHaveBeenCalledWith('status', 'unbilled')
+    expect(result).toEqual({ error: expect.stringContaining('This entry changed while you were editing it') })
   })
 
   it('routes billed entry deletes through linked invoice validation', async () => {
@@ -413,7 +416,7 @@ describe('OJ project action mutation row-effect guards', () => {
     expect(result).toEqual({ error: 'Billed entry is not linked to an invoice' })
   })
 
-  it('returns entry-not-found when mileage entry update affects no rows', async () => {
+  it('refuses a mileage update that affects no rows because the entry changed after it was read', async () => {
     const entryFetchSingle = vi.fn().mockResolvedValue({
       data: { id: '550e8400-e29b-41d4-a716-446655440010', status: 'unbilled' },
       error: null,
@@ -422,7 +425,8 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const updateMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const updateSelect = vi.fn().mockReturnValue({ maybeSingle: updateMaybeSingle })
-    const updateEq = vi.fn().mockReturnValue({ select: updateSelect })
+    const updateStatusEq = vi.fn().mockReturnValue({ select: updateSelect })
+    const updateEq = vi.fn().mockReturnValue({ eq: updateStatusEq })
 
     const projectSingle = vi.fn().mockResolvedValue({
       data: { id: '550e8400-e29b-41d4-a716-446655440200', vendor_id: '550e8400-e29b-41d4-a716-446655440000', status: 'active' },
@@ -473,6 +477,7 @@ describe('OJ project action mutation row-effect guards', () => {
 
     const result = await updateEntry(formData)
 
-    expect(result).toEqual({ error: 'Entry not found' })
+    expect(updateStatusEq).toHaveBeenCalledWith('status', 'unbilled')
+    expect(result).toEqual({ error: expect.stringContaining('This entry changed while you were editing it') })
   })
 })

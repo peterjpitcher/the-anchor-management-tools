@@ -42,7 +42,7 @@ const roster: EmployeeRosterResult = {
   employees: [{
     employee_id: 'e1', first_name: 'Sam', last_name: 'Rowe', preferred_name: null, email_address: 'sam@example.com',
     job_title: 'Bar Staff', employment_start_date: '2026-01-01', status: 'Active', auth_user_id: null,
-    holiday_days_current_year: 0,
+    holiday_days_current_year: 0, right_to_work_expiry: null,
   }],
   pagination: { page: 1, pageSize: 50, totalCount: 1, totalPages: 1 },
   statusCounts: { all: 1, active: 1, former: 0, onboarding: 0, startedSeparation: 0 },

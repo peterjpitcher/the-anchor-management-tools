@@ -76,7 +76,17 @@ export function calculateInvoiceTotals(
     return acc + vat
   }, 0))
 
-  const totalAmount = roundCurrency(subtotalBeforeInvoiceDiscount - invoiceDiscountAmount + vatAmount)
+  // The stored subtotal and discount are 2dp. The total is worked out from the unrounded parts (as it
+  // always has been, so no amount charged moves), then the discount is derived from the rounded
+  // subtotal, the VAT and the total: the printed header (subtotal - discount + VAT) then equals the
+  // total to the penny. Rounding the discount on its own could leave it a penny out.
+  const roundedSubtotal = roundCurrency(subtotalBeforeInvoiceDiscount)
+  const totalAmount = invoiceDiscountAmount > 0
+    ? roundCurrency(subtotalBeforeInvoiceDiscount - invoiceDiscountAmount + vatAmount)
+    : roundCurrency(roundedSubtotal + vatAmount)
+  const roundedDiscount = invoiceDiscountAmount > 0
+    ? roundCurrency(roundedSubtotal + vatAmount - totalAmount)
+    : 0
 
   const breakdownWithVat = lineBreakdown.map((line) => {
     if (subtotalBeforeInvoiceDiscount <= 0) {
@@ -104,8 +114,8 @@ export function calculateInvoiceTotals(
   })
 
   return {
-    subtotalBeforeInvoiceDiscount,
-    invoiceDiscountAmount,
+    subtotalBeforeInvoiceDiscount: roundedSubtotal,
+    invoiceDiscountAmount: roundedDiscount,
     vatAmount,
     totalAmount,
     lineBreakdown: breakdownWithVat,

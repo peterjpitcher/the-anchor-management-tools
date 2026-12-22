@@ -24,6 +24,16 @@ export type StaffStatusBooking = {
 export const SEATED_PARTY_ERROR = 'This party is seated. Mark them as left first.'
 
 /**
+ * A party that has been seated and has left has had its visit. Marking left keeps the booking's
+ * status, so without this a cancel went through afterwards and refunded the deposit under its
+ * terms, even when the till had already taken that deposit off the bill (cross-app review,
+ * 19 December 2026). A visit cannot be cancelled or be a no-show. A manager who decides money
+ * should go back uses the refund on the booking page, which asks for a reason.
+ */
+export const VISITED_PARTY_ERROR =
+  'This party has been seated and has left, so the booking cannot be cancelled or marked a no-show, and no deposit is refunded. If money needs to go back, a manager can refund it from the booking page.'
+
+/**
  * A party that is at its table (seated, not yet left) cannot be cancelled or marked a no-show by
  * staff (owner decision, 12 December 2026). Either one frees the table under them; a cancel also
  * refunds the deposit and texts the guest, and a no-show adds to their tally. Routes call this
@@ -34,7 +44,8 @@ export function seatedPartyProblem(
   booking: Pick<StaffStatusBooking, 'seated_at' | 'left_at'>,
 ): string | null {
   if (action !== 'cancelled' && action !== 'no_show') return null
-  return booking.seated_at && !booking.left_at ? SEATED_PARTY_ERROR : null
+  if (!booking.seated_at) return null
+  return booking.left_at ? VISITED_PARTY_ERROR : SEATED_PARTY_ERROR
 }
 
 export const LEFT_BEFORE_ARRIVAL_ERROR =

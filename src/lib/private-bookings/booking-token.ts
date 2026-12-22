@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { getCustomerLinkSigningSecret } from '@/lib/customer-link-secret'
 import { getAppUrl } from '@/lib/env'
 import { shiftIsoDate, whenLondonClockReaches } from '@/lib/dateUtils'
 
@@ -18,8 +19,8 @@ const TOKEN_LENGTH = ID_ENCODED_LENGTH + ISSUED_ENCODED_LENGTH + EXPIRY_ENCODED_
 // They keep working until they expire, or until staff switch the booking's links off (BK-204).
 const UNDATED_TOKEN_LENGTH = ID_ENCODED_LENGTH + EXPIRY_ENCODED_LENGTH + SIGNATURE_LENGTH
 
-// Tokens issued before the expiry was added are 80 chars: id + signature only.
-const LEGACY_TOKEN_LENGTH = ID_ENCODED_LENGTH + SIGNATURE_LENGTH
+// Tokens from before the expiry was added (80 chars: id + signature only) stopped being accepted
+// on 30 November 2026, so that format is no longer read at all.
 
 // A customer keeps their portal link from enquiry through to the event, and bookings are taken
 // up to a year ahead, so the window is long: a year at most, and never more than 30 days after the
@@ -28,12 +29,6 @@ const TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000
 const DAYS_AFTER_EVENT = 30
 // A link sent for an event already past (a late balance, say) still lasts long enough to use.
 const MIN_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-// Links already sitting in customers' inboxes carry the old, non-expiring
-// format. They keep working until this date so nobody is cut off mid-booking,
-// after which only expiring tokens are accepted. Re-send a portal or deposit
-// link to reissue one.
-const LEGACY_TOKEN_SUNSET_MS = Date.parse('2026-11-30T00:00:00Z')
 
 /**
  * The key the portal tokens are signed with.
@@ -46,7 +41,7 @@ const LEGACY_TOKEN_SUNSET_MS = Date.parse('2026-11-30T00:00:00Z')
  * with the old key stop being accepted (customers need a re-sent link).
  */
 function getSigningSecret(): string {
-  return process.env.PRIVATE_BOOKING_TOKEN_SECRET || process.env.CRON_SECRET || 'dev-secret'
+  return getCustomerLinkSigningSecret()
 }
 
 function sign(payload: string): string {
@@ -132,20 +127,13 @@ export interface VerifiedBookingToken {
  */
 export function readBookingToken(token: string): VerifiedBookingToken | null {
   try {
-    if (token.length !== TOKEN_LENGTH && token.length !== UNDATED_TOKEN_LENGTH && token.length !== LEGACY_TOKEN_LENGTH) {
+    if (token.length !== TOKEN_LENGTH && token.length !== UNDATED_TOKEN_LENGTH) {
       return null
     }
 
     const idEncoded = token.slice(0, ID_ENCODED_LENGTH)
     const bookingId = Buffer.from(idEncoded, 'base64url').toString('utf-8')
     if (!bookingId) return null
-
-    if (token.length === LEGACY_TOKEN_LENGTH) {
-      if (Date.now() >= LEGACY_TOKEN_SUNSET_MS) return null
-      const legacySig = token.slice(ID_ENCODED_LENGTH)
-      if (!signaturesMatch(legacySig, sign(`booking-portal:${bookingId}`))) return null
-      return { bookingId, issuedAt: null }
-    }
 
     let issuedEncoded: string | null = null
     let rest = token.slice(ID_ENCODED_LENGTH)

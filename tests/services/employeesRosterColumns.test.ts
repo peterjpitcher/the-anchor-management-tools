@@ -31,7 +31,7 @@ function recordingClient(resolve: (table: string, calls: Call[]) => Result) {
     const calls: Call[] = []
     queries.push({ table, calls })
     const builder: Record<string, unknown> = {}
-    for (const method of ['select', 'in', 'eq', 'or', 'gte', 'lte', 'order', 'range', 'limit']) {
+    for (const method of ['select', 'in', 'eq', 'or', 'gte', 'lte', 'order', 'range', 'limit', 'not']) {
       builder[method] = (...args: unknown[]) => {
         calls.push({ method, args })
         return builder
@@ -87,6 +87,8 @@ interface RosterSetup {
   holidayYearStartDay?: number
   /** Overrides the answer to the paged employees read, given the range asked for. */
   pageRange?: (from: number, to: number, employees: Record<string, unknown>[]) => Result
+  /** Answers the employee_right_to_work read for the roster's expiry badges. */
+  rightToWork?: Result
 }
 
 function setupRoster({
@@ -95,12 +97,15 @@ function setupRoster({
   holidayYearStartMonth = 1,
   holidayYearStartDay = 1,
   pageRange,
+  rightToWork = { data: [], error: null },
 }: RosterSetup = {}) {
   return recordingClient((table, calls) => {
     if (table === 'employees') {
       const [columns, options] = (argsOf(calls, 'select')[0] ?? []) as [string, { count?: string; head?: boolean } | undefined]
-      if (columns === 'status') return { data: employees.map((row) => ({ status: row.status })), error: null }
-      if (options?.head) return { count: employees.length, error: null }
+      if (options?.head) {
+        const status = argsOf(calls, 'eq').find((args) => args[0] === 'status')?.[1]
+        return { count: employees.filter((row) => status === undefined || row.status === status).length, error: null }
+      }
       const range = argsOf(calls, 'range')[0] as [number, number] | undefined
       if (range && pageRange) return pageRange(range[0], range[1], employees)
       const rows = range ? employees.slice(range[0], range[1] + 1) : employees
@@ -115,6 +120,7 @@ function setupRoster({
       return { data: { value: { value: key === 'rota_holiday_year_start_month' ? holidayYearStartMonth : holidayYearStartDay } }, error: null }
     }
     if (table === 'leave_types') return { data: LEAVE_TYPES, error: null }
+    if (table === 'employee_right_to_work') return rightToWork
     throw new Error(`Unexpected table: ${table}`)
   })
 }
@@ -168,6 +174,7 @@ describe('the roster sends only the columns the list shows (FF-06)', () => {
       status: 'Active',
       auth_user_id: null,
       holiday_days_current_year: 0,
+      right_to_work_expiry: null,
     })
   })
 
@@ -198,15 +205,23 @@ describe('the roster loads in two stages (spec 5.4)', () => {
     const result = await EmployeeService.getEmployeesRoster({ page: 2, pageSize: 3 })
 
     const employeeReads = queries.filter((query) => query.table === 'employees')
-    // One read for the tab counts (status only) and one for the page; no head-only count.
-    expect(employeeReads.map((query) => argsOf(query.calls, 'select')[0])).toEqual([
-      ['status'],
-      [expect.any(String), { count: 'exact' }],
+    // Head-only tab counts (everyone, then one per status) and one read for the page, which
+    // carries its own filtered total.
+    const pageReads = employeeReads.filter((query) => argsOf(query.calls, 'range').length > 0)
+    expect(pageReads).toHaveLength(1)
+    expect(argsOf(pageReads[0].calls, 'select')[0]).toEqual([expect.any(String), { count: 'exact' }])
+    expect(argsOf(pageReads[0].calls, 'range')).toEqual([[3, 5]])
+    const countReads = employeeReads.filter((query) => argsOf(query.calls, 'range').length === 0)
+    for (const read of countReads) {
+      expect(argsOf(read.calls, 'select')[0]).toEqual(['employee_id', { count: 'exact', head: true }])
+    }
+    expect(countReads.map((read) => argsOf(read.calls, 'eq')[0]?.[1] ?? 'all')).toEqual([
+      'all', 'Active', 'Former', 'Onboarding', 'Started Separation',
     ])
-    expect(argsOf(employeeReads[1].calls, 'range')).toEqual([[3, 5]])
     expect(result.pagination).toEqual({ page: 2, pageSize: 3, totalCount: 7, totalPages: 3 })
     expect(result.employees.map((employee) => employee.employee_id)).toEqual(['employee-004', 'employee-005', 'employee-006'])
-    expect(result.statusCounts).toEqual({ all: 7, active: 3, former: 2, onboarding: 2, startedSeparation: 2 })
+    // Active no longer includes staff on notice, so the tabs do not overlap; working has both.
+    expect(result.statusCounts).toEqual({ all: 7, active: 1, former: 2, onboarding: 2, startedSeparation: 2, working: 3 })
   })
 
   it('starts the holiday year and leave type reads alongside the page, before the leave days', async () => {
@@ -215,7 +230,7 @@ describe('the roster loads in two stages (spec 5.4)', () => {
     await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
 
     const order = queries.map((query) => query.table)
-    expect(order.slice(0, 2)).toEqual(['employees', 'employees'])
+    expect(order.slice(0, 6)).toEqual(Array(6).fill('employees'))
     expect(order.indexOf('system_settings')).toBeLessThan(order.indexOf('leave_days'))
     expect(order.indexOf('leave_types')).toBeLessThan(order.indexOf('leave_days'))
   })
@@ -223,7 +238,7 @@ describe('the roster loads in two stages (spec 5.4)', () => {
   it('falls back to the last page when the requested page is past the end', async () => {
     const { queries } = setupRoster({ employees: employeesNamed(5) })
 
-    const result = await EmployeeService.getEmployeesRoster({ page: 9, pageSize: 2 })
+    const result = await EmployeeService.getEmployeesRoster({ page: 9, pageSize: 2, statusFilter: 'all' })
 
     expect(result.pagination).toEqual({ page: 3, pageSize: 2, totalCount: 5, totalPages: 3 })
     expect(result.employees.map((employee) => employee.employee_id)).toEqual(['employee-005'])
@@ -240,7 +255,7 @@ describe('the roster loads in two stages (spec 5.4)', () => {
         : { data: rows.slice(from, to + 1), count: rows.length, error: null }),
     })
 
-    const result = await EmployeeService.getEmployeesRoster({ page: 4, pageSize: 2 })
+    const result = await EmployeeService.getEmployeesRoster({ page: 4, pageSize: 2, statusFilter: 'all' })
 
     expect(result.pagination).toEqual({ page: 3, pageSize: 2, totalCount: 5, totalPages: 3 })
     expect(result.employees.map((employee) => employee.employee_id)).toEqual(['employee-005'])
@@ -259,6 +274,70 @@ describe('the roster loads in two stages (spec 5.4)', () => {
     setupRoster({ pageRange: () => ({ data: null, count: null, error: { message: 'boom' } }) })
 
     await expect(EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })).rejects.toMatchObject({ message: 'boom' })
+  })
+})
+
+describe('the tab counts and page size', () => {
+  it('counts past 1,000 employees, because each count is a head-only count query', async () => {
+    const many = Array.from({ length: 1500 }, (_, index) => fullEmployee(`employee-${index}`, {
+      status: index < 1200 ? 'Former' : 'Active',
+    }))
+    setupRoster({ employees: many })
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
+
+    expect(result.statusCounts).toMatchObject({ all: 1500, former: 1200, active: 300 })
+  })
+
+  it('fails loudly when a count cannot be read', async () => {
+    recordingClient((table, calls) => {
+      if (table === 'employees') {
+        const [, options] = (argsOf(calls, 'select')[0] ?? []) as [string, { head?: boolean } | undefined]
+        if (options?.head) return { count: null, error: { message: 'count failed' } }
+        return { data: [], count: 0, error: null }
+      }
+      if (table === 'system_settings') return { data: null, error: null }
+      if (table === 'leave_types') return { data: LEAVE_TYPES, error: null }
+      return { data: [], error: null }
+    })
+
+    await expect(EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })).rejects.toMatchObject({ message: 'count failed' })
+  })
+
+  it('never reads more than 100 rows a page', async () => {
+    const { queries } = setupRoster()
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 5000 })
+
+    const pageRead = queries.find((query) => query.table === 'employees' && argsOf(query.calls, 'range').length > 0)!
+    expect(argsOf(pageRead.calls, 'range')).toEqual([[0, 99]])
+    expect(result.pagination.pageSize).toBe(100)
+  })
+
+  it('shows only the Active status on the Active tab, leaving staff on notice to their own tab', async () => {
+    const { queries } = setupRoster()
+
+    await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50, statusFilter: 'Active' })
+
+    const pageRead = queries.find((query) => query.table === 'employees' && argsOf(query.calls, 'range').length > 0)!
+    expect(argsOf(pageRead.calls, 'eq')).toEqual([['status', 'Active']])
+    expect(argsOf(pageRead.calls, 'in')).toEqual([])
+  })
+})
+
+describe('searching a full name', () => {
+  it('requires every word to match some column, so "Jane Smith" finds Jane Smith', async () => {
+    const { queries } = setupRoster()
+
+    await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50, searchTerm: '  Jane   Smith ' })
+
+    const pageRead = queries.find((query) => query.table === 'employees' && argsOf(query.calls, 'range').length > 0)!
+    const groups = argsOf(pageRead.calls, 'or').map(([filter]) => filter as string)
+    expect(groups).toHaveLength(2)
+    expect(groups[0]).toContain('first_name.ilike.%Jane%')
+    expect(groups[0]).toContain('last_name.ilike.%Jane%')
+    expect(groups[1]).toContain('first_name.ilike.%Smith%')
+    expect(groups[1]).toContain('last_name.ilike.%Smith%')
   })
 })
 
@@ -389,10 +468,35 @@ describe('the export (FF-57)', () => {
     await EmployeeService.exportEmployeesData({ format: 'csv', statusFilter: 'Active', searchTerm: 'Mandy' })
 
     const read = queries[0]
-    expect(argsOf(read.calls, 'in')).toEqual([['status', ['Active', 'Started Separation']]])
+    expect(argsOf(read.calls, 'eq')).toEqual([['status', 'Active']])
     const [filter] = argsOf(read.calls, 'or')[0] as [string]
     expect(filter).toContain('preferred_name.ilike.%Mandy%')
     expect(filter).toContain('first_name.ilike.%Mandy%')
+  })
+
+  it('reads only the allowlisted columns, never select(*) or the PIN hash', async () => {
+    const { queries } = setupExport()
+
+    await EmployeeService.exportEmployeesData({ format: 'csv' })
+
+    const [columns] = argsOf(queries[0].calls, 'select')[0] as [string]
+    const list = columns.split(',').map((part) => part.trim())
+    expect(list).not.toContain('*')
+    expect(list).not.toContain('timeclock_pin_hash')
+    expect(list).toContain('first_name')
+  })
+
+  it('pages past 1,000 employees instead of stopping at the first 1,000', async () => {
+    const rows = Array.from({ length: 1200 }, (_, index) => fullEmployee(`employee-${index}`))
+    const { queries } = recordingClient((table, calls) => {
+      const [from, to] = argsOf(calls, 'range')[0] as [number, number]
+      return { data: rows.slice(from, to + 1), error: null }
+    })
+
+    const employees = await EmployeeService.exportEmployeesData({ format: 'csv' })
+
+    expect(employees).toHaveLength(1200)
+    expect(queries.map((query) => argsOf(query.calls, 'range')[0])).toEqual([[0, 999], [1000, 1999]])
   })
 
   it('exports everyone on the tab when the search box is empty', async () => {
@@ -419,5 +523,53 @@ describe('the export (FF-57)', () => {
 
     const [, row] = csv.split('\n')
     expect(row).toBe(`+447700900123,+44 1753 000000,'+SUM(A1:A2),"'=HYPERLINK(""x"")",'+44 then text`)
+  })
+})
+
+describe('the roster flags an ended or soon-ending right to work', () => {
+  // Today is 4 May 2026 (the fake clock above).
+  it('marks expired and expiring permissions, reading only the end date of current staff', async () => {
+    const { queries } = setupRoster({
+      employees: [
+        fullEmployee('employee-1'),
+        fullEmployee('employee-2', { first_name: 'Blake' }),
+        fullEmployee('employee-3', { first_name: 'Casey', status: 'Former' }),
+        fullEmployee('employee-4', { first_name: 'Dee' }),
+      ],
+      rightToWork: {
+        data: [
+          { employee_id: 'employee-1', follow_up_date: '2026-05-03' },
+          { employee_id: 'employee-2', follow_up_date: '2026-06-01' },
+          { employee_id: 'employee-4', follow_up_date: '2026-12-31' },
+        ],
+        error: null,
+      },
+    })
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
+
+    const flags = Object.fromEntries(result.employees.map((employee) => [employee.employee_id, employee.right_to_work_expiry]))
+    expect(flags).toEqual({
+      'employee-1': { state: 'expired', date: '2026-05-03' },
+      'employee-2': { state: 'expiring', date: '2026-06-01', daysLeft: 28 },
+      'employee-3': null,
+      'employee-4': null,
+    })
+
+    const read = queries.find((query) => query.table === 'employee_right_to_work')!
+    expect(argsOf(read.calls, 'select')[0]).toEqual(['employee_id, follow_up_date'])
+    // Former staff are not asked about.
+    expect(argsOf(read.calls, 'in')[0]).toEqual(['employee_id', ['employee-1', 'employee-2', 'employee-4']])
+  })
+
+  it('still loads the roster, without badges, when the right to work read fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    setupRoster({ rightToWork: { data: null, error: { message: 'timeout' } } })
+
+    const result = await EmployeeService.getEmployeesRoster({ page: 1, pageSize: 50 })
+
+    expect(result.employees).toHaveLength(2)
+    expect(result.employees.every((employee) => employee.right_to_work_expiry === null)).toBe(true)
+    errorSpy.mockRestore()
   })
 })

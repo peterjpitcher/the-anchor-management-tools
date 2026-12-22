@@ -17,7 +17,6 @@ import { ConfirmDepositPanel } from './ConfirmDepositPanel';
 import { HireReadinessPanel } from './HireReadinessPanel';
 import { CloseOutPanel } from './CloseOutPanel';
 import { NextStepBar, type NextStepControl } from './NextStepBar';
-import { RecordContractAcceptanceModal } from '@/components/features/signing/RecordContractAcceptanceModal';
 import type { NextStep, NextStepActionKind } from '@/services/private-bookings/next-step';
 import { HireNightPanel } from './HireNightPanel';
 import { KitchenLoadEditor, type KitchenLoadSummary } from '@/components/kitchen/KitchenLoadEditor';
@@ -51,6 +50,10 @@ const StatusModal = dynamic(() => import("./_sections/StatusModal").then((mod) =
 const AddItemModal = dynamic(() => import("./_sections/AddItemModal").then((mod) => mod.AddItemModal), { ssr: false });
 const DiscountModal = dynamic(() => import("./_sections/DiscountModal").then((mod) => mod.DiscountModal), { ssr: false });
 const EditItemModal = dynamic(() => import("./_sections/EditItemModal").then((mod) => mod.EditItemModal), { ssr: false });
+const RecordContractAcceptanceModal = dynamic(
+  () => import("@/components/features/signing/RecordContractAcceptanceModal").then((mod) => mod.RecordContractAcceptanceModal),
+  { ssr: false },
+);
 const InvoiceBookingModal = dynamic(() => import("./InvoiceBookingModal").then((mod) => mod.InvoiceBookingModal), { ssr: false });
 const RefundDialog = dynamic(
   () => import("@/components/features/invoices/RefundDialog").then((mod) => mod.RefundDialog),
@@ -214,6 +217,7 @@ export default function PrivateBookingDetailClient({
   // The Next step bar opens controls that live further down: the contract acceptance dialog, and
   // the Confirm Deposit dialog (which opens when this count goes up).
   const [showAcceptanceModal, setShowAcceptanceModal] = useState(false);
+  const acceptanceOpenedOnce = useOpenedOnce(showAcceptanceModal);
   const [confirmDepositRequest, setConfirmDepositRequest] = useState(0);
   // The rarely used dialogs load their code the first time they open, and stay mounted after.
   const statusModalOpened = useOpenedOnce(showStatusModal);
@@ -1747,7 +1751,7 @@ export default function PrivateBookingDetailClient({
         );
       })()}
 
-      {canEdit && (
+      {canEdit && acceptanceOpenedOnce && (
         <RecordContractAcceptanceModal
           bookingId={bookingId}
           open={showAcceptanceModal}

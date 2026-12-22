@@ -498,7 +498,7 @@ export default function TimeclockManager({
                               label="Edit"
                               icon={<Icon name="edit" size={16} />}
                             />
-                            {!s.is_reviewed && (
+                            {!s.is_reviewed && s.clock_out_at && (
                               <IconButton
                                 type="button"
                                 size="sm"

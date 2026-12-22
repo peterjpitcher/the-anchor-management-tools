@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import { Alert } from '@/ds'
 import { StandalonePageHeader } from '@/components/shells/StandaloneShell'
 import { SigningStaffView } from '@/components/features/signing/SigningStaffView'
 import { getPortalPartyContext, getPortalWorker } from '@/lib/signing/portal'
@@ -15,7 +16,17 @@ type PageProps = { params: Promise<{ partyId: string }> }
  */
 export default async function PortalSignPage({ params }: PageProps): Promise<React.JSX.Element> {
   const { partyId } = await params
-  const worker = await getPortalWorker()
+  let worker: Awaited<ReturnType<typeof getPortalWorker>>
+  try {
+    worker = await getPortalWorker()
+  } catch {
+    return (
+      <>
+        <StandalonePageHeader title="Sign Document" backButton={{ label: 'Back to My Documents', href: '/portal/documents' }} />
+        <Alert tone="danger">This document could not be loaded. Please try again in a moment.</Alert>
+      </>
+    )
+  }
   if (!worker) notFound()
   const found = await getPortalPartyContext(worker, partyId)
   if (!found) notFound()

@@ -6,7 +6,7 @@
 //
 // 23:30 UTC on 1 October 2026 is 00:30 BST on 2 October in London, but 1 October in UTC.
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import ShiftDecisionControls from '@/app/(staff-portal)/portal/shifts/ShiftDecisionControls'
 
 vi.mock('@/app/actions/rota', () => ({
@@ -49,5 +49,21 @@ describe('ShiftDecisionControls London time', () => {
     )
 
     expect(screen.getByText('Auto-accepted 1 Oct, 18:05')).toBeInTheDocument()
+  })
+
+  it('offers a pending shift as two worded buttons, and asks why before turning it down', () => {
+    render(
+      <ShiftDecisionControls
+        shiftId="shift-1"
+        acceptanceStatus="pending"
+        acceptedAt={null}
+        autoAcceptReason={null}
+        autoAcceptDeadline="Sun 4 Oct 2026 5pm"
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: "Can't do it" }))
+    expect(screen.getByLabelText(/Reason for manager/)).toBeInTheDocument()
   })
 })

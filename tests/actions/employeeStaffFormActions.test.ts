@@ -630,6 +630,22 @@ describe('right to work actions (FF-32, FF-36)', () => {
     expect(mockedLogAuditEvent.mock.calls[0][0].additional_info).toMatchObject({ file_path: `${EMPLOYEE_ID}/rtw_1_passport.pdf` })
   })
 
+  it('shows a plain message, not database text, when deleting a scan fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    service.deleteRightToWorkPhoto.mockRejectedValue(new Error('storage.objects permission denied for relation'))
+    const result = await deleteRightToWorkPhoto(EMPLOYEE_ID)
+    expect(result.error).toBe('The photo could not be deleted. Please try again.')
+    consoleError.mockRestore()
+  })
+
+  it('shows a service refusal about the scan as written', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    service.deleteRightToWorkPhoto.mockRejectedValue(new EmployeeServiceError('No photo found to delete.'))
+    const result = await deleteRightToWorkPhoto(EMPLOYEE_ID)
+    expect(result.error).toBe('No photo found to delete.')
+    consoleError.mockRestore()
+  })
+
   it('audits each view and download of the scan, and names the download', async () => {
     const single = vi.fn().mockResolvedValue({ data: { photo_storage_path: `${EMPLOYEE_ID}/rtw_1730000000000_passport.pdf` }, error: null })
     mockedCreateAdminClient.mockReturnValue({

@@ -11,9 +11,13 @@ import { FinancialService } from '@/services/financials'
 const RECEIPT_PAGE_SIZE = 1000
 
 type ReceiptExpenseRow = {
+  id?: string
   transaction_date: string
   expense_category: string | null
+  amount_in?: number | null
   amount_out: number | null
+  source_type?: string
+  details?: string
 }
 
 function isoDateDaysAgo(daysAgo: number): string {
@@ -147,61 +151,73 @@ describe('FinancialService deletion precision guards', () => {
     vi.clearAllMocks()
   })
 
-  it('deletes P&L targets by exact metric+timeframe pairs (no cross-product delete)', async () => {
-    const deleteEqTimeframe = vi.fn().mockResolvedValue({ error: null })
-    const deleteEqMetric = vi.fn().mockReturnValue({ eq: deleteEqTimeframe })
-    const deleteMock = vi.fn().mockReturnValue({ eq: deleteEqMetric })
-
-    ;(createAdminClient as unknown as Mock).mockReturnValue({
-      from: vi.fn((table: string) => {
-        if (table !== 'pl_targets') {
-          throw new Error(`Unexpected table: ${table}`)
-        }
-        return {
-          upsert: vi.fn().mockResolvedValue({ error: null }),
-          delete: deleteMock,
-        }
-      }),
-    })
+  it('saves targets and clears empty ones in one save_pl_values call', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: [], error: null })
+    const from = vi.fn()
+    ;(createAdminClient as unknown as Mock).mockReturnValue({ rpc, from })
 
     await FinancialService.savePlTargets([
       { metric: 'drinks_sales', timeframe: '1m', value: null },
-      { metric: 'total_staff', timeframe: '3m', value: null },
+      { metric: 'total_staff', timeframe: '3m', value: 250 },
     ])
 
-    expect(deleteMock).toHaveBeenCalledTimes(2)
-    expect(deleteEqMetric).toHaveBeenNthCalledWith(1, 'metric_key', 'drinks_sales')
-    expect(deleteEqTimeframe).toHaveBeenNthCalledWith(1, 'timeframe', '1m')
-    expect(deleteEqMetric).toHaveBeenNthCalledWith(2, 'metric_key', 'total_staff')
-    expect(deleteEqTimeframe).toHaveBeenNthCalledWith(2, 'timeframe', '3m')
+    expect(from).not.toHaveBeenCalled()
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(rpc).toHaveBeenCalledWith('save_pl_values', {
+      p_table: 'pl_targets',
+      p_entries: [
+        { metric: 'drinks_sales', timeframe: '1m', value: null },
+        { metric: 'total_staff', timeframe: '3m', value: 250 },
+      ],
+    })
   })
 
-  it('deletes manual inputs by exact metric+timeframe pairs', async () => {
-    const manualMetric = MANUAL_METRIC_KEYS[0]
-
-    const deleteEqTimeframe = vi.fn().mockResolvedValue({ error: null })
-    const deleteEqMetric = vi.fn().mockReturnValue({ eq: deleteEqTimeframe })
-    const deleteMock = vi.fn().mockReturnValue({ eq: deleteEqMetric })
-
+  it('reports each value that changed with what it replaced, for the audit trail', async () => {
     ;(createAdminClient as unknown as Mock).mockReturnValue({
-      from: vi.fn((table: string) => {
-        if (table !== 'pl_manual_actuals') {
-          throw new Error(`Unexpected table: ${table}`)
-        }
-        return {
-          upsert: vi.fn().mockResolvedValue({ error: null }),
-          delete: deleteMock,
-        }
+      rpc: vi.fn().mockResolvedValue({
+        data: [
+          { metric_key: 'drinks_sales', timeframe: '1m', old_value: '1000.00', new_value: 1200 },
+          { metric_key: 'food_sales', timeframe: '1m', old_value: 300, new_value: null },
+        ],
+        error: null,
       }),
     })
+
+    const changes = await FinancialService.savePlTargets([
+      { metric: 'drinks_sales', timeframe: '1m', value: 1200 },
+      { metric: 'total_staff', timeframe: '1m', value: 400 },
+      { metric: 'food_sales', timeframe: '1m', value: null },
+    ])
+
+    expect(changes).toEqual([
+      { metric: 'drinks_sales', timeframe: '1m', old: 1000, new: 1200 },
+      { metric: 'food_sales', timeframe: '1m', old: 300, new: null },
+    ])
+  })
+
+  it('throws when the save fails, so nothing is reported as saved', async () => {
+    ;(createAdminClient as unknown as Mock).mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } }),
+    })
+
+    await expect(
+      FinancialService.savePlTargets([{ metric: 'drinks_sales', timeframe: '1m', value: 1 }])
+    ).rejects.toThrow('boom')
+  })
+
+  it('saves only manual metrics to pl_manual_actuals', async () => {
+    const manualMetric = MANUAL_METRIC_KEYS[0]
+    const rpc = vi.fn().mockResolvedValue({ data: [], error: null })
+    ;(createAdminClient as unknown as Mock).mockReturnValue({ rpc })
 
     await FinancialService.savePlManualActuals([
       { metric: manualMetric, timeframe: '12m', value: null },
     ])
 
-    expect(deleteMock).toHaveBeenCalledTimes(1)
-    expect(deleteEqMetric).toHaveBeenCalledWith('metric_key', manualMetric)
-    expect(deleteEqTimeframe).toHaveBeenCalledWith('timeframe', '12m')
+    expect(rpc).toHaveBeenCalledWith('save_pl_values', {
+      p_table: 'pl_manual_actuals',
+      p_entries: [{ metric: manualMetric, timeframe: '12m', value: null }],
+    })
   })
 
   it('rejects unknown P&L metric keys', async () => {
@@ -248,6 +264,38 @@ describe('FinancialService P&L aggregation correctness', () => {
     expect(mocks.receiptRange).toHaveBeenCalledTimes(2)
     expect(result.actuals['12m'].total_staff).toBe(1001)
     expect(result.expenseTotals['12m']).toBe(1001)
+  })
+
+  it('nets a refund in the same category off the expense line', async () => {
+    const rows: ReceiptExpenseRow[] = [
+      { id: 'a', transaction_date: isoDateDaysAgo(3), expense_category: 'Total Staff', amount_out: 100 },
+      { id: 'b', transaction_date: isoDateDaysAgo(2), expense_category: 'Total Staff', amount_in: 30, amount_out: null },
+    ]
+    const { client } = createFinancialDashboardClient([rows])
+    ;(createAdminClient as unknown as Mock).mockReturnValue(client)
+
+    const result = await FinancialService.getPlDashboardData()
+
+    expect(result.actuals['1m'].total_staff).toBe(70)
+    expect(result.expenseTotals['1m']).toBe(70)
+  })
+
+  it('leaves out a categorised bank payment to Amex that an Amex payment line matches', async () => {
+    const rows: ReceiptExpenseRow[] = [
+      // The Amex purchase, held line by line.
+      { id: 'amex-buy', source_type: 'amex', transaction_date: isoDateDaysAgo(20), details: 'BOOKER LTD', expense_category: 'Total Staff', amount_out: 250 },
+      // Paying the card off: the bank side, categorised by mistake, and the Amex side.
+      { id: 'bank-pay', source_type: 'bank', transaction_date: isoDateDaysAgo(6), details: 'AMERICAN EXPRESS DD', expense_category: 'Total Staff', amount_out: 250 },
+      { id: 'amex-pay', source_type: 'amex', transaction_date: isoDateDaysAgo(4), details: 'PAYMENT RECEIVED - THANK YOU', expense_category: null, amount_in: 250, amount_out: null },
+      // A bank payment to Amex with no matching Amex line stays in.
+      { id: 'bank-fee', source_type: 'bank', transaction_date: isoDateDaysAgo(5), details: 'AMEX MERCHANT FEES', expense_category: 'Total Staff', amount_out: 12 },
+    ]
+    const { client } = createFinancialDashboardClient([rows])
+    ;(createAdminClient as unknown as Mock).mockReturnValue(client)
+
+    const result = await FinancialService.getPlDashboardData()
+
+    expect(result.actuals['1m'].total_staff).toBe(262)
   })
 
   it('includes cant_find transactions in the status filter', async () => {

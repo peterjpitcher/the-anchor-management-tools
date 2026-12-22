@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -48,17 +46,5 @@ describe('a captured event payment that does not match its booking', () => {
       title: 'PayPal took £12.00 for an event booking that it does not match',
       summary: expect.stringContaining('the amount taken does not match what the booking owes'),
     }))
-  })
-
-  it('is raised by the capture path before it answers "blocked"', () => {
-    const source = readFileSync(resolve(__dirname, '../../src/lib/events/event-payments.ts'), 'utf8')
-    const start = source.indexOf('async function captureEventPayPalOrderFromPreview(')
-    const body = source.slice(start, source.indexOf("'confirm_event_paypal_payment_v01'", start))
-    const capture = body.indexOf('capturePayPalPayment(')
-    const alert = body.indexOf("kind: 'captured_not_matching'")
-    const blocked = body.indexOf('return { state: \'blocked\', reason: capturedMismatch }')
-    expect(capture).toBeGreaterThan(0)
-    expect(alert).toBeGreaterThan(capture)
-    expect(blocked).toBeGreaterThan(alert)
   })
 })

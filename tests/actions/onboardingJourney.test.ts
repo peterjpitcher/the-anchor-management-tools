@@ -75,9 +75,12 @@ const db: Record<string, Row[]> = {}
 let sessionUserId: string | null = null
 /** Tables whose single-row reads fail, for the paths that must say "could not read". */
 const failingReads = new Set<string>()
+/** Tables whose updates fail. */
+const failingUpdates = new Set<string>()
 
 function reset() {
   failingReads.clear()
+  failingUpdates.clear()
   for (const key of Object.keys(db)) delete db[key]
   db.employees = []
   db.employee_invite_tokens = []
@@ -105,6 +108,7 @@ function matches(row: Row, filters: Array<[string, string, any]>): boolean {
     if (op === 'in') return (value as any[]).includes(actual)
     if (op === 'ilike') return String(actual ?? '').toLowerCase() === String(value).toLowerCase()
     if (op === 'is') return actual === value
+    if (op === 'not.is') return (actual ?? null) !== value
     if (op === 'gt') return actual > value
     return true
   })
@@ -145,6 +149,7 @@ function builder(table: string) {
     in: (c: string, v: any[]) => { filters.push(['in', c, v]); return api },
     ilike: (c: string, v: any) => { filters.push(['ilike', c, v]); return api },
     is: (c: string, v: any) => { filters.push(['is', c, v]); return api },
+    not: (c: string, op: string, v: any) => { filters.push([`not.${op}`, c, v]); return api },
     gt: (c: string, v: any) => { filters.push(['gt', c, v]); return api },
     gte: () => api,
     lte: () => api,
@@ -157,7 +162,9 @@ function builder(table: string) {
       const rows = run()
       return rows[0] ? { data: rows[0], error: null } : { data: null, error: { message: 'not found' } }
     },
-    then: (resolve: (v: any) => any) => resolve({ data: run(), error: null }),
+    then: (resolve: (v: any) => any) => resolve(mode === 'update' && failingUpdates.has(table)
+      ? { data: null, error: { code: 'PGRST000', message: `${table} update failed` } }
+      : { data: run(), error: null }),
   }
   return api
 }
@@ -657,6 +664,28 @@ describe('employee onboarding journey', () => {
     expect(result.success === false && result.fieldErrors?.preferred_name).toMatch(/already goes by/i)
   })
 
+  it('does not treat a wildcard in a preferred name as matching somebody else', async () => {
+    db.employees.push({
+      employee_id: 'existing-1', email_address: 'peter@example.com', status: 'Active',
+      preferred_name: 'Peter', first_name: 'Peter', last_name: 'Pitcher', auth_user_id: 'auth-existing',
+    })
+    const token = await invite('wild.card@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+
+    const result = await savePersonal(token, { first_name: 'Pat', last_name: 'Smith', preferred_name: 'P%' })
+
+    expect(result.success).toBe(true)
+  })
+
+  it('refuses free text over its length limit on the personal step', async () => {
+    const token = await invite('long.address@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+
+    const result = await savePersonal(token, { first_name: 'Pat', last_name: 'Smith', address: 'x'.repeat(501) })
+
+    expect(result.success).toBe(false)
+  })
+
   it('turns a preferred name clash at submission into advice rather than constraint text', async () => {
     // Belt and braces for the race: two starters, only one can have the name. Whoever loses must
     // be told what to change, not shown the name of a database index.
@@ -831,6 +860,31 @@ describe('employee onboarding journey', () => {
     expect(result.success).toBe(false)
     expect(result.success === false && result.error).toMatch(/parent or guardian/i)
     expect(startDocumentsMock).not.toHaveBeenCalled()
+  })
+
+  it('records who completed onboarding, and a failed audit row when the login name cannot be updated', async () => {
+    const token = await invite('profilefails@example.com')
+    await createEmployeeAccount(token, PASSWORD)
+    await savePersonal(token)
+    await saveOnboardingTimeOff(token, 'none', [], 1)
+    await fillTheMiddleOfTheFlow(token)
+    await acknowledgeRightToWorkNotice(token)
+    failingUpdates.add('profiles')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await submitOnboardingProfile(token)).toEqual({ success: true })
+
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'update_profile_name',
+      operation_status: 'failure',
+      user_email: 'profilefails@example.com',
+    }))
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      operation_type: 'onboarding_complete',
+      operation_status: 'success',
+      user_email: 'profilefails@example.com',
+    }))
+    consoleError.mockRestore()
   })
 
   it('leaves a note on the record and a failed audit row when the manager email does not go', async () => {

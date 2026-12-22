@@ -14,8 +14,10 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
       select: () => ({
-        limit: () => ({
-          single: async () => ({ data: { id: 'site-1', name: 'The Anchor' }, error: null }),
+        order: () => ({
+          limit: () => ({
+            maybeSingle: async () => ({ data: { id: 'site-1', name: 'The Anchor' }, error: null }),
+          }),
         }),
       }),
     }),

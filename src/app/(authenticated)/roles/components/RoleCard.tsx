@@ -86,7 +86,7 @@ export default function RoleCard({ role, onEditPermissions, canManage }: RoleCar
                 disabled={isDeleting || !canManage}
                 variant="secondary"
                 size="sm"
-                aria-label="Delete role"
+                label="Delete role"
               >
                 <Icon name="trash" size={16} />
               </IconButton>

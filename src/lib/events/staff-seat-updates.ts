@@ -201,6 +201,8 @@ export function mapSeatUpdateBlockedReason(reason: string | null | undefined): s
       return 'This booking has already been paid, so its size cannot be changed here. Open the booking on the event page and use Change tickets to add or remove guests.'
     case 'multi_ticket_type_booking':
       return 'This booking has more than one ticket type, so its size cannot be edited here. Open the booking on the event page and use Change tickets.'
+    case 'booking_items_unavailable':
+      return 'The ticket lines for this booking could not be checked, so its size was not changed. Please try again.'
     case 'guest_details_locked':
       return 'Each ticket on this booking has a named guest, so its size cannot be changed here. Open the booking on the event page and use Change tickets to add or remove a guest.'
     default:

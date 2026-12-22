@@ -101,3 +101,57 @@ describe('DataTable uncontrolled sorting', () => {
     expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'descending')
   })
 })
+
+describe('DataTable row links and layout', () => {
+  function stubShellQuery(matches: boolean) {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+    return () => {
+      window.matchMedia = original
+    }
+  }
+
+  it('renders the first column as a real link over each desktop row', () => {
+    render(
+      <DataTable data={rows} columns={columns} getRowKey={(row) => row.id} getRowHref={(row) => `/people/${row.id}`} />,
+    )
+    const link = screen.getByRole('link', { name: 'Carol' })
+    expect(link).toHaveAttribute('href', '/people/1')
+    expect(link.closest('tr')).toHaveAttribute('data-row-link-row', 'true')
+    expect(screen.queryByRole('link', { name: '30' })).toBeNull()
+  })
+
+  it('renders phone cards, not the table, when the shell query matches', () => {
+    const restore = stubShellQuery(true)
+    try {
+      render(
+        <DataTable data={rows} columns={columns} getRowKey={(row) => row.id} getRowHref={(row) => `/people/${row.id}`} />,
+      )
+      expect(screen.queryByRole('table')).toBeNull()
+      const link = screen.getByRole('link', { name: 'Carol' })
+      expect(link).toHaveAttribute('href', '/people/1')
+    } finally {
+      restore()
+    }
+  })
+
+  it('lets a clickable row be pressed from the keyboard', () => {
+    const onRowClick = vi.fn()
+    render(
+      <DataTable data={rows} columns={columns} getRowKey={(row) => row.id} clickableRows onRowClick={onRowClick} />,
+    )
+    const row = screen.getAllByRole('row')[1]
+    expect(row).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(row, { key: 'Enter' })
+    expect(onRowClick).toHaveBeenCalledWith(rows[0])
+  })
+})

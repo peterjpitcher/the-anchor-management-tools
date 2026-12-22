@@ -1,0 +1,31 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/app/**/{page,layout,route,loading,error,not-found,template,default}.{js,jsx,ts,tsx}",
+    "scripts/**/*.{js,ts}",
+    "src/scripts/**/*.{js,ts}"
+  ],
+  "project": [
+    "src/**/*.{js,jsx,ts,tsx}",
+    "scripts/**/*.{js,ts}",
+    "*.{js,cjs,mjs,ts,tsx}",
+    "!src/**/*.test.{ts,tsx}",
+    "!src/**/__tests__/**"
+  ],
+  "ignoreDependencies": [
+    "eslint-config-next",
+    "supabase",
+    "tailwindcss"
+  ],
+  "ignore": [
+    ".puppeteerrc.cjs",
+    "vitest*.ts"
+  ],
+  "ignoreIssues": {
+    "src/types/database.generated.ts": [
+      "exports",
+      "types"
+    ]
+  },
+  "vitest": false
+}

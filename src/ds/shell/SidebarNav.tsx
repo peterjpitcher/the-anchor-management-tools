@@ -25,6 +25,11 @@ export interface NavItem {
    * RBAC module can only ever raise a floor, never impose a ceiling.
    */
   superAdminOnly?: boolean
+  /**
+   * Where the item goes for someone who is not a super-admin, when its usual landing page is
+   * super-admin only (Checklists' Weekly Review). Without it they would land on a refusal.
+   */
+  nonSuperAdminHref?: string
 }
 
 /**
@@ -86,7 +91,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // shows only the kinds each person may see; the link is offered to anyone who sees staff.
       { id: 'signatures', label: 'Signatures', icon: 'fileText', href: '/signatures', permission: { module: 'employees', action: 'view' } },
       { id: 'rota', label: 'Rota', icon: 'clock', href: '/rota', permission: { module: 'rota', action: 'view' } },
-      { id: 'checklists', label: 'Checklists', icon: 'check', href: '/checklists/manage/review', permission: { module: 'checklists', action: 'manage' } },
+      // Weekly Review, Insights and Problems are super-admin only, so a manager lands on Today.
+      { id: 'checklists', label: 'Checklists', icon: 'check', href: '/checklists/manage/review', nonSuperAdminHref: '/checklists/manage/today', permission: { module: 'checklists', action: 'manage' } },
     ],
   },
   {
@@ -136,7 +142,7 @@ export function filterNavGroupsForPermissions(
         if (item.superAdminOnly && !isSuperAdmin) return false
         if (!item.permission) return true
         return hasPermission(item.permission.module, item.permission.action)
-      }),
+      }).map((item) => (!isSuperAdmin && item.nonSuperAdminHref ? { ...item, href: item.nonSuperAdminHref } : item)),
     }))
     .filter((group) => group.items.length > 0)
 }
@@ -202,7 +208,7 @@ interface SidebarNavProps {
 /** Match the whole section even when its landing page is nested. */
 export function isActiveNavPath(pathname: string, href: string): boolean {
   const root = href === '/cashing-up/dashboard' ? '/cashing-up'
-    : href === '/checklists/manage/review' ? '/checklists' : href
+    : href.startsWith('/checklists/manage/') ? '/checklists' : href
   return pathname === root || (root !== '/' && pathname.startsWith(root + '/'))
 }
 

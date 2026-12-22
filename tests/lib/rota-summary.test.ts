@@ -194,6 +194,27 @@ describe('buildRotaSummary', () => {
     expect(summary.roleTotals.Bar).toMatchObject({ employeeCount: 2, periodHours: 14, estimatedCost: 89.66 });
   });
 
+  it('costs a personal rate below the age-band rate at the band rate, as payroll pays it', () => {
+    // 8h at the £12 band rate (not the £10 personal rate) = £96 basic, plus 12.07% = £107.59.
+    const summary = buildRotaSummary({
+      site: null,
+      payrollPeriod: period,
+      weekDays: ['2026-03-16'],
+      periodShifts: [shifts[0]],
+      employees: [{ employee_id: 'emp-hourly', job_title: 'Bar' }],
+      salesTargets: { '2026-03-16': { salesTarget: 400, salesTargetSource: 'default', salesTargetReason: null } },
+      targetPercent: 25,
+      rateContext: {
+        ...rateContext,
+        dobMap: new Map([['emp-hourly', '1990-01-01']]),
+        ageBands: [{ id: 'band-21', min_age: 21, max_age: null }],
+        bandRates: [{ band_id: 'band-21', hourly_rate: 12, effective_from: '2025-04-01' }],
+      },
+    });
+
+    expect(summary.employeeTotals['emp-hourly']).toMatchObject({ periodHours: 8, estimatedCost: 107.59 });
+  });
+
   it('hides cost and wage percentage calculations when no rate context is provided', () => {
     const summary = buildRotaSummary({
       site: null,
