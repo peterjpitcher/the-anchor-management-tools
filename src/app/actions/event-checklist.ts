@@ -17,6 +17,7 @@ interface ChecklistResponse {
   error?: string
   items?: EventChecklistItem[]
   event?: Pick<Event, 'id' | 'name' | 'date'>
+  enabled?: boolean
 }
 
 export async function getEventChecklist(eventId: string): Promise<ChecklistResponse> {

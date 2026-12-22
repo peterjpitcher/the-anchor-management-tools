@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "title": "Ladies Darts Night: Thursdays in January",
+  "preheader": "Free, friendly and beginners welcome. Nothing to book.",
+  "blocks": [
+    {
+      "type": "masthead_green",
+      "data": {}
+    },
+    {
+      "type": "text_block",
+      "data": {
+        "heading": "Ladies Darts Night",
+        "body": [
+          "A free, friendly darts night for women, Thursdays from 7pm to 10pm: 7, 14 and 21 January. Nothing to book, just turn up.",
+          "Beginners are welcome. This is not a league or a tournament, just a relaxed night at the board. Bring your own darts if you have them; we have a spare set or two.",
+          "Under-18s need a parent with them. There is a WhatsApp group if you would like to join: ask on the night."
+        ],
+        "buttons": [
+          {
+            "label": "See the details",
+            "url": "https://www.the-anchor.pub/events/ladies-darts-night-2027-01-07",
+            "variant": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "type": "footer",
+      "data": {
+        "year": "2027",
+        "unsubscribe_url": "%%unsubscribe%%",
+        "privacy_notice_url": "https://www.the-anchor.pub/privacy-policy",
+        "reason_for_contact": "You are receiving this because you have booked with us before, or because you said you would like to hear from us. That may have been a while ago now, and we are glad you are still with us."
+      }
+    }
+  ]
+}
