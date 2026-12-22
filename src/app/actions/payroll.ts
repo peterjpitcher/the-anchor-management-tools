@@ -1117,9 +1117,10 @@ export async function updatePayrollRowTimes(
 
   // Saving times on the payroll screen is a manager checking and agreeing them, so the
   // clock-in counts as checked and the saved times are what gets paid, as they are when a
-  // manager approves a clock-in on the time clock page.
+  // manager approves a clock-in on the time clock page. A clock-in saved with no clock-out
+  // has no finish time to agree, so it stays unchecked until the clock-out is in and checked.
   const savedSessionId = sessionId ?? (result.data as { id?: string } | undefined)?.id ?? null;
-  if (savedSessionId) {
+  if (savedSessionId && clockOutTime !== null) {
     const { error: reviewError } = await supabase
       .from('timeclock_sessions')
       .update({

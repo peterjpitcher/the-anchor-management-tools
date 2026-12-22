@@ -726,7 +726,7 @@ export default function PayrollClient({
                 hint={plannedHint(editingRow, 'end')}
               />
             </div>
-            <p className="text-xs text-text-muted">Saving marks this clock-in as checked. The times you save are the times that are paid.</p>
+            <p className="text-xs text-text-muted">Saving with a clock-out marks this clock-in as checked. The times you save are the times that are paid.</p>
           </div>
         )}
       </Modal>

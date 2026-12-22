@@ -558,11 +558,18 @@ describe('Timeclock actions', () => {
   // -----------------------------------------------------------------------
 
   describe('approveTimeclockSession', () => {
-    it('marks the clock-in as checked and its clock times as the times to pay', async () => {
-      mockedPermission.mockResolvedValue(true)
-      const eq = vi.fn().mockResolvedValue({ error: null })
+    function approvalClient(rows: Array<{ id: string }>) {
+      const select = vi.fn().mockResolvedValue({ data: rows, error: null })
+      const not = vi.fn().mockReturnValue({ select })
+      const eq = vi.fn().mockReturnValue({ not })
       const update = vi.fn().mockReturnValue({ eq })
       mockAdminClient({ from: vi.fn().mockReturnValue({ update }) })
+      return { update, eq, not }
+    }
+
+    it('marks the clock-in as checked and its clock times as the times to pay', async () => {
+      mockedPermission.mockResolvedValue(true)
+      const { update, eq, not } = approvalClient([{ id: 'session-1' }])
 
       const result = await approveTimeclockSession('session-1')
 
@@ -570,6 +577,19 @@ describe('Timeclock actions', () => {
       // Approval is the manager agreeing the times, so time outside the rota is paid too.
       expect(update).toHaveBeenCalledWith({ is_reviewed: true, pay_outside_rota: true })
       expect(eq).toHaveBeenCalledWith('id', 'session-1')
+      expect(not).toHaveBeenCalledWith('clock_out_at', 'is', null)
+    })
+
+    it('refuses a clock-in that is still open, so a later clock-out is not paid unchecked', async () => {
+      mockedPermission.mockResolvedValue(true)
+      approvalClient([])
+
+      const result = await approveTimeclockSession('session-1')
+
+      expect(result).toEqual({
+        success: false,
+        error: 'This clock-in has no clock-out yet. Add the clock-out time, then approve it.',
+      })
     })
 
     it('changes nothing without permission', async () => {

@@ -730,14 +730,21 @@ export async function approveTimeclockSession(
 
   const supabase = createAdminClient();
 
-  const { error } = await supabase
+  // Approving is the manager agreeing these clock times, so they are what gets paid,
+  // including any time before the rota start or after the rota end. A clock-in that is
+  // still open has no finish time to agree, so it cannot be approved: otherwise whatever
+  // clock-out came later would be paid without anyone checking it.
+  const { data: approved, error } = await supabase
     .from('timeclock_sessions')
-    // Approving is the manager agreeing these clock times, so they are what gets paid,
-    // including any time before the rota start or after the rota end.
     .update({ is_reviewed: true, pay_outside_rota: true })
-    .eq('id', sessionId);
+    .eq('id', sessionId)
+    .not('clock_out_at', 'is', null)
+    .select('id');
 
   if (error) return { success: false, error: error.message };
+  if (!approved || approved.length === 0) {
+    return { success: false, error: 'This clock-in has no clock-out yet. Add the clock-out time, then approve it.' };
+  }
 
   void logAuditEvent({
     operation_type: 'approve',
