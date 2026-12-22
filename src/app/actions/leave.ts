@@ -391,7 +391,7 @@ export async function submitLeaveRequest(input: z.infer<typeof SubmitLeaveSchema
     });
 
     // Service role: a member of staff filing their own request holds no permission that lets them
-    // write the email log (rota_email_log RLS, migration 20261222093100).
+    // write the email log (rota_email_log RLS, migration 20261222092827).
     await settleRotaEmailLogWrite(
       createAdminClient().from('rota_email_log').insert({
         email_type: 'holiday_submitted',

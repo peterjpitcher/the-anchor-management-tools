@@ -23,7 +23,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
-MIGRATION = ROOT / 'supabase/migrations/20261222093100_rota_payroll_rls_and_calendar_token_versions.sql'
+MIGRATION = ROOT / 'supabase/migrations/20261222092827_rota_payroll_rls_and_calendar_token_versions.sql'
 
 PORTAL = '10000000-0000-0000-0000-000000000001'     # staff portal login, no permissions
 ROTA = '10000000-0000-0000-0000-000000000002'       # rota view and edit

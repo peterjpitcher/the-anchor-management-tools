@@ -1,7 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 
 /**
- * Calendar link versions (migration 20261222093100). A link's token is the HMAC of the person's id
+ * Calendar link versions (migration 20261222092827). A link's token is the HMAC of the person's id
  * and this number (src/lib/portal/calendar-token.ts); bumping the number resets the link, and 0 is
  * the original link. Read and written with the service role: the feed routes are public and
  * token-gated, and the reset actions do their own permission checks.
