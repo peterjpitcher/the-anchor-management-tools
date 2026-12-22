@@ -1,7 +1,6 @@
 'use client'
 
 import { useActionState, useCallback, useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import type { EmployeeEmergencyContact } from '@/types/database'
 import { deleteEmergencyContact } from '@/app/actions/employeeActions'
 import { Alert, Badge, Button, Card, CardBody, CardHeader, Empty, Icon, IconButton, Modal, SubHeading } from '@/ds'
@@ -15,26 +14,20 @@ interface EmergencyContactsTabProps {
   canEdit: boolean
 }
 
-function DeleteContactButton({
-  contact,
-  onDeleted,
-}: {
-  contact: EmployeeEmergencyContact
-  onDeleted: () => void
-}) {
+function DeleteContactButton({ contact }: { contact: EmployeeEmergencyContact }) {
   const [isOpen, setIsOpen] = useState(false)
   const [state, formAction, pending] = useActionState(deleteEmergencyContact, null)
   const formId = `delete-emergency-contact-${contact.id}`
-  // Handle each success result once, so a re-render cannot run the refresh again.
+  // Handle each success result once. The action revalidates the employee page, which drops
+  // the deleted contact from the list, so there is nothing to refresh here.
   const handledState = useRef<typeof state>(null)
 
   useEffect(() => {
     if (state?.type === 'success' && handledState.current !== state) {
       handledState.current = state
       setIsOpen(false)
-      onDeleted()
     }
-  }, [state, onDeleted])
+  }, [state])
 
   return (
     <>
@@ -86,20 +79,17 @@ export default function EmergencyContactsTab({
   contacts,
   canEdit,
 }: EmergencyContactsTabProps) {
-  const router = useRouter()
   const [isAddOpen, setIsAddOpen] = useState(false)
   const [editingContact, setEditingContact] = useState<EmployeeEmergencyContact | null>(null)
 
-  // Stable callbacks: the modals run their success effect when these change, and an inline
-  // function changed on every render, so each refresh started the next one.
+  // Stable callbacks: the modals run their success effect when these change. The save actions
+  // revalidate the employee page, so success only has to close the modal.
   const handleSuccess = useCallback(() => {
     setIsAddOpen(false)
     setEditingContact(null)
-    router.refresh()
-  }, [router])
+  }, [])
   const closeAdd = useCallback(() => setIsAddOpen(false), [])
   const closeEdit = useCallback(() => setEditingContact(null), [])
-  const refresh = useCallback(() => router.refresh(), [router])
 
   return (
     <Card>
@@ -170,7 +160,6 @@ export default function EmergencyContactsTab({
                       />
                       <DeleteContactButton
                         contact={contact}
-                        onDeleted={refresh}
                       />
                     </div>
                   )}

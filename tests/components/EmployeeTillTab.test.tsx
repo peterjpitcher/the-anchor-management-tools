@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import EmployeeTillTab from '@/components/features/employees/EmployeeTillTab'
 
@@ -42,7 +42,9 @@ describe('EmployeeTillTab', () => {
 
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1))
     expect(updateMock).toHaveBeenCalledWith({ employeeId: EMPLOYEE, tillRole: 'manager', isEnabled: false, approvalPhone: '07700 900123' })
-    await waitFor(() => expect(refreshMock).toHaveBeenCalled())
+    // The action revalidates the page itself, so the tab does not refresh it a second time.
+    await act(async () => {})
+    expect(refreshMock).not.toHaveBeenCalled()
   })
 
   it('shows the error when the save fails in the database', async () => {

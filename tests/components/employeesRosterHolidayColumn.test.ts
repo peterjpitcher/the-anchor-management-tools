@@ -13,9 +13,9 @@ describe('employees roster holiday column', () => {
   it('shows holiday days instead of birthdays on the main roster table', () => {
     const employeesClient = readRepoFile('src/app/(authenticated)/employees/_components/EmployeesClient.tsx')
 
-    expect(employeesClient).toContain('<TableHead>Holiday</TableHead>')
+    expect(employeesClient).toContain("header: 'Holiday'")
     expect(employeesClient).toContain('holiday_days_current_year ?? 0')
-    expect(employeesClient).not.toContain('<TableHead>Birthday</TableHead>')
+    expect(employeesClient).not.toContain("header: 'Birthday'")
     expect(employeesClient).not.toContain('date_of_birth')
   })
 
@@ -23,7 +23,7 @@ describe('employees roster holiday column', () => {
     const employeesClient = readRepoFile('src/app/(authenticated)/employees/_components/EmployeesClient.tsx')
 
     expect(employeesClient).toContain('href={`/employees/${emp.employee_id}`}')
-    expect(employeesClient).toContain('onClick={() => router.push(`/employees/${emp.employee_id}`)}')
+    expect(employeesClient).toContain('onRowClick={(emp) => router.push(`/employees/${emp.employee_id}`)}')
     expect(employeesClient).not.toContain('selectedEmployee')
     expect(employeesClient).not.toContain('setSelectedId')
     expect(employeesClient).not.toContain('View Profile')

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Alert, Badge, Button, Card, CardBody, CardHeader, Empty, Field, FormFooter, Icon, Input, ProgressBar, Segmented, SubHeading, toast } from '@/ds';
+import { Alert, Badge, Button, Card, CardBody, CardHeader, Empty, Field, FormFooter, Icon, Input, PageLoading, ProgressBar, Segmented, SubHeading, toast } from '@/ds';
 import {
   HOLIDAY_ALLOWANCE_TEXT_CLASSES,
   holidayAllowanceTone,
@@ -17,7 +17,7 @@ import {
   getHolidayYear,
 } from '@/lib/leave/working-days';
 import type { EmployeeLeaveDay } from '@/app/actions/leave';
-import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
+import { formatDateShort, getTodayIsoDate } from '@/lib/dateUtils';
 import { leaveTypeLabel, ONBOARDING_LEAVE_ORIGIN_LABEL } from '@/lib/employees/leave-type-labels';
 
 interface EmployeeHolidaysTabProps {
@@ -40,11 +40,17 @@ interface EmployeeHolidaysTabProps {
    * this the tab cannot tell "said nothing booked" from "never asked".
    */
   onboardingTimeOff?: { answer: string; answeredAt: string } | null;
+  /**
+   * Called when another holiday year is chosen. Requests are loaded a year at a time, so the
+   * loader fetches that year's requests if it does not have them yet.
+   */
+  onYearChange?: (year: number) => void;
+  /** A chosen year whose requests are still loading, or could not be loaded. */
+  yearRequestsStatus?: { year: number; status: 'loading' } | { year: number; status: 'error'; message: string } | null;
+  /** Called after a holiday is booked, so the loader can read the totals and requests again. */
+  onChanged?: () => void;
 }
 
-function formatDate(iso: string) {
-  return formatDateInLondon(iso, { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 export default function EmployeeHolidaysTab({
   employeeId,
@@ -55,6 +61,9 @@ export default function EmployeeHolidaysTab({
   rotaSettings,
   loadError,
   onboardingTimeOff,
+  onYearChange,
+  yearRequestsStatus = null,
+  onChanged,
 }: EmployeeHolidaysTabProps) {
   const { holidayYearStartMonth, holidayYearStartDay, defaultHolidayDays } = rotaSettings;
   const allowance = paySettings?.holiday_allowance_days ?? defaultHolidayDays;
@@ -103,7 +112,7 @@ export default function EmployeeHolidaysTab({
   const onboardingTimeOffText = onboardingTimeOff
     ? `${onboardingTimeOff.answer === 'none'
         ? 'At onboarding they said they had no time off already booked'
-        : 'At onboarding they listed time off already booked, shown in the requests below'} (answered ${formatDate(onboardingTimeOff.answeredAt)}).`
+        : 'At onboarding they listed time off already booked, shown in the requests below'} (answered ${formatDateShort(onboardingTimeOff.answeredAt)}).`
     : null;
 
   const handleBook = () => {
@@ -128,6 +137,7 @@ export default function EmployeeHolidaysTab({
       setBookStart('');
       setBookEnd('');
       setBookNote('');
+      onChanged?.();
     });
   };
 
@@ -215,7 +225,11 @@ export default function EmployeeHolidaysTab({
               aria-label="Holiday year"
               options={availableYears.map(y => ({ id: String(y), label: yearLabel(y) }))}
               value={String(selectedYear)}
-              onChange={id => setSelectedYear(Number(id))}
+              onChange={id => {
+                const year = Number(id);
+                setSelectedYear(year);
+                onYearChange?.(year);
+              }}
             />
           </div>
 
@@ -241,7 +255,13 @@ export default function EmployeeHolidaysTab({
 
       <Card>
         <CardHeader title="Leave Requests" subtitle={`Holiday year ${yearLabel(selectedYear)}`} />
-        {yearRequests.length === 0 ? (
+        {yearRequestsStatus?.year === selectedYear && yearRequestsStatus.status === 'loading' ? (
+          <PageLoading inline label="Loading holiday requests" />
+        ) : yearRequestsStatus?.year === selectedYear && yearRequestsStatus.status === 'error' ? (
+          <CardBody>
+            <Alert tone="danger" size="sm">{yearRequestsStatus.message}</Alert>
+          </CardBody>
+        ) : yearRequests.length === 0 ? (
           <Empty
             size="sm"
             icon={<Icon name="calendar" size={32} />}
@@ -263,8 +283,8 @@ export default function EmployeeHolidaysTab({
                 <li key={r.id} className="flex items-center justify-between gap-3 px-pad-card py-2.5">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-text">
-                      {formatDate(r.start_date)}
-                      {r.start_date !== r.end_date && <> – {formatDate(r.end_date)}</>}
+                      {formatDateShort(r.start_date)}
+                      {r.start_date !== r.end_date && <> – {formatDateShort(r.end_date)}</>}
                     </p>
                     <p className="text-xs text-text-muted">{details}</p>
                   </div>

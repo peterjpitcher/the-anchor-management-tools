@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useState, useTransition, type FormEvent } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   createRightToWorkDocumentUploadUrl,
   deleteRightToWorkPhoto,
@@ -60,7 +59,6 @@ export default function RightToWorkTab({
   cancelHref,
   documentWithheld = false,
 }: RightToWorkTabProps) {
-  const router = useRouter()
   const supabase = useSupabase()
   const [state, setState] = useState<ActionFormState>(null)
   const [isSaving, startTransition] = useTransition()
@@ -165,8 +163,8 @@ export default function RightToWorkTab({
         setState(result)
 
         if (result?.type === 'success') {
+          // The action revalidates the employee page, so no separate refresh is needed.
           setSelectedFile(null)
-          router.refresh()
         }
       } catch (error) {
         console.error('Right to work save failed:', error)
@@ -188,7 +186,6 @@ export default function RightToWorkTab({
         setDeletePhotoOpen(false)
         setRightToWorkData(current => current ? { ...current, photo_storage_path: null } : current)
         toast.success('Right to work document deleted.')
-        router.refresh()
         return
       }
 

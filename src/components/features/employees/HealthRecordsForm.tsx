@@ -26,7 +26,7 @@ export default function HealthRecordsForm({ employeeId, healthRecord, cancelHref
     if (state?.type !== 'success' || handledState.current === state) return;
     handledState.current = state;
     toast.success(state.message || 'Health record updated successfully.');
-    router.push(`/employees/${employeeId}`);
+    router.push(`/employees/${employeeId}?tab=health`);
   }, [state, router, employeeId]);
 
   // onSubmit rather than a form action: a React 19 form action resets the form after every

@@ -9,7 +9,7 @@ tags:
   - section/business-rules
   - status/active
 created: 2026-03-14
-updated: 2026-03-14
+updated: 2026-12-19
 ---
 
 ← [[Business Rules MOC]]
@@ -22,28 +22,25 @@ Employees at The Anchor progress through four statuses from hire to departure. T
 
 | Status | Meaning | Typical Triggers |
 |---|---|---|
-| `onboarding` | New hire in progress | HR creates the employee record |
-| `active` | Currently employed | Onboarding is complete |
-| `separation` | In notice period or exiting | Resignation or termination |
-| `former` | No longer employed | Separation and offboarding complete |
+| `Onboarding` | Invited, filling in their own profile | Add employee → Invite them to fill in their details |
+| `Active` | Currently employed | They finish onboarding, or a manager enters their details directly (Add employee → Enter details myself) |
+| `Started Separation` (shown as "On Notice") | Leaving, last working day set | Begin Separation on the profile |
+| `Former` | No longer employed | Mark as Former from the last working day (done automatically the day after) |
 
 ## Lifecycle Diagram
 
 ```
-onboarding → active → separation → former
+Onboarding → Active → Started Separation → Former
 ```
 
 ## Onboarding Process
 
-When a new employee joins, the [[Employees]] module captures the following information in sequence:
+There are two ways in, both from **Add employee** on the roster:
 
-1. **Create employee record** — name, contact details, job title, start date
-2. **Financial details** — bank account number, sort code, NI number, payee name
-3. **Health record** — medical conditions, disabilities, allergies, medications
-4. **Emergency contact** — next-of-kin name and contact details
-5. **Right-to-work verification** — document type, document number, expiry date; verified by a manager
-6. **Attachments** — signed employment contract, certificates, and any other required documents
-7. **Mark status = `active`** — employee is now on the active payroll
+- **Invite them to fill in their details**: the record is created as `Onboarding` and they get an email link (it expires after 7 days; the roster and profile show when it was sent and when it expires, and Resend Invite sends a fresh one). They become `Active` when they submit their profile.
+- **Enter details myself**: the manager fills in the [[Employees]] New Employee page (details, emergency contacts, bank, health, right to work, office checklist) and the record is created as `Active` in one save.
+
+The employment agreement is sent from the Signing tab and ticked on the checklist when signed. An `Onboarding` record whose invite was never taken up can be deleted.
 
 > [!NOTE] Sensitive Data Permissions
 > Financial details and health records are stored in separate sub-tables with stricter RBAC than the main employee profile. Not all staff roles can view or edit these fields — see the [[Employee Model]] for the table structure.
@@ -63,16 +60,15 @@ The `expiry_date` on `employee_right_to_work` is actively tracked by the system:
 
 When an employee leaves The Anchor:
 
-1. Set status to `separation`
-2. Record the `end_date` on the employee record
-3. Process any final payroll via the [[Rota]] payroll module
-4. Complete offboarding tasks (return of keys, equipment, etc.)
-5. Set status to `former` once all offboarding steps are complete
+1. **Begin Separation** on the profile: sets status to `Started Separation` and records the last working day, and decides what happens to shifts after it
+2. Process any final payroll via the [[Rota]] payroll module
+3. Complete offboarding tasks (return of keys, equipment, etc.)
+4. **Mark as Former** from the last working day (the nightly job does it the day after if nobody has); this removes their login and permissions
 
 ## Data Retention
 
-> [!WARNING] Records Are Never Deleted
-> Former employee records are **retained permanently** for legal and tax compliance. They are marked `former` and become **read-only** in the UI. Do not attempt to delete employee records — use the status field to reflect their current state.
+> [!WARNING] Worked records are never deleted
+> Anyone who has worked here is kept permanently for legal and tax compliance. Their record is marked `Former` and becomes **read-only** in the UI (no Edit, no section edits; notes can still be added). Only an `Onboarding` record, an invite that was never taken up, can be deleted.
 
 This applies to all sub-tables: financial details, health records, right-to-work records, attachments, and notes are all retained alongside the main employee record.
 

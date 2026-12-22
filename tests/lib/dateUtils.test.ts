@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDateDdMmmmYyyy, formatDateInLondon, formatDateTimeInLondon } from '@/lib/dateUtils'
+import { formatDateDdMmmmYyyy, formatDateInLondon, formatDateShort, formatDateTimeInLondon } from '@/lib/dateUtils'
 
 describe('formatDateInLondon', () => {
   it('returns the London calendar date even when another timezone would shift the day', () => {
@@ -73,5 +73,14 @@ describe('formatDateTimeInLondon', () => {
     expect(
       formatDateTimeInLondon(lateNightUtc, { hour: 'numeric', minute: '2-digit', hour12: true }, 'en-US')
     ).toBe('12:30 AM')
+  })
+})
+
+describe('formatDateShort', () => {
+  // The Pay, Holidays and Reliability tabs share it, so their dates read the same.
+  it('prints the short British date on the London clock', () => {
+    expect(formatDateShort('2026-01-05')).toBe('5 Jan 2026')
+    // 23:30 UTC on 30 June is already 1 July in London.
+    expect(formatDateShort('2026-06-30T23:30:00Z')).toBe('1 Jul 2026')
   })
 })

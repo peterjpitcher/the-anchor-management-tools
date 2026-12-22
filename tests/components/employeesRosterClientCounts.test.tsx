@@ -48,6 +48,7 @@ function rosterEmployee(overrides: Partial<EmployeeRosterEmployee>): EmployeeRos
     employee_id: 'e1', first_name: 'Sam', last_name: 'Rowe', preferred_name: null, email_address: 'sam@example.com',
     job_title: 'Bar Staff', employment_start_date: '2026-01-01', status: 'Active', auth_user_id: 'auth-1',
     holiday_days_current_year: 0,
+    right_to_work_expiry: null,
     ...overrides,
   }
 }
@@ -89,6 +90,23 @@ describe('the employee roster', () => {
     // Only the starter with no name at all is pending.
     expect(screen.getAllByText('(pending)')).toHaveLength(1)
     expect(screen.getByText('new@example.com')).toBeInTheDocument()
+  })
+
+  it('badges an ended or soon-ending right to work on the row, and nothing otherwise', () => {
+    render(
+      <EmployeesClient
+        initialData={roster([
+          rosterEmployee({ employee_id: 'e1', right_to_work_expiry: { state: 'expired', date: '2026-12-01' } }),
+          rosterEmployee({ employee_id: 'e2', right_to_work_expiry: { state: 'expiring', date: '2027-01-10', daysLeft: 22 } }),
+          rosterEmployee({ employee_id: 'e3' }),
+        ], 3)}
+        permissions={permissions}
+      />,
+    )
+
+    expect(screen.getAllByText('Right to work expired')).toHaveLength(1)
+    expect(screen.getAllByText('Right to work expiring')).toHaveLength(1)
+    expect(screen.getByTitle('Permission to work ended on 1 December 2026')).toBeInTheDocument()
   })
 
   it('exports with the search box, and reports how many are in the file', async () => {

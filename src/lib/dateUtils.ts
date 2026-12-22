@@ -77,6 +77,14 @@ export function formatDate(date: string | Date): string {
 }
 
 /**
+ * The short British date the employee tabs use, "5 Jan 2026", on the London clock. One helper so
+ * the Pay, Holidays and Reliability tabs print dates the same way.
+ */
+export function formatDateShort(date: string | Date): string {
+  return formatDateInLondon(date, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/**
  * Returns today's date as YYYY-MM-DD in the Europe/London timezone.
  * On a UTC server during BST (UTC+1), e.g. 23:30 UTC = 00:30 London,
  * this correctly returns tomorrow's date.

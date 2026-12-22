@@ -5,9 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import EmployeeForm from '@/components/features/employees/EmployeeForm'
 import FinancialDetailsForm from '@/components/features/employees/FinancialDetailsForm'
 import HealthRecordsForm from '@/components/features/employees/HealthRecordsForm'
-import RightToWorkTab from '@/components/features/employees/RightToWorkTab'
 import { updateEmployee } from '@/app/actions/employeeActions'
-import type { Employee, EmployeeFinancialDetails, EmployeeHealthRecord, EmployeeRightToWork } from '@/types/database'
+import type { Employee, EmployeeFinancialDetails, EmployeeHealthRecord } from '@/types/database'
 import { PageLayout, Tabs } from '@/ds'
 import { employeePageTitle } from '../../_shared/employee-title'
 
@@ -15,25 +14,23 @@ interface EmployeeEditClientProps {
   employee: Employee
   financialDetails: EmployeeFinancialDetails | null
   healthRecord: EmployeeHealthRecord | null
-  rightToWork: EmployeeRightToWork | null
-  canViewDocuments: boolean
-  canUploadDocuments: boolean
-  canDeleteDocuments: boolean
 }
+
+/**
+ * Edit Employee: personal, financial and health details. Right to work is not here: the profile's
+ * Right to Work tab edits it in place, and a second copy here was a second way to do the same job.
+ * Each form's Cancel and save return to the matching tab of the profile.
+ */
 
 export default function EmployeeEditClient({
   employee,
   financialDetails,
   healthRecord,
-  rightToWork,
-  canViewDocuments,
-  canUploadDocuments,
-  canDeleteDocuments
 }: EmployeeEditClientProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const requestedTab = searchParams.get('tab')
-  const tabKeys = useMemo(() => ['personal', 'financial', 'health', 'right_to_work'], [])
+  const tabKeys = useMemo(() => ['personal', 'financial', 'health'], [])
   const [activeTab, setActiveTab] = useState(tabKeys.includes(requestedTab ?? '') ? requestedTab! : 'personal')
 
   useEffect(() => {
@@ -59,7 +56,7 @@ export default function EmployeeEditClient({
           employee={employee}
           formAction={updateEmployee}
           initialFormState={null}
-          cancelHref={employeeHref}
+          cancelHref={`${employeeHref}?tab=details`}
         />
       )
     },
@@ -70,7 +67,7 @@ export default function EmployeeEditClient({
         <FinancialDetailsForm
           employeeId={employee.employee_id}
           financialDetails={financialDetails}
-          cancelHref={employeeHref}
+          cancelHref={`${employeeHref}?tab=financial`}
         />
       )
     },
@@ -81,22 +78,7 @@ export default function EmployeeEditClient({
         <HealthRecordsForm
           employeeId={employee.employee_id}
           healthRecord={healthRecord}
-          cancelHref={employeeHref}
-        />
-      )
-    },
-    {
-      id: 'right_to_work',
-      label: 'Right to Work',
-      content: (
-        <RightToWorkTab
-          employeeId={employee.employee_id}
-          rightToWork={rightToWork}
-          canEdit={true}
-          canViewDocuments={canViewDocuments}
-          canUploadDocuments={canUploadDocuments}
-          canDeleteDocuments={canDeleteDocuments}
-          cancelHref={employeeHref}
+          cancelHref={`${employeeHref}?tab=health`}
         />
       )
     }

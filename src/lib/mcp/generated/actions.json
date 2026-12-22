@@ -2180,10 +2180,100 @@
     "name": "endDate",
     "type": "string",
     "optional": true
+   },
+   {
+    "name": "limit",
+    "type": "number",
+    "optional": true
    }
   ],
   "typeRefs": {},
-  "doc": "",
+  "doc": "Recent changes to one employee record, newest first: by default the last 30 days. `limit`\ncaps the rows read (the profile's Recent Changes panel asks for five).",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeAttachmentsPage",
+  "module": "employee-profile",
+  "export": "getEmployeeAttachmentsPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older documents on an employee record, for \"Show older documents\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeHolidaysTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeHolidaysTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Holidays tab: the dated leave rows (for the totals and the year list), the allowance, and\nthe requests for the current holiday year. The requests for another year come from\ngetLeaveRequests when that year is chosen.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeNotesPage",
+  "module": "employee-profile",
+  "export": "getEmployeeNotesPage",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "offset",
+    "type": "number",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "Older notes on an employee record, for \"Show older notes\": the next page from `offset`.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeePayTabData",
+  "module": "employee-profile",
+  "export": "getEmployeePayTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Pay tab: the pay settings, the rate overrides and today's rate, read side by side so nothing\nwaits on anything else. Today's rate comes from getHourlyRate, the one shared rate rule.",
+  "readOnly": true
+ },
+ {
+  "name": "employee-profile.getEmployeeReliabilityTabData",
+  "module": "employee-profile",
+  "export": "getEmployeeReliabilityTabData",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The Reliability tab: the employee's reliability scores and recent events.",
   "readOnly": true
  },
  {
@@ -2272,6 +2362,31 @@
    "NoteFormState": "type NoteFormState = {\n  type: 'success' | 'error';\n  message: string;\n  errors?: {\n    general?: string[];\n    note_text?: string[];\n    employee_id?: string[];\n  } | null;\n} | null;"
   },
   "doc": "Note Actions",
+  "readOnly": false
+ },
+ {
+  "name": "employeeActions.createEmployeeWithSetup",
+  "module": "employeeActions",
+  "export": "createEmployeeWithSetup",
+  "params": [
+   {
+    "name": "employeeForm",
+    "type": "FormData",
+    "optional": false
+   },
+   {
+    "name": "setup",
+    "type": "NewEmployeeSetupInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "NewEmployeeSetupInput": "interface NewEmployeeSetupInput {\n  contacts: Array<{\n    priority: 'Primary' | 'Secondary'\n    name: string\n    relationship: string | null\n    phone_number: string | null\n    mobile_number: string | null\n    address: string | null\n  }>\n  rightToWork: {\n    document_type: RightToWorkDocumentType\n    check_method: RightToWorkCheckMethod\n    document_reference: string | null\n    document_details: string | null\n    verification_date: string\n    document_expiry_date: string | null\n    follow_up_date: string | null\n  } | null\n  checklist: NewEmployeeChecklistField[]\n}",
+   "RightToWorkDocumentType": "type RightToWorkDocumentType = 'Passport' | 'Biometric Residence Permit' | 'Share Code' | 'Other' | 'List A' | 'List B'",
+   "RightToWorkCheckMethod": "type RightToWorkCheckMethod = 'manual' | 'online' | 'digital'",
+   "NewEmployeeChecklistField": "type NewEmployeeChecklistField =\n  | 'private_whatsapp_added'\n  | 'team_whatsapp_added'\n  | 'till_system_setup'\n  | 'training_flow_setup'"
+  },
+  "doc": "The New Employee page's save: creates the employee, then adds their emergency contacts, right to\nwork check and office checklist ticks, one after another on the server, with one permission check\nand one revalidate. Each step writes the same audit row as its own action does. The sections are\nchecked before the employee is created, so a bad value never leaves a half-made record; a step\nthat fails after that (a server fault) is returned in followUpErrors and the employee is kept.\nA right to work scan is uploaded by the browser afterwards (it needs the employee's id).",
   "readOnly": false
  },
  {
@@ -2703,6 +2818,21 @@
   "readOnly": true
  },
  {
+  "name": "employeeInvite.getPendingOnboardingInvites",
+  "module": "employeeInvite",
+  "export": "getPendingOnboardingInvites",
+  "params": [
+   {
+    "name": "employeeIds",
+    "type": "string[]",
+    "optional": false
+   }
+  ],
+  "typeRefs": {},
+  "doc": "The latest unused onboarding invite for each of these employees, so the roster and the profile\ncan say when it was sent and when it runs out. Someone with no entry has no pending link.\nRead-only.",
+  "readOnly": true
+ },
+ {
   "name": "employeeInvite.inviteEmployee",
   "module": "employeeInvite",
   "export": "inviteEmployee",
@@ -2894,6 +3024,29 @@
   },
   "doc": "",
   "readOnly": true
+ },
+ {
+  "name": "employeeRehire.rehireEmployee",
+  "module": "employeeRehire",
+  "export": "rehireEmployee",
+  "params": [
+   {
+    "name": "employeeId",
+    "type": "string",
+    "optional": false
+   },
+   {
+    "name": "input",
+    "type": "RehireEmployeeInput",
+    "optional": false
+   }
+  ],
+  "typeRefs": {
+   "RehireEmployeeInput": "type RehireEmployeeInput = {\n  /** Their new first day, YYYY-MM-DD. */\n  employmentStartDate: string\n  /** Onboarding sends them through the onboarding link again; Active puts them straight back on. */\n  status: RehireEmployeeStatus\n  /** A new job title, when the role has changed. Left out, the old title stays. */\n  jobTitle?: string\n}",
+   "RehireEmployeeStatus": "type RehireEmployeeStatus = 'Onboarding' | 'Active'"
+  },
+  "doc": "Bring a Former employee back. The record (and its email address, which must be unique) is\nreused, so their history stays in one place instead of a second record being needed.\n\nWhat changes: the status (Onboarding or Active), a new start date, the old last working day\ncleared and, if given, a new job title. What does not come back: their old system permissions.\nMarking them as Former deleted their roles and their login, and access is granted fresh by\nwhoever manages users, so nobody gets back more than they need by accident.",
+  "readOnly": false
  },
  {
   "name": "employeeSeparation.beginEmployeeSeparation",

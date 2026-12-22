@@ -13,7 +13,8 @@ import { checkUserPermission } from './rbac';
 import { sendEmail } from '@/lib/email/emailService';
 import { formatDateInLondon } from '@/lib/dateUtils';
 import { hashTimeclockPin, isValidTimeclockPin } from '@/lib/timeclock/pin';
-import { displayName, legalName, normalisePreferredName, preferredNameKey, SELECTABLE_EMPLOYEE_STATUSES } from '@/lib/employees/display-name';
+import { displayName, normalisePreferredName } from '@/lib/employees/display-name';
+import { findPreferredNameHolder } from '@/lib/employees/preferred-name-holder';
 import {
   RIGHT_TO_WORK_TYPE_MESSAGE,
   isAllowedRightToWorkType,
@@ -28,6 +29,7 @@ import {
   EmployeeServiceError,
   LoginLeftMovedError,
   employeeSchema,
+  createEmployeeSchema,
   noteSchema,
   addAttachmentSchema,
   deleteAttachmentSchema,
@@ -44,6 +46,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { KEYHOLDER_UNDER_18_MESSAGE } from '@/lib/signing/keyholder';
 import { computeAgeAt } from '@/lib/worker-agreement';
 import { getTodayIsoDate } from '@/lib/dateUtils';
+import type { NewEmployeeSetupInput } from '@/lib/employees/new-employee-setup';
 
 const EMPLOYEE_ATTACHMENTS_BUCKET_NAME = 'employee-attachments';
 
@@ -377,49 +380,19 @@ function cleanFormDataForEmployee(formData: FormData, includeFiles = false) {
 // style as the timeclock PIN below.
 
 /**
- * Who, if anyone, already answers to this preferred name.
+ * Who, if anyone, already answers to this preferred name (findPreferredNameHolder).
  *
- * The real guard is the partial unique index employees_preferred_name_active_unique.
- * This look-up exists only so a manager gets told who has the name rather than a raw
- * Postgres error. Matching happens in JS on the normalised key so it lines up exactly
- * with the index (lower(btrim(...))) and so a name containing % or _ is not treated as
- * an ilike wildcard.
+ * The real guard is the partial unique index employees_preferred_name_active_unique. This look-up
+ * exists only so a manager gets told who has the name rather than a raw Postgres error, so a
+ * failed look-up never blocks a save: the index still catches a genuine clash, and
+ * isPreferredNameClash() turns that into a message.
  */
 async function findActivePreferredNameHolder(
   preferredName: string,
   excludeEmployeeId?: string
 ): Promise<string | null> {
-  const key = preferredNameKey(preferredName);
-  if (!key) return null;
-
-  const adminClient = createAdminClient();
-  const { data, error } = await adminClient
-    .from('employees')
-    .select('employee_id, first_name, last_name, preferred_name')
-    // Same scope as the unique index: anyone still on a picker must be tellable
-    // apart, and staff working their notice are still on every one of them.
-    .in('status', [...SELECTABLE_EMPLOYEE_STATUSES])
-    .not('preferred_name', 'is', null);
-
-  if (error) {
-    // Never block a save because the friendly check failed. The unique index still
-    // catches a genuine clash, and isPreferredNameClash() turns that into a message.
-    console.error('Preferred name clash check failed:', error);
-    return null;
-  }
-
-  type PreferredNameRow = {
-    employee_id: string;
-    first_name: string | null;
-    last_name: string | null;
-    preferred_name: string | null;
-  };
-
-  const clash = ((data ?? []) as PreferredNameRow[]).find((row) =>
-    row.employee_id !== excludeEmployeeId && preferredNameKey(row.preferred_name) === key
-  );
-
-  return clash ? legalName(clash) : null;
+  const result = await findPreferredNameHolder(createAdminClient(), preferredName, excludeEmployeeId);
+  return result.ok && result.holder ? result.holder.legalName : null;
 }
 
 function preferredNameClashMessage(preferredName: string, holderLegalName: string | null): string {
@@ -447,6 +420,17 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
         return { type: 'error', message: 'Insufficient permissions to create employees.' };
     }
 
+    const result = await createEmployeeFromForm(formData);
+    if (result?.type === 'success') revalidatePath('/employees');
+    return result;
+}
+
+/**
+ * The body of addEmployee, without the permission check or the revalidate, so the New Employee
+ * setup (createEmployeeWithSetup) can create the record inside its own single check. Not exported:
+ * every caller must have checked employees create first.
+ */
+async function createEmployeeFromForm(formData: FormData): Promise<ActionFormState> {
     const cleanedData = cleanFormDataForEmployee(formData);
 
     const financialFields = ['ni_number', 'payee_name', 'bank_name', 'bank_sort_code', 'bank_account_number', 'branch_address'];
@@ -471,7 +455,7 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
       }
     });
 
-    const result = employeeSchema.safeParse(employeeMainData);
+    const result = createEmployeeSchema.safeParse(employeeMainData);
 
     if (!result.success) {
         console.error('Validation errors:', result.error.flatten());
@@ -585,7 +569,6 @@ export async function addEmployee(prevState: ActionFormState, formData: FormData
           }
       });
 
-      revalidatePath('/employees');
       const followUps = [
           ...(preferredNameWarning ? [`Preferred name: ${preferredNameWarning}`] : []),
           ...(workSafetyNotesWarning ? [`Health: ${workSafetyNotesWarning}`] : []),
@@ -1642,8 +1625,8 @@ export async function deleteRightToWorkPhoto(employeeId: string): Promise<{ erro
     revalidatePath(`/employees/${employeeId}`);
     return { success: true };
   } catch (error: unknown) {
-    console.error('Error deleting right to work photo:', error);
-    return { error: getErrorMessage(error) };
+    console.error('Error deleting right to work photo:', errorFields(error));
+    return { error: employeeActionErrorMessage(error, 'The photo could not be deleted. Please try again.') };
   }
 }
 
@@ -1651,14 +1634,14 @@ export async function updateOnboardingChecklist(
   employeeId: string,
   field: string,
   checked: boolean
-): Promise<{ error?: string; success?: boolean }> {
+): Promise<{ error?: string; success?: boolean; data?: { completed: boolean; date: string | null } }> {
   const hasPermission = await checkUserPermission('employees', 'edit');
   if (!hasPermission) {
     return { error: 'Insufficient permissions to update onboarding checklist.' };
   }
 
   try {
-    await EmployeeService.updateOnboardingChecklist(employeeId, field, checked);
+    const saved = await EmployeeService.updateOnboardingChecklist(employeeId, field, checked);
 
     const userInfo = await getCurrentUser();
     await logAuditEvent({
@@ -1675,8 +1658,13 @@ export async function updateOnboardingChecklist(
       }
     });
 
-    revalidatePath(`/employees/${employeeId}`);
-    return { success: true };
+    // No page revalidation: the checklist tab updates its own row from this result, so a tick
+    // does not re-render (and re-load) the whole employee record.
+    const dateField = ONBOARDING_FIELD_CONFIG[field as OnboardingChecklistField]?.dateField;
+    return {
+      success: true,
+      data: { completed: Boolean(checked), date: dateField ? (saved[dateField] ?? null) : null },
+    };
   } catch (error: unknown) {
     console.error('Error updating onboarding checklist:', errorFields(error));
     // A service refusal (the signed agreement) is shown as written; database text never is.
@@ -1700,7 +1688,163 @@ export async function getOnboardingProgress(
     const result = await EmployeeService.getOnboardingProgress(employeeId);
     return { data: result };
   } catch (error: unknown) {
-    console.error('Error fetching onboarding progress:', error);
-    return { data: null, error: getErrorMessage(error) };
+    console.error('Error fetching onboarding progress:', errorFields(error));
+    return { data: null, error: employeeActionErrorMessage(error, 'The onboarding progress could not be loaded. Please try again.') };
   }
+}
+
+export type CreateEmployeeWithSetupResult =
+  | { type: 'success'; employeeId: string; followUpErrors: string[] }
+  | { type: 'error'; message: string; errors?: Record<string, string[] | undefined> | null };
+
+/** A placeholder id, so the contact and right to work schemas can check a section before the employee exists. */
+const PENDING_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
+
+function firstFieldError(errors: Record<string, string[] | undefined> | undefined): string | undefined {
+  return errors ? Object.values(errors).flat().find((message): message is string => Boolean(message)) : undefined;
+}
+
+/**
+ * The New Employee page's save: creates the employee, then adds their emergency contacts, right to
+ * work check and office checklist ticks, one after another on the server, with one permission check
+ * and one revalidate. Each step writes the same audit row as its own action does. The sections are
+ * checked before the employee is created, so a bad value never leaves a half-made record; a step
+ * that fails after that (a server fault) is returned in followUpErrors and the employee is kept.
+ * A right to work scan is uploaded by the browser afterwards (it needs the employee's id).
+ */
+export async function createEmployeeWithSetup(
+  employeeForm: FormData,
+  setup: NewEmployeeSetupInput
+): Promise<CreateEmployeeWithSetupResult> {
+  const needsEdit = setup.contacts.length > 0 || setup.rightToWork !== null || setup.checklist.length > 0;
+  const [canCreate, canEdit] = await Promise.all([
+    checkUserPermission('employees', 'create'),
+    needsEdit ? checkUserPermission('employees', 'edit') : Promise.resolve(true),
+  ]);
+  if (!canCreate) {
+    return { type: 'error', message: 'Insufficient permissions to create employees.' };
+  }
+  if (!canEdit) {
+    return {
+      type: 'error',
+      message: 'You can create employees but not add their contacts, right to work or checklist. Clear those sections, or ask a manager. Nothing has been saved.',
+    };
+  }
+
+  // Every section checked first: nothing is created if any of them would be refused.
+  const contacts: Array<z.infer<typeof EmergencyContactSchema>> = [];
+  for (const contact of setup.contacts) {
+    const parsed = EmergencyContactSchema.safeParse({ ...contact, employee_id: PENDING_EMPLOYEE_ID });
+    if (!parsed.success) {
+      const errors = parsed.error.flatten().fieldErrors;
+      return {
+        type: 'error',
+        message: `${contact.priority} emergency contact: ${firstFieldError(errors) ?? 'please check it'}. Nothing has been saved.`,
+        errors,
+      };
+    }
+    contacts.push(parsed.data);
+  }
+  let rightToWork: z.infer<typeof RightToWorkSchema> | null = null;
+  if (setup.rightToWork) {
+    const parsed = RightToWorkSchema.safeParse({ ...setup.rightToWork, employee_id: PENDING_EMPLOYEE_ID });
+    if (!parsed.success) {
+      const errors = parsed.error.flatten().fieldErrors;
+      return {
+        type: 'error',
+        message: `Right to work: ${firstFieldError(errors) ?? 'please check it'}. Nothing has been saved.`,
+        errors,
+      };
+    }
+    rightToWork = parsed.data;
+  }
+  // The agreement tick is the signing feature's alone; anything else not on the checklist is dropped.
+  const checklist: OnboardingChecklistField[] = setup.checklist.filter((field) => {
+    const name: string = field;
+    return (ONBOARDING_CHECKLIST_FIELDS as readonly string[]).includes(name) && name !== 'employee_agreement_accepted';
+  });
+
+  const created = await createEmployeeFromForm(employeeForm);
+  if (!created || created.type !== 'success' || !created.employeeId) {
+    const fieldError = firstFieldError(created?.errors ?? undefined);
+    const message = created?.message ?? 'The employee could not be added. Please try again.';
+    return { type: 'error', message: fieldError ? `${message} ${fieldError}` : message, errors: created?.errors ?? null };
+  }
+
+  const employeeId = created.employeeId;
+  const followUpErrors: string[] = created.followUpError ? [created.followUpError] : [];
+  const userInfo = await getCurrentUser();
+  const auditUser = {
+    ...(userInfo.user_id && { user_id: userInfo.user_id }),
+    ...(userInfo.user_email && { user_email: userInfo.user_email }),
+  };
+
+  for (const contact of contacts) {
+    try {
+      await EmployeeService.addEmergencyContact({ ...contact, employee_id: employeeId });
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: {
+          action: 'add_emergency_contact',
+          contact_name: contact.name,
+          relationship: contact.relationship,
+          priority: contact.priority,
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error adding emergency contact during setup:', errorFields(error));
+      followUpErrors.push(
+        `${contact.priority} emergency contact: ${employeeActionErrorMessage(error, 'it could not be saved')}`
+      );
+    }
+  }
+
+  if (rightToWork) {
+    try {
+      await EmployeeService.upsertRightToWork(employeeId, { ...rightToWork, employee_id: employeeId }, userInfo.user_id ?? null, null);
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: {
+          action: 'update_right_to_work',
+          document_type: rightToWork.document_type,
+          verification_date: rightToWork.verification_date,
+          photo_uploaded: false,
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error saving right to work during setup:', errorFields(error));
+      followUpErrors.push(`Right to work check: ${employeeActionErrorMessage(error, 'it could not be saved')}`);
+    }
+  }
+
+  for (const field of checklist) {
+    try {
+      await EmployeeService.updateOnboardingChecklist(employeeId, field, true);
+      await logAuditEvent({
+        ...auditUser,
+        operation_type: 'update',
+        resource_type: 'employee',
+        resource_id: employeeId,
+        operation_status: 'success',
+        additional_info: { action: 'update_onboarding_checklist', field, checked: true },
+      });
+    } catch (error: unknown) {
+      console.error('Error ticking onboarding checklist during setup:', errorFields(error));
+      followUpErrors.push(
+        `Checklist "${ONBOARDING_FIELD_CONFIG[field].label}": ${employeeActionErrorMessage(error, 'it could not be ticked')}`
+      );
+    }
+  }
+
+  revalidatePath('/employees');
+  revalidatePath(`/employees/${employeeId}`);
+  return { type: 'success', employeeId, followUpErrors };
 }
