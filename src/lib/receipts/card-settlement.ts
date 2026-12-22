@@ -2,7 +2,7 @@
  * Paying off the American Express card, seen from both statements.
  *
  * Amex spend is held line by line from the Amex statement. Paying the card off then shows twice
- * more: as a "PAYMENT RECEIVED" (or "CREDIT FOR") line on the Amex statement, and as a payment
+ * more: as a "PAYMENT RECEIVED" line on the Amex statement, and as a payment
  * out to American Express on the bank statement. Neither is income or spend in its own right, so
  * any total that adds both statements must leave both out, or the same spend is counted twice.
  *
@@ -34,7 +34,9 @@ const BANK_AMEX_PAYEE = /AMERICAN\s*EXP|\bAMEX\b/i
 export function isAmexSettlementLine(row: Pick<SettlementCandidate, 'source_type' | 'details'>): boolean {
   if (row.source_type !== 'amex') return false
   const upper = (row.details ?? '').trim().toUpperCase()
-  return upper.startsWith('PAYMENT RECEIVED') || upper.startsWith('CREDIT FOR')
+  // "CREDIT FOR ..." lines (e.g. CREDIT FOR INTEREST CHARGE) are refunds of a charge, not the card
+  // being paid off, so they stay in and net against the charge they reverse.
+  return upper.startsWith('PAYMENT RECEIVED')
 }
 
 /** A bank payment out whose description names American Express. Not enough on its own. */

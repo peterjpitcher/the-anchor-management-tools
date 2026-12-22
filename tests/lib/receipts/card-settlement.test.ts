@@ -12,9 +12,10 @@ const row = (overrides: Record<string, unknown>) => ({
 })
 
 describe('card settlement', () => {
-  it('recognises Amex payment lines as the Amex importer classifies them', () => {
+  it('recognises Amex payment lines, but not refunds of a charge', () => {
     expect(isAmexSettlementLine({ source_type: 'amex', details: 'PAYMENT RECEIVED - THANK YOU' })).toBe(true)
-    expect(isAmexSettlementLine({ source_type: 'amex', details: 'Credit for overpayment' })).toBe(true)
+    // A refund of a charge nets against that charge; it is not the card being paid off.
+    expect(isAmexSettlementLine({ source_type: 'amex', details: 'CREDIT FOR INTEREST CHARGE' })).toBe(false)
     expect(isAmexSettlementLine({ source_type: 'amex', details: 'BOOKER LTD' })).toBe(false)
     expect(isAmexSettlementLine({ source_type: 'bank', details: 'PAYMENT RECEIVED' })).toBe(false)
   })
