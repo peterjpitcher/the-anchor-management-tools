@@ -5,7 +5,7 @@ vi.mock('@/app/actions/rbac', () => ({
 }))
 
 import { checkUserPermission } from '@/app/actions/rbac'
-import { GET } from '@/app/api/receipts/export/route'
+import { POST } from '@/app/api/receipts/export/route'
 
 describe('receipts export route error payloads', () => {
   beforeEach(() => {
@@ -17,8 +17,11 @@ describe('receipts export route error payloads', () => {
       new Error('sensitive permission backend diagnostics')
     )
 
-    const request = new Request('http://localhost/api/receipts/export?year=2026&quarter=1')
-    const response = await GET(request as any)
+    const request = new Request('http://localhost/api/receipts/export', {
+      method: 'POST',
+      body: JSON.stringify({ year: 2026, quarter: 1 }),
+    })
+    const response = await POST(request as any)
     const payload = await response.json()
 
     expect(response.status).toBe(500)

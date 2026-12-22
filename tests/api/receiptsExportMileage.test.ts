@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => {
   function resolvedChain(data: unknown) {
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'gte', 'lte', 'order', 'eq', 'range']) chain[method] = vi.fn(() => chain)
+    for (const method of ['select', 'gte', 'lte', 'order', 'eq', 'range', 'in', 'insert', 'delete', 'single', 'maybeSingle', 'limit']) chain[method] = vi.fn(() => chain)
     chain.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
       Promise.resolve({ data, error: null }).then(resolve, reject)
     return chain
@@ -27,6 +27,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { g
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (table: string) => mocks.resolvedChain(table === 'user_roles' ? mocks.roles : []),
+    rpc: () => mocks.resolvedChain([]),
   }),
 }))
 vi.mock('@/lib/receipts/export/oj-project-invoices', () => ({
@@ -45,7 +46,7 @@ vi.mock('@/lib/receipts/export', () => ({
   appendClaimSummaryPdf: mocks.appendClaimSummaryPdf,
 }))
 
-import { GET } from '@/app/api/receipts/export/route'
+import { POST } from '@/app/api/receipts/export/route'
 
 const SUMMARY = {
   trips: 3,
@@ -59,7 +60,12 @@ const SUMMARY = {
 }
 
 function get() {
-  return GET(new Request('http://localhost/api/receipts/export?year=2026&quarter=2') as never)
+  return POST(
+    new Request('http://localhost/api/receipts/export', {
+      method: 'POST',
+      body: JSON.stringify({ year: 2026, quarter: 2 }),
+    }) as never
+  )
 }
 
 beforeEach(() => {

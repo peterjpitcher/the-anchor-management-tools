@@ -14130,6 +14130,126 @@
   ]
  },
  {
+  "name": "receipt_pack_items",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "amount",
+    "type": "number | null"
+   },
+   {
+    "name": "change_summary",
+    "type": "string | null"
+   },
+   {
+    "name": "completed_reason",
+    "type": "string | null"
+   },
+   {
+    "name": "details",
+    "type": "string | null"
+   },
+   {
+    "name": "expense_category",
+    "type": "string | null"
+   },
+   {
+    "name": "file_ids",
+    "type": "string[]"
+   },
+   {
+    "name": "file_names",
+    "type": "string[]"
+   },
+   {
+    "name": "pack_id",
+    "type": "string"
+   },
+   {
+    "name": "section",
+    "type": "string"
+   },
+   {
+    "name": "status",
+    "type": "string"
+   },
+   {
+    "name": "transaction_date",
+    "type": "string"
+   },
+   {
+    "name": "transaction_id",
+    "type": "string"
+   }
+  ]
+ },
+ {
+  "name": "receipt_packs",
+  "kind": "table",
+  "columns": [
+   {
+    "name": "created_at",
+    "type": "string"
+   },
+   {
+    "name": "created_by",
+    "type": "string | null"
+   },
+   {
+    "name": "downloaded_at",
+    "type": "string | null"
+   },
+   {
+    "name": "id",
+    "type": "string"
+   },
+   {
+    "name": "is_full",
+    "type": "boolean"
+   },
+   {
+    "name": "kind",
+    "type": "string"
+   },
+   {
+    "name": "label",
+    "type": "string"
+   },
+   {
+    "name": "late_count",
+    "type": "number"
+   },
+   {
+    "name": "period_end",
+    "type": "string"
+   },
+   {
+    "name": "period_start",
+    "type": "string"
+   },
+   {
+    "name": "quarter_count",
+    "type": "number"
+   },
+   {
+    "name": "sent_at",
+    "type": "string | null"
+   },
+   {
+    "name": "sent_by",
+    "type": "string | null"
+   },
+   {
+    "name": "status",
+    "type": "string"
+   },
+   {
+    "name": "summary",
+    "type": "Json"
+   }
+  ]
+ },
+ {
   "name": "receipt_rule_conflicts",
   "kind": "table",
   "columns": [

@@ -1,15 +1,17 @@
 'use client'
 
 import { useState } from 'react'
-import { Button, Drawer, Icon, Modal } from '@/ds'
+import { Button, Drawer, Icon } from '@/ds'
 import type { ReceiptBatch } from '@/types/database'
 import { ReceiptUpload } from './ReceiptUpload'
-import { ReceiptExport } from './ReceiptExport'
+import { AccountantPackDialog } from './AccountantPackDialog'
 import { ReceiptMoreMenu } from './ReceiptReclassify'
 import { usePermissions } from '@/contexts/PermissionContext'
 
 interface ReceiptsHeaderActionsProps {
   canExport: boolean
+  /** Only a super admin's pack is full (expenses, gaming machine duty, claim summary) and can be marked sent. */
+  isSuperAdmin?: boolean
   lastImport?: ReceiptBatch | null
 }
 
@@ -18,7 +20,7 @@ interface ReceiptsHeaderActionsProps {
  * side drawer and the accountant pack in a dialog, so neither takes room on the page itself.
  * The page shows this component twice (desktop and phone header); each copy has its own state.
  */
-export function ReceiptsHeaderActions({ canExport, lastImport }: ReceiptsHeaderActionsProps): React.JSX.Element {
+export function ReceiptsHeaderActions({ canExport, isSuperAdmin = false, lastImport }: ReceiptsHeaderActionsProps): React.JSX.Element {
   const { hasPermission } = usePermissions()
   const canManage = hasPermission('receipts', 'manage')
   const [uploadOpen, setUploadOpen] = useState(false)
@@ -46,14 +48,14 @@ export function ReceiptsHeaderActions({ canExport, lastImport }: ReceiptsHeaderA
         <ReceiptUpload lastImport={lastImport} bare />
       </Drawer>
 
-      <Modal
-        open={packOpen}
-        onClose={() => setPackOpen(false)}
-        title="Accountant pack"
-        description="A ZIP of one quarter: the summary, every receipt and a list of what it holds"
-      >
-        <ReceiptExport canExport={canExport} bare />
-      </Modal>
+      {canExport && (
+        <AccountantPackDialog
+          open={packOpen}
+          onClose={() => setPackOpen(false)}
+          canExport={canExport}
+          isSuperAdmin={isSuperAdmin}
+        />
+      )}
     </>
   )
 }

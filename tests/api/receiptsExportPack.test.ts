@@ -21,6 +21,12 @@ const mocks = vi.hoisted(() => ({
     roles: [] as Array<{ roles: { name: string } }>,
     objects: new Map<string, Uint8Array | null>(),
     downloads: [] as string[],
+    sentPeriods: [] as Row[],
+    lateRows: [] as Row[],
+    latePayments: [] as Row[],
+    packInserts: [] as Row[],
+    itemInserts: [] as Row[],
+    failPackInsert: false,
   },
   checkUserPermission: vi.fn(),
   getUser: vi.fn(),
@@ -39,7 +45,23 @@ vi.mock('@/lib/supabase/admin', () => ({
       const chain: Row = {}
       let select = ''
       let range: [number, number] = [0, 999]
-      for (const method of ['gte', 'lte', 'order', 'eq']) chain[method] = () => chain
+      let op = 'select'
+      let isIn = false
+      let payload: unknown = null
+      for (const method of ['gte', 'lte', 'order', 'eq', 'limit', 'single', 'maybeSingle']) chain[method] = () => chain
+      chain.in = () => {
+        isIn = true
+        return chain
+      }
+      chain.insert = (rows: unknown) => {
+        op = 'insert'
+        payload = rows
+        return chain
+      }
+      chain.delete = () => {
+        op = 'delete'
+        return chain
+      }
       chain.select = (columns: string) => {
         select = columns
         return chain
@@ -51,6 +73,20 @@ vi.mock('@/lib/supabase/admin', () => ({
       chain.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => {
         const answer = () => {
           if (table === 'user_roles') return { data: mocks.state.roles, error: null }
+          if (table === 'receipt_packs') {
+            if (op === 'insert') {
+              if (mocks.state.failPackInsert) return { data: null, error: { message: 'insert failed' } }
+              mocks.state.packInserts.push(payload as Row)
+              return { data: { id: 'pack-1' }, error: null }
+            }
+            if (op === 'delete') return { data: null, error: null }
+            return { data: mocks.state.sentPeriods, error: null }
+          }
+          if (table === 'receipt_pack_items') {
+            mocks.state.itemInserts.push(...(payload as Row[]))
+            return { data: null, error: null }
+          }
+          if (table === 'receipt_transactions' && isIn) return { data: mocks.state.latePayments, error: null }
           if (table !== 'receipt_transactions') return { data: [], error: null }
           // A new read of the quarter starts at row zero.
           if (range[0] === 0) mocks.state.readCount += 1
@@ -62,6 +98,12 @@ vi.mock('@/lib/supabase/admin', () => ({
         }
         return Promise.resolve(answer()).then(resolve, reject)
       }
+      return chain
+    },
+    rpc: () => {
+      const chain: Row = {}
+      chain.order = () => chain
+      chain.range = (from: number, to: number) => Promise.resolve({ data: mocks.state.lateRows.slice(from, to + 1), error: null })
       return chain
     },
     storage: {
@@ -93,7 +135,7 @@ vi.mock('@/lib/receipts/export', () => ({
   appendClaimSummaryPdf: mocks.appendClaimSummaryPdf,
 }))
 
-import { GET } from '@/app/api/receipts/export/route'
+import { GET, POST } from '@/app/api/receipts/export/route'
 
 function file(id: string, overrides: Row = {}): Row {
   return { id, storage_path: `2026/${id}`, file_name: `${id}.pdf`, content_hash: `hash-${id}`, source: 'upload', ...overrides }
@@ -132,7 +174,14 @@ function quarter(payments: Row[], store = true) {
 }
 
 function get(query = 'year=2026&quarter=3') {
-  return GET(new Request(`http://localhost/api/receipts/export?${query}`) as never)
+  const params = new URLSearchParams(query)
+  const body: Record<string, string> = {}
+  params.forEach((value, key) => {
+    body[key] = value
+  })
+  return POST(
+    new Request('http://localhost/api/receipts/export', { method: 'POST', body: JSON.stringify(body) }) as never
+  )
 }
 
 async function unzip(response: Response): Promise<{ names: string[]; text: (name: string) => Promise<string> }> {
@@ -150,7 +199,21 @@ async function unzip(response: Response): Promise<{ names: string[]; text: (name
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  Object.assign(mocks.state, { reads: [], readCount: 0, ranges: [], selects: [], failRead: null, roles: [], downloads: [] })
+  Object.assign(mocks.state, {
+    reads: [],
+    readCount: 0,
+    ranges: [],
+    selects: [],
+    failRead: null,
+    roles: [],
+    downloads: [],
+    sentPeriods: [],
+    lateRows: [],
+    latePayments: [],
+    packInserts: [],
+    itemInserts: [],
+    failPackInsert: false,
+  })
   mocks.state.objects = new Map()
   mocks.checkUserPermission.mockImplementation(async (module: string, action: string) => module === 'receipts' && action === 'export')
   mocks.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'peter@example.test' } } })
@@ -158,7 +221,7 @@ beforeEach(() => {
   mocks.appendClaimSummaryPdf.mockResolvedValue(undefined)
 })
 
-describe('GET /api/receipts/export', () => {
+describe('POST /api/receipts/export', () => {
   it('refuses someone who may not export, and reads nothing', async () => {
     mocks.checkUserPermission.mockResolvedValue(false)
 
@@ -319,6 +382,10 @@ describe('GET /api/receipts/export', () => {
         oj_project_invoices: 0,
         included_mileage: false,
         included_claim_summary: false,
+        late_payments: 0,
+        late_files_missing: 0,
+        pack_id: 'pack-1',
+        pack_is_full: false,
         bytes,
       },
     })
@@ -358,5 +425,113 @@ describe('GET /api/receipts/export', () => {
 
     expect(pack.names).toEqual(['README.txt', 'Receipts_Q3_2026.csv'])
     await expect(pack.text('README.txt')).resolves.toBe('No transactions found for this quarter.')
+  })
+
+  it('refuses a GET with a clear message', async () => {
+    const response = await GET()
+
+    expect(response.status).toBe(405)
+    expect(response.headers.get('Allow')).toBe('POST')
+    expect((await response.json()).error).toContain('POST')
+  })
+
+  it('refuses a body it cannot read', async () => {
+    const response = await POST(new Request('http://localhost/api/receipts/export', { method: 'POST', body: 'nope' }) as never)
+
+    expect(response.status).toBe(400)
+  })
+
+  it('records a draft from the rows that built the pack and returns its id', async () => {
+    mocks.state.roles = [{ roles: { name: 'super_admin' } }]
+    quarter([payment('p1', [file('f1')]), payment('p2')])
+
+    const response = await get()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('X-Receipts-Pack-Id')).toBe('pack-1')
+    expect(response.headers.get('X-Receipts-Pack-Recorded')).toBe('true')
+    expect(response.headers.get('X-Receipts-Pack-Full')).toBe('true')
+    expect(mocks.state.packInserts[0]).toMatchObject({ status: 'draft', label: 'Q3 2026', is_full: true, quarter_count: 2 })
+    expect(mocks.state.itemInserts.map((item) => item.transaction_id).sort()).toEqual(['p1', 'p2'])
+    expect(mocks.state.itemInserts.find((item) => item.transaction_id === 'p1')?.file_ids).toEqual(['f1'])
+  })
+
+  it('records a pack taken without the super admin role as not full', async () => {
+    mocks.state.roles = [{ roles: { name: 'manager' } }]
+    quarter([payment('p1')])
+
+    const response = await get()
+
+    expect(response.headers.get('X-Receipts-Pack-Full')).toBe('false')
+    expect(mocks.state.packInserts[0]).toMatchObject({ is_full: false })
+  })
+
+  it('still returns the pack, and says it was not recorded, when the draft cannot be saved', async () => {
+    quarter([payment('p1')])
+    mocks.state.failPackInsert = true
+
+    const response = await get()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('X-Receipts-Pack-Recorded')).toBe('false')
+    expect(response.headers.get('X-Receipts-Pack-Id')).toBeNull()
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('does not record a repeat download of a quarter that was already sent', async () => {
+    quarter([payment('p1')])
+    mocks.state.sentPeriods = [{ period_start: '2026-07-01', period_end: '2026-09-30' }]
+
+    const response = await get()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('X-Receipts-Pack-Recorded')).toBe('false')
+    expect(mocks.state.packInserts).toHaveLength(0)
+  })
+
+  it('adds late files and CHANGES.csv, and counts a late file that cannot be read apart from the quarter', async () => {
+    quarter([payment('q1', [file('qf1')])])
+    mocks.state.sentPeriods = [{ period_start: '2026-01-01', period_end: '2026-06-30' }]
+    mocks.state.lateRows = [
+      {
+        transaction_id: 'late-1',
+        transaction_date: '2026-05-04',
+        details: 'WATER, RATES',
+        amount: 40,
+        status: 'completed',
+        expense_category: 'Water Rates',
+        completed_reason: null,
+        file_ids: ['lf1', 'lf2'],
+        previous_pack_id: 'old',
+        previous_status: 'pending',
+        previous_expense_category: 'Sundries',
+        previous_completed_reason: null,
+        previous_file_ids: [],
+        previous_file_names: [],
+        is_new: false,
+        is_removed: false,
+      },
+    ]
+    mocks.state.latePayments = [
+      payment('late-1', [file('lf1'), file('lf2')], { transaction_date: '2026-05-04', vendor_name: 'Water Co' }),
+    ]
+    mocks.state.objects.set('2026/lf1', new TextEncoder().encode('late bytes'))
+
+    const response = await get()
+    const pack = await unzip(response)
+
+    expect(response.headers.get('X-Receipts-Missing-Files')).toBe('1')
+    expect(pack.names).toContain('Late additions/CHANGES.csv')
+    expect(pack.names).toContain('Late additions/2026-05-04 - £12.50 - Water Co - lf1.pdf')
+    const changes = await pack.text('Late additions/CHANGES.csv')
+    expect(changes).toContain('Receipt added; was Outstanding')
+    expect(changes).toContain('Category changed from Sundries to Water Rates')
+    // The quarter's own counts are untouched by the late failure.
+    await expect(pack.text('MANIFEST.csv')).resolves.toContain('Files missing,0')
+    await expect(pack.text('MISSING_FILES.txt')).resolves.toContain('Late additions: 1 file could not be included.')
+    // The file that could not be read is not recorded as held, so it comes back next time.
+    const late = mocks.state.itemInserts.find((item) => item.transaction_id === 'late-1')
+    expect(late?.section).toBe('late')
+    expect(late?.file_ids).toEqual(['lf1'])
   })
 })
