@@ -116,14 +116,27 @@ describe('payroll pays rota times', () => {
     expect(allowed.success).toBe(true)
   })
 
-  it('marks a clock-in as checked, with the extra-time choice, when times are saved on payroll', async () => {
+  it('marks a clock-in as checked, and its saved times as the times to pay, when times are saved on payroll', async () => {
     const db = buildDatabase({})
 
-    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', '22:15', 2026, 12, true)
+    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', '22:15', 2026, 12)
 
     expect(result).toEqual({ success: true })
     const update = db.queries.find(q => q.table === 'timeclock_sessions' && called(q, 'update'))
     expect(update && firstArgsOf(update, 'update')).toEqual([{ is_reviewed: true, pay_outside_rota: true }])
+  })
+
+  it('leaves a clock-in unchecked when it is saved without a clock-out', async () => {
+    const db = buildDatabase({})
+
+    const result = await updatePayrollRowTimes('session-1', 'emp-1', '2026-12-09', '15:40', null, 2026, 12)
+
+    expect(result).toEqual({ success: true })
+    // No finish time has been agreed yet, so a later clock-out must still be checked.
+    const flagged = db.queries
+      .filter(q => q.table === 'timeclock_sessions' && called(q, 'update'))
+      .some(q => JSON.stringify(firstArgsOf(q, 'update')).includes('is_reviewed'))
+    expect(flagged).toBe(false)
   })
 
   it('keeps a session on its own work date when its row shows the previous evening\'s shift date', async () => {
