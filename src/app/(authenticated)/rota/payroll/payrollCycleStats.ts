@@ -31,6 +31,8 @@ export interface EmployeeCard {
   plannedHours: number;    // full cycle
   actualHours: number;     // full cycle
   hourlyRate: number | null;
+  /** Every base rate paid this period, lowest first. More than one shows as "Varies". */
+  hourlyRates: number[];
   totalPay: number; // full cycle
   earnedToDate: number;    // cutoff rows only
   holidayPayToDate: number; // holiday pay on earnedToDate
@@ -75,6 +77,7 @@ export function computeEmployeeCards(rows: PayrollRow[], today: string): Employe
         plannedHours: 0,
         actualHours: 0,
         hourlyRate: row.hourlyRate,
+        hourlyRates: [],
         totalPay: 0,
         earnedToDate: 0,
         holidayPayToDate: 0,
@@ -82,6 +85,8 @@ export function computeEmployeeCards(rows: PayrollRow[], today: string): Employe
       });
     }
     const card = map.get(row.employeeId)!;
+    if (card.hourlyRate == null) card.hourlyRate = row.hourlyRate;
+    if (row.hourlyRate != null && !card.hourlyRates.includes(row.hourlyRate)) card.hourlyRates.push(row.hourlyRate);
     card.plannedHours += row.plannedHours ?? 0;
     card.actualHours += row.actualHours ?? 0;
     card.totalPay = card.totalPay + (row.totalPay ?? 0);
@@ -94,6 +99,7 @@ export function computeEmployeeCards(rows: PayrollRow[], today: string): Employe
     card.earnedToDate = Math.round(card.earnedToDate * 100) / 100;
     card.holidayPayToDate = holidayPayOn(card.earnedToDate);
     card.totalCostToDate = Math.round((card.earnedToDate + card.holidayPayToDate) * 100) / 100;
+    card.hourlyRates.sort((a, b) => a - b);
   }
 
   return [...map.values()].sort((a, b) =>

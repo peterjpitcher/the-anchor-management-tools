@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition, useCallback, useMemo, useEffect } from 'react';
+import { memo, useState, useTransition, useCallback, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   DndContext,
@@ -297,13 +297,15 @@ function empWeekHours(employeeId: string, shifts: RotaShift[]): number {
 // Draggable shift block
 // ---------------------------------------------------------------------------
 
-function DraggableShiftBlock({
+// Memoised with stable props (a shared onSelect, not a fresh arrow per block), so a
+// drag or a modal opening does not re-render every block on the grid.
+const DraggableShiftBlock = memo(function DraggableShiftBlock({
   shift,
   colour,
   disabled,
   isDraft,
   warning,
-  onClick,
+  onSelect,
 }: {
   shift: RotaShift;
   colour: string | null;
@@ -311,7 +313,7 @@ function DraggableShiftBlock({
   isDraft: boolean;
   /** Working-time warnings for this shift, shown as a marker with the text on hover. */
   warning?: string;
-  onClick: () => void;
+  onSelect: (shift: RotaShift) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `shift:${shift.id}`,
@@ -341,7 +343,7 @@ function DraggableShiftBlock({
       className={`relative rounded-default ${isDraft ? 'border-2 border-dashed' : 'border'} ${colourClass} px-1.5 py-0.5 pr-6 text-xs shadow-xs cursor-grab active:cursor-grabbing select-none transition-[border-color,box-shadow,transform] hover:-translate-y-px hover:shadow-sm`}
       {...attributes}
       {...listeners}
-      onClick={onClick}
+      onClick={() => onSelect(shift)}
     >
       <ShiftAcceptanceIcon shift={shift} />
       {warning && (
@@ -367,7 +369,7 @@ function DraggableShiftBlock({
       )}
     </div>
   );
-}
+});
 
 // Shift block displayed in DragOverlay (no interaction)
 function ShiftBlockOverlay({ shift, colour, isDraft }: { shift: RotaShift; colour: string | null; isDraft: boolean }) {
@@ -427,19 +429,19 @@ const REJECTED_SHIFT_STYLE = {
   label: 'REJECTED',
 };
 
-function CouldntWorkBlock({
+const CouldntWorkBlock = memo(function CouldntWorkBlock({
   shift,
-  onClick,
+  onSelect,
 }: {
   shift: RotaShift;
-  onClick: () => void;
+  onSelect: (shift: RotaShift) => void;
 }) {
   return (
     <div className="mb-1">
       {/* A status chip in a grid cell (see the note above LEAVE_STYLES). */}
       <button
         type="button"
-        onClick={event => { event.stopPropagation(); onClick(); }}
+        onClick={event => { event.stopPropagation(); onSelect(shift); }}
         className={`w-full rounded-default px-1.5 py-0.5 text-center text-2xs font-semibold leading-tight transition-opacity hover:opacity-75 focus-visible:outline-hidden focus-visible:shadow-ring ${COULDNT_WORK_STYLE.pill}`}
         title="View Couldn't Work details"
       >
@@ -452,15 +454,19 @@ function CouldntWorkBlock({
       )}
     </div>
   );
-}
+});
 
-function RejectedShiftBlock({
+const RejectedShiftBlock = memo(function RejectedShiftBlock({
   rejection,
-  onClick,
+  matchingShift,
+  onSelect,
 }: {
   rejection: RejectedShiftRecord;
-  onClick?: () => void;
+  /** The live shift the rejection was for, when it still exists. */
+  matchingShift: RotaShift | null;
+  onSelect: (shift: RotaShift) => void;
 }) {
+  const onClick = matchingShift ? () => onSelect(matchingShift) : undefined;
   const content = (
     <>
       <span>{REJECTED_SHIFT_STYLE.label}</span>
@@ -495,7 +501,7 @@ function RejectedShiftBlock({
       )}
     </div>
   );
-}
+});
 
 function DroppableCell({
   employeeId,
@@ -599,6 +605,155 @@ function DroppableCell({
 }
 
 // ---------------------------------------------------------------------------
+// Memoised day cells
+// ---------------------------------------------------------------------------
+
+// Shared empty arrays so every empty cell gets the same reference and memo holds.
+const NO_SHIFTS: RotaShift[] = [];
+const NO_REJECTIONS: RejectedShiftRecord[] = [];
+const NO_WARNINGS: WorkingTimeWarning[] = [];
+
+function cellKey(employeeId: string, date: string): string {
+  return `${employeeId}|${date}`;
+}
+
+type CellActions = {
+  onSelectShift: (shift: RotaShift) => void;
+  onAddShift: (employeeId: string, date: string) => void;
+  onBookHoliday: (employeeId: string, date: string) => void;
+  onMarkSick: (target: CouldntWorkTarget) => void;
+  onOpenLeave: (requestId: string, employeeName: string) => void;
+};
+
+/**
+ * One employee's day. Every prop is either a primitive, an array taken from a
+ * memoised lookup (the same reference until that cell's shifts change), or a stable
+ * callback, so React.memo skips every cell that did not change: dragging a shift or
+ * opening a modal no longer re-renders the whole grid.
+ */
+const EmployeeDayCell = memo(function EmployeeDayCell({
+  employeeId,
+  employeeName,
+  date,
+  cellShifts,
+  rejections,
+  leaveStatus,
+  leaveRequestId,
+  shiftById,
+  canEdit,
+  canCreateLeave,
+  canViewLeave,
+  isPending,
+  shiftColour,
+  isShiftUnpublished,
+  warningTextByShiftId,
+  actions,
+}: {
+  employeeId: string;
+  employeeName: string;
+  date: string;
+  cellShifts: RotaShift[];
+  rejections: RejectedShiftRecord[];
+  leaveStatus?: 'approved' | 'pending';
+  leaveRequestId?: string;
+  shiftById: Map<string, RotaShift>;
+  canEdit: boolean;
+  canCreateLeave: boolean;
+  canViewLeave: boolean;
+  isPending: boolean;
+  shiftColour: (shift: RotaShift) => string | null;
+  isShiftUnpublished: (shift: RotaShift) => boolean;
+  warningTextByShiftId: Map<string, string>;
+  actions: CellActions;
+}) {
+  const couldntWorkShifts = cellShifts.filter(s => s.status === 'sick' && !s.is_open_shift);
+  const workedShifts = cellShifts.filter(s => s.status !== 'sick');
+  const sickCandidate =
+    cellShifts.find(s => s.status === 'scheduled' && !s.is_open_shift) ??
+    cellShifts.find(s => s.status === 'sick' && !s.is_open_shift) ??
+    null;
+
+  return (
+    <DroppableCell
+      employeeId={employeeId}
+      date={date}
+      leaveStatus={leaveStatus}
+      hasCouldntWork={couldntWorkShifts.length > 0}
+      hasRejectedShift={rejections.length > 0}
+      disabled={!canEdit || isPending}
+      onAdd={canEdit && !isPending ? () => actions.onAddShift(employeeId, date) : undefined}
+      onBookHoliday={canCreateLeave && !isPending ? () => actions.onBookHoliday(employeeId, date) : undefined}
+      onMarkSick={canEdit && !isPending ? () => actions.onMarkSick({ shift: sickCandidate, employeeId, date }) : undefined}
+      onLeaveClick={canViewLeave && leaveRequestId ? () => actions.onOpenLeave(leaveRequestId, employeeName) : undefined}
+    >
+      {couldntWorkShifts.map(s => (
+        <CouldntWorkBlock key={s.id} shift={s} onSelect={actions.onSelectShift} />
+      ))}
+      {rejections.map(rejection => (
+        <RejectedShiftBlock
+          key={rejection.id}
+          rejection={rejection}
+          matchingShift={(rejection.shift_id && shiftById.get(rejection.shift_id)) || null}
+          onSelect={actions.onSelectShift}
+        />
+      ))}
+      {workedShifts.map(s => (
+        <DraggableShiftBlock
+          key={s.id}
+          shift={s}
+          colour={shiftColour(s)}
+          disabled={!canEdit || isPending || s.status !== 'scheduled'}
+          isDraft={isShiftUnpublished(s)}
+          warning={warningTextByShiftId.get(s.id)}
+          onSelect={actions.onSelectShift}
+        />
+      ))}
+    </DroppableCell>
+  );
+});
+
+/** One day of the open shifts row; memoised like EmployeeDayCell. */
+const OpenShiftDayCell = memo(function OpenShiftDayCell({
+  employeeId,
+  date,
+  cellShifts,
+  canEdit,
+  isPending,
+  shiftColour,
+  isShiftUnpublished,
+  actions,
+}: {
+  employeeId: string;
+  date: string;
+  cellShifts: RotaShift[];
+  canEdit: boolean;
+  isPending: boolean;
+  shiftColour: (shift: RotaShift) => string | null;
+  isShiftUnpublished: (shift: RotaShift) => boolean;
+  actions: CellActions;
+}) {
+  return (
+    <DroppableCell
+      employeeId={employeeId}
+      date={date}
+      disabled={!canEdit || isPending}
+      onAdd={canEdit && !isPending ? () => actions.onAddShift(employeeId, date) : undefined}
+    >
+      {cellShifts.map(s => (
+        <DraggableShiftBlock
+          key={s.id}
+          shift={s}
+          colour={shiftColour(s)}
+          disabled={!canEdit || isPending}
+          isDraft={isShiftUnpublished(s)}
+          onSelect={actions.onSelectShift}
+        />
+      ))}
+    </DroppableCell>
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Main RotaGrid component
 // ---------------------------------------------------------------------------
 
@@ -624,8 +779,8 @@ export default function RotaGrid({
   canEditSalesTargets,
   openShiftRequests = [],
   selectedShiftId,
-  rejectedShifts = [],
-  workingTimeWarnings = [],
+  rejectedShifts = NO_REJECTIONS,
+  workingTimeWarnings = NO_WARNINGS,
 }: RotaGridProps) {
   const router = useRouter();
   const [shifts, setShifts] = useState<RotaShift[]>(initialShifts);
@@ -719,6 +874,50 @@ export default function RotaGrid({
 
   // Separate open shifts from employee shifts
   const openShifts = useMemo(() => shifts.filter(s => s.is_open_shift), [shifts]);
+
+  // One pass over the week builds every cell's list, instead of each of the
+  // (employees x 7) cells filtering every shift on every render.
+  const shiftsByCell = useMemo(() => {
+    const map = new Map<string, RotaShift[]>();
+    for (const shift of shifts) {
+      if (!shift.employee_id) continue;
+      const key = cellKey(shift.employee_id, shift.shift_date);
+      const list = map.get(key);
+      if (list) list.push(shift);
+      else map.set(key, [shift]);
+    }
+    return map;
+  }, [shifts]);
+  const openShiftsByDate = useMemo(() => {
+    const map = new Map<string, RotaShift[]>();
+    for (const shift of openShifts) {
+      const list = map.get(shift.shift_date);
+      if (list) list.push(shift);
+      else map.set(shift.shift_date, [shift]);
+    }
+    return map;
+  }, [openShifts]);
+  const rejectionsByCell = useMemo(() => {
+    const map = new Map<string, RejectedShiftRecord[]>();
+    for (const rejection of rejectedShifts) {
+      if (!rejection.employee_id) continue;
+      const key = cellKey(rejection.employee_id, rejection.shift_date);
+      const list = map.get(key);
+      if (list) list.push(rejection);
+      else map.set(key, [rejection]);
+    }
+    return map;
+  }, [rejectedShifts]);
+  const shiftById = useMemo(() => new Map(shifts.map(shift => [shift.id, shift])), [shifts]);
+
+  // Stable cell actions: state setters never change, so this object is made once.
+  const cellActions = useMemo<CellActions>(() => ({
+    onSelectShift: shift => setSelectedShift(shift),
+    onAddShift: (employeeId, date) => setCreateTarget({ employeeId, date }),
+    onBookHoliday: (employeeId, date) => setHolidayTarget({ employeeId, date }),
+    onMarkSick: target => setSickTarget(target),
+    onOpenLeave: (requestId, employeeName) => setHolidayDetailTarget({ requestId, employeeName }),
+  }), []);
   const activeShifts = useMemo(() => shifts.filter(countsTowardHours), [shifts]);
   const totalScheduledHours = useMemo(
     () => activeShifts.reduce((sum, s) => sum + calculatePaidHours(s.start_time, s.end_time, s.unpaid_break_minutes, s.is_overnight), 0),
@@ -776,8 +975,14 @@ export default function RotaGrid({
 
       startDndTransition(async () => {
         const targetEmpId = isOpenRow ? null : empId;
-        const result = await moveShift(s.id, targetEmpId, date);
-        if (!result.success) { toast.error(result.error); return; }
+        // Refused if another manager has changed this shift since the grid loaded it.
+        const result = await moveShift(s.id, targetEmpId, date, { expectedUpdatedAt: s.updated_at ?? null });
+        if (!result.success) {
+          toast.error(result.error);
+          // The grid may be out of date (another manager's change); pull the latest.
+          router.refresh();
+          return;
+        }
         setShifts(prev => prev.map(sh => sh.id === s.id ? result.data : sh));
         router.refresh();
         if (isOpenRow) {
@@ -1307,29 +1512,19 @@ export default function RotaGrid({
                   <p className="text-2xs text-warning-fg">Available to staff</p>
                 </div>
                 <div className="flex-1 grid grid-cols-7">
-                  {days.map(d => {
-                    const cellShifts = openShifts.filter(s => s.shift_date === d);
-                    return (
-                      <DroppableCell
-                        key={d}
-                        employeeId={OPEN_ROW_ID}
-                        date={d}
-                        disabled={!canEdit || isPending}
-                        onAdd={canEdit && !isPending ? () => setCreateTarget({ employeeId: OPEN_ROW_ID, date: d }) : undefined}
-                      >
-                        {cellShifts.map(s => (
-                          <DraggableShiftBlock
-                            key={s.id}
-                            shift={s}
-                            colour={shiftColour(s)}
-                            disabled={!canEdit || isPending}
-                            isDraft={isShiftUnpublished(s)}
-                            onClick={() => setSelectedShift(s)}
-                          />
-                        ))}
-                      </DroppableCell>
-                    );
-                  })}
+                  {days.map(d => (
+                    <OpenShiftDayCell
+                      key={d}
+                      employeeId={OPEN_ROW_ID}
+                      date={d}
+                      cellShifts={openShiftsByDate.get(d) ?? NO_SHIFTS}
+                      canEdit={canEdit}
+                      isPending={isPending}
+                      shiftColour={shiftColour}
+                      isShiftUnpublished={isShiftUnpublished}
+                      actions={cellActions}
+                    />
+                  ))}
                 </div>
               </div>
 
@@ -1432,66 +1627,27 @@ export default function RotaGrid({
                               {/* Day cells */}
                               <div className="flex-1 grid grid-cols-7">
                                 {days.map(d => {
-                                  const cellShifts = shifts.filter(
-                                    s => s.employee_id === emp.employee_id && s.shift_date === d,
-                                  );
-                                  const couldntWorkShifts = cellShifts.filter(s => s.status === 'sick' && !s.is_open_shift);
-                                  const workedShifts = cellShifts.filter(s => s.status !== 'sick');
-                                  const rejectedShiftRecords = rejectedShifts.filter(
-                                    rejection => rejection.employee_id === emp.employee_id && rejection.shift_date === d,
-                                  );
-                                  const sickCandidate =
-                                    cellShifts.find(s => s.status === 'scheduled' && !s.is_open_shift) ??
-                                    cellShifts.find(s => s.status === 'sick' && !s.is_open_shift) ??
-                                    null;
-                                  const leaveStatus = leaveMap.get(`${emp.employee_id}:${d}`);
-
+                                  const key = cellKey(emp.employee_id, d);
                                   return (
-                                    <DroppableCell
+                                    <EmployeeDayCell
                                       key={d}
                                       employeeId={emp.employee_id}
+                                      employeeName={employeeNameById.get(emp.employee_id) ?? empDisplayName(emp)}
                                       date={d}
-                                      leaveStatus={leaveStatus}
-                                      hasCouldntWork={couldntWorkShifts.length > 0}
-                                      hasRejectedShift={rejectedShiftRecords.length > 0}
-                                      disabled={!canEdit || isPending}
-                                      onAdd={canEdit && !isPending ? () => setCreateTarget({ employeeId: emp.employee_id, date: d }) : undefined}
-                                      onBookHoliday={canCreateLeave && !isPending ? () => setHolidayTarget({ employeeId: emp.employee_id, date: d }) : undefined}
-                                      onMarkSick={canEdit && !isPending ? () => setSickTarget({ shift: sickCandidate, employeeId: emp.employee_id, date: d }) : undefined}
-                                      onLeaveClick={(() => {
-                                        const ld = leaveDayMap.get(`${emp.employee_id}:${d}`);
-                                        return canViewLeave && ld ? () => setHolidayDetailTarget({ requestId: ld.request_id, employeeName: empDisplayName(emp) }) : undefined;
-                                      })()}
-                                    >
-                                      {couldntWorkShifts.map(s => (
-                                        <CouldntWorkBlock
-                                          key={s.id}
-                                          shift={s}
-                                          onClick={() => setSelectedShift(s)}
-                                        />
-                                      ))}
-                                      {rejectedShiftRecords.map(rejection => {
-                                        const matchingShift = shifts.find(s => s.id === rejection.shift_id);
-                                        return (
-                                          <RejectedShiftBlock
-                                            key={rejection.id}
-                                            rejection={rejection}
-                                            onClick={matchingShift ? () => setSelectedShift(matchingShift) : undefined}
-                                          />
-                                        );
-                                      })}
-                                      {workedShifts.map(s => (
-                                        <DraggableShiftBlock
-                                          key={s.id}
-                                          shift={s}
-                                          colour={shiftColour(s)}
-                                          disabled={!canEdit || isPending || s.status !== 'scheduled'}
-                                          isDraft={isShiftUnpublished(s)}
-                                          warning={warningTextByShiftId.get(s.id)}
-                                          onClick={() => setSelectedShift(s)}
-                                        />
-                                      ))}
-                                    </DroppableCell>
+                                      cellShifts={shiftsByCell.get(key) ?? NO_SHIFTS}
+                                      rejections={rejectionsByCell.get(key) ?? NO_REJECTIONS}
+                                      leaveStatus={leaveMap.get(`${emp.employee_id}:${d}`)}
+                                      leaveRequestId={leaveDayMap.get(`${emp.employee_id}:${d}`)?.request_id}
+                                      shiftById={shiftById}
+                                      canEdit={canEdit}
+                                      canCreateLeave={canCreateLeave}
+                                      canViewLeave={canViewLeave}
+                                      isPending={isPending}
+                                      shiftColour={shiftColour}
+                                      isShiftUnpublished={isShiftUnpublished}
+                                      warningTextByShiftId={warningTextByShiftId}
+                                      actions={cellActions}
+                                    />
                                   );
                                 })}
                               </div>

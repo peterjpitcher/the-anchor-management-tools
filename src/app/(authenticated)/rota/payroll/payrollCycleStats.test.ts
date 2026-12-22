@@ -140,3 +140,23 @@ describe('holiday pay on payroll totals', () => {
     expect(card.totalCostToDate).toBe(112.07);
   });
 });
+
+describe('employee card pay rate', () => {
+  const row = (date: string, hourlyRate: number | null) => ({
+    employeeName: 'A', employeeId: 'e1', date, department: 'bar',
+    plannedHours: 8, actualHours: 8, hourlyRate, totalPay: 100, flags: '',
+    plannedStart: null, plannedEnd: null, actualStart: null, actualEnd: null,
+    shiftId: null, sessionId: null, note: null, sessionNote: null,
+  }) as PayrollRow;
+
+  it('lists every rate when it changed during the period, so hours times one rate is not misread', () => {
+    const [card] = computeEmployeeCards([row('2026-01-05', 12.71), row('2026-01-06', 10.85), row('2026-01-07', 12.71)], '2026-01-08');
+    expect(card.hourlyRates).toEqual([10.85, 12.71]);
+  });
+
+  it('keeps a single rate, and takes the first known one', () => {
+    const [card] = computeEmployeeCards([row('2026-01-05', null), row('2026-01-06', 12.71)], '2026-01-08');
+    expect(card.hourlyRate).toBe(12.71);
+    expect(card.hourlyRates).toEqual([12.71]);
+  });
+});
