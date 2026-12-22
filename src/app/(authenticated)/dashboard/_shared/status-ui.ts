@@ -22,6 +22,18 @@ export function eventFillStatus(booked: number, capacity: number): EventFillStat
   return 'open'
 }
 
+/**
+ * The fill badge for an upcoming event, or null when it has no capacity set: with nothing to
+ * measure against, a fill status would be made up.
+ */
+export function eventFillBadge(
+  booked: number,
+  capacity: number | null | undefined,
+): { tone: DashboardBadgeTone; text: string } | null {
+  if (capacity == null || capacity <= 0) return null
+  return EVENT_FILL_BADGE[eventFillStatus(booked, capacity)]
+}
+
 export type ActionItemSeverity = 'high' | 'medium' | 'low'
 
 /** "Action Required" rows: high is red, medium and low are amber. */

@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from 'react';
 import { Button, Card, CardBody, CardHeader, Field, FormFooter, Input, Section, Select, toast } from '@/ds';
-import { updateRotaSettings, type RotaSettings } from '@/app/actions/rota-settings';
+import { updateRotaSettings } from '@/app/actions/rota-settings';
+import type { RotaSettings } from '@/lib/rota/settings-loader';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',

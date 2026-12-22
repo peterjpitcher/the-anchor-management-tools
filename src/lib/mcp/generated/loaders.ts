@@ -12,6 +12,7 @@ export const ACTION_MODULES: Record<string, () => Promise<unknown>> = {
   'budgets': () => import('@/app/actions/budgets'),
   'bulk-messages': () => import('@/app/actions/bulk-messages'),
   'business-hours': () => import('@/app/actions/business-hours'),
+  'calendar-links': () => import('@/app/actions/calendar-links'),
   'calendar-notes': () => import('@/app/actions/calendar-notes'),
   'cashing-up': () => import('@/app/actions/cashing-up'),
   'cashing-up-import': () => import('@/app/actions/cashing-up-import'),

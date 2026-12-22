@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
-    from: () => ({ select: () => ({ limit: () => ({ single: async () => ({ data: { id: 'site-1' } }) }) }) }),
+    from: () => ({ select: () => ({ order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { id: 'site-1', name: 'The Anchor' }, error: null }) }) }) }) }),
   }),
 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))

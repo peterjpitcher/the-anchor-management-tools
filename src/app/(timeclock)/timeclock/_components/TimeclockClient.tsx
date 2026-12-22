@@ -9,6 +9,10 @@ import { disambiguatedNames } from '@/lib/employees/display-name'
 import { cn } from '@/lib/utils'
 import { KIOSK_DOT_CLASSES, KIOSK_TILE_CLASSES } from './status-ui'
 import { formatDateInLondon, formatDateTimeInLondon } from '@/lib/dateUtils'
+import { ALREADY_CLOCKED_IN_MESSAGE, NO_OPEN_SESSION_MESSAGE } from '@/lib/timeclock/messages'
+
+/** How often an idle kiosk fetches who is clocked in, so it never acts on a stale list. */
+const KIOSK_REFRESH_MS = 60_000
 
 interface Employee {
   employee_id: string
@@ -103,6 +107,21 @@ export default function TimeclockClient({
     return () => clearInterval(interval)
   }, [])
 
+  // The kiosk stays open all day on a shared iPad. People also clock in on the till and the FOH
+  // screens, and the nightly job closes forgotten sessions, so it fetches who is clocked in every
+  // minute and whenever the screen is woken, instead of trusting the list from when it loaded.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') router.refresh()
+    }
+    const interval = setInterval(refreshIfVisible, KIOSK_REFRESH_MS)
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+    }
+  }, [router])
+
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
   const clockedInIds = new Set(sessions.map(s => s.employee_id))
@@ -148,11 +167,30 @@ export default function TimeclockClient({
       try {
         if (resolvedDirection === 'out') {
           const result = await clockOut(pinTarget.employee_id, normalizedPin)
+          if (!result.success && result.error === NO_OPEN_SESSION_MESSAGE) {
+            // The screen was out of date: they were clocked out elsewhere (the till, a manager or
+            // the nightly job). Show the right state and the right next step.
+            setSessions(prev => prev.filter(s => s.employee_id !== pinTarget.employee_id))
+            setPinOpen(false)
+            setPin('')
+            router.refresh()
+            toast.error("You're not clocked in. The screen is updated: tap your name to clock in.")
+            return
+          }
           if (!result.success) { toast.error(result.error); return }
           toast.success(`See you later, ${empName(pinTarget)}!`)
           setSessions(prev => prev.filter(s => s.employee_id !== pinTarget.employee_id))
         } else {
           const result = await clockIn(pinTarget.employee_id, normalizedPin)
+          if (!result.success && result.error === ALREADY_CLOCKED_IN_MESSAGE) {
+            // The screen was out of date: they clocked in elsewhere. Fetch the real list, which
+            // carries their clock-in time, so their tile offers Clock Out.
+            setPinOpen(false)
+            setPin('')
+            router.refresh()
+            toast.error("You're already clocked in. The screen is updated: tap your name to clock out.")
+            return
+          }
           if (!result.success) { toast.error(result.error); return }
           toast.success(`Welcome in, ${empName(pinTarget)}!`)
           // Narrowed rather than spread: clockIn returns the whole row, and the

@@ -24,13 +24,15 @@ import {
   ConfirmDialog,
   Select,
   RowActions,
+  Modal,
+  Field,
   toast,
 } from '@/ds'
 import { Icon } from '@/ds/icons'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { updateProjectStatus, deleteProject } from '@/app/actions/oj-projects/projects'
 import { deleteEntry } from '@/app/actions/oj-projects/entries'
-import { removeProjectContact } from '@/app/actions/oj-projects/project-contacts'
+import { addProjectContact, getAvailableProjectContacts, removeProjectContact } from '@/app/actions/oj-projects/project-contacts'
 import { formatDateDdMmmmYyyy } from '@/lib/dateUtils'
 import { DEFAULT_HOURLY_RATE_EX_VAT, DEFAULT_MILEAGE_RATE, resolveRate } from '@/lib/oj-projects/rates'
 import { invoiceStatusLabel, invoiceStatusTone } from '@/lib/invoices/status-ui'
@@ -56,6 +58,8 @@ function roundCurrency(value: number): number {
 interface ProjectDetailClientProps {
   project: any
   entries: any[]
+  /** Every entry on the project; more than `entries.length` means the list was cut short. */
+  entriesTotal?: number
   contacts: any[]
   payments: any | null
   /** Set when the entries failed to load, so the page says so rather than showing none. */
@@ -67,6 +71,7 @@ interface ProjectDetailClientProps {
 export function ProjectDetailClient({
   project,
   entries,
+  entriesTotal,
   contacts,
   payments,
   entriesError,
@@ -82,6 +87,11 @@ export function ProjectDetailClient({
   // The tagged contact waiting on the Remove confirm. There is no way to tag a contact back from
   // this page, so removing one is confirmed first, as every danger action is.
   const [removeContact, setRemoveContact] = useState<{ id: string; name: string } | null>(null)
+  const [addContactOpen, setAddContactOpen] = useState(false)
+  const [availableContacts, setAvailableContacts] = useState<Array<{ id: string; name: string | null; email: string | null; role: string | null }>>([])
+  const [loadingContacts, setLoadingContacts] = useState(false)
+  const [selectedContactId, setSelectedContactId] = useState('')
+  const [addingContact, setAddingContact] = useState(false)
 
   const totals = useMemo(() => {
     const t = { hours: 0, totalExVat: 0, unbilled: 0, billed: 0, paid: 0 }
@@ -158,6 +168,48 @@ export function ProjectDetailClient({
     } else {
       toast.success('Project deleted')
       router.push('/oj-projects/projects')
+    }
+  }
+
+  async function openAddContact(): Promise<void> {
+    setSelectedContactId('')
+    setAvailableContacts([])
+    setAddContactOpen(true)
+    setLoadingContacts(true)
+    try {
+      const res = await getAvailableProjectContacts(project.id)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setAvailableContacts(res.contacts ?? [])
+    } catch {
+      toast.error('Failed to load the client contacts')
+    } finally {
+      setLoadingContacts(false)
+    }
+  }
+
+  async function handleAddContact(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    if (!selectedContactId) return
+    setAddingContact(true)
+    try {
+      const fd = new FormData()
+      fd.append('project_id', project.id)
+      fd.append('contact_id', selectedContactId)
+      const res = await addProjectContact(fd)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success('Contact added')
+      setAddContactOpen(false)
+      router.refresh()
+    } catch {
+      toast.error('Failed to add the contact')
+    } finally {
+      setAddingContact(false)
     }
   }
 
@@ -252,9 +304,16 @@ export function ProjectDetailClient({
             <Stat label="Paid" value={formatCurrency(totals.paid)} tone={ojReceivedTone(totals.paid)} />
           </StatGrid>
 
+          {typeof entriesTotal === 'number' && entriesTotal > entries.length && (
+            <Alert tone="warning" title="Not every entry is shown">
+              This project has {entriesTotal} entries; the latest {entries.length} are shown, and the totals above
+              cover only those. Use the Entries tab, filtered to this project, to see the rest.
+            </Alert>
+          )}
+
           {/* Entries Table */}
           <Card>
-            <CardHeader title={`Entries (${entries.length})`} />
+            <CardHeader title={`Entries (${entriesTotal && entriesTotal > entries.length ? `${entries.length} of ${entriesTotal}` : entries.length})`} />
             {entriesError ? (
               <CardBody>
                 <Alert tone="danger" title="Could not load the entries">
@@ -402,7 +461,14 @@ export function ProjectDetailClient({
 
           {/* Contacts Card */}
           <Card>
-            <CardHeader title="Contacts" />
+            <CardHeader
+              title="Contacts"
+              action={canEdit ? (
+                <Button variant="secondary" size="sm" icon={<Icon name="plus" size={16} />} onClick={() => void openAddContact()}>
+                  Add contact
+                </Button>
+              ) : undefined}
+            />
             {contactsError ? (
               <CardBody>
                 <Alert tone="danger" title="Could not load the contacts">
@@ -514,6 +580,57 @@ export function ProjectDetailClient({
         confirmLabel="Delete"
         tone="danger"
       />
+      <Modal
+        open={addContactOpen}
+        onClose={() => setAddContactOpen(false)}
+        title="Add contact"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setAddContactOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="oj-project-add-contact-form"
+              variant="primary"
+              loading={addingContact}
+              disabled={!selectedContactId}
+            >
+              Add contact
+            </Button>
+          </>
+        }
+      >
+        <form id="oj-project-add-contact-form" onSubmit={handleAddContact} className="flex flex-col gap-4">
+          {loadingContacts ? (
+            <p className="text-sm text-text-muted">Loading the client&apos;s contacts...</p>
+          ) : availableContacts.length === 0 ? (
+            <Empty
+              size="sm"
+              title="No contacts to add"
+              description="Every contact for this client is already tagged, or the client has none. Add contacts on the client's page first."
+            />
+          ) : (
+            <Field label="Contact" required>
+              <Select
+                value={selectedContactId}
+                onChange={(e) => setSelectedContactId(e.target.value)}
+                required
+                options={[
+                  { label: 'Select a contact...', value: '' },
+                  ...availableContacts.map((contact) => ({
+                    label: [contact.name || contact.email || 'Unnamed contact', contact.role ? `(${contact.role})` : '', contact.name && contact.email ? `- ${contact.email}` : '']
+                      .filter(Boolean)
+                      .join(' '),
+                    value: contact.id,
+                  })),
+                ]}
+              />
+            </Field>
+          )}
+        </form>
+      </Modal>
+
       <ConfirmDialog
         open={removeContact !== null}
         onClose={() => setRemoveContact(null)}

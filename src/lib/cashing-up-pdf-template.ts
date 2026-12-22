@@ -1,4 +1,5 @@
 import { STAFF } from '@/lib/brand/palette';
+import { escapeHtml } from '@/lib/email/escape-html';
 
 export interface WeeklyReportRow {
   date: string;
@@ -120,7 +121,7 @@ function formatCurrency(val: number) {
 
 export function generateWeeklyCashupHTML({ weekData, siteName, weekStartDate, logoUrl }: TemplateProps): string {
   const logoHtml = logoUrl 
-    ? `<img src="${logoUrl}" alt="Logo" class="h-10" />` 
+    ? `<img src="${escapeHtml(logoUrl)}" alt="Logo" class="h-10" />` 
     : `<h1 class="text-2xl font-bold text-right">THE ANCHOR<br><span class="text-sm font-normal text-text-muted">Stanwell Moor Village</span></h1>`;
 
   const weekNum = getWeekNumber(weekStartDate);
@@ -147,7 +148,7 @@ export function generateWeeklyCashupHTML({ weekData, siteName, weekStartDate, lo
         <td class="border border-black p-1 text-right">${formatCurrency(cashVariance)}</td>
         
         <!-- CARD -->
-        <td class="border border-black p-1 text-right">${formatCurrency(row.card_expected)}</td> <!-- Image: Till Z Report Total -->
+        <td class="border border-black p-1 text-right">${formatCurrency(row.card_expected)}</td> <!-- Till cashing up total -->
         
         <!-- STRIPE -->
         <td class="border border-black p-1 text-right">${formatCurrency(row.stripe_actual)}</td>
@@ -163,7 +164,7 @@ export function generateWeeklyCashupHTML({ weekData, siteName, weekStartDate, lo
         <td class="border border-black p-1 text-center">${percentDelivery}%</td>
         
         <!-- NOTES -->
-        <td class="border border-black p-1 text-left" style="font-size: 7px;">${row.notes || ''}</td>
+        <td class="border border-black p-1 text-left" style="font-size: 7px;">${escapeHtml(row.notes || '')}</td>
       </tr>
     `;
   }).join('');
@@ -225,7 +226,7 @@ export function generateWeeklyCashupHTML({ weekData, siteName, weekStartDate, lo
     <html>
     <head>
       <meta charset="utf-8">
-      <title>Weekly Cashing Up - ${siteName}</title>
+      <title>Weekly Cashing Up - ${escapeHtml(siteName)}</title>
       <style>
         body { font-family: sans-serif; -webkit-print-color-adjust: exact; font-size: 10px; }
         @page { size: A4 landscape; margin: 5mm; } /* Reduced margins */
@@ -278,11 +279,11 @@ export function generateWeeklyCashupHTML({ weekData, siteName, weekStartDate, lo
             <th class="col-header px-0.5">Day</th>
             <th class="col-header px-0.5">Week<br>day</th>
             
-            <th class="col-header px-0.5">Till Z Report Total</th>
+            <th class="col-header px-0.5">Till Cashing Up Total</th>
             <th class="col-header px-0.5">Actual Cash Total</th>
             <th class="col-header px-0.5">CASH<br>DISCREPANCY</th>
             
-            <th class="col-header px-0.5">Till Z Report Total</th>
+            <th class="col-header px-0.5">Till Cashing Up Total</th>
             
             <th class="col-header px-0.5">ACTUAL STRIPE TOTAL</th>
             

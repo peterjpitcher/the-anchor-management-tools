@@ -2,7 +2,7 @@ import { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import ApiKeysManager from './ApiKeysManager'
 import { checkUserPermission } from '@/app/actions/rbac'
-import { getApiKeys } from './actions'
+import { getApiKeyScopeAccess, getApiKeys } from './actions'
 
 export const metadata: Metadata = {
   title: 'API Keys',
@@ -19,9 +19,16 @@ export default async function ApiKeysPage() {
     redirect('/unauthorized')
   }
 
-  const apiKeysResult = await getApiKeys()
+  const [apiKeysResult, scopeAccess] = await Promise.all([getApiKeys(), getApiKeyScopeAccess()])
   const errorMessage = 'error' in apiKeysResult ? apiKeysResult.error : null
   const apiKeys = 'data' in apiKeysResult ? apiKeysResult.data : []
 
-  return <ApiKeysManager initialKeys={apiKeys} canManage={!!canManage} loadError={errorMessage} />
+  return (
+    <ApiKeysManager
+      initialKeys={apiKeys}
+      canManage={!!canManage}
+      canGrantPowerfulScopes={scopeAccess.canGrantPowerfulScopes}
+      loadError={errorMessage}
+    />
+  )
 }

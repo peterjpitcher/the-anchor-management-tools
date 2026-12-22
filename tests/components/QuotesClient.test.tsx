@@ -155,12 +155,26 @@ describe('QuotesClient', () => {
     expect(quoteActions.getQuotesPageData).not.toHaveBeenCalled()
   })
 
-  it('loads again when the status filter changes, and again on going back to all', async () => {
-    const drafts = { total_pending: 1, total_expired: 2, total_accepted: 3, draft_badge: 4 }
-    quoteActions.getQuotesPageData.mockResolvedValue({ quotes: [], summary: drafts })
+  it('filters on the status the list shows, in the browser, without going back to the server', async () => {
+    const base = {
+      vendor_id: 'vendor-1',
+      quote_date: '2026-09-01',
+      valid_until: '2026-10-01',
+      quote_discount_percentage: 0,
+      subtotal_amount: 100,
+      discount_amount: 0,
+      vat_amount: 20,
+      total_amount: 120,
+      created_at: '2026-09-01T00:00:00.000Z',
+      updated_at: '2026-09-01T00:00:00.000Z',
+    }
+    const quotes = [
+      { ...base, id: 'q-1', quote_number: 'Q-DRAFT', status: 'draft' as const },
+      { ...base, id: 'q-2', quote_number: 'Q-EXPIRED', status: 'expired' as const },
+    ]
     render(
       <QuotesClient
-        initialQuotes={[]}
+        initialQuotes={quotes}
         initialSummary={summary}
         initialStatus="all"
         initialError={null}
@@ -168,30 +182,9 @@ describe('QuotesClient', () => {
       />,
     )
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'draft' } })
-    await waitFor(() => expect(quoteActions.getQuotesPageData).toHaveBeenCalledWith('draft'))
-    expect(await screen.findByText('4')).toBeInTheDocument()
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'all' } })
-    await waitFor(() => expect(quoteActions.getQuotesPageData).toHaveBeenCalledTimes(2))
-    expect(quoteActions.getQuotesPageData).toHaveBeenLastCalledWith(undefined)
-  })
-
-  it('shows a failed filter change as an error', async () => {
-    quoteActions.getQuotesPageData.mockResolvedValue({ error: 'Database unavailable' })
-    render(
-      <QuotesClient
-        initialQuotes={[]}
-        initialSummary={summary}
-        initialStatus="all"
-        initialError={null}
-        permissions={permissions}
-      />,
-    )
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'sent' } })
-
-    expect(await screen.findByText('Database unavailable')).toBeInTheDocument()
-    expect(screen.queryByText('No quotes match these filters')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'expired' } })
+    expect((await screen.findAllByText('Q-EXPIRED')).length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('Q-DRAFT')).toHaveLength(0)
+    expect(quoteActions.getQuotesPageData).not.toHaveBeenCalled()
   })
 })

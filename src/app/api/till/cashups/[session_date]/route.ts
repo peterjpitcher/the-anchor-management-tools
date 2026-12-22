@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { revalidatePath, revalidateTag } from 'next/cache'
 import { createApiResponse, createErrorResponse, withTillCashupAuth } from '@/lib/api/auth'
 import {
   claimIdempotencyKey,
@@ -274,6 +275,16 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ ses
     } catch (auditError) {
       // The cash-up is written. A lost audit row must not make the till send it again.
       logFailure('The till cash-up audit entry could not be written', auditError)
+    }
+
+    // The staff dashboard caches its cashing-up card under the 'dashboard' tag (dashboard-data.ts),
+    // and the cashing-up pages render on request; both must show the till's write straight away,
+    // as they do after a hand-entered save.
+    try {
+      revalidateTag('dashboard', { expire: 0 })
+      revalidatePath('/cashing-up')
+    } catch (revalidateError) {
+      logFailure('The dashboard cache could not be refreshed after a till cash-up', revalidateError)
     }
 
     const answer = {

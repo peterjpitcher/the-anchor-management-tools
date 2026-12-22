@@ -789,3 +789,46 @@ export async function cancelStripePaymentIntent(paymentIntentId: string, idempot
     idempotencyKey,
   )
 }
+
+/** Reads a refund now, so a till bill refund still `pending` can be answered with what became of it. */
+export async function retrieveStripeRefund(refundId: string): Promise<StripeRefund> {
+  const action = 'refund read'
+  const secretKey = getStripeSecretKey()
+  let response: Response
+  try {
+    response = await fetch(`${STRIPE_API_BASE_URL}/refunds/${encodeURIComponent(refundId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${secretKey}` },
+      signal: AbortSignal.timeout(STRIPE_REQUEST_TIMEOUT_MS),
+    })
+  } catch (error) {
+    throw new StripeApiError(action, 0, null, error instanceof Error ? error.message : String(error))
+  }
+
+  const rawText = await response.text()
+  let payload: any = null // any: Stripe's body is untyped here
+  try {
+    payload = rawText ? JSON.parse(rawText) : null
+  } catch {
+    payload = null
+  }
+
+  if (!response.ok) {
+    const stripeError = payload?.error
+    throw new StripeApiError(
+      action,
+      response.status,
+      typeof stripeError?.code === 'string' ? stripeError.code : null,
+      typeof stripeError?.message === 'string' ? stripeError.message : `API error (${response.status})`,
+    )
+  }
+  if (typeof payload?.id !== 'string' || !payload.id) throw new Error('Stripe refund response missing id')
+
+  return {
+    id: payload.id,
+    status: typeof payload.status === 'string' ? payload.status : null,
+    amount: typeof payload.amount === 'number' ? payload.amount : null,
+    currency: typeof payload.currency === 'string' ? payload.currency : null,
+    payment_intent: typeof payload.payment_intent === 'string' ? payload.payment_intent : null,
+  }
+}

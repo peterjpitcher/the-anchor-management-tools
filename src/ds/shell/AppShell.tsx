@@ -114,7 +114,6 @@ export function AppShell({
             <MobileTopbar onMenuOpen={openMobile} />
           ) : (
             <Topbar
-              onMenuOpen={undefined}
               fohMode={fohMode}
               userName={userName}
               onSignOut={onSignOut}

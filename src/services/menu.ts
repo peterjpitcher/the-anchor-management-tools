@@ -1464,7 +1464,8 @@ export class MenuService {
    * Toggle the is_active flag on an ingredient.
    * Bypasses the replace-all transaction RPC — safe for inline editing.
    */
-  static async toggleIngredientActive(id: string): Promise<{ previousValue: boolean; newValue: boolean }> {
+  /** Sets is_active to the value the screen asked for, so a double click cannot flip it back. */
+  static async toggleIngredientActive(id: string, isActive: boolean): Promise<{ previousValue: boolean; newValue: boolean }> {
     const supabase = createAdminClient();
 
     const { data: existing, error: fetchError } = await supabase
@@ -1478,7 +1479,7 @@ export class MenuService {
     }
 
     const previousValue = existing.is_active;
-    const newValue = !previousValue;
+    const newValue = isActive;
 
     const { error: updateError } = await supabase
       .from('menu_ingredients')
@@ -1499,7 +1500,8 @@ export class MenuService {
    */
   static async toggleIngredientDietaryFlag(
     id: string,
-    flag: string
+    flag: string,
+    enabled: boolean
   ): Promise<{ previousValue: boolean; newValue: boolean; dietaryFlags: string[] }> {
     const supabase = createAdminClient();
 
@@ -1519,9 +1521,9 @@ export class MenuService {
           .filter(Boolean)
       : [];
     const previousValue = currentFlags.includes(flag);
-    const nextFlags = previousValue
-      ? currentFlags.filter((value) => value !== flag)
-      : [...currentFlags, flag];
+    const nextFlags = enabled
+      ? [...currentFlags.filter((value) => value !== flag), flag]
+      : currentFlags.filter((value) => value !== flag);
     const dietaryFlags = orderUniqueValues(nextFlags, INGREDIENT_DIETARY_FLAG_ORDER);
 
     const { error: updateError } = await supabase
@@ -1534,7 +1536,7 @@ export class MenuService {
       throw new Error('Failed to update ingredient dietary flag');
     }
 
-    return { previousValue, newValue: !previousValue, dietaryFlags };
+    return { previousValue, newValue: enabled, dietaryFlags };
   }
 
   /**
@@ -1581,7 +1583,8 @@ export class MenuService {
    * Toggle the is_active flag on a dish.
    * Bypasses the replace-all transaction RPC — safe for inline editing.
    */
-  static async toggleDishActive(id: string): Promise<{ previousValue: boolean; newValue: boolean }> {
+  /** Sets is_active to the value the screen asked for, so a double click cannot flip it back. */
+  static async toggleDishActive(id: string, isActive: boolean): Promise<{ previousValue: boolean; newValue: boolean }> {
     const supabase = createAdminClient();
 
     const { data: existing, error: fetchError } = await supabase
@@ -1595,7 +1598,7 @@ export class MenuService {
     }
 
     const previousValue = existing.is_active;
-    const newValue = !previousValue;
+    const newValue = isActive;
 
     const { error: updateError } = await supabase
       .from('menu_dishes')

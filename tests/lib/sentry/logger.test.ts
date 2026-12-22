@@ -33,7 +33,7 @@ describe('logger and Sentry', () => {
       extra: {
         logMessage: 'Failed to send',
         customerEmail: '[redacted]',
-        note: 'ring [phone]',
+        note: '[redacted]',
         bookingId: 'b-1',
       },
     })
@@ -62,5 +62,26 @@ describe('logger and Sentry', () => {
       throw new Error('sentry down')
     })
     expect(() => logger.error('x', { error: new Error('y') })).not.toThrow()
+  })
+
+  // 22 December 2026: a failed write logs the Supabase error object, whose details quote the row.
+  it('keeps a refused row, a job payload and health fields out of Sentry', () => {
+    const row = 'Failing row contains (b-1, 4, severe nut allergy, wheelchair access)'
+    logger.error('Failed to update booking', {
+      // supabase-js hands back a plain object, not an Error, so the cast matches what really arrives.
+      error: { code: '23514', message: `violates check constraint "x" ${row}`, details: row, hint: 'nut allergy' } as unknown as Error,
+      metadata: {
+        payload: { to: '+447700900123', message: 'Your table, nut allergy noted' },
+        allergies: 'nuts',
+        dietaryNote: 'coeliac',
+        specialRequirements: 'wheelchair',
+        internal_notes: 'nut allergy',
+        bookingId: 'b-1',
+      },
+    })
+    const sent = JSON.stringify([captureException.mock.calls, captureMessage.mock.calls])
+    expect(sent).not.toMatch(/allergy|nuts|coeliac|wheelchair|07700/)
+    expect(sent).toContain('23514')
+    expect(sent).toContain('b-1')
   })
 })

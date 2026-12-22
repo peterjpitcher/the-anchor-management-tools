@@ -21,7 +21,9 @@ export default async function UploadedDocumentPage({ params }: PageProps): Promi
   await assertSigningUploadsAdminForPage()
   const { id } = await params
 
-  const result = await getUploadDraft(id)
+  // The draft and the saved signature are independent, so they load together. The signature is
+  // only used by the wizard (an unsent draft); for a sent one the answer is simply not used.
+  const [result, signature] = await Promise.all([getUploadDraft(id), getMySavedSignature()])
   const draft = result.data
   if (!draft) {
     // Decided by the code the server returns, never by its wording.
@@ -38,7 +40,6 @@ export default async function UploadedDocumentPage({ params }: PageProps): Promi
   }
 
   if (!draft.sentDocumentId) {
-    const signature = await getMySavedSignature()
     return (
       <PageLayout title={draft.title} subtitle="Prepare the document for signing" backButton={BACK}>
         {signature.error ? (

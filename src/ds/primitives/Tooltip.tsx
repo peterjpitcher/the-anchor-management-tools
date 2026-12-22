@@ -1,6 +1,7 @@
-'use client'
-
+import { cloneElement, isValidElement, useId } from 'react'
 import { cn } from '@/lib/utils'
+
+/* Server safe: no 'use client'. It shows on hover and on keyboard focus through CSS alone. */
 
 interface TooltipProps {
   content: string
@@ -16,14 +17,23 @@ const sideStyles: Record<string, string> = {
 }
 
 export function Tooltip({ content, children, side = 'top' }: TooltipProps) {
+  const id = useId()
+  // The tip describes its trigger, so a screen reader reads it when the trigger is focused.
+  const trigger = isValidElement<{ 'aria-describedby'?: string }>(children)
+    ? cloneElement(children, {
+        'aria-describedby': [children.props['aria-describedby'], id].filter(Boolean).join(' '),
+      })
+    : children
+
   return (
     <span className="relative group/tooltip inline-flex">
-      {children}
+      {trigger}
       <span
+        id={id}
         className={cn(
           'absolute z-50 pointer-events-none',
           'px-2 py-1 text-xs font-medium text-on-dark bg-text rounded-md',
-          'opacity-0 group-hover/tooltip:opacity-100 transition-opacity duration-150',
+          'opacity-0 group-hover/tooltip:opacity-100 group-focus-within/tooltip:opacity-100 transition-opacity duration-150',
           'whitespace-nowrap',
           sideStyles[side]
         )}

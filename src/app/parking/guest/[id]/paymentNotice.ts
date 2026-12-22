@@ -39,6 +39,11 @@ const FAILURE_QUERY_MESSAGES: Record<string, ParkingPaymentNotice> = {
     title: 'PayPal is checking your payment',
     message: 'PayPal is holding your payment while it checks it. Please do not pay again. We will confirm your space as soon as PayPal releases it, or contact you if it does not.',
   },
+  rate_limited: {
+    tone: 'warning',
+    title: 'Too many attempts',
+    message: 'Please wait a few minutes before trying the payment again.',
+  },
   amount_changed: {
     tone: 'warning',
     title: 'The amount has changed',

@@ -81,9 +81,9 @@ Regenerate: collect `process.env.X` names from `src/` with `grep -rhoE "process\
 ### Fallback chains
 
 - `PRIVATE_BOOKING_TOKEN_SECRET`, then `CRON_SECRET`, then the literal `'dev-secret'` (`src/lib/invoices/invoice-token.ts`).
-- `CALENDAR_TOKEN_SECRET`, then `SUPABASE_SERVICE_ROLE_KEY` (`src/lib/portal/calendar-token.ts`).
+- `CALENDAR_TOKEN_SECRET`, then `SUPABASE_SERVICE_ROLE_KEY` (`src/lib/portal/calendar-token.ts`). Signs both the staff portal calendar feed and the manager rota feed (`/api/rota/feed`). Each link folds in a version (`employees.calendar_token_version`, `profiles.rota_feed_token_version`, default 0 = the original link); the Reset Calendar Link buttons (My Shifts, Rota > More > Subscribe to Calendar) bump it through `src/app/actions/calendar-links.ts`.
 - `OPEN_SHIFT_REQUEST_TOKEN_SECRET`, then `CALENDAR_TOKEN_SECRET`, then `SUPABASE_SERVICE_ROLE_KEY` (`src/lib/rota/open-shift-request-token.ts`).
-- `ROTA_FEED_SECRET`, then SHA-256 of `SUPABASE_SERVICE_ROLE_KEY` (per `.env.example`).
+- `ROTA_FEED_SECRET` is listed in `.env.example` but read by nothing; the rota feed uses the `CALENDAR_TOKEN_SECRET` chain above.
 - Email provider: `EMAIL_PROVIDER` if set to `graph` or `resend`; otherwise Resend when both `RESEND_API_KEY` and `EMAIL_FROM_ADDRESS` are set; otherwise Graph (`src/lib/email/emailService.ts`).
 
 ## 4. RBAC lists (`src/types/rbac.ts`)
@@ -127,7 +127,7 @@ Roles are rows in `roles` (`super_admin`, `manager`, `staff`). `checkUserPermiss
 | API | `src/app/api/` | Webhooks, crons, job queue, external and public endpoints | Services, lib |
 | Types | `src/types/` | `database.ts`, `database.generated.ts`, `rbac.ts`, domain types | Nothing |
 
-Data flow: server state via Supabase and the Next.js cache (`unstable_cache`, `revalidatePath`, `revalidateTag`, used in about 34 files); client state via React Context only (`PermissionContext`); no Redux or Zustand. Error handling: actions return `{ error }` for expected failures and throw for unexpected ones; `src/lib/errors.ts` (typed helpers), `src/lib/dbErrorHandler.ts` (normalises Supabase errors), `src/lib/retry.ts` (SMS and email), `src/lib/supabase-retry.ts`; `error.tsx` per route group. Domain logic that does not fit a service lives in `src/lib/<domain>/` (`rota/`, `mileage/`, `private-bookings/`, `invoices/`, `menu/`, `table-bookings/`, `events/`, `short-links/`).
+Data flow: server state via Supabase and the Next.js cache (`unstable_cache`, `revalidatePath`, `revalidateTag`, used in about 34 files); client state via React Context only (`PermissionContext`); no Redux or Zustand. Error handling: actions return `{ error }` for expected failures and throw for unexpected ones; `src/lib/errors.ts` (typed helpers), `src/lib/dbErrorHandler.ts` (normalises Supabase errors), `src/lib/retry.ts` (SMS and email); `error.tsx` per route group. Domain logic that does not fit a service lives in `src/lib/<domain>/` (`rota/`, `mileage/`, `private-bookings/`, `invoices/`, `menu/`, `table-bookings/`, `events/`, `short-links/`).
 
 ## 8. Data conventions
 

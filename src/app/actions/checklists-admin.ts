@@ -155,6 +155,10 @@ function num(v: unknown): number | null {
   return Number.isNaN(n) ? null : n
 }
 
+/** The columns mapTemplateRow reads, in its order. Keep the two in step. */
+const TEMPLATE_LIST_COLUMNS =
+  'id, checklist_id, title, instruction, department, schedule_kind, freq, freq_interval, anchor, anchor_date, by_weekday, at_times, every_hours, first_offset_minutes, not_before, lead_minutes, grace_minutes, interval_days, tolerance_days, first_due_on, season_start, season_end, requires_value, value_unit, value_min, value_max, is_spot_checkable, is_active, version, sort_order' as const
+
 function mapTemplateRow(row: Record<string, unknown>): AdminTemplate {
   return {
     id: row.id as string,
@@ -407,9 +411,10 @@ export async function listChecklistsWithTemplates(): Promise<{
       .order('name', { ascending: true })
     if (clError) throw clError
 
+    // Exactly the columns mapTemplateRow reads.
     const { data: templates, error: tplError } = await db
       .from('checklist_task_templates')
-      .select('*')
+      .select(TEMPLATE_LIST_COLUMNS)
       .order('sort_order', { ascending: true })
       .order('title', { ascending: true })
     if (tplError) throw tplError

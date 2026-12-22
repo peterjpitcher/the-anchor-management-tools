@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { isShortLinkHost, isShortLinkPath } from '@/lib/short-links/routing'
+import { safeRedirectPath as sharedSafeRedirectPath } from '@/lib/portal/next-path'
 
 const LOGIN_REDIRECT_COOKIE = 'post_login_redirect'
 const ONBOARDING_TOKEN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000
@@ -105,6 +106,18 @@ function isPublicStaticAsset(pathname: string) {
   );
 }
 
+/**
+ * Public paths that still need the session check: `/auth/*` (sign-in sends a signed-in visitor on,
+ * and the password reset page reads the session the emailed link just created), `/onboarding`
+ * (its success page reads the new account's session) and `/`, which only redirects.
+ */
+const PUBLIC_PATHS_NEEDING_SESSION = ['/auth', '/onboarding']
+
+function needsSessionCheck(pathname: string) {
+  if (pathname === '/') return true
+  return PUBLIC_PATHS_NEEDING_SESSION.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))
+}
+
 function isPublicPath(pathname: string) {
   if (pathname === '/') return true;
 
@@ -128,37 +141,14 @@ function isPublicPath(pathname: string) {
   return false;
 }
 
-// A made-up origin to resolve against: a result on any other origin was not a path on this site.
-const REDIRECT_CHECK_ORIGIN = 'https://redirect-check.invalid'
-
-/** True when a browser following `path` as a link would stay on this site. */
-function staysOnThisSite(path: string) {
-  if (!path.startsWith('/') || path.startsWith('//')) return false
-  for (let index = 0; index < path.length; index++) {
-    const code = path.charCodeAt(index)
-    // Control characters, and any backslash: browsers read `/\evil.example` as `//evil.example`.
-    if (code < 32 || code === 127 || code === 92) return false
-  }
-  try {
-    const url = new URL(path, REDIRECT_CHECK_ORIGIN)
-    // Removing dot segments can collapse a harmless-looking path into `//host` (`/.//evil.example`).
-    return url.origin === REDIRECT_CHECK_ORIGIN && !url.pathname.startsWith('//')
-  } catch {
-    return false
-  }
-}
-
 /**
  * The path to store in the post-login redirect cookie, or `/dashboard` for anything a browser
- * could read as another site. Checked as written and once decoded, so an encoded backslash or
- * slash (`/%5Cevil.example`, `/%2F%2Fevil.example`) cannot turn into one later.
+ * could read as another site. The shared check (`safeRedirectPath` in src/lib/portal/next-path.ts)
+ * looks at the value as written and once decoded, so an encoded backslash or slash
+ * (`/%5Cevil.example`, `/%2F%2Fevil.example`) cannot turn into one later.
  */
 function safeRedirectPath(path: string) {
-  try {
-    return staysOnThisSite(path) && staysOnThisSite(decodeURIComponent(path)) ? path : '/dashboard'
-  } catch {
-    return '/dashboard'
-  }
+  return sharedSafeRedirectPath(path, '/dashboard')
 }
 
 function sanitizeRedirectTarget(url: URL) {
@@ -298,6 +288,13 @@ export async function proxy(request: NextRequest) {
     return applyNoIndexHeader(NextResponse.next())
   }
 
+  // Public pages and files (guest pages, token pages, logos) never read a staff session, so the
+  // Supabase Auth call is skipped for them. Pages that do read it keep the check, so their session
+  // cookies are still refreshed here.
+  if (isPublicPath(pathname) && !needsSessionCheck(pathname)) {
+    return applyNoIndexHeader(NextResponse.next())
+  }
+
   // 1. Create an unmodified response
   let response = NextResponse.next({
     request: {
@@ -357,6 +354,17 @@ export async function proxy(request: NextRequest) {
     return applyNoIndexHeader(cleanupResponse)
   }
 
+  // A signed-in visitor has no use for the sign-in form: send them on to the app. The dashboard
+  // sends a portal-only user on to the portal.
+  if (isGetOrHead && user && request.nextUrl.pathname === '/auth/login') {
+    const dashboardUrl = request.nextUrl.clone()
+    dashboardUrl.pathname = '/dashboard'
+    dashboardUrl.search = ''
+    const dashboardResponse = NextResponse.redirect(dashboardUrl)
+    copySessionCookies(response, dashboardResponse)
+    return applyNoIndexHeader(dashboardResponse)
+  }
+
   // 3. Protect routes
   if (!isPublicPath(request.nextUrl.pathname) && !user) {
     const redirectUrl = request.nextUrl.clone()
@@ -383,5 +391,8 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  // Image, font, PDF and source-map files never reach the proxy, so they cost no Supabase Auth
+  // call. Not under /api (a route can end in `.png`), and not `.ttf`, `.bcmap` or `.pfb`, which the
+  // proxy opens only inside the signing folders (PUBLIC_STATIC_ASSETS).
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|(?!api/).*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?|pdf|map)$).*)'],
 }

@@ -8,6 +8,7 @@ import { redirect } from 'next/navigation'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { ReceiptsPageChrome } from './_components/ReceiptsPageChrome'
 import { ReceiptsHeaderActions } from './_components/ui/ReceiptsHeaderActions'
+import { getTodayIsoDate } from '@/lib/dateUtils'
 
 const STATUS_VALUES = new Set(['pending', 'completed', 'auto_completed', 'no_receipt_required', 'cant_find'])
 const DIRECTION_VALUES = new Set(['in', 'out'])
@@ -21,9 +22,8 @@ function resolveMonthParam(value?: string) {
     return value
   }
 
-  const now = new Date()
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0')
-  return `${now.getUTCFullYear()}-${month}`
+  // A month that cannot be read is this month, in London.
+  return getTodayIsoDate().slice(0, 7)
 }
 
 type ReceiptsPageProps = {
@@ -96,7 +96,7 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
   const parsedPage = rawPage && /^\d{1,6}$/.test(rawPage) ? Number.parseInt(rawPage, 10) : 1
   const page = parsedPage >= 1 ? parsedPage : 1
 
-  let filters: ReceiptWorkspaceFilters = {
+  const filters: ReceiptWorkspaceFilters = {
     status: status !== 'all' ? status : undefined,
     direction: direction !== 'all' ? direction : undefined,
     search: search ? search : undefined,
@@ -117,27 +117,11 @@ export default async function ReceiptsPage({ searchParams }: ReceiptsPageProps) 
   }
 
   // None of the other reads depends on the workspace data, so all three run together.
-  const [firstData, paymentsToConfirm, canEditInvoices] = await Promise.all([
+  const [data, paymentsToConfirm, canEditInvoices] = await Promise.all([
     getReceiptWorkspaceData(filters),
     getCustomerPaymentsToConfirm(),
     checkUserPermission('invoices', 'edit'),
   ])
-  let data = firstData
-
-  if (
-    !rawMonth &&
-    month &&
-    data.transactions.length === 0 &&
-    data.availableMonths.length > 0 &&
-    !data.availableMonths.includes(month)
-  ) {
-    const fallbackMonth = data.availableMonths[0]
-    filters = {
-      ...filters,
-      month: fallbackMonth,
-    }
-    data = await getReceiptWorkspaceData(filters)
-  }
 
   return (
     <ReceiptsPageChrome

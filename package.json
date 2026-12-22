@@ -13,6 +13,7 @@
     "lint": "eslint src --max-warnings=0",
     "typecheck:tests": "NODE_OPTIONS=--max-old-space-size=8192 tsc -p tsconfig.tests.json",
     "knip": "knip",
+    "knip:prod": "knip --config knip.production.json --include files,exports,types",
     "mileage:distances:routes": "tsx --tsconfig tsconfig.json scripts/mileage/backfill-distance-cache-from-google-routes.ts",
     "postinstall": "patch-package",
     "eval:seo": "tsx scripts/eval-event-seo-generation.ts",

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import archiver, { type ArchiverError } from 'archiver'
-import { PassThrough } from 'stream'
+import { PassThrough, Readable } from 'stream'
 import { logAuditEvent } from '@/app/actions/audit'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -124,6 +124,46 @@ export async function GET(request: NextRequest) {
       ? await loadOjProjectInvoicesPaidInQuarter(supabase, startDate, endDate)
       : []
 
+    // Super admins also get the expenses and MGD CSVs. They are read now, before any byte is
+    // sent, so a failure can still be answered with an error rather than a broken pack.
+    const q = period.quarter as 1 | 2 | 3 | 4
+    const y = period.year
+    const [expensesResult, mgdResult] = isSuperAdmin
+      ? await Promise.all([buildExpensesCsv(supabase, startDate, endDate, y, q), buildMgdCsv(supabase, y, q)])
+      : [null, null]
+
+    // Which of the manifest's files are really in storage, listed before streaming starts, so the
+    // missing count can go in a response header. A file that fails to download later is still
+    // named in MISSING_FILES.txt inside the pack.
+    const missing: MissingFile[] = []
+    const storedPaths = await listStoredReceiptPaths(supabase, manifest.files.map((file) => file.storagePath))
+    const filesToDownload = storedPaths
+      ? manifest.files.filter((file) => {
+          if (storedPaths.has(file.storagePath)) return true
+          missing.push({ file, reason: 'The file is not in storage.' })
+          return false
+        })
+      : manifest.files
+    const missingBeforeStreaming = missing.length
+
+    // Still the quarter that was read at the start? Checked before anything is sent: once the pack
+    // starts streaming, a refusal can no longer be returned.
+    let fingerprintNow: string
+    try {
+      fingerprintNow = await loadQuarterFingerprint(supabase, range)
+    } catch (error) {
+      console.error('Failed to re-check the quarter before building the export:', error)
+      return NextResponse.json({ error: 'Failed to load transactions for export.' }, { status: 500 })
+    }
+    if (fingerprintNow !== manifestFingerprint(payments)) {
+      return NextResponse.json(
+        { error: 'The quarter changed while the pack was being built. Please try again.' },
+        { status: 409 }
+      )
+    }
+
+    // The pack is streamed to the browser as it is built: a whole quarter held in memory and sent
+    // as one response broke past Vercel's 4.5 MB response limit.
     const archive = archiver('zip', { zlib: { level: 1 } })
     const passthrough = new PassThrough()
 
@@ -135,185 +175,190 @@ export async function GET(request: NextRequest) {
       }
       console.error('Archiver warning (non-ENOENT):', warning)
     })
-    archive.on('error', (error) => {
-      console.error('Receipts export archive error:', error)
+    const archiveFailed = new Promise<never>((_, reject) => {
+      archive.on('error', (error) => {
+        console.error('Receipts export archive error:', error)
+        reject(error)
+      })
     })
+    archiveFailed.catch(() => {})
+    const archiveEnded = new Promise<void>((resolve) => archive.on('end', () => resolve()))
 
-    archive.pipe(passthrough)
+    // The passthrough is ended by hand, after the audit entry, so the response stays open until
+    // the pack is recorded.
+    archive.pipe(passthrough, { end: false })
 
-    // Collect chunks as they arrive to avoid backpressure deadlock
-    const chunks: Buffer[] = []
-    passthrough.on('data', (chunk: Buffer | Uint8Array) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    const streamDone = new Promise<void>((resolve, reject) => {
-      passthrough.on('end', resolve)
-      passthrough.on('error', reject)
-    })
+    const buildPack = async () => {
+      // Every file in the manifest is either added to the pack or recorded as missing.
+      const downloadTasks = filesToDownload.map((file) => async () => {
+        try {
+          const download = await supabase.storage.from(RECEIPT_BUCKET).download(file.storagePath)
+          if (download.error || !download.data) {
+            console.error(`Failed to download receipt ${file.storagePath}:`, download.error)
+            missing.push({ file, reason: download.error?.message || 'The file is not in storage.' })
+            return
+          }
+          const buffer = await normaliseToBuffer(download.data)
+          if (!buffer.length) {
+            missing.push({ file, reason: 'The stored file is empty.' })
+            return
+          }
+          archive.append(buffer, { name: file.zipPath })
+        } catch (error) {
+          console.error(`Failed to download receipt ${file.storagePath}:`, error)
+          missing.push({ file, reason: error instanceof Error ? error.message : 'The file could not be read.' })
+        }
+      })
 
-    // Every file in the manifest is either added to the pack or recorded as missing. A file that
-    // could not be read used to be skipped with a console warning and nothing else.
-    const missing: MissingFile[] = []
-    const downloadTasks = manifest.files.map((file) => async () => {
+      await runWithConcurrency(downloadTasks, DOWNLOAD_CONCURRENCY)
+
+      await appendOjProjectInvoices(archive, ojProjectInvoices, {
+        year: period.year,
+        quarter: period.quarter,
+        startDate,
+        endDate,
+      })
+
+      if (mileageFiles) {
+        archive.append(mileageFiles.csv.content, { name: mileageFiles.csv.name })
+        archive.append(mileageFiles.pdf.content, { name: mileageFiles.pdf.name })
+      }
+
+      // --- Enhanced bundle for super_admin users ---
+      const missingExpenseImages: Array<{ name: string; reason: string }> = []
+      if (expensesResult && mgdResult) {
+        archive.append(expensesResult.csv, { name: `Expenses_Q${q}_${y}.csv` })
+        archive.append(mgdResult.csv, { name: mgdResult.fileName })
+
+        // The same IDs as the CSV, so the CSV and images represent the same snapshot of data.
+        const expenseImageCount = await appendExpenseImages(supabase, expensesResult.summary.expenseIds, archive, {
+          onMissing: (name, reason) => missingExpenseImages.push({ name, reason }),
+        })
+
+        await appendClaimSummaryPdf(archive, {
+          year: y,
+          quarter: q,
+          mileage: mileageFiles?.summary ?? null,
+          expenses: expensesResult.summary,
+          mgd: mgdResult.summary,
+          mgdFileName: mgdResult.fileName,
+          hasExpenseImages: expenseImageCount > 0,
+          expenseRows: expensesResult.rows,
+          mgdRows: mgdResult.rows,
+        })
+      }
+
+      const now = new Date()
+      archive.append(buildReceiptsSummaryCsv(manifest, period, { now, missing }), {
+        name: `Receipts_Q${period.quarter}_${period.year}.csv`,
+      })
+      if (manifest.payments.length > 0) {
+        archive.append(buildManifestCsv(manifest, period, { now, missing }), { name: 'MANIFEST.csv' })
+      }
+      if (missing.length > 0 || missingExpenseImages.length > 0) {
+        let text = missing.length > 0 ? buildMissingFilesText(missing, period) : ''
+        if (missingExpenseImages.length > 0) {
+          text += `${text ? '\n' : ''}Expense receipt images that could not be included:\n`
+          text += missingExpenseImages.map((image) => `- ${image.name}\n    why: ${image.reason}`).join('\n')
+          text += '\n'
+        }
+        archive.append(Buffer.from(text, 'utf-8'), { name: 'MISSING_FILES.txt' })
+      }
+
+      if (!payments.length && !ojProjectInvoices.length && !isSuperAdmin && !mileageFiles) {
+        archive.append(Buffer.from('No transactions found for this quarter.', 'utf-8'), { name: 'README.txt' })
+      }
+
+      await Promise.race([Promise.all([archive.finalize(), archiveEnded]), archiveFailed])
+
+      // One entry for the pack: who took it, for which quarter, and what it held.
       try {
-        const download = await supabase.storage.from(RECEIPT_BUCKET).download(file.storagePath)
-        if (download.error || !download.data) {
-          console.error(`Failed to download receipt ${file.storagePath}:`, download.error)
-          missing.push({ file, reason: download.error?.message || 'The file is not in storage.' })
-          return
-        }
-        const buffer = await normaliseToBuffer(download.data)
-        if (!buffer.length) {
-          missing.push({ file, reason: 'The stored file is empty.' })
-          return
-        }
-        archive.append(buffer, { name: file.zipPath })
-      } catch (error) {
-        console.error(`Failed to download receipt ${file.storagePath}:`, error)
-        missing.push({ file, reason: error instanceof Error ? error.message : 'The file could not be read.' })
+        await logAuditEvent({
+          user_id: actor.userId ?? undefined,
+          user_email: actor.email ?? undefined,
+          operation_type: 'export',
+          resource_type: 'receipts_quarter_pack',
+          resource_id: `${period.year}-Q${period.quarter}`,
+          operation_status: 'success',
+          additional_info: {
+            year: period.year,
+            quarter: period.quarter,
+            transactions: manifest.payments.length,
+            files_listed: manifest.files.length,
+            files_included: manifest.files.length - missing.length,
+            files_missing: missing.length,
+            expense_images_missing: missingExpenseImages.length,
+            oj_project_invoices: ojProjectInvoices.length,
+            included_mileage: Boolean(mileageFiles),
+            included_claim_summary: isSuperAdmin,
+            bytes: archive.pointer(),
+          },
+        })
+      } catch (auditError) {
+        console.error('Failed to record the receipts export in the audit log:', auditError)
       }
-    })
-
-    await runWithConcurrency(downloadTasks, DOWNLOAD_CONCURRENCY)
-
-    await appendOjProjectInvoices(archive, ojProjectInvoices, {
-      year: period.year,
-      quarter: period.quarter,
-      startDate,
-      endDate,
-    })
-
-    if (mileageFiles) {
-      archive.append(mileageFiles.csv.content, { name: mileageFiles.csv.name })
-      archive.append(mileageFiles.pdf.content, { name: mileageFiles.pdf.name })
     }
 
-    // --- Enhanced bundle for super_admin users ---
-    const missingExpenseImages: Array<{ name: string; reason: string }> = []
-    if (isSuperAdmin) {
-      const q = period.quarter as 1 | 2 | 3 | 4
-      const y = period.year
-
-      // Generate expenses and MGD CSVs in parallel
-      const [expensesResult, mgdResult] = await Promise.all([
-        buildExpensesCsv(supabase, startDate, endDate, y, q),
-        buildMgdCsv(supabase, y, q),
-      ])
-
-      // Append CSVs to archive
-      archive.append(expensesResult.csv, {
-        name: `Expenses_Q${q}_${y}.csv`,
-      })
-      archive.append(mgdResult.csv, {
-        name: mgdResult.fileName,
-      })
-
-      // Append expense receipt images using the same IDs from the CSV generation
-      // to ensure CSV and images represent the same snapshot of data
-      const expenseImageCount = await appendExpenseImages(supabase, expensesResult.summary.expenseIds, archive, {
-        onMissing: (name, reason) => missingExpenseImages.push({ name, reason }),
-      })
-
-      // Generate and append Claim Summary PDF
-      await appendClaimSummaryPdf(archive, {
-        year: y,
-        quarter: q,
-        mileage: mileageFiles?.summary ?? null,
-        expenses: expensesResult.summary,
-        mgd: mgdResult.summary,
-        mgdFileName: mgdResult.fileName,
-        hasExpenseImages: expenseImageCount > 0,
-        expenseRows: expensesResult.rows,
-        mgdRows: mgdResult.rows,
-      })
-    }
-
-    // Still the quarter that was read at the start? A payment added, removed or given a file
-    // while the pack was being built would make the summary and the files disagree.
-    let fingerprintNow: string
-    try {
-      fingerprintNow = await loadQuarterFingerprint(supabase, range)
-    } catch (error) {
-      console.error('Failed to re-check the quarter before finishing the export:', error)
-      archive.abort()
-      return NextResponse.json({ error: 'Failed to load transactions for export.' }, { status: 500 })
-    }
-    if (fingerprintNow !== manifestFingerprint(payments)) {
-      archive.abort()
-      return NextResponse.json(
-        { error: 'The quarter changed while the pack was being built. Please try again.' },
-        { status: 409 }
-      )
-    }
-
-    const now = new Date()
-    archive.append(buildReceiptsSummaryCsv(manifest, period, { now, missing }), {
-      name: `Receipts_Q${period.quarter}_${period.year}.csv`,
-    })
-    if (manifest.payments.length > 0) {
-      archive.append(buildManifestCsv(manifest, period, { now, missing }), { name: 'MANIFEST.csv' })
-    }
-    if (missing.length > 0 || missingExpenseImages.length > 0) {
-      let text = missing.length > 0 ? buildMissingFilesText(missing, period) : ''
-      if (missingExpenseImages.length > 0) {
-        text += `${text ? '\n' : ''}Expense receipt images that could not be included:\n`
-        text += missingExpenseImages.map((image) => `- ${image.name}\n    why: ${image.reason}`).join('\n')
-        text += '\n'
+    void buildPack().then(
+      () => passthrough.end(),
+      (error) => {
+        // The headers are gone, so the only way to say the pack failed is to break the download:
+        // a pack cut short must not arrive looking whole.
+        console.error('Receipts export failed while streaming:', error instanceof Error ? { message: error.message, stack: error.stack } : error)
+        archive.abort()
+        passthrough.destroy(error instanceof Error ? error : new Error('Receipts export failed'))
       }
-      archive.append(Buffer.from(text, 'utf-8'), { name: 'MISSING_FILES.txt' })
-    }
+    )
 
-    if (!payments.length && !ojProjectInvoices.length && !isSuperAdmin && !mileageFiles) {
-      const placeholder = Buffer.from('No transactions found for this quarter.', 'utf-8')
-      archive.append(placeholder, { name: 'README.txt' })
-    }
-
-    await archive.finalize()
-    await streamDone
-
-    const zipBuffer = Buffer.concat(chunks)
-
-    // One entry for the pack: who took it, for which quarter, and what it held.
-    try {
-      await logAuditEvent({
-        user_id: actor.userId ?? undefined,
-        user_email: actor.email ?? undefined,
-        operation_type: 'export',
-        resource_type: 'receipts_quarter_pack',
-        resource_id: `${period.year}-Q${period.quarter}`,
-        operation_status: 'success',
-        additional_info: {
-          year: period.year,
-          quarter: period.quarter,
-          transactions: manifest.payments.length,
-          files_listed: manifest.files.length,
-          files_included: manifest.files.length - missing.length,
-          files_missing: missing.length,
-          expense_images_missing: missingExpenseImages.length,
-          oj_project_invoices: ojProjectInvoices.length,
-          included_mileage: Boolean(mileageFiles),
-          included_claim_summary: isSuperAdmin,
-          bytes: zipBuffer.length,
-        },
-      })
-    } catch (auditError) {
-      console.error('Failed to record the receipts export in the audit log:', auditError)
-    }
-
-    return new NextResponse(zipBuffer, {
+    return new NextResponse(Readable.toWeb(passthrough) as unknown as ReadableStream<Uint8Array>, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
         'Content-Disposition': `attachment; filename="receipts_q${period.quarter}_${period.year}.zip"`,
         'Cache-Control': 'no-store',
-        'Content-Length': String(zipBuffer.length),
-        'X-Receipts-Missing-Files': String(missing.length + missingExpenseImages.length),
+        // Files known to be missing before streaming started. A download that fails later is
+        // still listed in MISSING_FILES.txt in the pack.
+        'X-Receipts-Missing-Files': String(missingBeforeStreaming),
       },
     })
   } catch (err) {
     console.error('Receipts export failed:', err instanceof Error ? { message: err.message, stack: err.stack, name: err.name } : err)
     return NextResponse.json({ error: 'Failed to generate receipts export.' }, { status: 500 })
   }
+}
+
+const STORAGE_LIST_PAGE = 1000
+
+/**
+ * The paths among `wanted` that are in the receipts bucket, listed folder by folder. Null when the
+ * listing fails: the downloads then find out for themselves.
+ */
+async function listStoredReceiptPaths(supabase: AdminClient, wanted: string[]): Promise<Set<string> | null> {
+  if (!wanted.length) return new Set()
+  const folders = new Set(wanted.map((path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')))
+  const bucket = supabase.storage.from(RECEIPT_BUCKET)
+  const stored = new Set<string>()
+  try {
+    for (const folder of folders) {
+      for (let offset = 0; ; offset += STORAGE_LIST_PAGE) {
+        const { data, error } = await bucket.list(folder, {
+          limit: STORAGE_LIST_PAGE,
+          offset,
+          sortBy: { column: 'name', order: 'asc' },
+        })
+        if (error) throw new Error(error.message)
+        for (const entry of data ?? []) {
+          // Folders come back with no id.
+          if (entry.id !== null) stored.add(folder ? `${folder}/${entry.name}` : entry.name)
+        }
+        if (!data || data.length < STORAGE_LIST_PAGE) break
+      }
+    }
+  } catch (error) {
+    console.error('Failed to list stored receipts before the export:', error)
+    return null
+  }
+  return stored
 }
 
 function deriveQuarterRange(year: number, quarter: number): QuarterRange {

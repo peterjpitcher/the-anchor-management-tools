@@ -21,8 +21,8 @@ vi.mock('@/app/actions/audit', () => ({
   logAuditEvent: vi.fn(),
 }))
 
-vi.mock('@/app/actions/rota-settings', () => ({
-  getRotaSettings: vi.fn(),
+vi.mock('@/lib/rota/settings-loader', () => ({
+  loadRotaSettings: vi.fn(),
 }))
 
 vi.mock('@/lib/email/emailService', () => ({
@@ -38,14 +38,14 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent } from '@/app/actions/audit'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { cancelOwnLeaveRequest, deleteLeaveRequest, getHolidayUsage, updateLeaveRequestDates } from '@/app/actions/leave'
 
 const mockedPermission = checkUserPermission as unknown as Mock
 const mockedCreateClient = createClient as unknown as Mock
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
 const mockedLogAuditEvent = logAuditEvent as unknown as Mock
-const mockedGetRotaSettings = getRotaSettings as unknown as Mock
+const mockedGetRotaSettings = loadRotaSettings as unknown as Mock
 
 const REQUEST_ID = '11111111-1111-1111-1111-111111111111'
 const OTHER_REQUEST_ID = '22222222-2222-2222-2222-222222222222'
@@ -264,6 +264,8 @@ function mockCancelOwnClient(options: {
   }
 
   mockedCreateClient.mockResolvedValue(client)
+  // The worker is resolved, and their request deleted, with the service role.
+  mockedCreateAdminClient.mockReturnValue(client)
   return { client, employeeQuery, deleteQuery }
 }
 

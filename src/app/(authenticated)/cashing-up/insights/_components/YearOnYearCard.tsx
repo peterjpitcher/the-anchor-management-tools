@@ -19,6 +19,7 @@ import {
 } from '@/ds'
 import { ChartTooltipRow, ComboChart, type ChartSeries, type ChartTooltipItem } from '@/ds/composites/Chart'
 import type { YearOnYearData, YearOnYearYear, YearlyComparisonWindow } from '@/types/cashing-up'
+import { formatCashupMoney, formatCashupWholePounds } from '@/lib/cashing-up/format'
 
 type Mode = 'full' | 'same'
 type View = 'total' | 'split'
@@ -53,14 +54,6 @@ interface YearRow {
   unsplit: number
   machineNet: number | null
   machineDuty: number | null
-}
-
-function formatCurrency(value: number): string {
-  return `£${value.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
-}
-
-function formatPreciseCurrency(value: number): string {
-  return `£${value.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 /** Percentage change from `previous` to `current`, or null when there is nothing to compare with. */
@@ -173,12 +166,12 @@ export function YearOnYearCard({ data, error }: Props) {
   // Chart.
   const series: ChartSeries[] =
     view === 'total'
-      ? [{ key: 'takings', label: 'Takings', color: COLOURS.takings, format: formatPreciseCurrency }]
+      ? [{ key: 'takings', label: 'Takings', color: COLOURS.takings, format: formatCashupMoney }]
       : [
-          { key: 'drinks', label: 'Drinks', color: COLOURS.drinks, stackId: 'sales', format: formatPreciseCurrency },
-          { key: 'food', label: 'Food', color: COLOURS.food, stackId: 'sales', format: formatPreciseCurrency },
-          { key: 'other', label: 'Other', color: COLOURS.other, stackId: 'sales', format: formatPreciseCurrency },
-          { key: 'unsplit', label: 'No split recorded', color: COLOURS.unsplit, stackId: 'sales', format: formatPreciseCurrency },
+          { key: 'drinks', label: 'Drinks', color: COLOURS.drinks, stackId: 'sales', format: formatCashupMoney },
+          { key: 'food', label: 'Food', color: COLOURS.food, stackId: 'sales', format: formatCashupMoney },
+          { key: 'other', label: 'Other', color: COLOURS.other, stackId: 'sales', format: formatCashupMoney },
+          { key: 'unsplit', label: 'No split recorded', color: COLOURS.unsplit, stackId: 'sales', format: formatCashupMoney },
         ]
   if (mgdVisible) {
     series.push({
@@ -187,7 +180,7 @@ export function YearOnYearCard({ data, error }: Props) {
       type: 'line',
       axis: 'right',
       color: COLOURS.machine,
-      format: formatPreciseCurrency,
+      format: formatCashupMoney,
     })
   }
 
@@ -199,12 +192,12 @@ export function YearOnYearCard({ data, error }: Props) {
           <ChartTooltipRow key={item.key} color={item.color} label={item.label} value={item.formatted} />
         ))}
         <div className="border-t border-border pt-1">
-          <ChartTooltipRow label="Total takings" value={formatPreciseCurrency(row.takings)} />
+          <ChartTooltipRow label="Total takings" value={formatCashupMoney(row.takings)} />
         </div>
         {mgdVisible && row.machineNet !== null && row.machineDuty !== null ? (
           <div className="space-y-1 border-t border-border pt-1">
-            <ChartTooltipRow color={COLOURS.machine} label="Machine net take" value={formatPreciseCurrency(row.machineNet)} />
-            <ChartTooltipRow label="Machine duty" value={formatPreciseCurrency(row.machineDuty)} />
+            <ChartTooltipRow color={COLOURS.machine} label="Machine net take" value={formatCashupMoney(row.machineNet)} />
+            <ChartTooltipRow label="Machine duty" value={formatCashupMoney(row.machineDuty)} />
           </div>
         ) : null}
       </>
@@ -236,9 +229,9 @@ export function YearOnYearCard({ data, error }: Props) {
           <StatGrid columns={mgdVisible ? 4 : 3}>
             <Stat
               label={`Takings ${data.currentYear} to date`}
-              value={currentWindow ? formatCurrency(currentWindow.takings) : '-'}
+              value={currentWindow ? formatCashupWholePounds(currentWindow.takings) : '-'}
               {...deltaProps(currentWindow && previousWindow ? percentChange(currentWindow.takings, previousWindow.takings) : null)}
-              hint={hintFor(previousWindow ? formatCurrency(previousWindow.takings) : undefined)}
+              hint={hintFor(previousWindow ? formatCashupWholePounds(previousWindow.takings) : undefined)}
             />
             <Stat
               label="Food share of sales"
@@ -250,16 +243,16 @@ export function YearOnYearCard({ data, error }: Props) {
             />
             <Stat
               label="Average daily takings"
-              value={currentWindow ? formatCurrency(currentWindow.avgDaily) : '-'}
+              value={currentWindow ? formatCashupWholePounds(currentWindow.avgDaily) : '-'}
               {...deltaProps(currentWindow && previousWindow ? percentChange(currentWindow.avgDaily, previousWindow.avgDaily) : null)}
-              hint={hintFor(previousWindow ? formatCurrency(previousWindow.avgDaily) : undefined)}
+              hint={hintFor(previousWindow ? formatCashupWholePounds(previousWindow.avgDaily) : undefined)}
             />
             {mgdVisible ? (
               <Stat
                 label="Machine net take (not in takings)"
-                value={currentMachine ? formatCurrency(currentMachine.netTake) : '-'}
+                value={currentMachine ? formatCashupWholePounds(currentMachine.netTake) : '-'}
                 {...deltaProps(currentMachine && previousMachine ? percentChange(currentMachine.netTake, previousMachine.netTake) : null)}
-                hint={hintFor(previousMachine ? formatCurrency(previousMachine.netTake) : undefined)}
+                hint={hintFor(previousMachine ? formatCashupWholePounds(previousMachine.netTake) : undefined)}
               />
             ) : null}
           </StatGrid>
@@ -292,8 +285,8 @@ export function YearOnYearCard({ data, error }: Props) {
             xKey="label"
             series={series}
             height={340}
-            leftAxis={{ format: formatCurrency }}
-            rightAxis={mgdVisible ? { format: formatCurrency } : undefined}
+            leftAxis={{ format: formatCashupWholePounds }}
+            rightAxis={mgdVisible ? { format: formatCashupWholePounds } : undefined}
             barCategoryGap="26%"
             ariaLabel={
               view === 'total'
@@ -318,14 +311,14 @@ export function YearOnYearCard({ data, error }: Props) {
               {tableRows.map(({ year, window, isPartYear, change, split, machine }) => (
                 <TableRow key={year.year}>
                   <TableCell>{isPartYear ? `${year.year} to date` : year.year}</TableCell>
-                  <TableCell align="right">{formatCurrency(window.takings)}</TableCell>
+                  <TableCell align="right">{formatCashupWholePounds(window.takings)}</TableCell>
                   <TableCell align="right">
                     {change !== null ? formatChange(change) : isPartYear ? 'Part year' : '-'}
                   </TableCell>
-                  <TableCell align="right">{split ? formatCurrency(window.drinks) : '-'}</TableCell>
-                  <TableCell align="right">{split ? formatCurrency(window.food) : '-'}</TableCell>
+                  <TableCell align="right">{split ? formatCashupWholePounds(window.drinks) : '-'}</TableCell>
+                  <TableCell align="right">{split ? formatCashupWholePounds(window.food) : '-'}</TableCell>
                   {mgdVisible ? (
-                    <TableCell align="right">{machine ? formatCurrency(machine.netTake) : '-'}</TableCell>
+                    <TableCell align="right">{machine ? formatCashupWholePounds(machine.netTake) : '-'}</TableCell>
                   ) : null}
                 </TableRow>
               ))}

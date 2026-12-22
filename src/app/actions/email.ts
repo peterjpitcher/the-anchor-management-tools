@@ -307,6 +307,12 @@ export async function sendInvoiceViaEmail(formData: FormData) {
 
     const invoice = invoiceResult.invoice
 
+    // A void or written-off invoice is not owed: emailing it would ask the customer for money
+    // they do not owe. Refused here, not only hidden in the page.
+    if (invoice.status === 'void' || invoice.status === 'written_off') {
+      return { error: `This invoice is ${invoice.status === 'void' ? 'void' : 'written off'} and cannot be emailed.` }
+    }
+
     const recipientValidation = validateRecipientInput(String(validatedData.recipientEmail))
     if ('error' in recipientValidation) {
       return { error: recipientValidation.error }

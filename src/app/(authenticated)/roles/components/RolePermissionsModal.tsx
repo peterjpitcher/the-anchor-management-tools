@@ -51,6 +51,9 @@ export default function RolePermissionsModal({
       if (result.success && result.data) {
         const permissionIds = result.data.map((rp: { permission_id: string }) => rp.permission_id);
         setSelectedPermissions(new Set(permissionIds));
+      } else {
+        // A refused or failed read comes back as { error }; saving an empty list would wipe the role.
+        setLoadError(result.error || 'Could not load the permissions. Close this and try again.');
       }
     } catch {
       // Saving from an empty, unloaded list would wipe the role, so the save button is disabled.

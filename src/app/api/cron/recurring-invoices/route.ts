@@ -137,6 +137,7 @@ export async function GET(request: Request) {
       skipped_send_not_configured: 0,
       skipped_send_no_recipient: 0,
       send_failed: 0,
+      raised_with_error: 0,
       errors: [] as Array<{
       recurring_invoice_id: string
       vendor?: string
@@ -544,7 +545,7 @@ export async function GET(request: Request) {
               client: recurringInvoice.vendor?.name ?? 'Unknown',
               link: `${getAppUrl()}/invoices/${fullInvoice.id}`,
               what_to_do:
-                'The customer HAS this invoice. Do not email it again. Open it and use Mark as Sent.',
+                'The customer HAS this invoice. Do not email it again. Open it and use Mark as Sent: the app finds the email it sent in the log and records the delivery, so reminders still work.',
             }
           )
         }
@@ -615,14 +616,48 @@ export async function GET(request: Request) {
         }
 
       } catch (error) {
-        // Always release the idempotency claim on failure so the next cron run
-        // can retry. Previously, partial successes (invoice created but schedule
-        // not advanced) would seal the claim as processed_with_error, wedging the
-        // schedule permanently. Releasing allows the next run to retry both the
-        // invoice creation (which will get a new idempotency key for the same
-        // next_invoice_date since the schedule wasn't advanced) and the schedule
-        // advancement.
-        if (claimHeld) {
+        // Once an invoice has been raised for this date the claim must be kept, or the next run
+        // raises a second invoice for the same date (the schedule may not have moved on). It is
+        // sealed as processed-with-error and the owner is told exactly what to put right. Only a
+        // failure before any invoice existed releases the claim so the next run can try again.
+        if (claimHeld && createdInvoiceId) {
+          try {
+            await persistIdempotencyResponse(
+              supabase,
+              claimKey,
+              claimHash,
+              {
+                state: 'processed_with_error',
+                recurring_invoice_id: recurringInvoice.id,
+                invoice_id: createdInvoiceId,
+                invoice_number: createdInvoiceNumber,
+                error: error instanceof Error ? error.message : 'Unknown error'
+              },
+              24 * 90
+            )
+          } catch (persistError) {
+            console.error(
+              `[Cron] Failed sealing recurring invoice idempotency claim ${recurringInvoice.id}:`,
+              persistError
+            )
+          } finally {
+            claimHeld = false
+          }
+          await reportCronFailure(
+            'recurring-invoices',
+            new Error(
+              `Invoice ${createdInvoiceNumber ?? createdInvoiceId} was raised for a recurring schedule, then processing stopped: ${error instanceof Error ? error.message : 'Unknown error'}`
+            ),
+            {
+              invoice: createdInvoiceNumber ?? createdInvoiceId,
+              client: recurringInvoice.vendor?.name ?? 'Unknown',
+              link: `${getAppUrl()}/invoices/${createdInvoiceId}`,
+              schedule: `${getAppUrl()}/invoices/recurring/${recurringInvoice.id}`,
+              what_to_do:
+                `The invoice exists. Check it has been sent, and check the schedule's next invoice date has moved on from ${scheduledInvoiceDate}; if it has not, edit the schedule and set it. The schedule will not raise another invoice for ${scheduledInvoiceDate}.`,
+            }
+          )
+        } else if (claimHeld) {
           try {
             await releaseIdempotencyClaim(supabase, claimKey, claimHash)
           } catch (releaseError) {
@@ -636,7 +671,12 @@ export async function GET(request: Request) {
         }
 
         console.error(`[Cron] Error processing recurring invoice ${recurringInvoice.id}:`, error)
-        results.failed++
+        if (createdInvoiceId) {
+          // Already alerted above, and not retried: counted apart from the retryable failures.
+          results.raised_with_error++
+        } else {
+          results.failed++
+        }
         results.errors.push({
           recurring_invoice_id: recurringInvoice.id,
           vendor: recurringInvoice.vendor?.name,

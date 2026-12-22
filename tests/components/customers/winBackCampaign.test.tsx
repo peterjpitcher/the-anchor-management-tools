@@ -34,7 +34,8 @@ describe('win-back campaign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('42 customers')).toBeInTheDocument()
-    expect(send).toBeEnabled()
+    // The count shows a render before Send enables, so wait for Send itself (it failed CI under load).
+    await waitFor(() => expect(send).toBeEnabled())
     expect(send).toHaveClass('bg-danger')
 
     fireEvent.change(screen.getByLabelText(/SMS message/), { target: { value: 'A different message' } })

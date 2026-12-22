@@ -18,7 +18,6 @@ vi.mock('@/lib/money-alerts', () => ({
   formatPounds: (amount: number | null | undefined) => (typeof amount === 'number' ? `£${amount.toFixed(2)}` : 'an unknown amount'),
 }))
 vi.mock('@/lib/twilio', () => ({ sendSMS: vi.fn() }))
-vi.mock('@/lib/parking/sms-safety', () => ({ resolveParkingSmsEligibility: vi.fn() }))
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -33,7 +32,6 @@ vi.mock('@/lib/notifications/notify', () => ({
 
 import { capturePayPalPayment, getPayPalOrder } from '@/lib/paypal'
 import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
-import { resolveParkingSmsEligibility } from '@/lib/parking/sms-safety'
 import { sendEmail } from '@/lib/email/emailService'
 import {
   captureParkingPayment,
@@ -100,7 +98,6 @@ const order = { status: 'APPROVED', purchase_units: [{ custom_id: BOOKING_ID, am
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(resolveParkingSmsEligibility).mockResolvedValue({ allowed: true } as never)
   vi.mocked(sendEmail).mockResolvedValue({ success: true } as never)
   vi.mocked(getPayPalOrder).mockResolvedValue(order as never)
 })

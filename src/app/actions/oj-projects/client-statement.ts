@@ -395,6 +395,28 @@ async function resolveStatementRecipient(
   return { to, cc }
 }
 
+/**
+ * Who an emailed statement would go to (To and copies), read-only. The Email
+ * Statement button shows this in its confirmation before anything is sent.
+ */
+export async function getStatementRecipients(
+  vendorId: string
+): Promise<{ to?: string | null; cc?: string[]; error?: string }> {
+  const hasPermission = await checkUserPermission('oj_projects', 'view')
+  if (!hasPermission) return { error: 'You do not have permission to view statements' }
+
+  const supabase = await createClient()
+  const { data: vendor, error } = await supabase
+    .from('invoice_vendors')
+    .select('email')
+    .eq('id', vendorId)
+    .maybeSingle()
+  if (error) return { error: error.message }
+  if (!vendor) return { error: 'Client not found' }
+
+  return resolveStatementRecipient(supabase, vendorId, vendor.email ?? null)
+}
+
 export async function sendStatementEmail(
   vendorId: string,
   dateFrom: string,

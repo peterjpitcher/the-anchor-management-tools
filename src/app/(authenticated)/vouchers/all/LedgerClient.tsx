@@ -517,7 +517,7 @@ export function LedgerClient({ initialFilters, initialResult, types, batches }: 
               {result.rows.map((row) => (
                 <TableRow
                   key={row.voucher.id}
-                  onClick={() => router.push(`/vouchers/${row.voucher.voucherNumber}`)}
+                  href={`/vouchers/${row.voucher.voucherNumber}`}
                 >
                   <TableCell>
                     <div onClick={(event) => event.stopPropagation()}>
@@ -528,7 +528,7 @@ export function LedgerClient({ initialFilters, initialResult, types, batches }: 
                       />
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell rowLink>
                     <span className="font-mono font-medium text-text">
                       {row.voucher.voucherNumber}
                     </span>

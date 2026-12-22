@@ -34,7 +34,13 @@ import {
   validateEventImageFile,
   type ImageDimensions,
 } from './eventImageUploadClient'
-import { ArtworkBrandingModal } from './ArtworkBrandingModal'
+import dynamic from 'next/dynamic'
+
+// The branding editor is heavy and only opens from a tile, so its code loads on first open.
+const ArtworkBrandingModal = dynamic(
+  () => import('./ArtworkBrandingModal').then((mod) => mod.ArtworkBrandingModal),
+  { ssr: false },
+)
 
 /** At most two uploads in flight, so five large files queue rather than compete. */
 const MAX_CONCURRENT_UPLOADS = 2
@@ -349,7 +355,6 @@ export function EventImagePanel({ eventId, ref, onQueueChange, onSquareChange }:
       )}
 
       <VariantPromptBox />
-
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {EVENT_IMAGE_VARIANT_ORDER.map((variant) => {

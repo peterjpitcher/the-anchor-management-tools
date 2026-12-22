@@ -1,13 +1,13 @@
 import { createClient } from '@/lib/supabase/server'
 import { getWeeklyDataAction } from '@/app/actions/cashing-up'
-import { getTodayIsoDate } from '@/lib/dateUtils'
+import { getTodayIsoDate, isValidIsoDate } from '@/lib/dateUtils'
+import { getDefaultSiteId } from '@/lib/cashing-up/default-site'
 import { WeeklyClient } from './_components/WeeklyClient'
 
 export default async function WeeklyCashupPage({ searchParams }: { searchParams: Promise<{ week?: string }> }) {
   const { week: paramWeek } = await searchParams
   const supabase = await createClient()
-  const { data: site } = await supabase.from('sites').select('id').limit(1).single()
-  const siteId = site?.id
+  const siteId = await getDefaultSiteId(supabase)
 
   // Default to this week's Monday
   const todayIso = getTodayIsoDate()
@@ -17,7 +17,7 @@ export default async function WeeklyCashupPage({ searchParams }: { searchParams:
   todayDate.setDate(diffToMon)
   const defaultWeek = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`
 
-  const weekStart = paramWeek || defaultWeek
+  const weekStart = paramWeek && isValidIsoDate(paramWeek) ? paramWeek : defaultWeek
 
   let weeklyData: unknown[] = []
   let loadError: string | undefined

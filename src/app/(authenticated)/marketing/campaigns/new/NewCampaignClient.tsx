@@ -274,20 +274,17 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                 hint="For staff only. Nobody outside sees this."
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                fullWidth
               />
               <Input
                 label="Subject line"
                 value={subject}
                 onChange={(event) => setSubject(event.target.value)}
-                fullWidth
               />
               <Input
                 label="Preheader"
                 hint="The preview line after the subject. Around 85 characters reads best."
                 value={preheader}
                 onChange={(event) => setPreheader(event.target.value)}
-                fullWidth
               />
             </div>
           </CardBody>
@@ -332,7 +329,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
                   rows={14}
                   className="font-mono text-xs"
                   spellCheck={false}
-                  fullWidth
                 />
               </Field>
 
@@ -476,7 +472,6 @@ export function NewCampaignClient({ tags, canSend }: NewCampaignClientProps) {
               label="Send at"
               value={scheduledLocal}
               onChange={(event) => setScheduledLocal(event.target.value)}
-              fullWidth
             />
           </CardBody>
         </Card>

@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ auth: { getUser: async () => ({ data: { user: mocks.sessionUser } }) } }),
 }))
 
-import { getPortalWorker, getPortalWorkerName } from '@/lib/portal/worker'
+import { getPortalWorker, getPortalWorkerName, lookupPortalWorker } from '@/lib/portal/worker'
 import { getPortalWorker as getPortalWorkerFromSigning } from '@/lib/signing/portal'
 
 let db: FakeDb
@@ -70,5 +70,31 @@ describe('the shared portal worker', () => {
     expect(await getPortalWorkerName('emp-new')).toBe('Sam')
     expect(await getPortalWorkerName('emp-going')).toBeNull()
     expect(await getPortalWorkerName('emp-nobody')).toBeNull()
+  })
+
+  it('says why there is no worker: signed out, not linked, or past the last working day', async () => {
+    const today = getTodayIsoDate()
+    db = createFakeDb({
+      employees: [
+        { id: 'f', employee_id: 'emp-past', auth_user_id: 'user-past', status: 'Started Separation', employment_end_date: shiftIsoDate(today, -1) },
+      ],
+    })
+    mocks.client = db.client
+    mocks.sessionUser = null
+    expect(await lookupPortalWorker()).toEqual({ kind: 'signed_out' })
+    mocks.sessionUser = { id: 'user-nobody' }
+    expect(await lookupPortalWorker()).toEqual({ kind: 'unlinked' })
+    mocks.sessionUser = { id: 'user-past' }
+    const closed = await lookupPortalWorker()
+    expect(closed.kind).toBe('closed')
+    expect(closed.kind === 'closed' && closed.message).toMatch(/staff portal is now closed to you/)
+  })
+
+  it('gives the employee record with the worker, and can turn new starters away', async () => {
+    const found = await lookupPortalWorker()
+    expect(found).toMatchObject({ kind: 'worker', worker: { userId: 'user-me', employeeId: 'emp-me' }, employee: { status: 'Active' } })
+    mocks.sessionUser = { id: 'user-new' }
+    expect(await getPortalWorker({ excludeOnboarding: true })).toBeNull()
+    expect(await getPortalWorker()).toEqual({ userId: 'user-new', employeeId: 'emp-new' })
   })
 })
