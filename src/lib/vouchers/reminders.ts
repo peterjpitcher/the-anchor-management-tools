@@ -14,6 +14,13 @@
 // the same attempt falls back to SMS rather than failing. A row with neither
 // channel is marked 'skipped' with a reason.
 //
+// Promotional reminders (Email 2027 brief, A03): a voucher issued by a return-visit
+// marketing email is reminded as marketing. Beyond the opt-out and do-not-contact checks it
+// obeys MARKETING_SEND_ENABLED, the marketing sending setting and the marketing sender
+// config (held reminders are skipped, never queued for a later flush), and goes through
+// Resend from the marketing sender with the one-click List-Unsubscribe headers and a visible
+// unsubscribe line. Purchased and won vouchers keep their service reminder unchanged.
+//
 // The DB owns the outbox: voucher_reminders_claim_due atomically claims due
 // pending rows (one per customer per London day, attempts bumped, others
 // deferred) and this module sends each one, then records the outcome via
@@ -24,6 +31,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { sendSMS } from '@/lib/twilio'
 import { sendEmail } from '@/lib/email/emailService'
+import { getOrCreateUnsubscribeUrl } from '@/lib/email/unsubscribe'
+import { getMarketingConfig, isMarketingHardDisabled } from '@/lib/email/marketing/config'
 import { getSmartFirstName } from '@/lib/sms/name-utils'
 import { countSmsSeptets, normaliseToGsm7, GSM7_SINGLE_SEGMENT_LIMIT } from '@/lib/sms/gsm7'
 import { formatDateInLondon } from '@/lib/dateUtils'
@@ -136,6 +145,12 @@ interface ReminderCopyInput {
    * email, so the reminder repeats the number, and "won at" (an internal label) is left out.
    */
   digitalVoucherNumber?: string | null
+  /**
+   * Set for a promotional reminder (a voucher from a return-visit email). The email then
+   * carries a visible unsubscribe line in both parts, as every campaign email does, alongside
+   * the List-Unsubscribe headers `sendEmail` adds from the same URL.
+   */
+  unsubscribeUrl?: string | null
 }
 
 export interface VoucherReminderEmailCopy {
@@ -266,14 +281,26 @@ export function buildVoucherReminderEmail(input: ReminderCopyInput): VoucherRemi
   const bodyLines = [`Hi ${firstName},`, opening, `${deadline} ${howToUse}`]
   if (digitalNumber) bodyLines.push(`Your voucher number is ${digitalNumber}.`)
 
+  const unsubscribeUrl = input.unsubscribeUrl?.trim() || null
+  // Unsubscribing stops marketing email only. The voucher itself stays valid until it expires.
+  const unsubscribeText = unsubscribeUrl
+    ? `You are getting this because you were sent this voucher by email. Unsubscribe from marketing emails: ${unsubscribeUrl} (your voucher stays valid).`
+    : null
+
   return {
     subject,
-    text: [...bodyLines, guestContactTextLine(), 'See you soon,', GUEST_EMAIL_SIGN_OFF].join('\n\n'),
+    text: [...bodyLines, guestContactTextLine(), 'See you soon,', GUEST_EMAIL_SIGN_OFF, ...(unsubscribeText ? [unsubscribeText] : [])].join('\n\n'),
     html: [
       `<div style="font-family:Arial,sans-serif;line-height:1.5;color:${GUEST.text}">`,
       ...bodyLines.map((line) => `<p>${escapeHtml(line)}</p>`),
       guestContactHtmlBlock(),
       `<p style="margin:16px 0 0">See you soon,<br/>${escapeHtml(GUEST_EMAIL_SIGN_OFF)}</p>`,
+      ...(unsubscribeUrl
+        ? [
+            `<p style="margin:24px 0 0;font-size:12px">You are getting this because you were sent this voucher by email. ` +
+              `<a href="${escapeHtml(unsubscribeUrl)}">Unsubscribe from marketing emails</a> (your voucher stays valid).</p>`
+          ]
+        : []),
       '</div>'
     ].join('')
   }
@@ -657,6 +684,53 @@ async function sendReminderSms(
   return null
 }
 
+/**
+ * Whether promotional reminders may go out on this run, and as whom.
+ *
+ * A reminder for a voucher that a return-visit EMAIL issued is marketing (Email 2027 brief,
+ * A03), so it obeys the same switches as the campaign sender: `MARKETING_SEND_ENABLED=false`,
+ * the marketing sending setting a manager turns off in the app, and the marketing sender
+ * configuration (Resend, the marketing From address). A purchased or won voucher's reminder is
+ * a service message and is not affected by any of these.
+ *
+ * Fails closed: a setting that cannot be read holds promotional reminders, never sends them.
+ */
+type PromotionalGate =
+  | { ok: true; from: string; replyTo: string | undefined }
+  | { ok: false; reason: string }
+
+async function loadPromotionalGate(supabase: AdminClient): Promise<PromotionalGate> {
+  if (isMarketingHardDisabled()) {
+    return { ok: false, reason: 'marketing email is switched off (MARKETING_SEND_ENABLED=false)' }
+  }
+
+  const config = getMarketingConfig()
+  if (!config.ok) {
+    return { ok: false, reason: `marketing email is not configured (missing ${config.missing.join(', ')})` }
+  }
+
+  const { data, error } = await supabase
+    .from('marketing_settings')
+    .select('sends_enabled')
+    .limit(1)
+    .maybeSingle()
+  if (error) {
+    return { ok: false, reason: `the marketing sending setting could not be read: ${error.message}` }
+  }
+  if ((data as { sends_enabled?: boolean } | null)?.sends_enabled !== true) {
+    return { ok: false, reason: 'marketing sending is paused in the marketing settings' }
+  }
+
+  return { ok: true, from: config.from, replyTo: config.replyTo }
+}
+
+/** What a promotional reminder needs beyond a service one: the marketing sender and opt-out. */
+interface PromotionalSend {
+  from: string
+  replyTo: string | undefined
+  unsubscribeUrl: string
+}
+
 async function sendOneReminder(
   supabase: AdminClient,
   row: ClaimedVoucherReminder,
@@ -664,7 +738,8 @@ async function sendOneReminder(
   londonToday: string,
   expiryDate: string,
   requiresBooking: boolean,
-  digital: boolean
+  digital: boolean,
+  promotional: PromotionalSend | null = null
 ): Promise<VoucherReminderChannel | null> {
   const copyInput: ReminderCopyInput = {
     kind: toCopyKind(row.reminder_kind),
@@ -674,13 +749,15 @@ async function sendOneReminder(
     expiryDate,
     londonToday,
     requiresBooking,
-    digitalVoucherNumber: digital ? row.voucher_number : null
+    digitalVoucherNumber: digital ? row.voucher_number : null,
+    unsubscribeUrl: promotional?.unsubscribeUrl ?? null
   }
   const metadata = {
     template_key: TEMPLATE_KEY,
     voucher_id: row.voucher_id,
     voucher_number: row.voucher_number,
-    reminder_kind: row.reminder_kind
+    reminder_kind: row.reminder_kind,
+    promotional: promotional !== null
   }
 
   if (target.channel === 'email') {
@@ -692,7 +769,20 @@ async function sendOneReminder(
       text: copy.text,
       commType: TEMPLATE_KEY,
       customerId: row.customer_id,
-      metadata
+      metadata,
+      // A promotional reminder goes exactly as a campaign email does: through Resend, from the
+      // marketing sender, refusing an address whose suppression state cannot be read, with the
+      // one-click List-Unsubscribe headers and a stable key so a retry cannot send twice.
+      ...(promotional
+        ? {
+            provider: 'resend' as const,
+            from: promotional.from,
+            replyTo: promotional.replyTo,
+            suppressionMode: 'fail_closed' as const,
+            unsubscribeUrl: promotional.unsubscribeUrl,
+            idempotencyKey: `voucher_reminder:${row.reminder_id}`
+          }
+        : {})
     })
 
     if (result.success) {
@@ -779,6 +869,10 @@ export async function sendDueVoucherReminders(params: {
       supabase,
       rows.filter((row) => digitalVoucherIds.has(row.voucher_id))
     )
+    // Read once per batch, and only when a promotional reminder is in it.
+    const promotionalGate = rows.some((row) => digitalVoucherIds.has(row.voucher_id))
+      ? await loadPromotionalGate(supabase)
+      : null
 
     for (const row of rows) {
       try {
@@ -799,6 +893,17 @@ export async function sendDueVoucherReminders(params: {
           continue
         }
 
+        // A promotional reminder held by a marketing switch is skipped, not queued: turning
+        // marketing back on must not flush a backlog of stale reminders. The voucher itself is
+        // untouched and stays valid until it expires.
+        if (digital && promotionalGate && !promotionalGate.ok) {
+          await markReminderOutcome(supabase, row.reminder_id, 'skipped', {
+            errorText: `promotional reminder held: ${promotionalGate.reason}`
+          })
+          totals.skipped += 1
+          continue
+        }
+
         const target = resolveChannel(row, emailBlocked, suppressedEmails, digital)
         if (target.channel === null) {
           await markReminderOutcome(supabase, row.reminder_id, 'skipped', {
@@ -806,6 +911,22 @@ export async function sendDueVoucherReminders(params: {
           })
           totals.skipped += 1
           continue
+        }
+
+        let promotional: PromotionalSend | null = null
+        if (digital && promotionalGate?.ok && row.customer_id) {
+          const unsubscribeUrl = await getOrCreateUnsubscribeUrl(supabase, row.customer_id)
+          if (!unsubscribeUrl) {
+            // No working opt-out, no marketing email. Failed rather than skipped so a passing
+            // token-table fault gets the remaining attempts.
+            await markReminderOutcome(supabase, row.reminder_id, 'failed', {
+              errorText: 'no unsubscribe link could be issued for this guest',
+              channel: 'email'
+            })
+            totals.failed += 1
+            continue
+          }
+          promotional = { from: promotionalGate.from, replyTo: promotionalGate.replyTo, unsubscribeUrl }
         }
 
         const sentVia = await sendOneReminder(
@@ -817,7 +938,8 @@ export async function sendDueVoucherReminders(params: {
           typeof row.requires_booking === 'boolean'
             ? row.requires_booking
             : bookingRequirements.get(row.voucher_id) ?? true,
-          digital
+          digital,
+          promotional
         )
 
         if (sentVia === 'email') {

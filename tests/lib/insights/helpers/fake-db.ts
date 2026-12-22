@@ -190,7 +190,10 @@ export class FakeQuery implements PromiseLike<{ data: unknown; error: { message:
   private resolve(): { data: unknown; error: { message: string; code?: string } | null; count: number | null } {
     this.db.calls.push({ table: this.table, kind: 'select' })
     const failure = this.db.failures.get(this.table)
-    if (failure) return { data: null, error: { message: failure }, count: null }
+    if (failure) {
+      const code = this.db.failureCodes.get(this.table)
+      return { data: null, error: code ? { message: failure, code } : { message: failure }, count: null }
+    }
     let rows = (this.db.tables[this.table] ?? []).filter((row) => this.predicates.every((predicate) => predicate(row)))
     for (const sort of [...this.sorts].reverse()) {
       rows = [...rows].sort((a, b) => {
@@ -287,6 +290,7 @@ const BUILT_IN_RPCS: Record<string, (db: FakeDb, args: Record<string, unknown>) 
 export class FakeDb {
   tables: Record<string, Row[]> = {}
   failures = new Map<string, string>()
+  failureCodes = new Map<string, string>()
   rpcHandlers: Record<string, (args: Record<string, unknown>) => unknown> = {}
   calls: FakeCall[] = []
 
@@ -295,8 +299,9 @@ export class FakeDb {
   }
 
   /** Make every read of `table` return a PostgREST-style error. */
-  fail(table: string, message = 'Fixture failure'): this {
+  fail(table: string, message = 'Fixture failure', code?: string): this {
     this.failures.set(table, message)
+    if (code) this.failureCodes.set(table, code)
     return this
   }
 

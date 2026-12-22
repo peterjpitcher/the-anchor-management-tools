@@ -6,7 +6,7 @@
  * either way and there is no window in which booking-only holders are told to turn up.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const createAdminClient = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient }))
@@ -16,6 +16,9 @@ vi.mock('@/lib/email/emailService', () => ({ sendEmail }))
 
 const sendSMS = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/twilio', () => ({ sendSMS }))
+
+const getOrCreateUnsubscribeUrl = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/email/unsubscribe', () => ({ getOrCreateUnsubscribeUrl }))
 
 type ClaimRow = Record<string, unknown>
 
@@ -28,6 +31,9 @@ function buildClient(options: {
   optedOutCustomerIds?: string[]
   doNotContactEmails?: string[]
   objectionLookupError?: 'customers' | 'do_not_contact'
+  /** The marketing sending setting. Defaults to on. */
+  sendsEnabled?: boolean
+  settingsLookupError?: boolean
 }) {
   const voucherSelectIn = vi.fn().mockResolvedValue(
     options.voucherLookupError
@@ -80,6 +86,19 @@ function buildClient(options: {
                 options.objectionLookupError === 'do_not_contact'
                   ? { data: null, error: { message: 'boom' } }
                   : { data: (options.doNotContactEmails ?? []).map((email) => ({ email_normalised: email })), error: null }
+              ),
+            }),
+          }),
+        }
+      }
+      if (table === 'marketing_settings') {
+        return {
+          select: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue(
+                options.settingsLookupError
+                  ? { data: null, error: { message: 'boom' } }
+                  : { data: { sends_enabled: options.sendsEnabled ?? true }, error: null }
               ),
             }),
           }),
@@ -147,6 +166,15 @@ describe('voucher reminder booking requirement', () => {
     vi.clearAllMocks()
     sendEmail.mockResolvedValue({ success: true, messageId: 'msg-1' })
     sendSMS.mockResolvedValue({ success: true, sid: 'sid-1' })
+    getOrCreateUnsubscribeUrl.mockResolvedValue('https://management.example.test/unsubscribe/synthetic-token')
+    vi.stubEnv('MARKETING_SEND_ENABLED', '')
+    vi.stubEnv('MARKETING_EMAIL_FROM_ADDRESS', 'The Anchor <news@example.test>')
+    vi.stubEnv('MARKETING_EMAIL_REPLY_TO', 'hello@example.test')
+    vi.stubEnv('RESEND_API_KEY', 'synthetic-key')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
   })
 
   it('uses the flag the claim query returns, and asks for nothing more', async () => {
@@ -309,5 +337,113 @@ describe('voucher reminder booking requirement', () => {
 
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect(totals.sentEmail).toBe(1)
+  })
+
+  // Email 2027 brief, A03: a reminder for a voucher a return-visit email issued is marketing, so
+  // it gets the same switches, sender, suppression handling and opt-out as a campaign email.
+  describe('promotional reminders (A03)', () => {
+    function digitalRow() {
+      return claimRow({ requires_booking: true, voucher_number: 'AN-2612-0007' })
+    }
+
+    it('sends through the marketing sender with the one-click unsubscribe header and a body link', async () => {
+      buildClient({ claimed: [digitalRow()], digitalVoucherIds: ['voucher-1'] })
+
+      const totals = await run()
+
+      expect(totals.sentEmail).toBe(1)
+      const options = sendEmail.mock.calls[0][0]
+      expect(options).toMatchObject({
+        provider: 'resend',
+        from: 'The Anchor <news@example.test>',
+        replyTo: 'hello@example.test',
+        suppressionMode: 'fail_closed',
+        unsubscribeUrl: 'https://management.example.test/unsubscribe/synthetic-token',
+        idempotencyKey: 'voucher_reminder:reminder-1',
+      })
+      expect(options.text).toContain('Unsubscribe from marketing emails: https://management.example.test/unsubscribe/synthetic-token')
+      expect(options.html).toContain('href="https://management.example.test/unsubscribe/synthetic-token"')
+      expect(getOrCreateUnsubscribeUrl).toHaveBeenCalledWith(expect.anything(), 'customer-1')
+    })
+
+    it('keeps a purchased or won voucher reminder as a service message: no marketing sender, no unsubscribe', async () => {
+      buildClient({ claimed: [claimRow({ requires_booking: true })] })
+
+      await run()
+
+      const options = sendEmail.mock.calls[0][0]
+      expect(options.unsubscribeUrl).toBeUndefined()
+      expect(options.provider).toBeUndefined()
+      expect(options.from).toBeUndefined()
+      expect(String(options.text)).not.toContain('Unsubscribe')
+      expect(getOrCreateUnsubscribeUrl).not.toHaveBeenCalled()
+    })
+
+    it('holds (skips) it when marketing sending is paused in the app, and sends the service one', async () => {
+      buildClient({
+        claimed: [digitalRow(), claimRow({ reminder_id: 'reminder-2', voucher_id: 'voucher-2', customer_id: 'customer-2', email: 'alex@example.test', requires_booking: true })],
+        digitalVoucherIds: ['voucher-1'],
+        sendsEnabled: false,
+      })
+
+      const totals = await run()
+
+      expect(totals).toMatchObject({ skipped: 1, sentEmail: 1 })
+      expect(sendEmail).toHaveBeenCalledTimes(1)
+      expect(sendEmail.mock.calls[0][0].to).toBe('alex@example.test')
+    })
+
+    it('holds it when MARKETING_SEND_ENABLED=false', async () => {
+      vi.stubEnv('MARKETING_SEND_ENABLED', 'false')
+      buildClient({ claimed: [digitalRow()], digitalVoucherIds: ['voucher-1'] })
+
+      const totals = await run()
+
+      expect(totals.skipped).toBe(1)
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('holds it when the marketing sender is not configured', async () => {
+      vi.stubEnv('MARKETING_EMAIL_FROM_ADDRESS', '')
+      buildClient({ claimed: [digitalRow()], digitalVoucherIds: ['voucher-1'] })
+
+      const totals = await run()
+
+      expect(totals.skipped).toBe(1)
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when the marketing setting cannot be read', async () => {
+      buildClient({ claimed: [digitalRow()], digitalVoucherIds: ['voucher-1'], settingsLookupError: true })
+
+      const totals = await run()
+
+      expect(totals.skipped).toBe(1)
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('sends no marketing email when no unsubscribe link can be issued', async () => {
+      getOrCreateUnsubscribeUrl.mockResolvedValue(null)
+      buildClient({ claimed: [digitalRow()], digitalVoucherIds: ['voucher-1'] })
+
+      const totals = await run()
+
+      expect(totals.failed).toBe(1)
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('stop-04: after a do-not-contact (NOEVENTS-style) objection no promotional reminder goes, and nothing is sent by text', async () => {
+      buildClient({
+        claimed: [digitalRow()],
+        digitalVoucherIds: ['voucher-1'],
+        doNotContactEmails: ['sam@example.com'],
+      })
+
+      const totals = await run()
+
+      expect(totals).toMatchObject({ sentEmail: 0, sentSms: 0, skipped: 1 })
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(sendSMS).not.toHaveBeenCalled()
+    })
   })
 })

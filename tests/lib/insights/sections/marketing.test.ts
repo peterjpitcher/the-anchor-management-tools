@@ -300,7 +300,7 @@ describe('marketing section', () => {
       clicked: 5,
       unsubscribed: 1,
       rates: { bounceRate: 0.025, clickRate: 0.0625, unsubscribeRate: 0.0125 },
-      engagement: { clicks: 5, uniqueClickers: 5, filteredClicks: 0, conversions: { bookings: 0, enquiries: 0, total: 0 }, conversionValue: null },
+      engagement: { clicks: 5, uniqueClickers: 5, filteredClicks: 0, conversions: { bookings: 0, activeBookings: 0, bookedCovers: 0, enquiries: 0, unclassified: 0, unavailable: [] }, conversionValue: null },
     })
   })
 

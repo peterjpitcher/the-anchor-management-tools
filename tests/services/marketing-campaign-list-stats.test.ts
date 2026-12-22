@@ -137,7 +137,8 @@ describe('getCampaignListStats', () => {
     for (const id of [A, B, C, DRAFT]) {
       const single = await getCampaignStats(id)
       const { conversions: _conversions, conversionValue: _conversionValue, ...engagement } = single.engagement
-      expect(batch[id]).toEqual({ ...single, engagement })
+      const { outcome: _outcome, ...rest } = single
+      expect(batch[id]).toEqual({ ...rest, engagement })
     }
 
     // Spot-check that the fixture exercises what it is meant to.

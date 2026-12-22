@@ -59,6 +59,7 @@ import {
 } from '../_shared/marketing-ui'
 import { marketingLayout } from '../_shared/nav'
 import { suggestSubscriberType } from '@/lib/email/marketing/subscriber-type'
+import { formatBookingCount, formatEnquiryCount } from '@/lib/email/marketing/conversion-ledger'
 import { parseTagList, tagsError } from './contact-email'
 import { TagsField } from './TagsField'
 
@@ -888,13 +889,13 @@ function ContactDetailPanel({
                     ? `${engagement.data.clicks}, last ${formatDateTimeInLondon(engagement.data.lastClickedAt)}`
                     : String(engagement.data.clicks),
                 },
-                { key: 'bookings', label: 'Bookings', value: String(engagement.data.conversions.bookings) },
+                { key: 'bookings', label: 'Bookings', value: formatBookingCount(engagement.data.conversions) },
                 {
                   key: 'enquiries',
                   label: 'Enquiries',
                   value: engagement.data.lastConversionAt
-                    ? `${engagement.data.conversions.enquiries}, last ${formatDateTimeInLondon(engagement.data.lastConversionAt)}`
-                    : String(engagement.data.conversions.enquiries),
+                    ? `${formatEnquiryCount(engagement.data.conversions.enquiries)}, last result ${formatDateTimeInLondon(engagement.data.lastConversionAt)}`
+                    : formatEnquiryCount(engagement.data.conversions.enquiries),
                 },
               ]}
             />

@@ -2,10 +2,10 @@ import { createHash } from 'crypto'
 
 import {
   fetchClicksByRecipientIds,
-  fetchConversionsByRecipientIds,
-  fetchEnquiryConversionsByRecipientIds,
+  fetchRecipientConversionReport,
   summariseClicksByRecipient,
 } from '@/lib/email/marketing/attribution'
+import { EMPTY_CONVERSION_REPORT, toCampaignConversions } from '@/lib/email/marketing/conversion-ledger'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { ConsentService } from '@/services/consent'
 import {
@@ -283,8 +283,9 @@ export async function listClusters(): Promise<MarketingClusterCount[]> {
  *     status forwards and a delivered-then-clicked message would otherwise vanish from the
  *     delivered count.
  *   - `clicks` counts click rows, bots removed, so one person clicking three links gives three.
- *   - `conversions` counts analytics events carrying one of this contact's recipient ids in
- *     `utm_content`, which is bookings rather than people.
+ *   - `conversions` counts distinct bookings and enquiries credited to one of this contact's
+ *     recipient ids, typed and deduplicated by the conversion ledger, which is bookings rather
+ *     than people.
  *
  * Opens are left out deliberately. Apple Mail and Gmail prefetch tracking pixels, so an open
  * is a weak signal at the best of times and a badly misleading one when it is the headline
@@ -303,7 +304,7 @@ export async function getContactEngagement(contactId: string): Promise<BusinessC
     bounced: 0,
     clicks: 0,
     lastClickedAt: null,
-    conversions: { bookings: 0, enquiries: 0, total: 0 },
+    conversions: toCampaignConversions(EMPTY_CONVERSION_REPORT),
     lastConversionAt: null,
   }
 
@@ -342,19 +343,11 @@ export async function getContactEngagement(contactId: string): Promise<BusinessC
     }
   }
 
-  // Bookings and enquiries live in different tables and are counted separately, because a
-  // business that asked about Christmas has not booked anything yet and should not read as
-  // though it has.
-  const [bookings, enquiries] = await Promise.all([
-    fetchConversionsByRecipientIds(supabase, recipientIds),
-    fetchEnquiryConversionsByRecipientIds(supabase, recipientIds),
-  ])
-
-  const lastConversionAt =
-    [bookings.lastAt, enquiries.lastAt]
-      .filter((value): value is string => value != null)
-      .sort()
-      .pop() ?? null
+  // Bookings and enquiries are typed and counted separately by the conversion ledger, because
+  // a business that asked about Christmas has not booked anything yet and should not read as
+  // though it has, and a table booking written to both stores is still one booking.
+  const report = await fetchRecipientConversionReport(supabase, recipientIds)
+  const lastConversionAt = report.lastAt
 
   return {
     contactId,
@@ -363,11 +356,7 @@ export async function getContactEngagement(contactId: string): Promise<BusinessC
     bounced,
     clicks,
     lastClickedAt,
-    conversions: {
-      bookings: bookings.count,
-      enquiries: enquiries.count,
-      total: bookings.count + enquiries.count,
-    },
+    conversions: toCampaignConversions(report),
     lastConversionAt,
   }
 }
