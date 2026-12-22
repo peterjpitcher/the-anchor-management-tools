@@ -1,5 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
+import { alertMoneyNeedsAPerson } from '@/lib/money-alerts'
+import { parkingPaymentCaptureWasHeld, sendParkingConfirmationAfterHeldCapture } from '@/lib/parking/payments'
 
 /**
  * Parking payment handlers. Every PayPal webhook URL dispatches here.
@@ -16,7 +18,7 @@ function relatedOrderId(resource: any): string | null {
   return typeof orderId === 'string' && orderId.trim() ? orderId.trim() : null
 }
 
-type PaymentRowRef = { id: string; transaction_id: string | null; status: string; amount: unknown; currency: unknown }
+type PaymentRowRef = { id: string; transaction_id: string | null; status: string; amount: unknown; currency: unknown; metadata?: unknown }
 
 /** The booking's payment row for this event, by capture id first, then by order id. */
 async function findPaymentRowForEvent(
@@ -28,7 +30,7 @@ async function findPaymentRowForEvent(
   if (captureId) {
     const { data, error } = await supabase
       .from('parking_booking_payments')
-      .select('id, transaction_id, status, amount, currency')
+      .select('id, transaction_id, status, amount, currency, metadata')
       .eq('booking_id', bookingId)
       .eq('transaction_id', captureId)
       .limit(1)
@@ -39,7 +41,7 @@ async function findPaymentRowForEvent(
   if (orderId) {
     const { data, error } = await supabase
       .from('parking_booking_payments')
-      .select('id, transaction_id, status, amount, currency')
+      .select('id, transaction_id, status, amount, currency, metadata')
       .eq('booking_id', bookingId)
       .eq('paypal_order_id', orderId)
       .order('created_at', { ascending: false })
@@ -244,6 +246,19 @@ export async function handlePaymentCompleted(supabase: ReturnType<typeof createA
       if (!bookingUpdateRow) {
         throw new Error(`Parking booking missing during payment webhook update: ${bookingId}`)
       }
+
+      // PayPal released a capture it had held for review. The guest's own capture call was told
+      // "held", so nothing has confirmed the booking to them yet. Never throws back to PayPal.
+      if (updatedPayment && parkingPaymentCaptureWasHeld(expectedPayment.metadata)) {
+        try {
+          await sendParkingConfirmationAfterHeldCapture(bookingId, supabase)
+        } catch (notifyError) {
+          logger.error('Parking booking confirmed after a held capture, but the confirmation did not send', {
+            error: notifyError instanceof Error ? notifyError : new Error(String(notifyError)),
+            metadata: { bookingId, captureId },
+          })
+        }
+      }
     }
   } else {
     logger.warn('Skipping booking status update for refunded parking booking', {
@@ -283,6 +298,20 @@ export async function handlePaymentDenied(supabase: ReturnType<typeof createAdmi
   // Scoped to the denied order when the event names it, so a late denial for one order never
   // fails another order's pending row (a top-up made since).
   const orderId = relatedOrderId(resource)
+  // Whether the pending row is a capture PayPal was holding (the manager was told it was held),
+  // read before the update below replaces its metadata.
+  let heldQuery = supabase
+    .from('parking_booking_payments')
+    .select('id, metadata')
+    .eq('booking_id', bookingId)
+    .eq('status', 'pending')
+  if (orderId) heldQuery = heldQuery.eq('paypal_order_id', orderId)
+  const { data: pendingRows, error: pendingLookupError } = await heldQuery
+  if (pendingLookupError) {
+    throw new Error(`Failed to load pending parking payment for denied webhook: ${pendingLookupError.message}`)
+  }
+  const deniedWasHeld = ((pendingRows ?? []) as Array<{ metadata?: unknown }>).some((row) => parkingPaymentCaptureWasHeld(row.metadata))
+
   let denyQuery = supabase
     .from('parking_booking_payments')
     .update({
@@ -306,7 +335,7 @@ export async function handlePaymentDenied(supabase: ReturnType<typeof createAdmi
   if (!deniedPayment) {
     let existingQuery = supabase
       .from('parking_booking_payments')
-      .select('id, status')
+      .select('id, status, transaction_id, metadata')
       .eq('booking_id', bookingId)
     if (orderId) existingQuery = existingQuery.eq('paypal_order_id', orderId)
     const { data: existingPayment, error: existingPaymentLookupError } = await existingQuery
@@ -329,8 +358,24 @@ export async function handlePaymentDenied(supabase: ReturnType<typeof createAdmi
       throw new Error(`No parking payment found for denied webhook booking ${bookingId}`)
     }
 
+    const deniedCaptureId = typeof resource?.id === 'string' ? resource.id : null
     if (existingPayment.status === 'failed') {
       await markParkingBookingPaymentFailed(supabase, bookingId, event.id)
+    } else if (
+      existingPayment.status === 'paid' &&
+      parkingPaymentCaptureWasHeld(existingPayment.metadata) &&
+      (!deniedCaptureId || !existingPayment.transaction_id || existingPayment.transaction_id === deniedCaptureId)
+    ) {
+      // Recorded paid while PayPal was still holding the capture (before the BK-019 guard reached
+      // parking), and PayPal has now refused it: the pub was never paid.
+      await failPaidButHeldPayment(supabase, {
+        bookingId,
+        paymentId: existingPayment.id,
+        captureId: deniedCaptureId ?? existingPayment.transaction_id ?? null,
+        eventId: event.id,
+        reason,
+        metadata: existingPayment.metadata,
+      })
     } else if (existingPayment.status === 'paid' || existingPayment.status === 'refunded' || existingPayment.status === 'expired') {
       return
     } else {
@@ -338,6 +383,18 @@ export async function handlePaymentDenied(supabase: ReturnType<typeof createAdmi
     }
   } else {
     await markParkingBookingPaymentFailed(supabase, bookingId, event.id)
+    if (deniedWasHeld) {
+      // The manager was told this payment was held; tell them how it ended.
+      await alertMoneyNeedsAPerson(supabase, {
+        domain: 'parking',
+        bookingId,
+        kind: 'held_capture_denied',
+        title: 'PayPal refused a parking payment it had held for review',
+        summary: `PayPal has denied the parking payment it was holding (${reason}). No money was taken and the booking is not confirmed. Contact the customer if they still need the space.`,
+        context: { eventId: event.id, reason },
+        path: '/parking',
+      })
+    }
   }
 
   const { error: auditError } = await supabase
@@ -356,6 +413,43 @@ export async function handlePaymentDenied(supabase: ReturnType<typeof createAdmi
   if (auditError) {
     throw new Error(`Failed to write denied parking payment audit log: ${auditError.message}`)
   }
+}
+
+async function failPaidButHeldPayment(
+  supabase: ReturnType<typeof createAdminClient>,
+  input: { bookingId: string; paymentId: string; captureId: string | null; eventId: string; reason: string; metadata: unknown }
+) {
+  const base = input.metadata && typeof input.metadata === 'object' ? (input.metadata as Record<string, unknown>) : {}
+  const { error: paymentError } = await supabase
+    .from('parking_booking_payments')
+    .update({
+      status: 'failed',
+      metadata: { ...base, webhook_event_id: input.eventId, failure_reason: input.reason, denied_after_recorded_paid: true },
+    })
+    .eq('id', input.paymentId)
+    .eq('status', 'paid')
+  if (paymentError) {
+    throw new Error(`Failed to mark held parking payment failed: ${paymentError.message}`)
+  }
+
+  const { error: bookingError } = await supabase
+    .from('parking_bookings')
+    .update({ payment_status: 'failed' })
+    .eq('id', input.bookingId)
+    .eq('payment_status', 'paid')
+  if (bookingError) {
+    throw new Error(`Failed to mark parking booking payment failed: ${bookingError.message}`)
+  }
+
+  await alertMoneyNeedsAPerson(supabase, {
+    domain: 'parking',
+    bookingId: input.bookingId,
+    kind: 'paid_capture_denied',
+    title: 'A parking booking shown as paid was never paid',
+    summary: `PayPal has denied a parking payment (${input.reason}) that was held for review and had been recorded as paid. The payment is now marked failed. The booking may still show as confirmed: contact the customer to take payment, or cancel the booking.`,
+    context: { paymentId: input.paymentId, captureId: input.captureId, eventId: input.eventId, reason: input.reason },
+    path: '/parking',
+  })
 }
 
 async function markParkingBookingPaymentFailed(

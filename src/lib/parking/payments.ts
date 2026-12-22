@@ -1,5 +1,13 @@
-import { PAYPAL_DEFAULT_CURRENCY, createSimplePayPalOrder, capturePayPalPayment, getPayPalOrder } from '@/lib/paypal'
-import { insertParkingPayment, getPendingParkingPayment, updateParkingBooking, logParkingNotification } from './repository'
+import {
+  PAYPAL_DEFAULT_CURRENCY,
+  createSimplePayPalOrder,
+  capturePayPalPayment,
+  getPayPalOrder,
+  isPayPalOrderAlreadyCapturedError,
+} from '@/lib/paypal'
+import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
+import { alertMoneyNeedsAPerson, formatPounds } from '@/lib/money-alerts'
+import { insertParkingPayment, getPendingParkingPayment, updateParkingBooking, logParkingNotification, getParkingBooking } from './repository'
 import { ParkingBooking, ParkingPaymentRecord } from '@/types/parking'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
@@ -312,6 +320,183 @@ export class ParkingTopUpAmountChangedError extends Error {
   }
 }
 
+/**
+ * Thrown when PayPal accepted the capture but is holding the money for review (capture status
+ * PENDING). Nothing is confirmed: the PAYMENT.CAPTURE.COMPLETED webhook confirms the booking if
+ * PayPal releases it, and PAYMENT.CAPTURE.DENIED marks it failed. A manager has been told. The
+ * guest must not pay again.
+ */
+export class ParkingCapturePendingError extends Error {
+  code = 'CAPTURE_PENDING' as const
+  constructor() {
+    super('PayPal is holding this parking payment for review')
+    this.name = 'ParkingCapturePendingError'
+  }
+}
+
+/** Thrown when PayPal refused the capture (DECLINED or FAILED). No money was taken. */
+export class ParkingCaptureDeclinedError extends Error {
+  code = 'CAPTURE_DECLINED' as const
+  constructor(public captureStatus: string | null) {
+    super(`PayPal refused this parking payment${captureStatus ? ` (${captureStatus})` : ''}`)
+    this.name = 'ParkingCaptureDeclinedError'
+  }
+}
+
+/** The metadata marker for a capture PayPal is holding. Read by the webhook and the expiry cron. */
+export const PARKING_CAPTURE_HELD_STATUS = 'PENDING'
+
+/** True when a payment row's stored capture was one PayPal held for review (PENDING). */
+export function parkingPaymentCaptureWasHeld(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== 'object') return false
+  const record = metadata as Record<string, unknown>
+  // capture_status is written since the hold fix; captureStatus is what older rows carry, because
+  // they spread the whole capture result into metadata.
+  const status = record.capture_status ?? record.captureStatus
+  return typeof status === 'string' && status.trim().toUpperCase() === PARKING_CAPTURE_HELD_STATUS
+}
+
+async function alertParkingMoney(
+  supabase: SupabaseClient<any, 'public', any>,
+  bookingId: string,
+  kind: string,
+  title: string,
+  summary: string,
+  context: Record<string, unknown>
+): Promise<void> {
+  await alertMoneyNeedsAPerson(supabase, {
+    domain: 'parking',
+    bookingId,
+    kind,
+    title,
+    summary,
+    context,
+    path: '/parking',
+  })
+}
+
+/**
+ * A capture that PayPal did not complete (BK-019 for parking). PENDING: the capture id and status
+ * are stored on the still-pending row, so the webhook can find it and the expiry cron leaves the
+ * booking alone, and a manager is told. Anything else took no money: the row is marked failed so a
+ * fresh order can be made.
+ */
+async function settleUncompletedParkingCapture(
+  supabase: SupabaseClient<any, 'public', any>,
+  booking: ParkingBooking,
+  input: {
+    paymentId: string
+    paypalOrderId: string
+    existingMetadata: unknown
+    captureResult: Awaited<ReturnType<typeof capturePayPalPayment>>
+    outcome: 'pending' | 'declined'
+  }
+): Promise<never> {
+  const { captureResult } = input
+  const captureId = captureResult.transactionId ?? null
+  const base = input.existingMetadata && typeof input.existingMetadata === 'object'
+    ? (input.existingMetadata as Record<string, unknown>)
+    : {}
+
+  if (input.outcome === 'pending') {
+    const { error } = await supabase
+      .from('parking_booking_payments')
+      .update({
+        transaction_id: captureId,
+        metadata: {
+          ...base,
+          paypal_order_id: input.paypalOrderId,
+          capture_id: captureId,
+          capture_status: PARKING_CAPTURE_HELD_STATUS,
+          capture_status_reason: captureResult.captureStatusReason ?? null,
+        },
+      })
+      .eq('id', input.paymentId)
+      .eq('status', 'pending')
+    if (error) {
+      logger.error('Could not store a held PayPal capture on the parking payment row', {
+        error: new Error(error.message),
+        metadata: { bookingId: booking.id, paypalOrderId: input.paypalOrderId, captureId },
+      })
+    }
+    logger.error('PayPal did not complete a parking capture', {
+      error: new Error('parking_capture_pending'),
+      metadata: { bookingId: booking.id, paypalOrderId: input.paypalOrderId, captureId, reason: captureResult.captureStatusReason ?? null },
+    })
+    await alertParkingMoney(
+      supabase,
+      booking.id,
+      'capture_pending',
+      'PayPal is holding a parking payment for review',
+      `PayPal accepted ${formatPounds(parsePayPalMoney(captureResult.amount))} for parking booking ${booking.reference ?? booking.id} but is holding it for review. The booking is NOT confirmed. If PayPal releases it the booking confirms itself; if PayPal denies it the payment is marked failed. Check the payment in PayPal if it does not clear.`,
+      { paypalOrderId: input.paypalOrderId, captureId, reason: captureResult.captureStatusReason ?? null }
+    )
+    throw new ParkingCapturePendingError()
+  }
+
+  const { error } = await supabase
+    .from('parking_booking_payments')
+    .update({
+      status: 'failed',
+      metadata: {
+        ...base,
+        paypal_order_id: input.paypalOrderId,
+        capture_id: captureId,
+        capture_status: captureResult.captureStatus ?? null,
+        failure_reason: captureResult.captureStatusReason ?? captureResult.captureStatus ?? 'DECLINED',
+      },
+    })
+    .eq('id', input.paymentId)
+    .eq('status', 'pending')
+  if (error) {
+    logger.error('Could not mark a refused parking capture as failed', {
+      error: new Error(error.message),
+      metadata: { bookingId: booking.id, paypalOrderId: input.paypalOrderId },
+    })
+  }
+  throw new ParkingCaptureDeclinedError(captureResult.captureStatus ?? null)
+}
+
+/**
+ * PayPal answered ORDER_ALREADY_CAPTURED: a double submit, or a retried POST whose first attempt
+ * went through. The money may well be taken, so re-read the order and record it (the same record
+ * only path the reconciliation cron uses) rather than telling the guest it failed.
+ */
+async function recoverAlreadyCapturedParkingOrder(
+  booking: ParkingBooking,
+  paypalOrderId: string,
+  supabase: SupabaseClient<any, 'public', any>
+): Promise<ParkingBooking> {
+  const reconciled = await reconcileCapturedParkingPayment(booking, paypalOrderId, { client: supabase })
+  if (reconciled) return reconciled
+
+  const { data: row, error } = await supabase
+    .from('parking_booking_payments')
+    .select('id, status, metadata')
+    .eq('booking_id', booking.id)
+    .eq('paypal_order_id', paypalOrderId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (row?.status === 'paid') {
+    return (await getParkingBooking(booking.id, supabase)) ?? booking
+  }
+  if (row?.status === 'pending' && parkingPaymentCaptureWasHeld(row.metadata)) {
+    throw new ParkingCapturePendingError()
+  }
+
+  await alertParkingMoney(
+    supabase,
+    booking.id,
+    'capture_already_captured_unrecorded',
+    'PayPal says a parking order was already captured, but no payment is recorded',
+    `PayPal refused a second capture of the order for parking booking ${booking.reference ?? booking.id} because it was already captured, and the app could not record the first capture. Check the order in PayPal and record or refund the payment by hand.`,
+    { paypalOrderId, paymentStatus: row?.status ?? null }
+  )
+  throw new Error('PayPal order was already captured but no payment could be recorded')
+}
+
 export async function captureParkingPayment(
   booking: ParkingBooking,
   paypalOrderId: string,
@@ -333,7 +518,7 @@ export async function captureParkingPayment(
 
   const { data: paymentRecord, error: paymentLookupError } = await supabase
     .from('parking_booking_payments')
-    .select('id, status, booking_id, paypal_order_id, amount, currency')
+    .select('id, status, booking_id, paypal_order_id, amount, currency, metadata')
     .eq('booking_id', booking.id)
     .eq('paypal_order_id', paypalOrderId)
     .in('status', ['pending', 'paid'])
@@ -384,6 +569,12 @@ export async function captureParkingPayment(
     throw new Error('Payment is not pending')
   }
 
+  // PayPal is already holding a capture of this order for review: capturing again would only be
+  // refused. The webhook settles it.
+  if (parkingPaymentCaptureWasHeld((paymentRecord as { metadata?: unknown }).metadata)) {
+    throw new ParkingCapturePendingError()
+  }
+
   const orderDetails = await getPayPalOrder(paypalOrderId)
   const orderCustomId = orderDetails?.purchase_units?.[0]?.custom_id
   if (typeof orderCustomId !== 'string' || orderCustomId !== booking.id) {
@@ -401,9 +592,38 @@ export async function captureParkingPayment(
     throw new Error('PayPal order amount or currency does not match this booking')
   }
 
-  const captureResult = await capturePayPalPayment(paypalOrderId, expectedCurrency)
+  let captureResult: Awaited<ReturnType<typeof capturePayPalPayment>>
+  try {
+    captureResult = await capturePayPalPayment(paypalOrderId, expectedCurrency)
+  } catch (captureError) {
+    if (isPayPalOrderAlreadyCapturedError(captureError)) {
+      return recoverAlreadyCapturedParkingOrder(booking, paypalOrderId, supabase)
+    }
+    throw captureError
+  }
+
+  // Only a COMPLETED capture is a paid booking (BK-019, as the table deposit path).
+  const captureOutcome = payPalCaptureOutcome(captureResult.captureStatus)
+  if (captureOutcome !== 'completed') {
+    await settleUncompletedParkingCapture(supabase, booking, {
+      paymentId: paymentRecord.id,
+      paypalOrderId,
+      existingMetadata: (paymentRecord as { metadata?: unknown }).metadata,
+      captureResult,
+      outcome: captureOutcome,
+    })
+  }
+
   const capturedAmount = parsePayPalMoney(captureResult.amount)
   if (capturedAmount === null || !payPalMoneyMatches(capturedAmount, expectedAmount)) {
+    await alertParkingMoney(
+      supabase,
+      booking.id,
+      'capture_amount_mismatch',
+      'PayPal took a parking payment of the wrong amount',
+      `PayPal captured ${formatPounds(capturedAmount)} for parking booking ${booking.reference ?? booking.id}, which expected ${formatPounds(expectedAmount)}. The booking is NOT confirmed. Check the payment in PayPal and refund or confirm by hand.`,
+      { paypalOrderId, captureId: captureResult.transactionId ?? null, capturedAmount, expectedAmount }
+    )
     throw new Error('Captured PayPal amount does not match this booking')
   }
 
@@ -428,11 +648,39 @@ export async function captureParkingPayment(
       error,
       metadata: { bookingId: booking.id, paypalOrderId }
     })
+    await alertParkingMoney(
+      supabase,
+      booking.id,
+      'capture_record_failed',
+      'PayPal took a parking payment the app could not record',
+      `PayPal captured ${formatPounds(capturedAmount)} for parking booking ${booking.reference ?? booking.id}, but the payment could not be saved. The hourly reconciliation will try again; if the booking is still unpaid after that, record it by hand.`,
+      { paypalOrderId, captureId: captureResult.transactionId ?? null, amount: capturedAmount }
+    )
     throw new Error('Failed to update payment status')
   }
 
   if (!paymentUpdate) {
-    throw new Error('Payment has already been processed')
+    // Someone else moved the row first. The webhook recording this same capture is the ordinary
+    // case: carry on and confirm. Anything else needs a person.
+    const { data: current, error: currentError } = await supabase
+      .from('parking_booking_payments')
+      .select('id, status, transaction_id')
+      .eq('id', paymentRecord.id)
+      .maybeSingle()
+    if (currentError) throw new Error(currentError.message)
+    const sameCapture = current?.status === 'paid' &&
+      (!current.transaction_id || !captureResult.transactionId || current.transaction_id === captureResult.transactionId)
+    if (!sameCapture) {
+      await alertParkingMoney(
+        supabase,
+        booking.id,
+        'capture_row_moved',
+        'PayPal took a parking payment against a row that had already changed',
+        `PayPal captured ${formatPounds(capturedAmount)} for parking booking ${booking.reference ?? booking.id}, but its payment row was already ${current?.status ?? 'missing'}. Check whether the booking should be confirmed or the payment refunded.`,
+        { paypalOrderId, captureId: captureResult.transactionId ?? null, rowStatus: current?.status ?? null }
+      )
+      throw new Error('Payment has already been processed')
+    }
   }
 
   const updatedBooking = await updateParkingBooking(
@@ -459,7 +707,7 @@ export async function captureParkingPayment(
 async function captureParkingTopUp(
   booking: ParkingBooking,
   paypalOrderId: string,
-  paymentRecord: { id: string; amount: number | string | null; currency: string | null },
+  paymentRecord: { id: string; amount: number | string | null; currency: string | null; metadata?: unknown },
   supabase: SupabaseClient<any, 'public', any>
 ): Promise<void> {
   const rule = await enforcePendingPaymentRule(supabase, booking, { reason: 'amount_changed_before_capture' })
@@ -483,9 +731,38 @@ async function captureParkingTopUp(
     throw new Error('PayPal order amount or currency does not match this booking')
   }
 
-  const captureResult = await capturePayPalPayment(paypalOrderId, expectedCurrency)
+  let captureResult: Awaited<ReturnType<typeof capturePayPalPayment>>
+  try {
+    captureResult = await capturePayPalPayment(paypalOrderId, expectedCurrency)
+  } catch (captureError) {
+    if (isPayPalOrderAlreadyCapturedError(captureError)) {
+      await recoverAlreadyCapturedParkingOrder(booking, paypalOrderId, supabase)
+      return
+    }
+    throw captureError
+  }
+
+  const captureOutcome = payPalCaptureOutcome(captureResult.captureStatus)
+  if (captureOutcome !== 'completed') {
+    await settleUncompletedParkingCapture(supabase, booking, {
+      paymentId: paymentRecord.id,
+      paypalOrderId,
+      existingMetadata: paymentRecord.metadata ?? null,
+      captureResult,
+      outcome: captureOutcome,
+    })
+  }
+
   const capturedAmount = parsePayPalMoney(captureResult.amount)
   if (capturedAmount === null || !payPalMoneyMatches(capturedAmount, expectedAmount)) {
+    await alertParkingMoney(
+      supabase,
+      booking.id,
+      'top_up_amount_mismatch',
+      'PayPal took a parking top-up of the wrong amount',
+      `PayPal captured ${formatPounds(capturedAmount)} for a top-up on parking booking ${booking.reference ?? booking.id}, which expected ${formatPounds(expectedAmount)}. Check the payment in PayPal.`,
+      { paypalOrderId, captureId: captureResult.transactionId ?? null, capturedAmount, expectedAmount }
+    )
     throw new Error('Captured PayPal amount does not match this booking')
   }
 
@@ -665,6 +942,9 @@ export async function reconcileCapturedParkingPayment(
   const captureId = typeof capture?.id === 'string' ? capture.id : null
   const capturedAmount = parsePayPalMoney(capture?.amount?.value)
   if (!captureId || capturedAmount === null) return null
+  // An order can be COMPLETED while its capture is PENDING (held for review) or DECLINED. Only a
+  // completed capture is money taken; a held one is settled by the webhook (BK-019).
+  if (payPalCaptureOutcome(typeof capture?.status === 'string' ? capture.status : null) !== 'completed') return null
 
   // The same ownership and money checks the capture path makes, because this
   // writes a payment against a booking just as it does.
@@ -762,6 +1042,20 @@ export async function reconcileCapturedParkingPayment(
   // They paid and never got a confirmation, so send it now.
   await sendConfirmationNotifications(updatedBooking, supabase)
   return updatedBooking
+}
+
+/**
+ * Sends the "your parking is confirmed" messages for a booking the PayPal webhook confirmed after
+ * PayPal released a capture it had held for review. The guest's own capture call could not confirm
+ * it, so nothing else would tell them.
+ */
+export async function sendParkingConfirmationAfterHeldCapture(
+  bookingId: string,
+  supabase: SupabaseClient<any, 'public', any>
+): Promise<void> {
+  const booking = await getParkingBooking(bookingId, supabase)
+  if (!booking || booking.status !== 'confirmed') return
+  await sendConfirmationNotifications(booking, supabase)
 }
 
 async function sendConfirmationNotifications(booking: ParkingBooking, supabase: SupabaseClient<any, 'public', any>) {

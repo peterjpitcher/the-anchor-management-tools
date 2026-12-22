@@ -10,6 +10,7 @@ vi.mock('@/lib/paypal', () => ({
   createSimplePayPalOrder: vi.fn(),
   capturePayPalPayment: vi.fn(),
   getPayPalOrder: vi.fn(),
+  isPayPalOrderAlreadyCapturedError: vi.fn(() => false),
 }))
 vi.mock('@/lib/twilio', () => ({ sendSMS: vi.fn() }))
 vi.mock('@/lib/parking/sms-safety', () => ({ resolveParkingSmsEligibility: vi.fn() }))
@@ -227,7 +228,7 @@ describe('createParkingPaymentOrder', () => {
 describe('captureParkingPayment on a top-up', () => {
   beforeEach(() => {
     vi.mocked(getPayPalOrder).mockResolvedValue(orderFor(30) as never)
-    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-TOPUP', amount: '30.00' } as never)
+    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-TOPUP', amount: '30.00', captureStatus: 'COMPLETED' } as never)
   })
 
   it('captures it, marks the row paid, leaves the booking alone and sends the top-up receipt', async () => {
@@ -286,7 +287,7 @@ describe('captureParkingPayment on a top-up', () => {
     const unpaid = booking({ status: 'pending_payment', payment_status: 'pending', calculated_price: 75 })
     const db = seed({ booking: unpaid, payments: [paidRow({ status: 'pending', transaction_id: null, paid_at: null })] })
     vi.mocked(getPayPalOrder).mockResolvedValue(orderFor(75) as never)
-    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-FIRST', amount: '75.00' } as never)
+    vi.mocked(capturePayPalPayment).mockResolvedValue({ transactionId: 'CAPTURE-FIRST', amount: '75.00', captureStatus: 'COMPLETED' } as never)
 
     const result = await captureParkingPayment(unpaid, 'ORDER-FIRST', { client: db.client as never })
 
@@ -316,7 +317,7 @@ describe('reconcileCapturedParkingPayment on a top-up', () => {
       purchase_units: [
         {
           custom_id: BOOKING_ID,
-          payments: { captures: [{ id: 'CAPTURE-TOPUP', amount: { value: '30.00', currency_code: 'GBP' } }] },
+          payments: { captures: [{ id: 'CAPTURE-TOPUP', status: 'COMPLETED', amount: { value: '30.00', currency_code: 'GBP' } }] },
         },
       ],
     } as never)
