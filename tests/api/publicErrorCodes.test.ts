@@ -97,7 +97,7 @@ import {
 const BARE_CODE = /^[a-z0-9_]+$/i
 const STABLE_CODE = /^[A-Z][A-Z0-9_]+$/
 const LONG_DASH = String.fromCharCode(8212)
-const PARAMS = { params: Promise.resolve({ id: 'booking-1' }) }
+const PARAMS = { params: Promise.resolve({ id: '7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7' }) }
 
 function json(url: string, body: unknown, headers: Record<string, string> = {}): NextRequest {
   return new NextRequest(url, {
@@ -168,7 +168,7 @@ describe('event payment refusals carry a code and a sentence', () => {
 
   it('create-order answers a refusal with the reason, the code and the sentence', async () => {
     createEventPayPalOrderByBookingId.mockResolvedValue({ state: 'blocked', reason: 'hold_expired' })
-    const response = await createEventOrder(json('https://example.com/api/external/event-bookings/booking-1/paypal/create-order', {}), PARAMS)
+    const response = await createEventOrder(json('https://example.com/api/external/event-bookings/7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7/paypal/create-order', {}), PARAMS)
     const payload = await response.json()
 
     expect(response.status).toBe(410)
@@ -183,7 +183,7 @@ describe('event payment refusals carry a code and a sentence', () => {
   it('capture-order answers a refusal the same way and confirms nothing', async () => {
     captureEventPayPalOrderByBookingId.mockResolvedValue({ state: 'blocked', reason: 'capture_amount_mismatch' })
     const response = await captureEventOrder(
-      json('https://example.com/api/external/event-bookings/booking-1/paypal/capture-order', { orderId: 'ORDER-1' }),
+      json('https://example.com/api/external/event-bookings/7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7/paypal/capture-order', { orderId: 'ORDER-1' }),
       PARAMS
     )
     const payload = await response.json()
@@ -197,7 +197,7 @@ describe('event payment refusals carry a code and a sentence', () => {
 
   it('capture-order answers a missing order id with VALIDATION_ERROR', async () => {
     const response = await captureEventOrder(
-      json('https://example.com/api/external/event-bookings/booking-1/paypal/capture-order', {}),
+      json('https://example.com/api/external/event-bookings/7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7/paypal/capture-order', {}),
       PARAMS
     )
 

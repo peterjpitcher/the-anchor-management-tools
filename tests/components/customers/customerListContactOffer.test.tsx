@@ -62,17 +62,14 @@ describe('editing a customer from the list', () => {
   it('offers the booking update right there, and makes it with the bookings the save found', async () => {
     render(
       <CustomersClient
-        initialData={{ customers: [CUSTOMER] as never, totalCount: 1, smsActiveCount: 1, smsDeactivatedCount: 0, customerPreferences: {}, customerLabels: {}, unreadCounts: {} }}
-        initialPage={1}
-        initialPageSize={25}
-        initialSearch=""
-        initialSmsFilter="all"
+        data={{ customers: [CUSTOMER] as never, totalCount: 1, smsActiveCount: 1, smsDeactivatedCount: 0, customerPreferences: {}, customerLabels: {}, unreadCounts: {} }}
+        listState={{ page: 1, pageSize: 25, search: '', smsFilter: 'all' }}
         canManageCustomers
         canSendBulkMessages={false}
       />,
     )
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit Alex Smith' })[0])
     fireEvent.click(await screen.findByRole('button', { name: 'Save Test Customer' }))
 
     expect(await screen.findByText(/One upcoming private booking still has the old phone number or email address/)).toBeInTheDocument()
@@ -86,17 +83,14 @@ describe('editing a customer from the list', () => {
     mocks.updateCustomer.mockResolvedValue({ success: true, data: CUSTOMER, privateBookingsWithOldContact: [] })
     render(
       <CustomersClient
-        initialData={{ customers: [CUSTOMER] as never, totalCount: 1, smsActiveCount: 1, smsDeactivatedCount: 0, customerPreferences: {}, customerLabels: {}, unreadCounts: {} }}
-        initialPage={1}
-        initialPageSize={25}
-        initialSearch=""
-        initialSmsFilter="all"
+        data={{ customers: [CUSTOMER] as never, totalCount: 1, smsActiveCount: 1, smsDeactivatedCount: 0, customerPreferences: {}, customerLabels: {}, unreadCounts: {} }}
+        listState={{ page: 1, pageSize: 25, search: '', smsFilter: 'all' }}
         canManageCustomers
         canSendBulkMessages={false}
       />,
     )
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit Alex Smith' })[0])
     fireEvent.click(await screen.findByRole('button', { name: 'Save Test Customer' }))
 
     await waitFor(() => expect(mocks.updateCustomer).toHaveBeenCalled())
