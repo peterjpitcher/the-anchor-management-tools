@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logger } from '@/lib/logger'
@@ -381,6 +382,8 @@ export async function saveTrainingProgress(input: {
   sectionKey: string
   card: number
 }): Promise<TrainingActionResult> {
+  const refusal = readOnlyRefusal('portal')
+  if (refusal) return { error: refusal }
   const parsed = SaveProgressSchema.safeParse(input)
   if (!parsed.success) return { error: MESSAGES.invalid }
   const { assignmentId, sectionKey, card } = parsed.data
@@ -440,6 +443,8 @@ export async function startTrainingCheck(input: {
   assignmentId: string
   sectionKey: string
 }): Promise<TrainingActionResult<StartCheckView>> {
+  const refusal = readOnlyRefusal('portal')
+  if (refusal) return { error: refusal }
   const parsed = StartCheckSchema.safeParse(input)
   if (!parsed.success) return { error: MESSAGES.invalid }
   const { assignmentId, sectionKey } = parsed.data
@@ -517,6 +522,8 @@ export async function submitTrainingCheck(input: {
   attemptId: string
   answers: Record<string, number>
 }): Promise<TrainingActionResult<CheckResultView>> {
+  const refusal = readOnlyRefusal('portal')
+  if (refusal) return { error: refusal }
   const parsed = SubmitCheckSchema.safeParse(input)
   if (!parsed.success) return { error: MESSAGES.invalid }
   const { attemptId, answers } = parsed.data
@@ -646,6 +653,8 @@ export async function submitTrainingCheck(input: {
 
 /** Prepares (or finds) my confirmation document and returns `/portal/documents/<partyId>`. */
 export async function prepareMyConfirmation(input: { assignmentId: string }): Promise<TrainingActionResult<{ confirmUrl: string }>> {
+  const refusal = readOnlyRefusal('portal')
+  if (refusal) return { error: refusal }
   const parsed = ConfirmSchema.safeParse(input)
   if (!parsed.success) return { error: MESSAGES.invalid }
   try {

@@ -19,6 +19,7 @@
  * 20260906080646_maintenance_tracker.sql.
  */
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { randomUUID } from 'crypto'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
@@ -268,6 +269,8 @@ export type RequestMaintenancePhotoUploadInput = z.input<typeof requestSchema>
 export async function requestMaintenancePhotoUpload(
   input: RequestMaintenancePhotoUploadInput
 ): Promise<RequestMaintenancePhotoUploadResult> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { error: refusal }
   try {
     const actor = await currentSuperAdmin()
     if (!actor) return { error: DENIED }
@@ -367,6 +370,8 @@ export type ConfirmMaintenancePhotoUploadInput = z.infer<typeof confirmSchema>
 export async function confirmMaintenancePhotoUpload(
   input: ConfirmMaintenancePhotoUploadInput
 ): Promise<ConfirmMaintenancePhotoUploadResult> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { error: refusal }
   try {
     // Re-checked here and not only at request time: a permission removed while
     // the browser was uploading must stop the photo being adopted.
@@ -635,6 +640,8 @@ export async function redactMaintenancePhoto(
   photoId: string,
   reason: string
 ): Promise<RedactMaintenancePhotoResult> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { error: refusal }
   try {
     const actor = await currentSuperAdmin()
     if (!actor) return { error: DENIED }
@@ -761,6 +768,8 @@ async function isCronCaller(): Promise<boolean> {
 }
 
 export async function cleanupStaleMaintenancePhotoUploads(): Promise<CleanupMaintenancePhotoUploadsResult> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { error: refusal }
   const correlationId = randomUUID()
 
   try {

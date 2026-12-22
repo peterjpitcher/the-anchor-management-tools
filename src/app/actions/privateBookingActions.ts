@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { getAppUrl } from '@/lib/env'
@@ -1643,6 +1644,8 @@ export async function createVenueSpace(data: {
   display_order?: number
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_spaces')
   if ('error' in permission) {
     return { error: permission.error }
@@ -1686,6 +1689,8 @@ export async function updateVenueSpace(id: string, data: {
   display_order?: number
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_spaces')
   if ('error' in permission) {
     return { error: permission.error }
@@ -1711,6 +1716,8 @@ export async function updateVenueSpace(id: string, data: {
 }
 
 export async function deleteVenueSpace(id: string) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_spaces')
   if ('error' in permission) {
     return { error: permission.error }
@@ -1778,6 +1785,8 @@ export async function createCateringPackage(data: {
   seasonal?: boolean
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_catering')
   if ('error' in permission) {
     return { error: permission.error }
@@ -1826,6 +1835,8 @@ export async function updateCateringPackage(id: string, data: {
   seasonal?: boolean
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_catering')
   if ('error' in permission) {
     return { error: permission.error }
@@ -1872,6 +1883,8 @@ export async function updateCateringPackage(id: string, data: {
 }
 
 export async function deleteCateringPackage(id: string) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_catering')
   if ('error' in permission) {
     return { error: permission.error }
@@ -2155,6 +2168,8 @@ export async function createVendor(data: {
   is_preferred: boolean
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_vendors')
   if ('error' in permission) {
     return { error: permission.error }
@@ -2188,6 +2203,8 @@ export async function updateVendor(id: string, data: {
   is_preferred: boolean
   is_active: boolean
 }) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_vendors')
   if ('error' in permission) {
     return { error: permission.error }
@@ -2210,6 +2227,8 @@ export async function updateVendor(id: string, data: {
 }
 
 export async function deleteVendor(id: string) {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const permission = await requirePrivateBookingsPermission('manage_vendors')
   if ('error' in permission) {
     return { error: permission.error }

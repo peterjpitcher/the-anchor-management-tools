@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { checkUserPermission } from './rbac'
 import { logAuditEvent } from './audit'
 import { revalidatePath } from 'next/cache'
@@ -51,6 +52,8 @@ function parseSavePayload(formData: FormData): SaveEntry[] {
 }
 
 export async function savePlTargetsAction(formData: FormData) {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { error: refusal }
   const canManage = await checkUserPermission('receipts', 'manage')
   if (!canManage) return { error: 'Insufficient permissions' }
   try {
@@ -76,6 +79,8 @@ export async function savePlTargetsAction(formData: FormData) {
 }
 
 export async function savePlManualActualsAction(formData: FormData) {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { error: refusal }
   const canManage = await checkUserPermission('receipts', 'manage')
   if (!canManage) return { error: 'Insufficient permissions' }
   try {

@@ -1,5 +1,6 @@
 'use server';
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { checkUserPermission } from '@/app/actions/rbac';
@@ -36,6 +37,8 @@ export async function getRotaSettings(): Promise<RotaSettings> {
 export async function updateRotaSettings(
   settings: Partial<RotaSettings>,
 ): Promise<{ success: true } | { success: false; error: string }> {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
   const sessionClient = await createClient();

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
+import { handoverRequestRefusal } from '@/lib/handover/requestGate'
 import { isShortLinkHost, isShortLinkPath } from '@/lib/short-links/routing'
 import { safeRedirectPath as sharedSafeRedirectPath } from '@/lib/portal/next-path'
 
@@ -257,6 +258,13 @@ function applyOnboardingTokenRateLimit(request: NextRequest) {
 }
 
 export async function proxy(request: NextRequest) {
+  // Writes and scheduled jobs of a module that has moved to the new app (SW-12). Nothing is
+  // refused unless HANDOVER_READ_ONLY names it.
+  const handedOver = handoverRequestRefusal(request.method, request.nextUrl.pathname)
+  if (handedOver) {
+    return applyNoIndexHeader(NextResponse.json(handedOver.body, { status: handedOver.status }))
+  }
+
   const hostname = request.headers.get('host') || ''
   if (isShortLinkHost(hostname) && isShortLinkPath(request.nextUrl.pathname)) {
     return NextResponse.next()

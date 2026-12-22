@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import JSZip from 'jszip'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -1303,6 +1304,7 @@ export async function getTrainingEmailsEnabled(): Promise<TrainingActionResult<{
 
 /** training:publish. Switches staff reminder emails and the manager training email on or off. */
 export async function setTrainingEmailsEnabled(input: { enabled: boolean }): Promise<TrainingActionResult<{ enabled: boolean }>> {
+  assertWritable('portal')
   return setTrainingEmailsSwitch(input)
 }
 
@@ -1315,6 +1317,7 @@ export async function getTrainingAutoAssignEnabled(): Promise<TrainingActionResu
 
 /** training:publish. Switches automatic assignment on or off. */
 export async function setTrainingAutoAssignEnabled(input: { enabled: boolean }): Promise<TrainingActionResult<{ enabled: boolean }>> {
+  assertWritable('portal')
   return setTrainingAutoAssignSwitch(input)
 }
 

@@ -3,6 +3,7 @@
 
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { randomUUID } from 'crypto'
 import { jobQueue } from '@/lib/unified-job-queue'
 import { logger } from '@/lib/logger'
@@ -62,6 +63,8 @@ export async function sendBulkSMSDirect(
   eventId?: string,
   categoryId?: string
 ): Promise<BulkSmsDirectResult> {
+  const refusal = readOnlyRefusal('marketing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('messages', 'send_marketing')
     if (!hasPermission) {

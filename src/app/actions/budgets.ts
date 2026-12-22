@@ -1,5 +1,6 @@
 'use server';
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server';
 import { checkUserPermission } from '@/app/actions/rbac';
 import { revalidatePath } from 'next/cache';
@@ -52,6 +53,8 @@ const BudgetSchema = z.object({
 export async function upsertDepartmentBudget(input: z.infer<typeof BudgetSchema>): Promise<
   { success: true; data: DepartmentBudget } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { success: false, error: refusal }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -99,6 +102,8 @@ const DepartmentSchema = z.object({
 export async function addDepartment(input: { name: string; label: string }): Promise<
   { success: true; data: Department } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { success: false, error: refusal }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 
@@ -133,6 +138,8 @@ export async function addDepartment(input: { name: string; label: string }): Pro
 export async function deleteDepartment(name: string): Promise<
   { success: true } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { success: false, error: refusal }
   const canManage = await checkUserPermission('settings', 'manage');
   if (!canManage) return { success: false, error: 'Permission denied' };
 

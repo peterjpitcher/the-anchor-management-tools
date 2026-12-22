@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/paged-read'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -255,6 +256,8 @@ export async function getQuote(quoteId: string) {
 }
 
 export async function createQuote(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'create')
     if (!hasPermission) {
@@ -320,6 +323,8 @@ export async function createQuote(formData: FormData) {
 }
 
 export async function updateQuoteStatus(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     
@@ -401,6 +406,8 @@ export async function updateQuoteStatus(formData: FormData) {
 }
 
 export async function updateQuote(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     
@@ -557,6 +564,8 @@ export async function updateQuote(formData: FormData) {
 
 // Delete quote
 export async function deleteQuote(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
 
@@ -623,6 +632,8 @@ export async function deleteQuote(formData: FormData) {
 }
 
 export async function convertQuoteToInvoice(quoteId: string) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     

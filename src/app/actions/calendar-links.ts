@@ -1,5 +1,6 @@
 'use server';
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/supabase/current-user';
@@ -21,6 +22,8 @@ type ResetResult = { success: true } | { success: false; error: string };
  * subscribe again with the new address shown on My Shifts.
  */
 export async function resetPortalCalendarLink(employeeId?: string): Promise<ResetResult> {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const parsedId = z.string().uuid().optional().safeParse(employeeId);
   if (!parsedId.success) return { success: false, error: 'Employee not found' };
 
@@ -67,6 +70,8 @@ export async function resetPortalCalendarLink(employeeId?: string): Promise<Rese
  * address stops working. Needs rota view, the same as the feed itself.
  */
 export async function resetRotaFeedLink(): Promise<ResetResult> {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const { user } = await getCurrentUser();
   if (!user) return { success: false, error: 'Unauthorized' };
   if (!(await checkUserPermission('rota', 'view', user.id))) return { success: false, error: 'Permission denied' };

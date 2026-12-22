@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
@@ -90,6 +91,8 @@ export async function getBusinessHoursByDay(dayOfWeek: number): Promise<{ data?:
 }
 
 export async function updateBusinessHours(formData: FormData) {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) {
@@ -282,6 +285,8 @@ export async function getSpecialHours(startDate?: string, endDate?: string): Pro
 }
 
 export async function createSpecialHours(formData: FormData) {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) {
@@ -316,6 +321,8 @@ export async function createSpecialHours(formData: FormData) {
 }
 
 export async function updateSpecialHours(id: string, formData: FormData) {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) {
@@ -355,6 +362,8 @@ export async function updateSpecialHours(id: string, formData: FormData) {
 }
 
 export async function deleteSpecialHours(id: string) {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) {
@@ -456,6 +465,8 @@ export async function createScheduledHoursVersion(
   effectiveFrom: string,
   label?: string,
 ): Promise<{ data?: { id: string }; error?: string }> {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) return { error: permission.error }
@@ -547,6 +558,8 @@ export async function saveHoursVersionDraft(
   versionId: string,
   formData: FormData,
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) return { error: permission.error }
@@ -585,6 +598,8 @@ export async function saveHoursVersionDraft(
 export async function publishHoursVersion(
   versionId: string,
 ): Promise<{ success?: boolean; error?: string } & HoursImpactFields> {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) return { error: permission.error }
@@ -627,6 +642,8 @@ export async function publishHoursVersion(
 export async function withdrawHoursVersion(
   versionId: string,
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireSettingsManagePermission()
     if ('error' in permission) return { error: permission.error }
@@ -671,6 +688,8 @@ export async function acknowledgeHoursImpact(input: {
   to: string
   items: Array<{ kind: string; id: string; date: string; reason: string }>
 }): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('hours')
+  if (refusal) return { error: refusal }
   const permission = await requireSettingsManagePermission()
   if ('error' in permission) return { error: permission.error }
   if (!isValidIsoDate(input.from) || !isValidIsoDate(input.to) || !Array.isArray(input.items)) {

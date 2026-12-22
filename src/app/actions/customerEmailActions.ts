@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from './rbac'
@@ -32,6 +33,8 @@ export async function sendCustomerEmail(
   subject: string,
   body: string,
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('customers')
+  if (refusal) return { error: refusal }
   const supabase = await createClient()
   const {
     data: { user },

@@ -1,4 +1,6 @@
 import { unstable_cache, revalidateTag } from 'next/cache';
+import { permissionIsReadOnly } from '@/lib/handover/readOnly';
+import { isScreenRender } from '@/lib/handover/screenRender';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { z } from 'zod';
@@ -251,6 +253,12 @@ export class PermissionService {
     action: ActionType,
     userId: string
   ): Promise<PermissionCheckStatus> {
+    // A module that has moved to the new app is read only for everyone, super admins included
+    // (SW-12). Screens still render; the change itself is what gets refused.
+    if (permissionIsReadOnly(moduleName, action) && !(await isScreenRender())) {
+      return 'denied';
+    }
+
     // super_admin is granted every permission. This short-circuit guarantees
     // full access even if no explicit permission rows are assigned to the role.
     let superAdminUnknown = false;

@@ -1,5 +1,6 @@
 'use client';
 
+import { salesTargetLabel } from '@/lib/handover/figureLabels';
 import { memo, useState, useTransition, useCallback, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -1174,8 +1175,8 @@ export default function RotaGrid({
           <div className="space-y-0.5">
             <div className="flex items-center justify-between gap-1">
               <span className="truncate">
-                <span className="text-text-soft">{total?.salesTargetSource === 'actual' ? 'Actual' : 'Target'}</span>{' '}
-                <strong className="text-text-strong">{canViewSalesTargets ? formatMoney(total?.salesTarget ?? null) : 'Hidden'}</strong>
+                <span className="text-text-soft">{salesTargetLabel(total?.salesTargetSource)}</span>{' '}
+                <strong className="text-text-strong">{canViewSalesTargets ? (total?.salesTargetSource === 'missing' ? 'Missing' : formatMoney(total?.salesTarget ?? null)) : 'Hidden'}</strong>
                 {canViewSalesTargets && total?.salesTargetSource === 'override' && (
                   <span className="ml-1 font-medium text-primary">O</span>
                 )}

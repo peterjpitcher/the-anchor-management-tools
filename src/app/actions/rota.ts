@@ -1,5 +1,7 @@
 'use server';
 
+import { withNewAppFigures } from '@/lib/handover/figures';
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { after } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUser } from '@/lib/supabase/current-user';
@@ -1488,6 +1490,8 @@ export async function getRotaSummaryForWeek(
         })),
         (actualResult.data ?? []) as RotaCashupActualRow[],
       );
+      // Once cashing up has moved, these come from the new app (SW-21).
+      salesTargets = await withNewAppFigures(days, salesTargets);
     }
   }
 
@@ -1585,6 +1589,8 @@ const UpsertRotaSalesTargetOverrideSchema = z.object({
 export async function upsertRotaSalesTargetOverride(input: z.infer<typeof UpsertRotaSalesTargetOverrideSchema>): Promise<
   { success: true; data: { site_id: string; target_date: string; target_amount: number; reason: string | null } } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const canEdit = await checkUserPermission('cashing_up', 'edit');
   if (!canEdit) return { success: false, error: 'Permission denied' };
 
@@ -2476,6 +2482,8 @@ async function setPublishedAndLiveAcceptance(
 export async function acceptPortalShift(shiftId: string): Promise<
   { success: true; data: RotaShift; message?: string } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const parsed = PortalShiftDecisionSchema.safeParse({ shiftId });
   if (!parsed.success) return { success: false, error: 'Invalid shift' };
 
@@ -2570,6 +2578,8 @@ export async function acceptPortalShift(shiftId: string): Promise<
 export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectSchema>): Promise<
   { success: true; data: RotaShift | null; message?: string } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const parsed = PortalShiftRejectSchema.safeParse(input);
   if (!parsed.success) {
     const noteIssue = parsed.error.issues.find(issue => issue.path[0] === 'note');
@@ -2814,6 +2824,8 @@ export async function rejectPortalShift(input: z.infer<typeof PortalShiftRejectS
 export async function requestOpenShift(input: z.infer<typeof PortalOpenShiftRequestSchema>): Promise<
   { success: true; data: OpenShiftRequest } | { success: false; error: string }
 > {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const parsed = PortalOpenShiftRequestSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: 'Invalid shift request' };
 

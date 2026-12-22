@@ -1,5 +1,6 @@
 import { escapeHtml, redactPii } from '@/lib/cron/alerting'
 import { allowedGapMinutes, MONITORED_CRON_JOBS, type MonitoredCronJob } from '@/lib/cron/monitored-jobs'
+import { stoppedJobModule } from '@/lib/handover/requestGate'
 import { formatDateInLondon, formatTimeInLondon } from '@/lib/dateUtils'
 import { STAFF } from '@/lib/brand/palette'
 import type { createAdminClient } from '@/lib/supabase/admin'
@@ -287,7 +288,8 @@ function queueHasProblem(finding: QueueFinding): boolean {
 export async function checkScheduledJobs(
   supabase: AdminClient,
   now: Date = new Date(),
-  jobs: readonly MonitoredCronJob[] = MONITORED_CRON_JOBS,
+  // A job stopped because its module has moved to the new app is not a job that went quiet.
+  jobs: readonly MonitoredCronJob[] = MONITORED_CRON_JOBS.filter((job) => !stoppedJobModule(job.path)),
 ): Promise<ScheduledJobsReport> {
   const findings: JobFinding[] = []
   const watchedSinceMs = await wrappedRecordingSince(supabase, jobs).catch(() => null)

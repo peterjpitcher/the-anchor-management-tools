@@ -21,6 +21,9 @@
  *    Stamping it `'sent'` would erase the payment state.
  */
 
+import { noInvoiceRaised, takeInvoiceNumber } from '@/lib/handover/invoiceNumbers'
+import { invoiceNumbersFromNewApp } from '@/lib/handover/switches'
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { invoiceBalanceDue, invoiceIssuedCreditTotal } from '@/lib/invoices/balance'
 import { revalidatePath } from 'next/cache'
 import { createHash } from 'crypto'
@@ -673,6 +676,8 @@ export interface GenerateInvoiceInput {
 export async function generatePrivateBookingInvoice(
   input: GenerateInvoiceInput,
 ): Promise<ActionResult<{ invoiceId: string; invoiceNumber: string; sent: boolean; warning?: string }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const gate = await requireSuperAdmin()
     if ('error' in gate) return { error: gate.error }
@@ -707,12 +712,25 @@ export async function generatePrivateBookingInvoice(
     const today = getTodayIsoDate()
     const db = createAdminClient()
 
+    // SW-20: while the switch is on the number comes from the new app, or there is no invoice.
+    let numbered: { p_invoice_number: string } | null = null
+    if (invoiceNumbersFromNewApp() && !booking.invoice_id) {
+      try {
+        const key = `private-hire-invoice:${input.bookingId}:${booking.updated_at}`
+        numbered = { p_invoice_number: await takeInvoiceNumber(input.bookingId, key) }
+      } catch (numberError) {
+        console.error('[PrivateBookingInvoice] No invoice number from the new app', numberError)
+        return { error: noInvoiceRaised(numberError) }
+      }
+    }
+
     const { data: rpcResult, error: rpcError } = await (db.rpc as unknown as (
       fn: string,
       args: Record<string, unknown>,
     ) => Promise<{ data: { created: boolean; invoice: Record<string, unknown> } | null; error: { message: string } | null }>)(
-      'create_private_booking_invoice_atomic',
+      numbered ? 'handover_create_private_booking_invoice' : 'create_private_booking_invoice_atomic',
       {
+        ...numbered,
         p_booking_id: input.bookingId,
         p_invoice_date: today,
         p_due_date: resolveDueDate(booking, today),
@@ -798,6 +816,8 @@ export async function generatePrivateBookingInvoice(
 export async function retryPrivateBookingInvoiceEmail(
   bookingId: string,
 ): Promise<ActionResult<{ sent: true; warning?: string }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const gate = await requireSuperAdmin()
     if ('error' in gate) return { error: gate.error }
@@ -857,6 +877,8 @@ export async function cancelPrivateBookingInvoice(
   bookingId: string,
   reason: string,
 ): Promise<ActionResult<{ voided: boolean; invoiceNumber: string | null }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const gate = await requireSuperAdmin()
     if ('error' in gate) return { error: gate.error }

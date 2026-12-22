@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable, readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/supabase/current-user'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -297,6 +298,8 @@ async function updateEventCategory(id: string, formData: CategoryFormData) {
 }
 
 export async function deleteEventCategory(id: string) {
+  const refusal = readOnlyRefusal('events')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireEventsManagePermission()
     if ('error' in permission) {
@@ -327,6 +330,8 @@ export async function deleteEventCategory(id: string) {
 }
 
 export async function categorizeHistoricalEvents() {
+  const refusal = readOnlyRefusal('events')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireEventsManagePermission()
     if ('error' in permission) {
@@ -363,6 +368,8 @@ export async function categorizeHistoricalEvents() {
 }
 
 export async function rebuildCustomerCategoryStats() {
+  const refusal = readOnlyRefusal('events')
+  if (refusal) return { error: refusal }
   try {
     const permission = await requireEventsManagePermission()
     if ('error' in permission) {
@@ -420,6 +427,7 @@ const getOptionalStringFromForm = (
 
 export async function createEventCategoryFromFormData(formData: FormData) {
   // Parse array fields
+  assertWritable('events')
   const parseArrayField = (fieldName: string): string[] | undefined => {
     const value = formData.get(fieldName) as string
     if (!value || value === '') return undefined
@@ -498,6 +506,7 @@ export async function createEventCategoryFromFormData(formData: FormData) {
 
 export async function updateEventCategoryFromFormData(id: string, formData: FormData) {
   // Parse array fields
+  assertWritable('events')
   const parseArrayField = (fieldName: string): string[] | undefined => {
     const value = formData.get(fieldName) as string
     if (!value || value === '') return undefined

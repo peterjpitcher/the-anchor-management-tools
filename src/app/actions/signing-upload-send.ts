@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -67,6 +68,8 @@ export async function signOwnerPart(input: {
   agreedText: string
   values: Record<string, string>
 }): Promise<ActionResult<{ draft: UploadDraft }>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -120,6 +123,8 @@ export async function sendUploadedDocument(input: {
   draftId: string
   expectedUpdatedAt: string
 }): Promise<ActionResult<{ documentId: string; deliveries: PartyDelivery[] }>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
 

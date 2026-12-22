@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -155,6 +156,8 @@ export async function getBookingSigningState(bookingId: string): Promise<ActionR
  * contract went out. Email Contract sends it alongside the contract, as its own document.
  */
 export async function sendBookingWaiver(bookingId: string): Promise<ActionResult<{ documentId: string; deliveries: PartyDelivery[] }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     if (!UuidSchema.safeParse(bookingId).success) return { error: 'Unknown booking.' }
     const user = await getSigningStaffUser()
@@ -239,6 +242,8 @@ export interface RecordContractAcceptanceResult {
 export async function recordContractAcceptedAnotherWay(
   input: RecordContractAcceptanceInput
 ): Promise<ActionResult<RecordContractAcceptanceResult>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const parsed = RecordAcceptanceSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }

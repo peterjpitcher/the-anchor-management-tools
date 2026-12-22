@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { checkUserPermission } from './rbac'
@@ -246,6 +247,8 @@ export async function completeChecklistInstance(input: {
   value?: number | null
   notes?: string | null
 }): Promise<{ success?: boolean; error?: string; breach?: boolean; alreadyDone?: boolean }> {
+  const refusal = readOnlyRefusal('checklists')
+  if (refusal) return { error: refusal }
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
 
@@ -339,6 +342,8 @@ export async function skipChecklistInstance(input: {
   employeeId: string
   reason: string
 }): Promise<{ success?: boolean; error?: string; alreadyResolved?: boolean }> {
+  const refusal = readOnlyRefusal('checklists')
+  if (refusal) return { error: refusal }
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
 
@@ -416,6 +421,8 @@ export async function undoChecklistInstance(input: {
   instanceId: string
   employeeId: string
 }): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('checklists')
+  if (refusal) return { error: refusal }
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
 

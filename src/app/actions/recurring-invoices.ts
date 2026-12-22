@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from './audit'
@@ -183,6 +184,8 @@ export async function getRecurringInvoice(id: string) {
 
 // Create recurring invoice
 export async function createRecurringInvoice(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -286,6 +289,8 @@ export async function createRecurringInvoice(formData: FormData) {
 
 // Update recurring invoice
 export async function updateRecurringInvoice(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -420,6 +425,8 @@ export async function updateRecurringInvoice(formData: FormData) {
 
 // Delete recurring invoice
 export async function deleteRecurringInvoice(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -468,6 +475,8 @@ export async function deleteRecurringInvoice(formData: FormData) {
 export async function generateInvoiceFromRecurring(
   recurringInvoiceId: string
 ) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -623,6 +632,8 @@ export async function generateInvoiceFromRecurring(
 }
 
 export async function toggleRecurringInvoiceStatus(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()

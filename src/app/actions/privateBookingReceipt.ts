@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
@@ -48,6 +49,8 @@ export async function previewPrivateBookingReceipt(bookingId: string): Promise<{
 }
 
 export async function generatePrivateBookingReceipt(bookingId: string): Promise<{ success?: boolean; error?: string; data?: { documentId: string; url: string; kind: BookingReceiptModel['kind'] } }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     uuid.parse(bookingId)
     const userId = await authorise(true)
@@ -68,6 +71,8 @@ export async function generatePrivateBookingReceipt(bookingId: string): Promise<
 }
 
 export async function sendPrivateBookingReceipt(bookingId: string, documentId: string): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     uuid.parse(bookingId); uuid.parse(documentId)
     const userId = await authorise(true)

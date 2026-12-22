@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -84,6 +85,7 @@ export async function createUploadDraft(input: {
   brand: SigningBrand
   seriesId?: string
 }): Promise<ActionResult<{ draftId: string }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -106,6 +108,7 @@ export async function requestDraftFileUpload(input: {
   fileName: string
   fileSize: number
 }): Promise<ActionResult<{ uploadId: string; path: string; token: string }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -117,6 +120,7 @@ export async function requestDraftFileUpload(input: {
 
 /** Checks the PDF a browser stored (size, type, page count, password, form fields) and attaches it to the draft. Needs a prior browser upload, so agents cannot use it. Super admin only. */
 export async function confirmDraftFileUpload(input: { draftId: string; uploadId: string }): Promise<ActionResult<{ draft: UploadDraft }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -170,6 +174,7 @@ export async function updateDraftDetails(input: {
   message?: string | null
   vendorId?: string | null
 }): Promise<ActionResult<{ draft: UploadDraft }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -196,6 +201,7 @@ export async function saveDraftRecipients(input: {
   expectedUpdatedAt: string
   recipients: DraftRecipient[]
 }): Promise<ActionResult<{ draft: UploadDraft }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -219,6 +225,7 @@ export async function saveDraftFields(input: {
   expectedUpdatedAt: string
   fields: DraftField[]
 }): Promise<ActionResult<{ draft: UploadDraft }>> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -237,6 +244,7 @@ export async function saveDraftFields(input: {
 
 /** Deletes an unsent draft and its stored files. A sent draft cannot be deleted. Super admin only. */
 export async function deleteUploadDraft(input: { draftId: string }): Promise<ActionResult> {
+  assertWritable('signing')
   const access = await guard()
   if ('refusal' in access) return access.refusal
 

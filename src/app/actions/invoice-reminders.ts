@@ -1,5 +1,6 @@
 'use server'
 
+import { invoicingRefusal } from '@/lib/handover/invoicing'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
@@ -72,6 +73,8 @@ export async function holdInvoiceReminders(input: {
       return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again' }
     }
     const { invoiceId, heldUntil, reason } = parsed.data
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
 
     // London time: the job reads the hold against the London date of its run.
     if (heldUntil < getTodayIsoDate()) {
@@ -149,6 +152,8 @@ export async function resumeInvoiceReminders(input: { invoiceId: string }): Prom
       return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again' }
     }
     const { invoiceId } = parsed.data
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
 
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()

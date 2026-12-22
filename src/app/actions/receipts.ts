@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { escapeRuleKeyword } from '@/lib/receipts/rule-matching'
 import { NO_CATEGORY_VALUE } from '@/lib/receipts/no-category'
@@ -492,6 +493,8 @@ export async function setReceiptVendorWatched(input: {
   item?: ReceiptVendorWatchlistItem
   error?: string
 }> {
+  const refusal = readOnlyRefusal('receipts')
+  if (refusal) return { error: refusal }
   const canView = await checkUserPermission('receipts', 'view')
   if (!canView) {
     return { error: 'Insufficient permissions' }
@@ -522,6 +525,8 @@ export async function setReceiptVendorReviewStatus(input: {
   monthStart: string
   status: ReceiptVendorReviewStatus
 }): Promise<{ success?: boolean; item?: ReceiptVendorReviewItem; error?: string }> {
+  const refusal = readOnlyRefusal('receipts')
+  if (refusal) return { error: refusal }
   const canView = await checkUserPermission('receipts', 'view')
   if (!canView) {
     return { error: 'Insufficient permissions' }

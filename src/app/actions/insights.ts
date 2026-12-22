@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidateTag } from 'next/cache'
 import { currentUserCanViewInsights } from '@/lib/insights/access'
 import { INSIGHTS_REPORT_CACHE_TAG } from '@/lib/insights/cached-report'
@@ -10,6 +11,8 @@ import { INSIGHTS_REPORT_CACHE_TAG } from '@/lib/insights/cached-report'
  * Same check as the page (super admins only); anyone else is refused and the cache is left alone.
  */
 export async function refreshInsightsReport(): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('finance')
+  if (refusal) return { error: refusal }
   if (!(await currentUserCanViewInsights())) {
     throw new Error('Insufficient permissions')
   }

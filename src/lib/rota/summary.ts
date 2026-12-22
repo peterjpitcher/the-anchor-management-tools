@@ -72,7 +72,7 @@ export type RotaDaySummaryTotal = {
   hours: number;
   estimatedCost: number | null;
   salesTarget: number | null;
-  salesTargetSource: 'actual' | 'override' | 'default' | 'none' | 'hidden';
+  salesTargetSource: 'actual' | 'override' | 'default' | 'none' | 'hidden' | 'newApp' | 'newAppActual' | 'missing';
   salesTargetReason: string | null;
   wagePercent: number | null;
   uncostedShiftCount: number;
@@ -378,6 +378,12 @@ export function buildRotaSummary(input: {
       total.wagePercent = round2((total.estimatedCost / total.salesTarget) * 100);
     }
     weekUncostedShiftCount += total.uncostedShiftCount;
+  }
+
+  // A week with a day the new app did not send has no total: a partial one would read as low takings.
+  if (input.weekDays.some((day) => dayTotals[day].salesTargetSource === 'missing')) {
+    hasVisibleSalesTarget = false
+    weekSalesTarget = 0
   }
 
   const weekTotals: RotaWeekSummaryTotal = {

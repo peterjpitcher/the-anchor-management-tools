@@ -4,6 +4,7 @@
 // Staff screens' side: make a voucher, ask the till to print one, read how that request went, and set
 // the words a type prints on its slip. The database function voucher_create_issued does the making.
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { getCurrentUser } from '@/lib/supabase/current-user'
@@ -161,6 +162,8 @@ export async function createSlipVoucher(input: {
   days: 30 | 60 | 90
   printAtBar: boolean
 }): Promise<{ success?: boolean; error?: string; data?: CreateSlipVoucherData }> {
+  const refusal = readOnlyRefusal('vouchers')
+  if (refusal) return { error: refusal }
   const ctx = await requireSlipActor(['create'])
   if (!ctx) return { error: 'You do not have permission to create vouchers.' }
 
@@ -329,6 +332,8 @@ async function latestPrintRequest(voucherId: string): Promise<{ row: PrintReques
 export async function requestVoucherPrint(input: {
   number: string
 }): Promise<{ success?: boolean; error?: string; data?: { requestId: string } }> {
+  const refusal = readOnlyRefusal('vouchers')
+  if (refusal) return { error: refusal }
   const ctx = await requireSlipActor(['create', 'manage'])
   if (!ctx) return { error: 'You do not have permission to print vouchers.' }
 
@@ -465,6 +470,8 @@ export async function updateVoucherTypeSlipText(input: {
   typeId: string
   slipText: string | null
 }): Promise<{ success?: boolean; error?: string; data?: { slipText: string | null } }> {
+  const refusal = readOnlyRefusal('vouchers')
+  if (refusal) return { error: refusal }
   const ctx = await requireSlipActor(['manage'])
   if (!ctx) return { error: 'You do not have permission to change voucher types.' }
 

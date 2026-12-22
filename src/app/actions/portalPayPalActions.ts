@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/env'
 import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, createSimplePayPalOrder, getPayPalOrder, isPayPalOrderAlreadyCapturedError } from '@/lib/paypal'
@@ -69,6 +70,8 @@ function paymentOrderRequestId(bookingId: string, updatedAt: string | null | und
 export async function createDepositPaymentOrderByToken(
   portalToken: string
 ): Promise<{ success?: boolean; approveUrl?: string; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire', 'guest')
+  if (refusal) return { error: refusal }
   const bookingId = await verifyPortalAccess(portalToken).catch(() => null)
   if (!bookingId) {
     return { error: 'Invalid booking link' }
@@ -213,6 +216,8 @@ export async function captureDepositPaymentByToken(
   bookingConfirmed?: boolean
 }> {
   // Verify the portal token — this IS the authorisation
+  const refusal = readOnlyRefusal('privateHire', 'guest')
+  if (refusal) return { error: refusal }
   const bookingId = await verifyPortalAccess(portalToken).catch(() => null)
   if (!bookingId) {
     return { error: 'Invalid booking link' }

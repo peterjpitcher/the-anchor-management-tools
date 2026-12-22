@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -121,6 +122,8 @@ export async function sendBulkMessages(
   eventId?: string,
   categoryId?: string
 ): Promise<SendBulkResult> {
+  const refusal = readOnlyRefusal('marketing')
+  if (refusal) return { success: false, error: refusal }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: 'Unauthorized' }

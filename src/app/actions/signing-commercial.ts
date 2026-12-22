@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -97,6 +98,8 @@ export async function sendQuoteForAcceptance(input: {
   signerName: string
   signerEmail: string
 }): Promise<ActionResult<SendResult>> {
+  const refusal = readOnlyRefusal('orangeJelly')
+  if (refusal) return { error: refusal }
   try {
     const parsed = QuoteSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
@@ -184,6 +187,8 @@ export async function sendClientAgreement(input: {
   feesSummary: string
   startDate: string
 }): Promise<ActionResult<SendResult>> {
+  const refusal = readOnlyRefusal('orangeJelly')
+  if (refusal) return { error: refusal }
   try {
     const parsed = ClientAgreementSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
@@ -310,6 +315,8 @@ export async function sendSupplierConfirmation(input: {
   eventDate: string
   feeSummary: string
 }): Promise<ActionResult<SendResult>> {
+  const refusal = readOnlyRefusal('orangeJelly')
+  if (refusal) return { error: refusal }
   try {
     const parsed = SupplierSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }

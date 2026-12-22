@@ -19,6 +19,7 @@
  * between the webhook and the customer's browser records the money once.
  */
 
+import { invoicingRefusal } from '@/lib/handover/invoicing'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/env'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -257,6 +258,8 @@ export async function createInvoicePaymentOrderByToken(
   try {
     const invoiceId = verifyInvoiceToken(token)
     if (!invoiceId) return { error: 'This payment link has expired. Ask us for a new one.' }
+    const refusal = await invoicingRefusal(invoiceId, 'guest')
+    if (refusal) return { error: refusal }
 
     const invoice = await loadInvoice(invoiceId)
     const unpayable = await describeUnpayable(invoice)
@@ -312,6 +315,8 @@ export async function captureInvoicePaymentByToken(
   try {
     const invoiceId = verifyInvoiceToken(token)
     if (!invoiceId) return { error: 'This payment link has expired. Ask us for a new one.' }
+    const refusal = await invoicingRefusal(invoiceId, 'guest')
+    if (refusal) return { error: refusal }
 
     const invoice = await loadInvoice(invoiceId)
     if (!invoice) return { error: 'That invoice could not be found.' }

@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 
 import { createClient } from '@/lib/supabase/server'
@@ -615,6 +616,7 @@ export async function processPayPalRefund(
   reason: string,
   options?: RefundCallOptions
 ): Promise<PayPalRefundResult> {
+  assertWritable('privateHire')
   const result = await processPayPalRefundInner(sourceType, sourceId, amount, reason, options)
   await afterParkingRefund(sourceType, sourceId, amount, result)
   return result
@@ -1017,6 +1019,7 @@ export async function processManualRefund(
   refundMethod: 'cash' | 'bank_transfer' | 'other',
   options?: RefundCallOptions
 ): Promise<ManualRefundResult> {
+  assertWritable('privateHire')
   const result = await processManualRefundInner(sourceType, sourceId, amount, reason, refundMethod, options)
   await afterParkingRefund(sourceType, sourceId, amount, result)
   return result

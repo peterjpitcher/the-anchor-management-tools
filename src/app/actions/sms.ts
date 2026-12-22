@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createHash } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { rateLimiters } from '@/lib/rate-limit'
@@ -168,6 +169,8 @@ async function ensureBulkRateLimitNotExceeded() {
 }
 
 export async function sendSms(params: SendSmsParams) {
+  const refusal = readOnlyRefusal('marketing')
+  if (refusal) return { error: refusal }
   try {
     const requestedMetadata = buildSendSmsMetadata(params) ?? {}
     const isMarketing = requestedMetadata.marketing === true
@@ -289,6 +292,8 @@ export async function sendSms(params: SendSmsParams) {
 }
 
 export async function sendBulkSMSAsync(customerIds: string[], message: string) {
+  const refusal = readOnlyRefusal('marketing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('messages', 'send_marketing')
     if (!hasPermission) {

@@ -12,6 +12,7 @@
  *   (SOP §26: acknowledge within 3 working days, respond within 10).
  */
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -206,6 +207,8 @@ export async function proposeDeduction(input: {
   reason: string
   evidenceDocumentId?: string
 }): Promise<{ success?: boolean; error?: string; data?: PrivateBookingDeduction }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -255,6 +258,8 @@ export async function recordDeductionDiscussion(
   deductionId: string,
   note: string
 ): Promise<{ success?: boolean; error?: string; data?: PrivateBookingDeduction }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -313,6 +318,8 @@ export async function decideDeduction(
   deductionId: string,
   decision: 'approved' | 'rejected'
 ): Promise<{ success?: boolean; error?: string; data?: PrivateBookingDeduction }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -571,6 +578,8 @@ export async function setSupplierStatus(
   supplierId: string,
   status: SupplierStatus
 ): Promise<{ success?: boolean; error?: string; data?: PrivateBookingSupplier }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -813,6 +822,8 @@ export async function setRiskStatus(
   status: RiskStatus,
   reason: string
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -883,6 +894,8 @@ export async function lockBookingRecord(
   bookingId: string,
   reason: string
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -935,6 +948,8 @@ export async function lockBookingRecord(
 export async function unlockBookingRecord(
   bookingId: string
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 
@@ -1185,6 +1200,8 @@ export async function allowPrivateBookingOverCapacity(input: {
   maxGuests: number | string
   reason: string
 }): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const auth = await requireUser()
   if ('error' in auth) return { error: auth.error }
 

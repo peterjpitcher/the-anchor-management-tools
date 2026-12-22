@@ -1,5 +1,6 @@
 'use server';
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { checkUserPermission } from '@/app/actions/rbac';
@@ -69,6 +70,7 @@ export type PayrollPeriod = {
 };
 
 async function assertPayrollPeriodAccess(): Promise<void> {
+  assertWritable('payroll')
   const [canViewPayroll, canViewTimeclock, canViewRota] = await Promise.all([
     checkUserPermission('payroll', 'view'),
     checkUserPermission('timeclock', 'view'),
