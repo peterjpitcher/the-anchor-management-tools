@@ -182,9 +182,13 @@ function makeAdmin(options: MockOptions = {}) {
     if (table === 'payroll_month_approvals') {
       const chain = chainFor(() => ({ then: { error: options.approvalDeleteError ? DB_REFUSAL : null } }))
       const eqs: Array<[string, number]> = []
+      // Only deletes are recorded; the follow-up read for a sent approval is not one.
+      let deleting = false
+      const remove = chain.delete as () => unknown
+      chain.delete = vi.fn(() => { deleting = true; return remove() })
       chain.eq = vi.fn((column: string, value: number) => {
         eqs.push([column, value])
-        if (eqs.length === 2) approvalDeletes.push({ year: eqs[0][1], month: eqs[1][1] })
+        if (deleting && eqs.length === 2) approvalDeletes.push({ year: eqs[0][1], month: eqs[1][1] })
         return chain
       })
       return chain

@@ -998,6 +998,14 @@ describe('Rota actions', () => {
             })),
           }
         }
+        if (table === 'payroll_periods') {
+          // A time change clears the covering payroll approval; no period covers this date.
+          return {
+            select: vi.fn().mockReturnValue({
+              lte: vi.fn().mockReturnValue({ gte: vi.fn().mockResolvedValue({ data: [], error: null }) }),
+            }),
+          }
+        }
         throw new Error(`Unexpected table: ${table}`)
       })
 

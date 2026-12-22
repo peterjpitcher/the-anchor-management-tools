@@ -11943,6 +11943,7 @@ export type Database = {
           id: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since: string | null
           year: number
         }
         ComputedFields: never
@@ -11954,6 +11955,7 @@ export type Database = {
           id?: string
           month: number
           snapshot: NonNullable<Json>
+          stale_since?: string | null
           year: number
         }
         Update: {
@@ -11964,6 +11966,7 @@ export type Database = {
           id?: string
           month?: number
           snapshot?: NonNullable<Json>
+          stale_since?: string | null
           year?: number
         }
         Relationships: [

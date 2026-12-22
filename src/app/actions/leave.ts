@@ -37,6 +37,17 @@ import {
   DEFAULT_LEAVE_TYPE,
   getAllowanceConsumingTypes,
 } from '@/lib/leave/leave-types';
+import {
+  allowanceDaysByRequestYear,
+  overAllowanceWarning,
+  summariseHolidayUsage,
+  type UsageDayRow,
+} from '@/lib/leave/holiday-usage';
+import { fetchAllRows } from '@/lib/supabase/paged-read';
+
+/** Every leave_requests column the screens use, so a read never pulls more than it shows. */
+const LEAVE_REQUEST_COLUMNS =
+  'id, employee_id, start_date, end_date, note, status, manager_note, reviewed_by, reviewed_at, holiday_year, created_at, updated_at, leave_type, leave_origin';
 
 export type LeaveRequest = {
   id: string;
@@ -427,7 +438,7 @@ export async function reviewLeaveRequest(
   requestId: string,
   decision: 'approved' | 'declined',
   managerNote?: string,
-): Promise<{ success: true } | { success: false; error: string; conflicts?: LeaveShiftConflict[] }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string; conflicts?: LeaveShiftConflict[] }> {
   const canApprove = await checkUserPermission('leave', 'approve');
   if (!canApprove) return { success: false, error: 'Permission denied' };
 
@@ -436,7 +447,7 @@ export async function reviewLeaveRequest(
 
   const { data: request, error: fetchError } = await supabase
     .from('leave_requests')
-    .select('id, status, start_date, end_date, employee_id, note, created_at, leave_type, leave_origin, employees(email_address, first_name, preferred_name)')
+    .select('id, status, start_date, end_date, employee_id, note, created_at, holiday_year, leave_type, leave_origin, employees(email_address, first_name, preferred_name)')
     .eq('id', requestId)
     .single();
 
@@ -607,11 +618,20 @@ export async function reviewLeaveRequest(
     });
   }
 
+  // Approving past the allowance is allowed (a manager may agree it), but they are told.
+  let warning: string | undefined;
+  if (decision === 'approved' && typeof request.holiday_year === 'number') {
+    const usage = await getHolidayUsage(request.employee_id, request.holiday_year);
+    if (usage.success) {
+      warning = overAllowanceWarning(displayName(employee ?? { first_name: null, preferred_name: null }, 'This employee'), usage.count, usage.allowance) ?? undefined;
+    }
+  }
+
   revalidatePath('/rota');
   revalidatePath('/rota/leave');
   revalidatePath('/portal/leave');
   revalidatePath(`/employees/${request.employee_id}`);
-  return { success: true };
+  return { success: true, ...(warning ? { warning } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -748,6 +768,8 @@ export async function getLeaveRequests(filters?: {
   status?: 'pending' | 'approved' | 'declined';
   employeeId?: string;
   holidayYear?: number;
+  /** Read every holiday year. Without this or another filter, the list is pending requests plus the current holiday year on. */
+  allHistory?: boolean;
 }): Promise<{ success: true; data: LeaveRequest[] } | { success: false; error: string }> {
   const canView = await checkUserPermission('leave', 'view');
   if (!canView) {
@@ -759,12 +781,22 @@ export async function getLeaveRequests(filters?: {
   const supabase = await createClient();
   let query = supabase
     .from('leave_requests')
-    .select('*')
+    .select(LEAVE_REQUEST_COLUMNS)
     .order('created_at', { ascending: false });
 
   if (filters?.status) query = query.eq('status', filters.status);
   if (filters?.employeeId) query = query.eq('employee_id', filters.employeeId);
   if (filters?.holidayYear) query = query.eq('holiday_year', filters.holidayYear);
+
+  // The manager list (no filter) shows what needs a decision and this holiday year: every
+  // pending request, whatever its year, and everything from the current holiday year on.
+  // It used to read every request ever made, and grows each year.
+  const unfiltered = !filters?.status && !filters?.employeeId && !filters?.holidayYear && !filters?.allHistory;
+  if (unfiltered) {
+    const { holidayYearStartMonth, holidayYearStartDay } = await getRotaSettings();
+    const currentYear = getHolidayYear(getTodayIsoDate(), holidayYearStartMonth, holidayYearStartDay);
+    query = query.or(`status.eq.pending,holiday_year.gte.${currentYear}`);
+  }
 
   const { data, error } = await query;
   if (error) {
@@ -774,6 +806,106 @@ export async function getLeaveRequests(filters?: {
     return { success: false, error: 'The holiday requests could not be loaded. Refresh the page to try again.' };
   }
   return { success: true, data: (data ?? []) as LeaveRequest[] };
+}
+
+// ---------------------------------------------------------------------------
+// Holiday usage for many employees at once (the manager leave list)
+// ---------------------------------------------------------------------------
+
+/**
+ * Approved and pending allowance days, and the allowance, for each employee and holiday year
+ * asked for (keyed `${employeeId}:${holidayYear}`), plus what each request costs in its year
+ * (keyed `${requestId}:${holidayYear}`). One read of the settings, one of the allowances and one
+ * paged read of the leave days, instead of three reads per employee.
+ */
+export async function getHolidayUsageForEmployees(pairs: Array<{ employeeId: string; holidayYear: number }>): Promise<
+  | {
+    success: true;
+    usage: Record<string, { count: number; pendingCount: number; allowance: number }>;
+    requestDays: Record<string, number>;
+  }
+  | { success: false; error: string }
+> {
+  const canView = await checkUserPermission('leave', 'view');
+  if (!canView) return { success: false, error: 'Permission denied' };
+  if (pairs.length === 0) return { success: true, usage: {}, requestDays: {} };
+
+  const supabase = await createClient();
+  const [rotaSettings, allowanceConsuming] = await Promise.all([
+    getRotaSettings(),
+    getAllowanceConsumingTypes(supabase),
+  ]);
+  const { defaultHolidayDays, holidayYearStartMonth, holidayYearStartDay } = rotaSettings;
+
+  const employeeIds = [...new Set(pairs.map(pair => pair.employeeId))];
+  const years = pairs.map(pair => pair.holidayYear);
+  const rangeStart = getHolidayYearBounds(Math.min(...years), holidayYearStartMonth, holidayYearStartDay).startDate;
+  const rangeEnd = getHolidayYearBounds(Math.max(...years), holidayYearStartMonth, holidayYearStartDay).endDate;
+
+  type RawDayRow = {
+    employee_id: string;
+    leave_date: string;
+    request_id: string;
+    leave_requests: { status: string; leave_type: string | null } | { status: string; leave_type: string | null }[] | null;
+  };
+
+  let allowances: Array<{ employee_id: string; holiday_allowance_days: number | null }>;
+  let dayRows: RawDayRow[];
+  try {
+    const [allowanceRes, days] = await Promise.all([
+      supabase
+        .from('employee_pay_settings')
+        .select('employee_id, holiday_allowance_days')
+        .in('employee_id', employeeIds),
+      fetchAllRows<RawDayRow>(
+        (from, to) =>
+          supabase
+            .from('leave_days')
+            .select('employee_id, leave_date, request_id, leave_requests!inner(status, leave_type)')
+            .in('employee_id', employeeIds)
+            .gte('leave_date', rangeStart)
+            .lte('leave_date', rangeEnd)
+            .order('leave_date')
+            .order('id')
+            .range(from, to) as unknown as PromiseLike<{ data: RawDayRow[] | null; error: { message: string } | null }>,
+        { label: 'leave usage read' },
+      ),
+    ]);
+    if (allowanceRes.error) throw new Error(allowanceRes.error.message);
+    allowances = (allowanceRes.data ?? []) as typeof allowances;
+    dayRows = days;
+  } catch (thrown) {
+    console.error('[leave] Failed to load holiday usage:', thrown instanceof Error ? thrown.message : String(thrown));
+    return { success: false, error: 'The holiday totals could not be loaded. Refresh the page to try again.' };
+  }
+
+  const rows: UsageDayRow[] = dayRows.flatMap(row => {
+    const request = Array.isArray(row.leave_requests) ? row.leave_requests[0] : row.leave_requests;
+    if (!request) return [];
+    return [{
+      employee_id: row.employee_id,
+      leave_date: String(row.leave_date),
+      request_id: row.request_id,
+      status: request.status,
+      leave_type: request.leave_type,
+    }];
+  });
+
+  const allowanceByEmployee = new Map(allowances.map(a => [a.employee_id, a.holiday_allowance_days]));
+  const usage: Record<string, { count: number; pendingCount: number; allowance: number }> = {};
+  for (const { employeeId, holidayYear } of pairs) {
+    const bounds = getHolidayYearBounds(holidayYear, holidayYearStartMonth, holidayYearStartDay);
+    usage[`${employeeId}:${holidayYear}`] = {
+      ...summariseHolidayUsage(rows, employeeId, bounds, allowanceConsuming),
+      allowance: allowanceByEmployee.get(employeeId) ?? defaultHolidayDays,
+    };
+  }
+
+  return {
+    success: true,
+    usage,
+    requestDays: allowanceDaysByRequestYear(rows, allowanceConsuming, { month: holidayYearStartMonth, day: holidayYearStartDay }),
+  };
 }
 
 // ---------------------------------------------------------------------------
