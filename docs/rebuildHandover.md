@@ -9,7 +9,11 @@ with all of them off the app behaves as before. A change to a variable needs a r
    `20261222150000_handover_consent_events.sql` and
    `20261222150100_handover_private_hire_invoice_numbers.sql`.
 2. Set `HANDOVER_NEW_APP_URL`, `HANDOVER_NEW_APP_KEY` and `HANDOVER_SHARED_SECRET`.
-3. Regenerate the database types once the migrations are applied.
+3. Regenerate the database types once the migrations are applied, and run
+   `scripts/security/assert-anon-surface.ts`.
+
+The consent triggers start recording stops as soon as the migration is applied, whatever the
+switches say. Stops made before then are not in the feed and need a one-off copy.
 
 ## The switches
 
@@ -38,10 +42,18 @@ setting a switch, open one moved screen and check the banner is there.
 ## What stays working in a moved module
 
 - Opening and exporting. Some list filters that need a `manage` permission are refused.
-- Opt-outs and unsubscribes, sign-in, provider webhooks and the audit log.
+- Opt-outs, unsubscribes and the email capture page (consent choices), sign-in, provider webhooks
+  and the audit log.
 - While `invoicing` is moved and `privateHire` is not: recording a payment, voiding, crediting,
   chasing and online payment of a private hire invoice (SW-20). The automatic invoice chaser stops;
   it never covered private hire.
+
+## What guests see
+
+A guest link page of a moved module (manage a booking, pay a deposit, confirm, pre-order, waitlist
+offer, feedback) still opens, and anything sent from it is refused with "This can no longer be done
+on this page. Please contact us." Links already sent to guests point here, so the new app needs a
+plan for them before wave 2 or 3 is switched.
 
 ## What the new app calls here
 
@@ -55,7 +67,8 @@ A call older than five minutes is refused, so sign again on each retry.
   `{ data: { events, cursor, hasMore } }`.
 - `POST /api/handover/consent-events`: `{ events: [{ id, channel, address, scope, kind,
   occurredAt, reason? }] }`. `channel` is `sms`, `whatsapp` or `email`; `scope` is `all` or
-  `marketing`; `kind` is `stop` or `lifted`; a phone number is E.164.
+  `marketing`; `kind` is `stop` or `lifted`; a phone number is E.164. The address is the number or
+  email itself, not a hash of it.
 
 ## What this app calls there
 
