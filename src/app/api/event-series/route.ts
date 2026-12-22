@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { withApiAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth'
+import { withApiAuth, createApiResponse, createErrorResponse, createCorsPreflightResponse } from '@/lib/api/auth'
 import { getTodayIsoDate, shiftIsoDate } from '@/lib/dateUtils'
 import { nextSeriesOccurrence, resolveSeriesOccurrences } from '@/lib/events/series'
 import { loadEventSeries, loadSeriesClosedDays } from '@/lib/events/series-data'
@@ -96,6 +96,6 @@ export async function GET(request: NextRequest) {
   }, ['read:events'], request)
 }
 
-export async function OPTIONS() {
-  return createApiResponse({}, 200)
+export async function OPTIONS(request: NextRequest) {
+  return createCorsPreflightResponse({ request, methods: 'GET, OPTIONS' })
 }
