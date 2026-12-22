@@ -377,7 +377,8 @@ export default function PayrollClient({
     setExpandedDates(prev => new Set(prev).add(date));
     // After the row has rendered open.
     window.setTimeout(() => {
-      document.getElementById(`payroll-day-${date}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const target = document.getElementById(`payroll-day-${date}`);
+      if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 0);
   };
 
