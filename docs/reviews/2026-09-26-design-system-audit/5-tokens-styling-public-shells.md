@@ -1,6 +1,6 @@
 # Audit 5: tokens, styling and public page shells
 
-Read-only audit of `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools` at `main` b9ba0df2 (26 Sep 2026). No repo files edited, no git state changed, baseline not updated.
+Read-only audit of `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools` at `main` b9ba0df2 (26 Sep 2026). No repo files edited, no git state changed, baseline not updated.
 
 Method: scripted regex counts over `src/**/*.{ts,tsx,css}` (tests excluded, comments stripped the same way the guard does). Counts are static heuristics: they show where to look, not proven defects. Nothing was rendered in a browser. The token guard was run once (`npx vitest run tests/guards/design-tokens.test.ts`, read-only mode): 2 of 2 passed, so the baseline matches the code exactly.
 

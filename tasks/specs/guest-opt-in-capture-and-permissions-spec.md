@@ -3,8 +3,8 @@
 **Status:** Revised after adversarial review. Ready for implementation planning.
 **Date:** 2026-06-22
 **Repos checked:**
-- Management app: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`
-- Public site: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`
+- Management app: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`
+- Public site: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`
 
 ## 0. Relationship to shipped communications logging
 

@@ -193,7 +193,7 @@ Follow the `private-bookings/[id]/page.tsx` pattern exactly:
 - Import EventDetailClient from `./EventDetailClient`
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | head -30</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | head -30</automated>
   </verify>
   <done>Server page fetches event + bookings + marketing links and renders EventDetailClient; getEventBookings action exists and works</done>
 </task>
@@ -274,7 +274,7 @@ interface EventDetailClientProps {
 - Currency formatting: `new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' })`
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | head -30</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | head -30</automated>
   </verify>
   <done>EventDetailClient renders all three tabs with overview metadata, attendees table with CRUD, and mounted marketing components</done>
 </task>
@@ -307,7 +307,7 @@ Modify `src/app/(authenticated)/events/_components/EventsClient.tsx`:
 This is a minimal, surgical change -- only the click handler changes. The drawer, filters, views, and all other functionality remain untouched.
   </action>
   <verify>
-    <automated>cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run lint 2>&1 | tail -5 && npx tsc --noEmit 2>&1 | head -20</automated>
+    <automated>cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run lint 2>&1 | tail -5 && npx tsc --noEmit 2>&1 | head -20</automated>
   </verify>
   <done>Clicking an event row in list/calendar/board views navigates to /events/[id]; "New Event" button still opens the drawer</done>
 </task>
@@ -317,7 +317,7 @@ This is a minimal, surgical change -- only the click handler changes. The drawer
 <verification>
 ```bash
 # Full verification pipeline
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 npm run lint 2>&1 | tail -5
 npx tsc --noEmit 2>&1 | tail -10
 npm run build 2>&1 | tail -10

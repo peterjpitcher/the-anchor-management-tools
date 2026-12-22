@@ -16,7 +16,7 @@ No customer payment, refund, message, production migration, commit, push, merge 
 
 ## Changed files
 
-Paths below are relative to `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`.
+Paths below are relative to `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`.
 
 - `scripts/testing/private-booking-settlement-postgres.py`
 - `src/app/(authenticated)/private-bookings/[id]/PaymentHistoryTable.test.tsx`

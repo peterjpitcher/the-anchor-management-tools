@@ -11,7 +11,7 @@
 
 ## Test results
 ```
-RUN  v4.1.2 /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+RUN  v4.1.2 /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 
  Test Files  3 passed (3)
       Tests  17 passed (17)

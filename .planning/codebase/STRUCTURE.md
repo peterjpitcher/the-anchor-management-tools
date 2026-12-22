@@ -5,7 +5,7 @@
 ## Directory Layout
 
 ```
-OJ-AnchorManagementTools/
+anchorManagementTools/
 ├── src/
 │   ├── app/                          # Next.js App Router root
 │   │   ├── layout.tsx                # Root layout (providers, PWA, SEO)

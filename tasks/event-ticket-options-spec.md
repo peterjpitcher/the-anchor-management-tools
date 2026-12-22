@@ -7,8 +7,8 @@ review (all confirmed against real code).
 **Complexity:** 5 (XL) — cross-repo, schema, payment path, feature-flagged rollout.
 
 > File/line references are pointers from discovery — verify against `main` before editing.
-> Repos: **AMS** = `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`,
-> **SITE** = `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`.
+> Repos: **AMS** = `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`,
+> **SITE** = `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`.
 
 ---
 

@@ -14,7 +14,7 @@
 
 - Planning only is authorised. No application edits, production writes, sends, migrations, campaign launch or deployment are authorised by this document.
 - Read both project CLAUDE.md files, the workspace rules and relevant skills before execution. Apply systematic-debugging to unproven booking failures, e2e-test to browser testing, Supabase guidance to database work, prod-migrate to any production migration and deploy-verify to deployment verification.
-- Management root: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`. Website root: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`. All file lists below are relative to the labelled root.
+- Management root: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`. Website root: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`. All file lists below are relative to the labelled root.
 - This is a cross-repository programme, complexity 5 overall. Split into releases below, targeting 300 to 500 meaningful changed lines per PR. Separate backend and frontend PRs when needed.
 - Preserve unrelated work. At planning time both repositories contain another task's local changes; management main is also behind its tracked remote. Refresh remote history and use isolated implementation branches before execution.
 - No opening-hours change, deposit-rate change, site redesign, new booking engine or new analytics platform.

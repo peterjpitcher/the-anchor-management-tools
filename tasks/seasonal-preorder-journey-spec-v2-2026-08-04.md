@@ -61,8 +61,8 @@ was making Christmas look impossible.
 | Replaces | `tasks/seasonal-preorder-journey-spec-2026-08-03.md` (version 1) |
 | Answers | `tasks/seasonal-preorder-journey-spec-developer-review-2026-08-04.md` (44 findings) |
 | Status | This document is the single source. The working papers it was assembled from (`CANON.md` and the seven lettered section drafts) are superseded background and must not be built from |
-| AMS repository | `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`, branch `work/outstanding-book-table-2026-08-03`, review snapshot `63525547` |
-| Website repository | `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`, branch `work/outstanding-book-table-2026-08-03`, review snapshot `14aa6be7` (**not merged to `origin/main`**, see Part 3 §10.1) |
+| AMS repository | `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`, branch `work/outstanding-book-table-2026-08-03`, review snapshot `63525547` |
+| Website repository | `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`, branch `work/outstanding-book-table-2026-08-03`, review snapshot `14aa6be7` (**not merged to `origin/main`**, see Part 3 §10.1) |
 | Target season | Christmas 2026. Menu published October, database deployable September |
 
 ### 1.1 How the spec is assembled
@@ -337,7 +337,7 @@ permanently short of complete, and permanently in the chase queue with nothing t
 
 ### 6.4 The blocking website conflict this creates
 
-**VERIFIED in `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub` at `14aa6be7`:** the website asserts, in
+**VERIFIED in `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub` at `14aa6be7`:** the website asserts, in
 published customer-facing copy and in a passing test, that a one-course guest does **not** pre-order at
 all. `SSOT.json:897` reads "1 course is pre-book only, no pre-order. 2 course and 3 course are pre-book
 and pre-order", repeated at `:1087` and `:1386`, and `tests/ssot-drift-guard.test.ts` asserts those two
@@ -5829,11 +5829,11 @@ delivered item.
 
 Add a dated superseding header to each of these so the documents stop disagreeing:
 
-- `OJ-The-Anchor.pub/tasks/book-table-outstanding-work-2026-08-03.md`
-- `OJ-The-Anchor.pub/tasks/book-table-analytics-thresholds-2026-08-03.md` §Part 1 (§10.4)
-- `OJ-The-Anchor.pub/tasks/christmas-2026-build-plan.md` (its §0 is owner-confirmed 2026-07-21 and
+- `theAnchorPub/tasks/book-table-outstanding-work-2026-08-03.md`
+- `theAnchorPub/tasks/book-table-analytics-thresholds-2026-08-03.md` §Part 1 (§10.4)
+- `theAnchorPub/tasks/christmas-2026-build-plan.md` (its §0 is owner-confirmed 2026-07-21 and
   contradicts O4; see `OB2`)
-- `OJ-AnchorManagementTools/tasks/seasonal-amendment-deposit-decision-2026-08-03.md` (**stale**, §7.1)
+- `anchorManagementTools/tasks/seasonal-amendment-deposit-decision-2026-08-03.md` (**stale**, §7.1)
 
 Also note: `christmas-2026-build-plan.md` uses "Phase A" and "Phase B" for a different cut from this
 spec's Phase 1 and Phase 2. **Two live documents using the word "phase" for different cuts will be

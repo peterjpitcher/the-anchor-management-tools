@@ -768,8 +768,8 @@ git commit -m "feat: expose bookings_enabled in management API event responses"
 ## Task 10: Public Site — Event Type & Lifecycle (OJ-The-Anchor.pub)
 
 **Files:**
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/api/events.ts`
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/lib/event-lifecycle.ts`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/api/events.ts`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/lib/event-lifecycle.ts`
 
 - [ ] **Step 1: Add `bookings_enabled` to public Event type**
 
@@ -807,7 +807,7 @@ export function getEventBookingBlockReason(
 - [ ] **Step 3: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 git add lib/api/events.ts lib/event-lifecycle.ts
 git commit -m "feat: add bookings_disabled to event lifecycle block reasons"
 ```
@@ -817,9 +817,9 @@ git commit -m "feat: add bookings_disabled to event lifecycle block reasons"
 ## Task 11: Public Site — EventBookingButton & Availability
 
 **Files:**
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/components/EventBookingButton.tsx`
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/components/EventAvailability.tsx`
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/events/[id]/availability/route.ts`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/components/EventBookingButton.tsx`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/components/EventAvailability.tsx`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/events/[id]/availability/route.ts`
 
 - [ ] **Step 1: Handle `bookings_disabled` in EventBookingButton**
 
@@ -868,7 +868,7 @@ if (availability?.reason === 'bookings_disabled') {
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 git add components/EventBookingButton.tsx components/EventAvailability.tsx app/api/events/[id]/availability/route.ts
 git commit -m "feat: handle bookings_disabled in public event booking UI"
 ```
@@ -878,8 +878,8 @@ git commit -m "feat: handle bookings_disabled in public event booking UI"
 ## Task 12: Public Site — Booking & Waitlist API Guards
 
 **Files:**
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-bookings/route.ts`
-- Modify: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub/app/api/event-waitlist/route.ts`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-bookings/route.ts`
+- Modify: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub/app/api/event-waitlist/route.ts`
 
 - [ ] **Step 1: Add booking guard to public event-bookings API**
 
@@ -905,7 +905,7 @@ In `app/api/event-waitlist/route.ts`, add a similar check. The upstream waitlist
 - [ ] **Step 3: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 git add app/api/event-bookings/route.ts app/api/event-waitlist/route.ts
 git commit -m "feat: handle bookings_disabled in public booking and waitlist APIs"
 ```
@@ -917,7 +917,7 @@ git commit -m "feat: handle bookings_disabled in public booking and waitlist API
 - [ ] **Step 1: Run full verification on management tools**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 npm run lint
 npx tsc --noEmit
 npm run build
@@ -926,7 +926,7 @@ npm run build
 - [ ] **Step 2: Run full verification on public site**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub
 npm run lint
 npx tsc --noEmit
 npm run build
@@ -942,6 +942,6 @@ npm run build
 - [ ] **Step 4: Push both repos**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git push origin main
-cd /Users/peterpitcher/Cursor/OJ-The-Anchor.pub && git push origin main
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git push origin main
+cd /Users/peterpitcher/Cursor/theAnchor/theAnchorPub && git push origin main
 ```

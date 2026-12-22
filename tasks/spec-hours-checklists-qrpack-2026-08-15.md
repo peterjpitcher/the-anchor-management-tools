@@ -361,7 +361,7 @@ until it lands.
 ## Why effective dating, not a staged table
 
 Bookings are taken up to **12 months** ahead
-(`OJ-The-Anchor.pub/lib/table-booking/horizon.ts:14`). A staged table promoted by
+(`theAnchorPub/lib/table-booking/horizon.ts:14`). A staged table promoted by
 a cron would keep offering August availability for September dates right up to
 the cutover. Effective dating makes every question about a future date resolve
 correctly the moment the schedule is published.

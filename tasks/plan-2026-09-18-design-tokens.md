@@ -14,7 +14,7 @@
 
 ## RESUME HERE (read this first after any context reset)
 
-1. Work ONLY in the worktree `/Users/peterpitcher/Cursor/OJ-AMS-design-tokens`. Never edit the primary directory `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`: a parallel session keeps uncommitted work there, and a branch checkout there has destroyed work before.
+1. Work ONLY in the worktree `/Users/peterpitcher/Cursor/OJ-AMS-design-tokens`. Never edit the primary directory `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`: a parallel session keeps uncommitted work there, and a branch checkout there has destroyed work before.
 2. Branch: `refactor/design-tokens` (no upstream on purpose; never `git push` without an explicit refspec). Each PR below is a set of commits on this branch, shipped with procedure P-SHIP (fast-forward push `HEAD:main`).
 3. Find the first unticked PR in the **Tracker** and continue from its first unticked step.
 4. Load Node 20 in the same Bash call as any gate: `source ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm use >/dev/null 2>&1`. The shell default is Node 26.
@@ -206,7 +206,7 @@ For each defect class the PR fixes, grep the whole of `src/` (and `tests/`) for 
 ## PR-00: Plan, audit report and findings
 
 - [x] Commit `tasks/plan-2026-09-18-design-tokens.md`, `tasks/design-tokens/audit-results.json` and `docs/reviews/2026-09-18-design-tokens-audit.md` on `refactor/design-tokens` (P-COMMIT, message `docs: add design token audit and implementation plan`).
-- [x] Delete the untracked copy `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/docs/reviews/2026-09-18-design-tokens-audit.md` from the primary directory (created by this session, so it is ours to remove) so a later checkout of main there does not collide.
+- [x] Delete the untracked copy `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/docs/reviews/2026-09-18-design-tokens-audit.md` from the primary directory (created by this session, so it is ours to remove) so a later checkout of main there does not collide.
 - [x] Ships together with PR-01 (no deploy for docs alone).
 
 ## PR-01: Token system and `cn()` repair

@@ -188,7 +188,7 @@ How the build was run:
 - `src/types/database.generated.ts` was edited by hand for `till_count_includes_float`, `till_cashup_save_taken_over` and `p_audit`. Regenerate it from production after the apply.
 - `tasks/handbacks/LA14.md` and `A16.md` now carry the release order, and with `A06-3-dec.md` and `A14.md` the new names.
 - `npx tsx scripts/security/assert-anon-surface.ts` was not run because it reads the hosted database. It is owed after the apply, because `100300` adds a SECURITY DEFINER function.
-- The Systems map (`/Users/peterpitcher/Cursor/Anchor-Systems/Systems map.md`, section 3.1, the "Cash-up record of each day" row) was not changed, because this task was limited to the worktree. Its last sentence, "A day with more refunds than sales cannot be stored yet by the AMS table that holds sales amounts.", becomes untrue once `100400` is applied. The lead will change it at apply time.
+- The Systems map (`/Users/peterpitcher/Cursor/theAnchor/systems/Systems map.md`, section 3.1, the "Cash-up record of each day" row) was not changed, because this task was limited to the worktree. Its last sentence, "A day with more refunds than sales cannot be stored yet by the AMS table that holds sales amounts.", becomes untrue once `100400` is applied. The lead will change it at apply time.
 
 ## Still differs from the current spec
 

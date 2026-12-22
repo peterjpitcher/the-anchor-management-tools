@@ -112,7 +112,7 @@ describe('snapToInterval', () => {
 - [ ] **Step 2: Run tests — verify FAIL**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts 2>&1 | tail -20
 ```
 
 Expected: error "Cannot find module './snapToInterval'"
@@ -170,7 +170,7 @@ export function snapToInterval(
 - [ ] **Step 4: Run tests — verify PASS**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts 2>&1 | tail -20
 ```
 
 Expected: all 6 tests pass
@@ -178,7 +178,7 @@ Expected: all 6 tests pass
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.ts src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts && git commit -m "feat: add snapToInterval utility for FOH drag-and-drop"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.ts src/app/\\(authenticated\\)/table-bookings/foh/snapToInterval.test.ts && git commit -m "feat: add snapToInterval utility for FOH drag-and-drop"
 ```
 
 ---
@@ -296,7 +296,7 @@ describe('PATCH /api/foh/bookings/[id]/time', () => {
 - [ ] **Step 2: Run tests — verify FAIL**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/api/foh/bookings/\\[id\\]/time/route.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/api/foh/bookings/\\[id\\]/time/route.test.ts 2>&1 | tail -20
 ```
 
 Expected: error "Cannot find module './route'"
@@ -305,7 +305,7 @@ Expected: error "Cannot find module './route'"
 
 First, check the exact import paths used in adjacent route files:
 ```bash
-head -20 /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/foh/bookings/*/route.ts 2>/dev/null | head -60
+head -20 /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/foh/bookings/*/route.ts 2>/dev/null | head -60
 ```
 
 Then implement:
@@ -455,7 +455,7 @@ export async function PATCH(
 - [ ] **Step 4: Run tests — verify PASS**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/api/foh/bookings/\\[id\\]/time/route.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/api/foh/bookings/\\[id\\]/time/route.test.ts 2>&1 | tail -20
 ```
 
 Expected: 4 tests pass
@@ -463,13 +463,13 @@ Expected: 4 tests pass
 - [ ] **Step 5: Check existing `move-table` route to confirm permission/auth pattern is consistent**
 
 ```bash
-cat /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/foh/bookings/*/route.ts 2>/dev/null | head -40
+cat /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/foh/bookings/*/route.ts 2>/dev/null | head -40
 ```
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/api/foh/bookings/ && git commit -m "feat: add PATCH /api/foh/bookings/[id]/time endpoint for drag-and-drop time changes"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/app/api/foh/bookings/ && git commit -m "feat: add PATCH /api/foh/bookings/[id]/time endpoint for drag-and-drop time changes"
 ```
 
 ---
@@ -485,7 +485,7 @@ cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/api/fo
 
 Check the existing `move-table` modal or other modal files for the ui-v2 pattern:
 ```bash
-find /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/components -name "*Modal*" | head -5
+find /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/components -name "*Modal*" | head -5
 ```
 
 ```typescript
@@ -577,7 +577,7 @@ export function DragConfirmationModal({
 - [ ] **Step 1: Check ui-v2 colour tokens available**
 
 ```bash
-grep -E "color-(surface|primary|text)" /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/globals.css 2>/dev/null | head -20
+grep -E "color-(surface|primary|text)" /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/globals.css 2>/dev/null | head -20
 ```
 
 - [ ] **Step 2: Write DragConfirmationModal (adjusting token names to match what exists)**
@@ -585,13 +585,13 @@ grep -E "color-(surface|primary|text)" /Users/peterpitcher/Cursor/OJ-AnchorManag
 - [ ] **Step 3: Lint check**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx eslint src/components/foh/DragConfirmationModal.tsx 2>&1
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx eslint src/components/foh/DragConfirmationModal.tsx 2>&1
 ```
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/components/foh/DragConfirmationModal.tsx && git commit -m "feat: add DragConfirmationModal for FOH drag-and-drop"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/components/foh/DragConfirmationModal.tsx && git commit -m "feat: add DragConfirmationModal for FOH drag-and-drop"
 ```
 
 ---
@@ -799,7 +799,7 @@ describe('useFohDrag', () => {
 - [ ] **Step 2: Run tests — verify FAIL**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts 2>&1 | tail -20
 ```
 
 - [ ] **Step 3: Implement useFohDrag.ts**
@@ -1044,7 +1044,7 @@ export function useFohDrag(timelineRef: React.RefObject<HTMLElement | null>) {
 - [ ] **Step 4: Run tests — verify PASS**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts 2>&1 | tail -20
 ```
 
 Expected: all 5 tests pass
@@ -1052,7 +1052,7 @@ Expected: all 5 tests pass
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.ts src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts && git commit -m "feat: add useFohDrag hook for FOH drag-and-drop"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.ts src/app/\\(authenticated\\)/table-bookings/foh/useFohDrag.test.ts && git commit -m "feat: add useFohDrag hook for FOH drag-and-drop"
 ```
 
 ---
@@ -1095,12 +1095,12 @@ Wraps the lane timeline `<div>` with `useDroppable`. When `isOver` is true, the 
 - [ ] **Step 1: Read current booking block and lane timeline JSX in FohScheduleClient.tsx**
 
 ```bash
-sed -n '2670,2720p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '2670,2720p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 ```
 
 Also check what fields are available on the booking objects in scope:
 ```bash
-sed -n '2600,2680p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '2600,2680p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 ```
 
 - [ ] **Step 2: Implement DraggableBookingBlock.tsx**
@@ -1244,13 +1244,13 @@ export function DroppableLaneTimeline({
 - [ ] **Step 4: Lint check both files**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx eslint src/app/\\(authenticated\\)/table-bookings/foh/DraggableBookingBlock.tsx src/app/\\(authenticated\\)/table-bookings/foh/DroppableLaneTimeline.tsx 2>&1
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx eslint src/app/\\(authenticated\\)/table-bookings/foh/DraggableBookingBlock.tsx src/app/\\(authenticated\\)/table-bookings/foh/DroppableLaneTimeline.tsx 2>&1
 ```
 
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/DraggableBookingBlock.tsx src/app/\\(authenticated\\)/table-bookings/foh/DroppableLaneTimeline.tsx && git commit -m "feat: add DraggableBookingBlock and DroppableLaneTimeline components"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/DraggableBookingBlock.tsx src/app/\\(authenticated\\)/table-bookings/foh/DroppableLaneTimeline.tsx && git commit -m "feat: add DraggableBookingBlock and DroppableLaneTimeline components"
 ```
 
 ---
@@ -1390,23 +1390,23 @@ Note: `timeline.startMin` and `timeline.endMin` come from the existing `timeline
 
 ```bash
 # Read imports section
-sed -n '1,50p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '1,50p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 
 # Read refs section
-sed -n '980,1050p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '980,1050p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 
 # Read queueRefresh area
-sed -n '1120,1140p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '1120,1140p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 
 # Read timeline memo
-sed -n '1525,1540p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '1525,1540p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 
 # Read lane JSX area (laneTimelineClass, booking block button)
-sed -n '2380,2420p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
-sed -n '2610,2730p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '2380,2420p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '2610,2730p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 
 # Read return statement / outermost wrappers
-sed -n '2390,2430p' /Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
+sed -n '2390,2430p' /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx
 ```
 
 - [ ] **Step 2: Apply all changes using Edit tool (not sed/awk)**
@@ -1416,7 +1416,7 @@ Make all 10 changes described above, reading each section precisely before editi
 - [ ] **Step 3: Type check**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | head -50
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | head -50
 ```
 
 Fix any type errors before continuing.
@@ -1424,19 +1424,19 @@ Fix any type errors before continuing.
 - [ ] **Step 4: Lint**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx eslint src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx 2>&1 | head -30
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx eslint src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx 2>&1 | head -30
 ```
 
 - [ ] **Step 5: Build**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run build 2>&1 | tail -30
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run build 2>&1 | tail -30
 ```
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx && git commit -m "feat: wire up drag-and-drop in FohScheduleClient"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git add src/app/\\(authenticated\\)/table-bookings/foh/FohScheduleClient.tsx && git commit -m "feat: wire up drag-and-drop in FohScheduleClient"
 ```
 
 ---
@@ -1446,23 +1446,23 @@ cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git add src/app/\\(aut
 - [ ] **Run all tests**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm test 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm test 2>&1 | tail -20
 ```
 
 - [ ] **Lint**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run lint 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run lint 2>&1 | tail -20
 ```
 
 - [ ] **Type check**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | tail -20
 ```
 
 - [ ] **Build**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run build 2>&1 | tail -30
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run build 2>&1 | tail -30
 ```

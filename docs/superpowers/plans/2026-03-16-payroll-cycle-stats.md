@@ -108,7 +108,7 @@ export function computeEmployeeCards(rows: PayrollRow[], today: string): Employe
 - [ ] **Step 2: Verify TypeScript compiles**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | grep payrollCycleStats
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | grep payrollCycleStats
 ```
 
 Expected: no output (no errors)
@@ -250,7 +250,7 @@ describe('computeEmployeeCards', () => {
 - [ ] **Step 2: Run tests and confirm they pass**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx vitest run src/app/\(authenticated\)/rota/payroll/payrollCycleStats.test.ts 2>&1
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx vitest run src/app/\(authenticated\)/rota/payroll/payrollCycleStats.test.ts 2>&1
 ```
 
 Expected: all tests pass, no failures
@@ -258,7 +258,7 @@ Expected: all tests pass, no failures
 - [ ] **Step 3: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 git add src/app/\(authenticated\)/rota/payroll/payrollCycleStats.ts src/app/\(authenticated\)/rota/payroll/payrollCycleStats.test.ts
 git commit -m "feat: add payrollCycleStats utility with cutoff logic"
 ```
@@ -367,7 +367,7 @@ export function PayrollSummaryBar({ rows }: PayrollSummaryBarProps) {
 - [ ] **Step 2: Verify TypeScript compiles**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1 | grep -E "PayrollSummaryBar|payrollCycle"
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1 | grep -E "PayrollSummaryBar|payrollCycle"
 ```
 
 Expected: no output (no errors)
@@ -375,7 +375,7 @@ Expected: no output (no errors)
 - [ ] **Step 3: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 git add src/app/\(authenticated\)/rota/payroll/PayrollSummaryBar.tsx
 git commit -m "feat: add PayrollSummaryBar component"
 ```
@@ -504,7 +504,7 @@ Add the following after the closing `</div>` of the `{initialRows.length === 0 ?
 - [ ] **Step 6: Verify TypeScript compiles clean**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npx tsc --noEmit 2>&1
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npx tsc --noEmit 2>&1
 ```
 
 Expected: no output (zero errors)
@@ -512,7 +512,7 @@ Expected: no output (zero errors)
 - [ ] **Step 7: Run all tests**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm test 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm test 2>&1 | tail -20
 ```
 
 Expected: all tests pass
@@ -520,7 +520,7 @@ Expected: all tests pass
 - [ ] **Step 8: Run production build**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && npm run build 2>&1 | tail -20
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && npm run build 2>&1 | tail -20
 ```
 
 Expected: build succeeds, no errors
@@ -528,7 +528,7 @@ Expected: build succeeds, no errors
 - [ ] **Step 9: Commit**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools
 git add src/app/\(authenticated\)/rota/payroll/PayrollClient.tsx
 git commit -m "feat: replace summary tiles with PayrollSummaryBar and add employee cards"
 ```
@@ -540,5 +540,5 @@ git commit -m "feat: replace summary tiles with PayrollSummaryBar and add employ
 - [ ] **Push to main**
 
 ```bash
-cd /Users/peterpitcher/Cursor/OJ-AnchorManagementTools && git push origin HEAD:main
+cd /Users/peterpitcher/Cursor/theAnchor/anchorManagementTools && git push origin HEAD:main
 ```

@@ -8,8 +8,8 @@ Project: the-anchor-management-tools. Ref: `tfcasgxopxegwrabvwat`, matched again
 Migration: `20260906134726_event_standing_after_seated_sold_out.sql`.
 Migration name: `event_standing_after_seated_sold_out`.
 SHA-256: `fc98f0fd9cb61d202452c98ddd29eb12dbef209ac3000300c69e0c792e9c51c6`.
-Exact SQL: [migration](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/supabase/migrations/20260906134726_event_standing_after_seated_sold_out.sql).
-Rollback SQL: [rollback.sql](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/tasks/standing-ticket-policy/rollback.sql).
+Exact SQL: [migration](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/supabase/migrations/20260906134726_event_standing_after_seated_sold_out.sql).
+Rollback SQL: [rollback.sql](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/tasks/standing-ticket-policy/rollback.sql).
 
 ## Live read-only findings
 

@@ -1,7 +1,7 @@
 # Prompt — Full audit of how I use Claude Code
 
 > **How to use this:** paste everything below the line into a fresh Fable 5 session started in this repo
-> (`/Users/peterpitcher/Cursor/OJ-AnchorManagementTools`). It states the outcomes I want and everything in
+> (`/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools`). It states the outcomes I want and everything in
 > scope, then lets Fable run its own discovery from scratch — no pre-supplied findings to bias it.
 
 ---

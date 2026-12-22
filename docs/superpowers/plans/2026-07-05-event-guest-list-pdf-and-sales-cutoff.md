@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-07-05-event-guest-list-pdf-and-sales-cutoff-design.md`
 
-**Repos:** AMS = `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools` (auto-deploys `main`). Website = `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub` (**manual** production deploy).
+**Repos:** AMS = `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools` (auto-deploys `main`). Website = `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub` (**manual** production deploy).
 
 **Branching:** three changesets, each its own branch off `main`:
 - `feat/event-guest-list-pdf` (PR A — AMS)
@@ -621,7 +621,7 @@ git commit -m "feat(events): show online sales-close time on event detail"
 
 ## PR C — Website cutoff (OJ-The-Anchor.pub)
 
-> Repo: `/Users/peterpitcher/Cursor/OJ-The-Anchor.pub`. Test runner: Jest. **Manual** production deploy. Sequence after PR B is live (needs the API field). Run the website's own lint/typecheck/test/build before each commit.
+> Repo: `/Users/peterpitcher/Cursor/theAnchor/theAnchorPub`. Test runner: Jest. **Manual** production deploy. Sequence after PR B is live (needs the API field). Run the website's own lint/typecheck/test/build before each commit.
 
 ### Task C1: Event type + `isEventBookingClosed` helper (TDD)
 

@@ -364,7 +364,7 @@ the tests.
 
 Email to `manager@the-anchor.pub`, batched every 15 minutes, one digest rather than one mail per
 event. Watches, thresholds and reasoning are already specified in
-`OJ-The-Anchor.pub/tasks/book-table-analytics-thresholds-2026-08-03.md` §Part 2, plus three new ones
+`theAnchorPub/tasks/book-table-analytics-thresholds-2026-08-03.md` §Part 2, plus three new ones
 from this spec: pre-order incomplete at cutoff (D7), refund failure (Part C), and withdrawn menu item
 affecting live orders (E7).
 
@@ -378,7 +378,7 @@ not re-specified here; it simply ships. The rest of this part is the deletion.
 
 The owner has waived the rollback, so this proceeds now.
 
-**The removal list** is in `OJ-The-Anchor.pub/tasks/book-table-outstanding-work-2026-08-03.md` §W4 and
+**The removal list** is in `theAnchorPub/tasks/book-table-outstanding-work-2026-08-03.md` §W4 and
 is precise: the `twoScreenFlow` prop and its 19 branches, the `choose` and `review` steps,
 `handleContinueToReview`, `handleBackToFind`, `requestedTime`, `showAllTimes`, `slotWindowAnchorTime`,
 `visibleSlots`, `hideHighChairPicker`, the `slotsStep` fork, the `journey.ts` step members,

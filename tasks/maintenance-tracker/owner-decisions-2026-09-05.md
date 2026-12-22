@@ -53,9 +53,9 @@ The owner has specified the weekly visibility mechanism, not named a separate hu
 
 Current source inspection found these related jobs:
 
-- [Private-bookings weekly summary](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/cron/private-bookings-weekly-summary/route.ts): the source gates normal sends to Monday, defaulting to 09:00 London. `vercel.json` invokes the route hourly. Its content includes bookings, pending SMS and stale outcomes.
-- [Checklist weekly summary](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/src/app/api/cron/checklists-weekly-summary/route.ts): Monday 09:00 London, using the checklist outbox.
-- [Cron configuration](/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/vercel.json): rota manager alert scheduled for Sunday at 18:00 UTC. No Friday-specific cron entry was found.
+- [Private-bookings weekly summary](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/cron/private-bookings-weekly-summary/route.ts): the source gates normal sends to Monday, defaulting to 09:00 London. `vercel.json` invokes the route hourly. Its content includes bookings, pending SMS and stale outcomes.
+- [Checklist weekly summary](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/src/app/api/cron/checklists-weekly-summary/route.ts): Monday 09:00 London, using the checklist outbox.
+- [Cron configuration](/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/vercel.json): rota manager alert scheduled for Sunday at 18:00 UTC. No Friday-specific cron entry was found.
 
 Searches of current source, tasks, documentation and scripts did not identify the combined Friday managers email described by the owner. This is a limitation of the inspected checkout, not evidence that the email does not exist or fails to send. No production email run was invoked and no delivered email was inspected.
 

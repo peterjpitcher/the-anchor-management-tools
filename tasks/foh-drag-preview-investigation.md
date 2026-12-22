@@ -17,7 +17,7 @@ the pointer moves across the timeline, but the booking does not visibly follow t
 
 Extracted contact sheet:
 
-`/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/output/playwright/foh-drag-recording/drag-contact-sheet.png`
+`/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/output/playwright/foh-drag-recording/drag-contact-sheet.png`
 
 ## Relevant Files
 

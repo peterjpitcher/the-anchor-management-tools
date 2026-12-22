@@ -72,5 +72,5 @@ Delete the PostToolUse entry that runs `npx tsc --noEmit` on `Edit|Write|MultiEd
 
 ## Item 17 — permission cleanup
 
-- `OJ-AnchorManagementTools/.claude/settings.local.json`: remove `"Bash(done)"` from allow list.
+- `anchorManagementTools/.claude/settings.local.json`: remove `"Bash(done)"` from allow list.
 - `~/.claude/settings.local.json`: remove `"Bash(node /Users/peterpitcher/.claude/hooks/session-setup.js)"` (subsumed by `"Bash(node:*)"`).

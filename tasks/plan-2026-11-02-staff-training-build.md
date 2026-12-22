@@ -4,7 +4,7 @@ This is the single contract every build agent works to. The design reasons are i
 `tasks/spec-2026-11-02-staff-training.md` (spec v2). Where this contract and the spec differ, this
 contract wins.
 
-Worktree: `/Users/peterpitcher/Cursor/OJ-AnchorManagementTools/.claude/worktrees/staff-training`,
+Worktree: `/Users/peterpitcher/Cursor/theAnchor/anchorManagementTools/.claude/worktrees/staff-training`,
 branch `feat/staff-training`, cut from `origin/main` at `3838d41aa`. Work only inside it.
 
 ## 0. Owner decisions and hard rules
