@@ -1,3 +1,5 @@
+import { formatCashupMoney } from '@/lib/cashing-up/format'
+
 /**
  * The gap between till sales and takings at cash-up (BK-119, customer bookings review of 24
  * October 2026; owner decision D33).
@@ -31,12 +33,9 @@ export function needsSalesGapNote(gap: number | null): boolean {
   return gap !== null && Math.abs(gap) > CASHUP_SALES_GAP_NOTE_THRESHOLD
 }
 
-function money(amount: number): string {
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
-}
 
 /** What staff are told when a gap needs a note: which way, and by how much. */
 export function salesGapNoteMessage(gap: number): string {
   const direction = gap >= 0 ? 'Till sales are' : 'Takings are'
-  return `${direction} ${money(Math.abs(gap))} more than ${gap >= 0 ? 'takings' : 'till sales'}. Say why in the notes before submitting (any gap over ${money(CASHUP_SALES_GAP_NOTE_THRESHOLD)}).`
+  return `${direction} ${formatCashupMoney(Math.abs(gap))} more than ${gap >= 0 ? 'takings' : 'till sales'}. Say why in the notes before submitting (any gap over ${formatCashupMoney(CASHUP_SALES_GAP_NOTE_THRESHOLD)}).`
 }

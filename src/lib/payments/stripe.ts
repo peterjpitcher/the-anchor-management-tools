@@ -721,6 +721,64 @@ export async function captureStripePaymentIntent(paymentIntentId: string, idempo
   )
 }
 
+/** A refund as listed by Stripe, with its metadata (to tell a refund this app made from a dashboard one). */
+export type StripeListedRefund = {
+  id: string
+  status: string | null
+  amount: number | null
+  metadata: Record<string, string>
+}
+
+export function readStripeListedRefund(value: unknown): StripeListedRefund | null {
+  if (!value || typeof value !== 'object') return null
+  const refund = value as Record<string, any> // any: Stripe's body is untyped here
+  if (typeof refund.id !== 'string' || !refund.id) return null
+  const metadata: Record<string, string> = {}
+  if (refund.metadata && typeof refund.metadata === 'object') {
+    for (const [key, entry] of Object.entries(refund.metadata)) if (typeof entry === 'string') metadata[key] = entry
+  }
+  return {
+    id: refund.id,
+    status: typeof refund.status === 'string' ? refund.status : null,
+    amount: typeof refund.amount === 'number' ? refund.amount : null,
+    metadata,
+  }
+}
+
+/** Every refund on a PaymentIntent (up to 100, far more than a bill payment ever has). Read only. */
+export async function listStripeRefundsForPaymentIntent(paymentIntentId: string): Promise<StripeListedRefund[]> {
+  const secretKey = getStripeSecretKey()
+  const params = new URLSearchParams({ payment_intent: paymentIntentId, limit: '100' })
+  let response: Response
+  try {
+    response = await fetch(`${STRIPE_API_BASE_URL}/refunds?${params.toString()}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${secretKey}` },
+      signal: AbortSignal.timeout(STRIPE_REQUEST_TIMEOUT_MS),
+    })
+  } catch (error) {
+    throw new StripeApiError('refund list', 0, null, error instanceof Error ? error.message : String(error))
+  }
+  const rawText = await response.text()
+  let payload: any = null // any: Stripe's body is untyped here
+  try {
+    payload = rawText ? JSON.parse(rawText) : null
+  } catch {
+    payload = null
+  }
+  if (!response.ok) {
+    const stripeError = payload?.error
+    throw new StripeApiError(
+      'refund list',
+      response.status,
+      typeof stripeError?.code === 'string' ? stripeError.code : null,
+      typeof stripeError?.message === 'string' ? stripeError.message : `API error (${response.status})`,
+    )
+  }
+  const data = Array.isArray(payload?.data) ? payload.data : []
+  return data.map(readStripeListedRefund).filter((refund: StripeListedRefund | null): refund is StripeListedRefund => refund !== null)
+}
+
 /** Cancels an uncaptured PaymentIntent, which releases any authorisation on the customer's card. */
 export async function cancelStripePaymentIntent(paymentIntentId: string, idempotencyKey: string): Promise<StripePaymentIntent> {
   return stripePaymentIntentRequest(
@@ -730,4 +788,47 @@ export async function cancelStripePaymentIntent(paymentIntentId: string, idempot
     new URLSearchParams(),
     idempotencyKey,
   )
+}
+
+/** Reads a refund now, so a till bill refund still `pending` can be answered with what became of it. */
+export async function retrieveStripeRefund(refundId: string): Promise<StripeRefund> {
+  const action = 'refund read'
+  const secretKey = getStripeSecretKey()
+  let response: Response
+  try {
+    response = await fetch(`${STRIPE_API_BASE_URL}/refunds/${encodeURIComponent(refundId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${secretKey}` },
+      signal: AbortSignal.timeout(STRIPE_REQUEST_TIMEOUT_MS),
+    })
+  } catch (error) {
+    throw new StripeApiError(action, 0, null, error instanceof Error ? error.message : String(error))
+  }
+
+  const rawText = await response.text()
+  let payload: any = null // any: Stripe's body is untyped here
+  try {
+    payload = rawText ? JSON.parse(rawText) : null
+  } catch {
+    payload = null
+  }
+
+  if (!response.ok) {
+    const stripeError = payload?.error
+    throw new StripeApiError(
+      action,
+      response.status,
+      typeof stripeError?.code === 'string' ? stripeError.code : null,
+      typeof stripeError?.message === 'string' ? stripeError.message : `API error (${response.status})`,
+    )
+  }
+  if (typeof payload?.id !== 'string' || !payload.id) throw new Error('Stripe refund response missing id')
+
+  return {
+    id: payload.id,
+    status: typeof payload.status === 'string' ? payload.status : null,
+    amount: typeof payload.amount === 'number' ? payload.amount : null,
+    currency: typeof payload.currency === 'string' ? payload.currency : null,
+    payment_intent: typeof payload.payment_intent === 'string' ? payload.payment_intent : null,
+  }
 }

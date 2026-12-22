@@ -14,6 +14,7 @@ import { getInsightsDataAction } from '@/app/actions/cashing-up'
 import type { CashupInsightsData, CashupInsightsPeriod, YearOnYearData } from '@/types/cashing-up'
 import { cashingUpLayout } from '../../_shared/nav'
 import { YearOnYearCard } from './YearOnYearCard'
+import { formatCashupMoney, formatCashupWholePounds } from '@/lib/cashing-up/format'
 
 type InsightsData = CashupInsightsData
 type PeriodSelectValue = `period:${CashupInsightsPeriod}` | `year:${number}`
@@ -52,23 +53,15 @@ const SALES_MIX_COLORS_BY_LABEL: Record<string, string> = {
 
 type SalesMixChartPoint = CashupInsightsData['salesMixMonthly'][number]
 
-function formatCurrency(value: number) {
-  return `£${value.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
-}
-
-function formatPreciseCurrency(value: number) {
-  return `£${value.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
-
 function formatPercent(value: number) {
   return `${value.toFixed(1)}%`
 }
 
 /** Sales in pounds as bars on the left axis; each category's share of sales as a line on the right. */
 const SALES_MIX_SERIES: ChartSeries[] = [
-  { key: 'drinksSales', label: 'Drinks sales', color: SALES_MIX_COLORS.drinks, format: formatPreciseCurrency },
-  { key: 'foodSales', label: 'Food sales', color: SALES_MIX_COLORS.food, format: formatPreciseCurrency },
-  { key: 'otherSales', label: 'Other sales', color: SALES_MIX_COLORS.other, format: formatPreciseCurrency },
+  { key: 'drinksSales', label: 'Drinks sales', color: SALES_MIX_COLORS.drinks, format: formatCashupMoney },
+  { key: 'foodSales', label: 'Food sales', color: SALES_MIX_COLORS.food, format: formatCashupMoney },
+  { key: 'otherSales', label: 'Other sales', color: SALES_MIX_COLORS.other, format: formatCashupMoney },
   { key: 'drinksPercentage', label: 'Drinks %', type: 'line', axis: 'right', color: SALES_MIX_COLORS.drinks, format: formatPercent },
   { key: 'foodPercentage', label: 'Food %', type: 'line', axis: 'right', color: SALES_MIX_COLORS.food, format: formatPercent },
   { key: 'otherPercentage', label: 'Other %', type: 'line', axis: 'right', color: SALES_MIX_COLORS.other, format: formatPercent, dashed: true },
@@ -89,7 +82,7 @@ function SalesMixTooltipBody({ row, items }: { row: SalesMixChartPoint; items: C
         ))}
       </div>
       <div className="border-t border-border pt-1">
-        <ChartTooltipRow label="Total" value={formatPreciseCurrency(row.totalSales)} />
+        <ChartTooltipRow label="Total" value={formatCashupMoney(row.totalSales)} />
       </div>
     </>
   )
@@ -102,7 +95,7 @@ function SalesMixTrendChart({ data }: { data: SalesMixChartPoint[] }) {
       xKey="monthLabel"
       series={SALES_MIX_SERIES}
       height={320}
-      leftAxis={{ format: formatCurrency }}
+      leftAxis={{ format: formatCashupWholePounds }}
       rightAxis={{ format: (value) => `${value}%`, domain: [0, 100] }}
       barCategoryGap="26%"
       ariaLabel="Monthly drinks, food and other sales, with each one's share of sales"
@@ -277,7 +270,7 @@ export function InsightsClient({ initialData, selectedYear, selectedPeriod = '12
                 horizontal
                 data={data.dayOfWeek.map((d) => ({ label: d.dayName.substring(0, 3), value: d.avgTakings }))}
                 height={data.dayOfWeek.length * 32 + 40}
-                valueFormatter={formatCurrency}
+                valueFormatter={formatCashupWholePounds}
                 seriesLabel="Average takings"
                 ariaLabel="Average takings by day of the week"
               />

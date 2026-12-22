@@ -188,14 +188,6 @@
   "auth": "other"
  },
  {
-  "path": "/api/business/amenities",
-  "module": "api/business/amenities/route",
-  "methods": [
-   "GET"
-  ],
-  "auth": "other"
- },
- {
   "path": "/api/business/hours",
   "module": "api/business/hours/route",
   "methods": [
@@ -722,7 +714,7 @@
   "methods": [
    "GET"
   ],
-  "auth": "other"
+  "auth": "session"
  },
  {
   "path": "/api/menu-management/recipes",
@@ -797,7 +789,7 @@
   "methods": [
    "GET"
   ],
-  "auth": "session"
+  "auth": "other"
  },
  {
   "path": "/api/parking/payment/retry",

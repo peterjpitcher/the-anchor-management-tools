@@ -496,3 +496,55 @@ describe('GET /api/foh/schedule: the day\'s no-shows and the guest phone', () =>
     expect(body.data.unassigned_bookings[0]).toMatchObject({ id: 'inside-1', guest_phone: '+447700900222' })
   })
 })
+
+describe('GET /api/foh/schedule: deposit held, for the till', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    adminRpc.mockResolvedValue({ data: [], error: null })
+    dayLoadMock.mockResolvedValue(new Map())
+  })
+
+  const PART_REFUNDED = {
+    ...OUTSIDE_BOOKING_A,
+    id: 'deposit-a',
+    is_outside_seating: false,
+    payment_status: 'partial_refund',
+    deposit_amount: 80,
+    deposit_amount_locked: 80,
+  }
+  const UNPAID = { ...PART_REFUNDED, id: 'deposit-b', payment_status: 'pending', deposit_amount_locked: null }
+
+  it('sends the captured deposit less completed refunds as deposit_held_gbp', async () => {
+    adminFrom.mockImplementation((table: string) =>
+      makeBuilder(
+        table === 'payment_refunds'
+          ? { data: [{ source_id: 'deposit-a', amount: '20.00' }], error: null }
+          : { data: [], error: null },
+      ),
+    )
+    const db = createSupabaseMock({
+      tables: { data: [INDOOR_TABLE], error: null },
+      table_bookings: { data: [PART_REFUNDED, UNPAID], error: null },
+    })
+    mockAuthSuccess(db)
+
+    const body = await (await GET(makeRequest())).json()
+    const rows = body.data.unassigned_bookings as Array<{ id: string; deposit_held_gbp: number | null }>
+    expect(rows.find((row) => row.id === 'deposit-a')?.deposit_held_gbp).toBe(60)
+    expect(rows.find((row) => row.id === 'deposit-b')?.deposit_held_gbp).toBeNull()
+  })
+
+  it('sends null, not the whole deposit, when the refunds cannot be read', async () => {
+    adminFrom.mockImplementation((table: string) =>
+      makeBuilder(table === 'payment_refunds' ? { data: null, error: { message: 'timeout' } } : { data: [], error: null }),
+    )
+    const db = createSupabaseMock({
+      tables: { data: [INDOOR_TABLE], error: null },
+      table_bookings: { data: [PART_REFUNDED], error: null },
+    })
+    mockAuthSuccess(db)
+
+    const body = await (await GET(makeRequest())).json()
+    expect(body.data.unassigned_bookings[0]).toMatchObject({ id: 'deposit-a', deposit_held_gbp: null })
+  })
+})

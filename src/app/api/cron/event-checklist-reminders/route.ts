@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { authorizeCronRequest } from '@/lib/cron-auth'
 import { getTodayIsoDate, formatDate, formatDateFull } from '@/lib/dateUtils'
-import { getOutstandingTodos, EVENT_CHECKLIST_DEFINITIONS } from '@/lib/event-checklist'
+import {
+  getOutstandingTodos,
+  EVENT_CHECKLIST_DEFINITIONS,
+  EVENT_CHECKLIST_EVENT_SELECT
+} from '@/lib/event-checklist'
 import { sendEmail } from '@/lib/email/emailService'
 import { STAFF } from '@/lib/brand/palette'
 import { getAppUrl } from '@/lib/env'
@@ -48,7 +52,7 @@ export async function GET(request: Request) {
 
     const { data: events, error: eventsError } = await supabase
       .from('events')
-      .select('id, name, date')
+      .select(EVENT_CHECKLIST_EVENT_SELECT)
       .gte('date', todayIso)
       .order('date', { ascending: true })
 
@@ -86,7 +90,13 @@ export async function GET(request: Request) {
       if (!event.date) return
       const statuses = statusMap.get(event.id) ?? []
       const outstanding = getOutstandingTodos(
-        { id: event.id, name: event.name, date: event.date },
+        {
+          id: event.id,
+          name: event.name,
+          date: event.date,
+          marketing_checklist_enabled: event.marketing_checklist_enabled,
+          category: event.category
+        },
         statuses.map(status => ({
           event_id: event.id,
           task_key: status.task_key,

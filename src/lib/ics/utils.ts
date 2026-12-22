@@ -43,7 +43,7 @@ export interface VEventInput {
 export function buildVEvent(input: VEventInput): string[] {
   const { shift, uidPrefix, summary, descriptionParts } = input;
 
-  const endDate = shift.is_overnight
+  const endDate = isOvernightShift(shift)
     ? addOneDay(shift.shift_date)
     : shift.shift_date;
   const dtStart = icsDate(shift.shift_date, shift.start_time);
@@ -69,6 +69,34 @@ export function buildVEvent(input: VEventInput): string[] {
     `SEQUENCE:${deriveSequence(shift.published_at, isCancelled)}`,
     'END:VEVENT',
   ];
+}
+
+// ── Utility: overnight detection ──
+
+function timeToMinutesOrNull(time: string | null | undefined): number | null {
+  if (!time) return null;
+  const [h, m] = time.split(':');
+  const hours = Number(h);
+  const minutes = Number(m ?? '0');
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  return hours * 60 + minutes;
+}
+
+/**
+ * A shift ends on the next calendar day when it is flagged overnight, or when its
+ * end time is at or before its start time (e.g. 18:00 to 00:00, or 20:00 to 02:00).
+ * Older rows were saved without the flag, so the times are the source of truth.
+ */
+export function isOvernightShift(shift: {
+  is_overnight?: boolean | null;
+  start_time: string;
+  end_time: string;
+}): boolean {
+  if (shift.is_overnight) return true;
+  const start = timeToMinutesOrNull(shift.start_time);
+  const end = timeToMinutesOrNull(shift.end_time);
+  if (start === null || end === null) return false;
+  return end <= start;
 }
 
 // ── Utility: format department label (capitalise first letter) ──

@@ -6,7 +6,8 @@ import { ensurePayrollPeriodsAhead, getPayrollMonthData, getOrCreatePayrollPerio
 import type { PayrollMonthApproval, PayrollPeriod } from '@/app/actions/payroll';
 import { getRotaWeekDayInfo } from '@/app/actions/rota-day-info';
 import { formatDateInLondon, getTodayIsoDate } from '@/lib/dateUtils';
-import { buildPayrollMonthOptions } from '@/lib/rota/payroll-periods';
+import { addPayrollMonths, buildPayrollMonthOptions } from '@/lib/rota/payroll-periods';
+import { parsePayrollMonthParams } from '@/lib/rota/payroll-guards';
 import PayrollClient from './PayrollClient';
 import { PartialLoadAlert } from '../_shared/PartialLoadAlert';
 import { getRotaNavItems } from '../_shared/nav';
@@ -32,29 +33,45 @@ export default async function PayrollPage({ searchParams }: PayrollPageProps) {
   const todayIso = getTodayIsoDate();
   const availablePeriods = await ensurePayrollPeriodsAhead(todayIso);
   const defaultPeriod = availablePeriods[0];
-  const year = params.year ? parseInt(params.year) : defaultPeriod.year;
-  const month = params.month ? parseInt(params.month) : defaultPeriod.month;
-
   const supabase = await createClient();
 
-  // Fetch period first: its start/end dates define the range for day info.
-  // getOrCreatePayrollPeriod may insert a row so it runs sequentially first.
+  // A month from the URL is used only when it is a real month (month=13 used to crash the
+  // page). With none, the page opens on the latest closed month still waiting to go to the
+  // accountant, which is the one a manager needs to finish; otherwise on the current month.
+  let selected = parsePayrollMonthParams(params);
+  if (!selected) {
+    const previous = addPayrollMonths(defaultPeriod, -1);
+    const { data: previousApproval, error: previousApprovalError } = await supabase
+      .from('payroll_month_approvals')
+      .select('email_sent_at')
+      .eq('year', previous.year)
+      .eq('month', previous.month)
+      .maybeSingle();
+    selected = !previousApprovalError && !previousApproval?.email_sent_at
+      ? previous
+      : { year: defaultPeriod.year, month: defaultPeriod.month };
+  }
+  const { year, month } = selected;
+
+  // The period's start and end dates define the range for everything below, so it is read
+  // first (it may be created) and passed on rather than read again.
   const payrollPeriod = (
     availablePeriods.find(period => period.year === year && period.month === month)
     ?? await getOrCreatePayrollPeriod(year, month)
   ) as PayrollPeriod;
 
-  const [payrollResult, approvalResult, navItems] = await Promise.all([
-    getPayrollMonthData(year, month),
+  const [payrollResult, approvalResult, navItems, dayInfo] = await Promise.all([
+    getPayrollMonthData(year, month, payrollPeriod),
+    // Everything but the snapshot, which can be large and the screen never shows.
     supabase
       .from('payroll_month_approvals')
-      .select('*')
+      .select('id, year, month, approved_at, approved_by, email_sent_at, email_sent_by, stale_since')
       .eq('year', year)
       .eq('month', month)
       .maybeSingle(),
     getRotaNavItems(),
+    getRotaWeekDayInfo(payrollPeriod.period_start, payrollPeriod.period_end),
   ]);
-  const dayInfo = await getRotaWeekDayInfo(payrollPeriod.period_start, payrollPeriod.period_end);
 
   const monthLabel = formatDateInLondon(`${year}-${String(month).padStart(2, '0')}-01T12:00:00Z`, {
     month: 'long',
@@ -63,7 +80,7 @@ export default async function PayrollPage({ searchParams }: PayrollPageProps) {
 
   const monthOptions = buildPayrollMonthOptions(defaultPeriod);
 
-  const approval = approvalResult.data as PayrollMonthApproval | null;
+  const approval = approvalResult.data ? ({ ...approvalResult.data, snapshot: null } as PayrollMonthApproval) : null;
 
   // One header for every state, so a failed load keeps the page's title, month and tabs.
   const layoutProps = {

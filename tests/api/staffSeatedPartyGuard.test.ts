@@ -4,7 +4,8 @@ import { NextRequest } from 'next/server'
 /**
  * Owner decision, 12 December 2026: staff cannot mark a seated party as a no-show or cancel it.
  * Today the table is freed under the party, the no-show tally goes up, or a cancel refunds the
- * deposit and texts the guest. Left (left_at set) is a different case: that party has gone.
+ * deposit and texts the guest. A party seated and then left has had its visit: it cannot be
+ * cancelled or marked a no-show either (cross-app review, 19 December 2026).
  */
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +36,7 @@ import { POST as postFohCancel } from '@/app/api/foh/bookings/[id]/cancel/route'
 import { POST as postFohNoShow } from '@/app/api/foh/bookings/[id]/no-show/route'
 import { POST as postBohStatus } from '@/app/api/boh/table-bookings/[id]/status/route'
 import { DELETE as deleteBoh } from '@/app/api/boh/table-bookings/[id]/route'
-import { buildStaffStatusTransitionPlan } from '@/lib/table-bookings/staff-status-actions'
+import { buildStaffStatusTransitionPlan, VISITED_PARTY_ERROR } from '@/lib/table-bookings/staff-status-actions'
 import { createRecordingSupabase } from '../mocks/recordingSupabase'
 
 const ID = '00000000-0000-4000-8000-000000000001'
@@ -105,14 +106,18 @@ describe('a seated party cannot be cancelled or marked no-show by staff', () => 
     expect(
       buildStaffStatusTransitionPlan({ action: 'left', booking: SEATED, nowIso: '2026-12-12T13:00:00.000Z' }).ok,
     ).toBe(true)
-    // Seated and then left: the party has gone, so the old rules apply.
-    expect(
-      buildStaffStatusTransitionPlan({
-        action: 'no_show',
-        booking: { ...SEATED, left_at: '2026-12-12T12:50:00.000Z' },
-        nowIso: '2026-12-12T13:00:00.000Z',
-      }).ok,
-    ).toBe(true)
+    // Seated and then left: the party has had its visit (cross-app review, 19 December 2026). A
+    // cancel would refund a deposit the till may already have taken off the bill, so both stay
+    // refused, with their own sentence.
+    for (const action of ['cancelled', 'no_show'] as const) {
+      expect(
+        buildStaffStatusTransitionPlan({
+          action,
+          booking: { ...SEATED, left_at: '2026-12-12T12:50:00.000Z' },
+          nowIso: '2026-12-12T13:00:00.000Z',
+        }),
+      ).toEqual({ ok: false, status: 409, error: VISITED_PARTY_ERROR })
+    }
   })
 
   it('BOH status route refuses cancelled and no_show and writes nothing', async () => {
@@ -141,6 +146,15 @@ describe('a seated party cannot be cancelled or marked no-show by staff', () => 
     expect((await response.json()).error).toBe(MESSAGE)
     expect(updates(db)).toHaveLength(0)
     expect(mocks.expireStripe).not.toHaveBeenCalled()
+    expect(mocks.refundAndNotify).not.toHaveBeenCalled()
+  })
+
+  it('FOH cancel route refuses a party that was seated and has left, so no deposit is refunded', async () => {
+    const db = setUp({ ...SEATED, left_at: '2026-12-12T12:50:00.000Z' })
+    const response = await postFohCancel(post(`/api/foh/bookings/${ID}/cancel`), params)
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toBe(VISITED_PARTY_ERROR)
+    expect(updates(db)).toHaveLength(0)
     expect(mocks.refundAndNotify).not.toHaveBeenCalled()
   })
 

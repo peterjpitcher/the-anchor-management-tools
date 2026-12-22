@@ -71,3 +71,23 @@ describe('guest and staff seat changes follow the same rule', () => {
     expect(scenario.staff === null).toBe(guest === null)
   })
 })
+
+describe('a staff seat change when the ticket lines cannot be read', () => {
+  it('refuses the change instead of letting it through', async () => {
+    const scenario: Scenario = { name: 'unreadable lines', paymentMode: 'cash_only', status: 'confirmed', items: [], namedGuests: false }
+    const db = fakeSupabase(scenario)
+    const from = db.from
+    db.from = (table: string) => {
+      const builder = from(table) as Record<string, unknown>
+      if (table === 'booking_items') {
+        builder.then = (resolve: (value: unknown) => unknown) => resolve({ data: null, error: { message: 'connection reset' } })
+      }
+      return builder as ReturnType<typeof from>
+    }
+
+    const result = await updateEventBookingSeatsById(db as never, { bookingId: 'booking-1', newSeats: 2 })
+
+    expect(result).toMatchObject({ state: 'blocked', reason: 'booking_items_unavailable', old_seats: 3, new_seats: 3 })
+    expect(db.rpc).not.toHaveBeenCalled()
+  })
+})

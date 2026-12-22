@@ -20,10 +20,12 @@ vi.mock('@/app/actions/timeclock', () => ({
 }))
 
 import { createAdminClient } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
 import { updatePayrollPeriod } from '@/app/actions/payroll'
 import { argsOf, called, createRecordingSupabase, firstArgsOf, type RecordedQuery } from '../mocks/recordingSupabase'
 
 const mockedCreateAdminClient = createAdminClient as unknown as Mock
+const mockedCreateClient = createClient as unknown as Mock
 
 const PERIODS: Record<string, { id: string; year: number; month: number; period_start: string; period_end: string }> = {
   '2026-11': { id: 'nov', year: 2026, month: 11, period_start: '2026-10-25', period_end: '2026-11-24' },
@@ -58,6 +60,9 @@ function buildDatabase(options: { sentMonths?: string[]; sentLookupFails?: boole
     },
   })
   mockedCreateAdminClient.mockReturnValue(db.client)
+  mockedCreateClient.mockResolvedValue({
+    auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1', email: 'manager@example.com' } }, error: null }) },
+  })
   return db
 }
 

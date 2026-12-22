@@ -6,7 +6,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { format, subDays } from 'date-fns'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { currentBusinessDate } from '@/lib/checklists/settings'
-import { buildEventChecklist, type EventChecklistStatusRecord } from '@/lib/event-checklist'
+import {
+  buildEventChecklist,
+  EVENT_CHECKLIST_EVENT_SELECT,
+  type EventChecklistStatusRecord
+} from '@/lib/event-checklist'
 import { maintenanceDueSoonCutoff } from '@/lib/maintenance/counts'
 import { MAINTENANCE_OPEN_STATUSES } from '@/types/maintenance'
 import { loadParkingBalances } from '@/lib/parking/balance'
@@ -130,7 +134,7 @@ async function computeOutstandingCounts(): Promise<CachedOutstandingCounts> {
   ] = await Promise.all([
     // Events: upcoming events used for checklist todo count
     db.from('events')
-      .select('id, name, date')
+      .select(EVENT_CHECKLIST_EVENT_SELECT)
       .gte('date', todayIso),
 
     // Menu Management
@@ -221,7 +225,7 @@ async function computeOutstandingCounts(): Promise<CachedOutstandingCounts> {
 
     eventsCount = events.reduce((total, event) => {
       const checklist = buildEventChecklist(
-        { id: event.id, name: event.name, date: event.date },
+        event,
         statusesByEvent.get(event.id) ?? [],
         todayIso
       )
@@ -355,13 +359,22 @@ async function callerMaySeeMaintenance(userId: string): Promise<boolean> {
 }
 
 export async function getOutstandingCounts(): Promise<OutstandingCounts> {
+  return (await getOutstandingCountsForSignedInUser()) ?? EMPTY_COUNTS
+}
+
+/**
+ * The counts for the signed-in caller, or null when nobody is signed in. GET
+ * /api/outstanding-counts uses this so its one auth check also decides the 401,
+ * instead of checking the session itself and then again here on every poll.
+ */
+export async function getOutstandingCountsForSignedInUser(): Promise<OutstandingCounts | null> {
   // The auth gate stays outside the cache: it reads cookies, which unstable_cache
   // forbids, and it must run per request rather than once per cache window.
   const supabase = await createClient()
   const {
     data: { user },
   } = await supabase.auth.getUser()
-  if (!user) return EMPTY_COUNTS
+  if (!user) return null
 
   const counts = await getCachedOutstandingCounts()
 

@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { signIn as signInAction } from '@/app/actions/auth'
 import { Button, Field, Input, toast } from '@/ds'
 import { safeRelativePath } from '@/lib/portal/next-path'
-import { AuthCard, AuthDivider, AuthLink } from '../../_components/AuthCard'
+import { AuthCard, AuthLink } from '../../_components/AuthCard'
 
 const LOGIN_REDIRECT_COOKIE = 'post_login_redirect'
 
@@ -41,8 +41,6 @@ export default function LoginClient() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [twoFactorMode, setTwoFactorMode] = useState(false)
-  const [twoFactorCode, setTwoFactorCode] = useState('')
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -89,39 +87,6 @@ export default function LoginClient() {
     }
   }
 
-  if (twoFactorMode) {
-    return (
-      <AuthCard title="Two-Factor Authentication" lead="Enter the 6-digit code from your authenticator app.">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            /* 2FA verify logic would go here when server supports it */
-            setTwoFactorMode(false)
-          }}
-          className="flex flex-col gap-4"
-        >
-          <Field label="Verification code" required>
-            <Input
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              placeholder="000000"
-              value={twoFactorCode}
-              onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
-            />
-          </Field>
-          <Button type="submit" variant="primary" size="lg" className="w-full">
-            Verify
-          </Button>
-          <Button type="button" variant="link" className="self-center text-sm" onClick={() => setTwoFactorMode(false)}>
-            Back to Sign In
-          </Button>
-        </form>
-      </AuthCard>
-    )
-  }
-
   return (
     <AuthCard
       title="Sign In"
@@ -161,21 +126,6 @@ export default function LoginClient() {
           Sign In
         </Button>
       </form>
-
-      <AuthDivider />
-
-      <Button
-        type="button"
-        variant="secondary"
-        size="lg"
-        className="w-full"
-        onClick={() => {
-          /* Microsoft SSO placeholder - integrate when available */
-          toast.error('Microsoft SSO is not yet configured')
-        }}
-      >
-        Sign In with Microsoft 365
-      </Button>
     </AuthCard>
   )
 }

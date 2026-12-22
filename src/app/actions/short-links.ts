@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { getErrorMessage } from '@/lib/errors';
 import { checkUserPermission } from './rbac';
 import { logAuditEvent } from './audit';
-import { isProtectedShortLinkSlug } from '@/lib/short-links/routing';
+import { isProtectedShortLinkSlug, protectedShortLinkReason } from '@/lib/short-links/routing';
 import {
   ShortLinkService,
   CreateShortLinkSchema,
@@ -28,7 +28,7 @@ async function getProtectedShortLinkError(id: string): Promise<string | null> {
 
   if (error) throw error;
   if (data && isProtectedShortLinkSlug(data.short_code)) {
-    return `The "${data.short_code}" link powers the guest review funnel, so it can't be changed or removed here.`;
+    return `The "${data.short_code}" link ${protectedShortLinkReason(data.short_code)}, so it can't be changed or removed here.`;
   }
   return null;
 }
@@ -209,31 +209,6 @@ export async function deleteShortLink(id: string) {
   }
 }
 
-// Create a short link from a server action. Internal system code should call
-// ShortLinkService.createShortLinkInternal directly, not this exposed action.
-async function createShortLinkInternal(data: {
-  destination_url: string;
-  link_type: string;
-  metadata?: Record<string, any>;
-  expires_at?: string;
-}) {
-  try {
-    const supabase = await createClient();
-    const [{ data: { user } }, canManage] = await Promise.all([
-      supabase.auth.getUser(),
-      checkUserPermission('short_links', 'manage'),
-    ]);
-    if (!user) return { error: 'Authentication required' };
-    if (!canManage) return { error: 'You do not have permission to manage short links' };
-
-    const result = await ShortLinkService.createShortLinkInternal(data);
-    return { success: true, data: result };
-  } catch (error: unknown) {
-    console.error('Internal short link error:', error);
-    return { error: `Failed to create short link: ${getErrorMessage(error)}` };
-  }
-}
-
 // Get or create a UTM variant for a parent short link
 export async function getOrCreateUtmVariant(parentId: string, channelKey: string) {
   try {
@@ -306,21 +281,6 @@ export async function getShortLinkAnalyticsSummary(shortCode: string, days: numb
     return { success: true, data };
   } catch (error: unknown) {
     console.error('Analytics summary error:', error);
-    return { error: getErrorMessage(error) };
-  }
-}
-
-async function getShortLinkVolume(days: number = 30) {
-  try {
-    const canView = await checkUserPermission('short_links', 'view');
-    if (!canView) {
-      return { error: 'You do not have permission to view short link analytics' };
-    }
-
-    const data = await ShortLinkService.getShortLinkVolume(days);
-    return { success: true, data };
-  } catch (error: unknown) {
-    console.error('Short link volume error:', error);
     return { error: getErrorMessage(error) };
   }
 }

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { formBooleanWithDefault } from '@/lib/forms/formBoolean'
 import { getActiveParkingRate, getParkingBooking, updateParkingBooking } from '@/lib/parking/repository'
 import { createParkingPaymentOrder, sendParkingPaymentRequest } from '@/lib/parking/payments'
+import { hasHeldParkingCapture, PARKING_HELD_CAPTURE_REFUSAL } from '@/lib/parking/payment-due'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import type { ParkingBooking, ParkingBookingStatus, ParkingBookingWithBalance, ParkingPaymentStatus, ParkingRate } from '@/types/parking'
 import { calculateParkingPricing, parkingRateConfigFromRecord } from '@/lib/parking/pricing'
@@ -550,6 +551,19 @@ export async function updateParkingBookingDetails(bookingId: string, formData: F
       return { error: 'A paid booking\'s price cannot be edited here. Use Change dates to change its dates.' }
     }
 
+    if (overrideChanged && existing.payment_status === 'pending') {
+      const { data: heldRows, error: heldError } = await adminClient
+        .from('parking_booking_payments')
+        .select('status, metadata')
+        .eq('booking_id', bookingId)
+        .eq('status', 'pending')
+      if (heldError) {
+        console.error('Failed to check for a held parking payment:', heldError)
+        return { error: 'Could not check this booking\'s payment. Try again.' }
+      }
+      if (hasHeldParkingCapture(heldRows ?? [])) return { error: PARKING_HELD_CAPTURE_REFUSAL }
+    }
+
     const payload = {
       customer_first_name: data.customer_first_name,
       customer_last_name: data.customer_last_name ?? null,
@@ -953,6 +967,7 @@ export async function markParkingBookingPaid(bookingId: string, input: { method?
 
     const topUp = isTopUpBooking(booking)
     const money = await loadParkingMoneyRows(adminClient, [booking.id])
+    if (hasHeldParkingCapture(money.payments)) return { error: PARKING_HELD_CAPTURE_REFUSAL }
     const owed = topUp
       ? computeParkingBalance(booking, money.payments, money.refunds)
       : null
@@ -1298,6 +1313,7 @@ export async function changeParkingBookingDates(
     const { booking, money } = context
     if (!context.result.ok) return { error: context.result.error }
     const plan = context.result.plan
+    if (hasHeldParkingCapture(money.payments)) return { error: PARKING_HELD_CAPTURE_REFUSAL }
 
     if (!sameInstant(booking.updated_at, data.expectedUpdatedAt)) {
       return { error: 'This booking has changed since you opened Change dates. Close it and open it again.' }

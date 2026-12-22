@@ -4,6 +4,8 @@ import { isGraphConfigured, sendInternalReminder } from '@/lib/microsoft-graph'
 import { formatInTimeZone } from 'date-fns-tz'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/env'
+import { firstWeekdayOfMonth } from '@/lib/oj-projects/billing-pass'
+import { currentEmailSuspensionReason, EMAIL_SUSPENSION_SWITCHES } from '@/lib/email/suspension'
 import {
   claimIdempotencyKey,
   computeIdempotencyRequestHash,
@@ -36,7 +38,17 @@ export async function GET(request: Request) {
   const londonDay = Number(formatInTimeZone(now, LONDON_TZ, 'dd')) // 01..31
 
   const todayUtc = new Date(Date.UTC(londonYear, londonMonth1 - 1, londonDay))
-  const billingDateUtc = new Date(Date.UTC(londonYear, londonMonth1, 1)) // 1st of next month
+  const todayIso = toIsoDateUtc(todayUtc)
+
+  // The billing pass runs on the first WEEKDAY of the month (see
+  // @/lib/oj-projects/billing-pass), not on the 1st. The next billing date is
+  // this month's first weekday if it has not passed yet, otherwise next
+  // month's. The period billed is always the month before the billing date.
+  const thisMonthBillingIso = firstWeekdayOfMonth(todayIso) as string
+  const billingDateIso = thisMonthBillingIso >= todayIso
+    ? thisMonthBillingIso
+    : (firstWeekdayOfMonth(toIsoDateUtc(new Date(Date.UTC(londonYear, londonMonth1, 1)))) as string)
+  const billingDateUtc = new Date(`${billingDateIso}T00:00:00.000Z`)
   const daysUntilBilling = Math.round((billingDateUtc.getTime() - todayUtc.getTime()) / 86400000)
 
   const shouldSend = daysUntilBilling === 3 || daysUntilBilling === 1
@@ -47,22 +59,37 @@ export async function GET(request: Request) {
     })
   }
 
-  const periodStartUtc = new Date(Date.UTC(londonYear, londonMonth1 - 1, 1))
-  const periodEndUtc = new Date(Date.UTC(londonYear, londonMonth1, 0))
+  const periodStartUtc = new Date(Date.UTC(billingDateUtc.getUTCFullYear(), billingDateUtc.getUTCMonth() - 1, 1))
+  const periodEndUtc = new Date(Date.UTC(billingDateUtc.getUTCFullYear(), billingDateUtc.getUTCMonth(), 0))
 
-  const billingDateIso = toIsoDateUtc(billingDateUtc)
   const periodStartIso = toIsoDateUtc(periodStartUtc)
   const periodEndIso = toIsoDateUtc(periodEndUtc)
+  // Weekday worked out from the date itself, never assumed.
+  const billingDateLabel = formatInTimeZone(billingDateUtc, 'UTC', 'EEEE d MMMM yyyy')
 
-  const subject = `OJ Projects: finalise timesheets (billing on ${billingDateIso})`
+  const subject = `OJ Projects: finalise timesheets (billing on ${billingDateLabel})`
   const appUrl = getAppUrl()
   const body = [
-    `Reminder to finalise OJ Projects timesheets before automated billing on ${billingDateIso}.`,
+    `Reminder to finalise OJ Projects timesheets before automated billing on ${billingDateLabel}.`,
     '',
     `Billing period: ${periodStartIso} to ${periodEndIso}`,
     '',
     `Review and update entries here: ${appUrl}/oj-projects`,
   ].join('\n')
+
+  // This goes straight to Microsoft Graph rather than through sendEmail, so it
+  // has to honour the email kill switches itself.
+  const suspension = currentEmailSuspensionReason()
+  if (suspension) {
+    return NextResponse.json({
+      sent: false,
+      skipped: true,
+      reason: 'email_suspended',
+      switch: EMAIL_SUSPENSION_SWITCHES[suspension],
+      days_until_billing: daysUntilBilling,
+      billing_date: billingDateIso,
+    })
+  }
 
   if (!isGraphConfigured()) {
     return NextResponse.json({

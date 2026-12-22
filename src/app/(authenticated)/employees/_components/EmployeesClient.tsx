@@ -370,8 +370,7 @@ export default function EmployeesClient({ initialData, initialError, permissions
                 clickableRows
                 onRowClick={(emp) => router.push(`/employees/${emp.employee_id}`)}
                 bordered={false}
-                // Cards below the sm breakpoint: five columns do not fit a phone.
-                mobileBreakpoint={640}
+                // Cards on phones (the DS switches at the shell breakpoint): five columns do not fit.
                 renderMobileCard={renderRosterCard}
               />
               {roster.pagination.totalPages > 1 && (

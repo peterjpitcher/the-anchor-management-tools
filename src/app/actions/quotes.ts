@@ -6,8 +6,10 @@ import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from './audit'
 import { z } from 'zod'
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { getTodayIsoDate, getLocalIsoDateDaysAhead } from '@/lib/dateUtils'
+import { getTodayIsoDate } from '@/lib/dateUtils'
+import { addDaysIsoDate } from '@/lib/recurringInvoiceSchedule'
 import { calculateInvoiceTotals } from '@/lib/invoiceCalculations'
+import { isOnOrAfter, parseLineItems } from '@/lib/invoices/line-item-validation'
 import { QuoteService, isQuoteStatusTransitionAllowed } from '@/services/quotes'
 import { displayQuoteStatus, moneyOrZero, summariseQuotes, type QuoteSummary } from '@/lib/quotes/summary'
 import type { 
@@ -52,17 +54,6 @@ const CreateQuoteSchema = z.object({
   notes: z.string().optional(),
   internal_notes: z.string().optional()
 })
-
-function normalizeQuoteLineItems(lineItems: InvoiceLineItemInput[]): InvoiceLineItemInput[] {
-  return lineItems.map((item) => ({
-    catalog_item_id: item.catalog_item_id || undefined,
-    description: String(item.description || ''),
-    quantity: Number(item.quantity) || 0,
-    unit_price: Number(item.unit_price) || 0,
-    discount_percentage: Number(item.discount_percentage) || 0,
-    vat_rate: Number(item.vat_rate) || 0,
-  }))
-}
 
 // Quotes are hard deleted. The quotes table has no deleted_at or deleted_by column,
 // so no read here filters on one: PostgREST answers a filter on a missing column
@@ -144,12 +135,13 @@ export async function getQuotes(status?: QuoteStatus) {
 }
 
 /**
- * The Quotes page in one read: the list (optionally one stored status) and the summary figures.
+ * The Quotes page in one read: the list (optionally one status) and the summary figures.
  *
  * Every quote is read once with only the fields the list draws. The summary is totalled from the
  * stored rows before a lapsed sent quote is relabelled expired, so it matches getQuoteSummary
- * exactly. The status filter is applied to the stored status, as getQuotes does: "sent" still
- * includes lapsed sent quotes (shown as expired) and "expired" only quotes stored as expired.
+ * exactly. The status filter is applied to the status the list shows: a sent quote past its
+ * valid-until date counts as expired, not sent. The Quotes page loads every quote once and
+ * filters and pages in the browser, so changing the filter costs no round trip.
  */
 export async function getQuotesPageData(
   status?: QuoteStatus
@@ -195,7 +187,6 @@ export async function getQuotesPageData(
     const summary = summariseQuotes(rows, today)
 
     const quotes: QuoteListItem[] = rows
-      .filter((row) => !status || row.status === status)
       .map((row) => {
         const vendor = Array.isArray(row.vendor) ? row.vendor[0] : row.vendor
         return {
@@ -210,6 +201,9 @@ export async function getQuotesPageData(
           vendor: vendor ? { id: vendor.id, name: vendor.name } : null,
         }
       })
+      // Filtered on the status the list shows, so "Expired" lists lapsed sent quotes too and
+      // "Sent" no longer lists quotes that show as expired.
+      .filter((quote) => !status || quote.status === status)
 
     return { quotes, summary }
   } catch (error) {
@@ -278,22 +272,16 @@ export async function createQuote(formData: FormData) {
       internal_notes: formData.get('internal_notes') || undefined
     })
 
-    // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    if (!lineItemsJson) {
-      return { error: 'Line items are required' }
+    if (!isOnOrAfter(validatedData.valid_until, validatedData.quote_date)) {
+      return { error: 'The valid until date cannot be before the quote date' }
     }
 
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      lineItems = normalizeQuoteLineItems(JSON.parse(lineItemsJson))
-    } catch {
-      return { error: 'Invalid line items data' }
+    // Parse and validate line items on the server: the form's checks can be bypassed.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
     }
-
-    if (!Array.isArray(lineItems) || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
-    }
+    const lineItems = parsedLines.lineItems
 
     const quote = await QuoteService.createQuote({
         vendor_id: validatedData.vendor_id,
@@ -478,51 +466,26 @@ export async function updateQuote(formData: FormData) {
       internal_notes: formData.get('internal_notes') || undefined
     })
 
-    // Parse line items
-    const lineItemsJson = formData.get('line_items') as string
-    if (!lineItemsJson) {
-      return { error: 'Line items are required' }
+    if (!isOnOrAfter(validatedData.valid_until, validatedData.quote_date)) {
+      return { error: 'The valid until date cannot be before the quote date' }
     }
 
-    let lineItems: InvoiceLineItemInput[]
-    try {
-      lineItems = normalizeQuoteLineItems(JSON.parse(lineItemsJson))
-    } catch {
-      return { error: 'Invalid line items data' }
+    // Parse and validate line items on the server: the form's checks can be bypassed.
+    const parsedLines = parseLineItems(formData.get('line_items'))
+    if (!parsedLines.success) {
+      return { error: parsedLines.error }
     }
-
-    if (!Array.isArray(lineItems) || lineItems.length === 0) {
-      return { error: 'At least one line item is required' }
-    }
+    const lineItems = parsedLines.lineItems
 
     const totals = calculateInvoiceTotals(lineItems, validatedData.quote_discount_percentage)
 
-    const previousQuoteValues = {
-      vendor_id: currentQuote.vendor_id,
-      quote_date: currentQuote.quote_date,
-      valid_until: currentQuote.valid_until,
-      reference: currentQuote.reference,
-      quote_discount_percentage: currentQuote.quote_discount_percentage,
-      subtotal_amount: moneyOrZero(currentQuote.subtotal_amount),
-      discount_amount: moneyOrZero(currentQuote.discount_amount),
-      vat_amount: moneyOrZero(currentQuote.vat_amount),
-      total_amount: moneyOrZero(currentQuote.total_amount),
-      notes: currentQuote.notes,
-      internal_notes: currentQuote.internal_notes,
-    }
-
-    const previousLineItems = Array.isArray(currentQuote.line_items)
-      ? currentQuote.line_items.map((item: any) => ({
-          quote_id: quoteId,
-          catalog_item_id: item.catalog_item_id || null,
-          description: item.description,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          discount_percentage: item.discount_percentage,
-          vat_rate: item.vat_rate
-        }))
-      : []
-
+    // Header update and line-item replacement run in one database transaction
+    // (update_quote_transaction), so a failure part-way leaves the quote exactly
+    // as it was. The function re-checks invoices:edit and the editable state
+    // under the row lock, and returns null if the quote moved on meanwhile.
+    // Keys left undefined (reference, notes, internal_notes) are dropped when the
+    // arguments are serialised, and the function leaves those columns unchanged,
+    // as the previous direct update did.
     const quoteUpdatePayload = {
       vendor_id: validatedData.vendor_id,
       quote_date: validatedData.quote_date,
@@ -535,18 +498,24 @@ export async function updateQuote(formData: FormData) {
       total_amount: totals.totalAmount,
       notes: validatedData.notes,
       internal_notes: validatedData.internal_notes,
-      updated_at: new Date().toISOString()
     }
 
-    // Update quote
-    const { data: updatedQuote, error: updateError } = await supabase
-      .from('quotes')
-      .update(quoteUpdatePayload)
-      .eq('id', quoteId)
-      .in('status', EDITABLE_QUOTE_STATUSES)
-      .is('converted_to_invoice_id', null)
-      .select('id')
-      .maybeSingle()
+    const lineItemsPayload = lineItems.map(item => ({
+      catalog_item_id: item.catalog_item_id || null,
+      description: item.description,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      discount_percentage: item.discount_percentage,
+      vat_rate: item.vat_rate
+      // subtotal_amount, discount_amount, vat_amount and total_amount are GENERATED
+      // columns on quote_line_items and are calculated by the database.
+    }))
+
+    const { data: updatedQuote, error: updateError } = await supabase.rpc('update_quote_transaction', {
+      p_quote_id: quoteId,
+      p_quote_data: quoteUpdatePayload,
+      p_line_items: lineItemsPayload,
+    })
 
     if (updateError) {
       console.error('Error updating quote:', updateError)
@@ -555,82 +524,6 @@ export async function updateQuote(formData: FormData) {
 
     if (!updatedQuote) {
       return { error: 'Quote changed before this update could be applied' }
-    }
-
-    // Delete existing line items
-    const { error: deleteError } = await supabase
-      .from('quote_line_items')
-      .delete()
-      .eq('quote_id', quoteId)
-
-    if (deleteError) {
-      console.error('Error deleting line items:', deleteError)
-      const { data: rolledBackQuote, error: rollbackQuoteError } = await supabase
-        .from('quotes')
-        .update({
-          ...previousQuoteValues,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', quoteId)
-        .in('status', EDITABLE_QUOTE_STATUSES)
-        .is('converted_to_invoice_id', null)
-        .select('id')
-        .maybeSingle()
-
-      if (rollbackQuoteError) {
-        console.error('Failed to roll back quote after line-item delete failure:', rollbackQuoteError)
-      } else if (!rolledBackQuote) {
-        console.error('Failed to roll back quote after line-item delete failure: quote no longer draft')
-      }
-      return { error: 'Failed to update line items' }
-    }
-
-    // Create new line items
-    const lineItemsToInsert = lineItems.map(item => ({
-      quote_id: quoteId,
-      catalog_item_id: item.catalog_item_id || null,
-      description: item.description,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      discount_percentage: item.discount_percentage,
-      vat_rate: item.vat_rate
-      // Note: subtotal_amount, discount_amount, vat_amount, and total_amount are GENERATED columns
-      // and will be automatically calculated by the database
-    }))
-
-    const { error: lineItemsError } = await supabase
-      .from('quote_line_items')
-      .insert(lineItemsToInsert)
-
-    if (lineItemsError) {
-      console.error('Error creating line items:', lineItemsError)
-      const { data: rolledBackQuote, error: rollbackQuoteError } = await supabase
-        .from('quotes')
-        .update({
-          ...previousQuoteValues,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', quoteId)
-        .in('status', EDITABLE_QUOTE_STATUSES)
-        .is('converted_to_invoice_id', null)
-        .select('id')
-        .maybeSingle()
-
-      if (rollbackQuoteError) {
-        console.error('Failed to roll back quote after line-item insert failure:', rollbackQuoteError)
-      } else if (!rolledBackQuote) {
-        console.error('Failed to roll back quote after line-item insert failure: quote no longer draft')
-      }
-
-      if (previousLineItems.length > 0) {
-        const { error: rollbackLineItemsError } = await supabase
-          .from('quote_line_items')
-          .insert(previousLineItems)
-        if (rollbackLineItemsError) {
-          console.error('Failed to restore prior quote line items after insert failure:', rollbackLineItemsError)
-        }
-      }
-      return { error: 'Failed to create quote line items' }
     }
 
     await logAuditEvent({
@@ -738,11 +631,35 @@ export async function convertQuoteToInvoice(quoteId: string) {
       return { error: 'You do not have permission to convert quotes to invoices' }
     }
 
+    // The invoice is due on the client's own payment terms, as every other invoice is; 30 days
+    // only when the client has none set.
+    const { data: quoteForTerms, error: termsError } = await supabase
+      .from('quotes')
+      .select('id, vendor:invoice_vendors(payment_terms)')
+      .eq('id', quoteId)
+      .maybeSingle()
+
+    if (termsError) {
+      console.error('Error loading quote for conversion:', termsError)
+      return { error: 'Failed to convert quote to invoice' }
+    }
+    if (!quoteForTerms) {
+      return { error: 'Quote not found' }
+    }
+
+    const vendorForTerms = (Array.isArray(quoteForTerms.vendor) ? quoteForTerms.vendor[0] : quoteForTerms.vendor) as
+      | { payment_terms?: number | null }
+      | null
+    const paymentTerms = typeof vendorForTerms?.payment_terms === 'number' && vendorForTerms.payment_terms >= 0
+      ? vendorForTerms.payment_terms
+      : 30
+    const invoiceDateIso = getTodayIsoDate()
+
     const { data: conversionResult, error: conversionError } = await supabase
       .rpc('convert_quote_to_invoice_atomic', {
         p_quote_id: quoteId,
-        p_invoice_date: getTodayIsoDate(),
-        p_due_date: getLocalIsoDateDaysAhead(30)
+        p_invoice_date: invoiceDateIso,
+        p_due_date: addDaysIsoDate(invoiceDateIso, paymentTerms)
       })
 
     if (conversionError || !conversionResult) {

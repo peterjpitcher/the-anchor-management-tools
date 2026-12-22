@@ -628,18 +628,17 @@ describe('Rota actions', () => {
         data: null,
         error: { message: publishedUpdateError },
       })
-      const publishedUpdate = vi.fn().mockReturnValue({
-        eq: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            select: vi.fn().mockReturnValue({
-              maybeSingle: publishedUpdateMaybeSingle,
-            }),
-          }),
+      // id, employee and the acceptance status it was read with.
+      const publishedUpdate = vi.fn().mockReturnValue(makeEqChain(3, {
+        select: vi.fn().mockReturnValue({
+          maybeSingle: publishedUpdateMaybeSingle,
         }),
-      })
+      }))
       const liveUpdate = vi.fn()
       const adminClient = {
         from: vi.fn().mockImplementation((table: string) => {
+          // The portal worker is resolved with the service role.
+          if (table === 'employees') return serverClient.from('employees')
           if (table === 'rota_published_shifts') {
             return {
               select: vi.fn().mockReturnValue(makeEqChain(4, {
@@ -980,6 +979,7 @@ describe('Rota actions', () => {
         status: 'scheduled',
         shift_date: '2026-04-06',
         start_time: '09:00',
+        end_time: '17:00',
       }
 
       const client = mockSupabaseClient()
@@ -998,6 +998,14 @@ describe('Rota actions', () => {
             })),
           }
         }
+        if (table === 'payroll_periods') {
+          // A time change clears the covering payroll approval; no period covers this date.
+          return {
+            select: vi.fn().mockReturnValue({
+              lte: vi.fn().mockReturnValue({ gte: vi.fn().mockResolvedValue({ data: [], error: null }) }),
+            }),
+          }
+        }
         throw new Error(`Unexpected table: ${table}`)
       })
 
@@ -1011,7 +1019,8 @@ describe('Rota actions', () => {
         expect.objectContaining({
           p_shifts: [expect.objectContaining({
             shift_id: 'shift-1',
-            values: expect.objectContaining({ start_time: '10:00' }),
+            // is_overnight is always set from the times on the server.
+            values: expect.objectContaining({ start_time: '10:00', is_overnight: false }),
           })],
         }),
       )

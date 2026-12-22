@@ -8,7 +8,11 @@ import {
   createStripeTillBillPaymentIntent,
   getStripePublishableKey,
   isStripeConfigured,
+  listStripeRefundsForPaymentIntent,
+  readStripeListedRefund,
   retrieveStripePaymentIntent,
+  type StripeListedRefund,
+  retrieveStripeRefund,
   type StripePaymentIntent,
 } from '@/lib/payments/stripe'
 import { errorFields } from '@/lib/till/staff'
@@ -517,9 +521,14 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
       if (refund.bill_payment_id !== row.id || refund.amount_pence !== body.amountPence) {
         return refuse(409, 'REQUEST_ID_REUSED', 'This request id was used for a different refund.')
       }
-      // Settled already: a second call answers what the first did. A pending one with no Stripe
-      // refund id is a call that died before Stripe answered: send it again with the same request id.
-      if (refund.stripe_refund_id) return ok(refundAnswer(row, refund))
+      // Settled already: a second call answers what the first did. A pending one goes on: with a Stripe
+      // refund id it is read again from Stripe; without one the call died before Stripe answered, so it
+      // is sent again with the same request id. A failed refund is never sent again under its id.
+      // The payment is worked out again first: the write that follows a refund's status may have failed,
+      // and without this every repeat would answer the payment as that failed write left it.
+      if (refund.stripe_refund_id && refund.status !== 'pending') {
+        return ok(refundAnswer(await recomputeRefunded(db, row), refund))
+      }
     } else {
       const { data: others, error: othersError } = await db
         .from('till_bill_payment_refunds')
@@ -551,22 +560,31 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
       refund = inserted as RefundRow
     }
 
+    const sentRefundId = refund.stripe_refund_id
     let stripeRefund: Awaited<ReturnType<typeof createStripeRefund>>
     try {
       // The request id goes to Stripe as the Idempotency-Key, so a retry never refunds twice there either.
-      stripeRefund = await createStripeRefund({
-        paymentIntentId: row.stripe_payment_intent_id as string,
-        amountMinor: body.amountPence,
-        idempotencyKey: body.requestId,
-        metadata: { till_online_payment_id: row.till_online_payment_id },
-      })
+      stripeRefund = sentRefundId
+        ? await retrieveStripeRefund(sentRefundId)
+        : await createStripeRefund({
+            paymentIntentId: row.stripe_payment_intent_id as string,
+            amountMinor: body.amountPence,
+            idempotencyKey: body.requestId,
+            metadata: { till_online_payment_id: row.till_online_payment_id },
+          })
     } catch (error) {
       // Left pending on purpose: Stripe may have processed it, and a retry with the same request id is safe.
-      logFailure('Stripe refund failed for a till bill payment', error, { requestId: body.requestId })
+      logFailure(
+        sentRefundId ? 'Could not read a pending till bill refund from Stripe' : 'Stripe refund failed for a till bill payment',
+        error,
+        { requestId: body.requestId },
+      )
       return refuse(502, 'STRIPE_REFUND_FAILED', 'Stripe did not confirm the refund. Try again with the same request id.')
     }
 
     const status = refundStatusOf(stripeRefund.status) ?? 'pending'
+    // Nothing new: write nothing, so a repeat call never puts `pending` over a final status saved meanwhile.
+    if (sentRefundId && status === refund.status) return ok(refundAnswer(row, refund))
     const { data: savedData, error: saveError } = await db
       .from('till_bill_payment_refunds')
       .update({ stripe_refund_id: stripeRefund.id, status, updated_at: new Date().toISOString() })
@@ -577,7 +595,7 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
     const saved = (savedData as RefundRow | null) ?? { ...refund, stripe_refund_id: stripeRefund.id, status }
 
     const updatedRow = await recomputeRefunded(db, row)
-    logger.info('A till bill payment refund was sent to Stripe', {
+    logger.info(sentRefundId ? 'A pending till bill refund was read again from Stripe' : 'A till bill payment refund was sent to Stripe', {
       metadata: { onlinePaymentId, requestId: body.requestId, amountPence: body.amountPence, status },
     })
     return ok(refundAnswer(updatedRow, saved))
@@ -585,6 +603,95 @@ export async function refundBillPayment(db: Db, onlinePaymentId: string, body: R
     logFailure('Failed to refund a till bill payment', error)
     return INTERNAL()
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stripe webhook safety net: refunds made in the Stripe dashboard
+// ---------------------------------------------------------------------------------------------
+
+/** The request id given to a refund this app learns of from Stripe rather than from the till. */
+export function dashboardRefundRequestId(stripeRefundId: string): string {
+  return `stripe-dashboard:${stripeRefundId}`
+}
+
+/**
+ * Records refunds of a till bill payment that were made outside this app, in the Stripe dashboard,
+ * when Stripe sends `charge.refunded` (cross-app review, 19 December 2026), and takes the later
+ * status of any refund it already holds when Stripe sends `refund.updated` or `refund.failed`, so a
+ * pending refund that fails or is cancelled stops counting against the payment. Without this the row
+ * stayed `completed` with nothing refunded, while the customer had the money back.
+ *
+ * Returns false when the intent is not a till bill payment, so the webhook carries on with its
+ * other ledgers. Idempotent: a refund is recorded once, keyed on its Stripe refund id (unique) and
+ * a fixed request id. A refund this app made itself carries `till_online_payment_id` in its Stripe
+ * metadata and is left to the refund route that made it, so the two never race to record it; only
+ * its status is updated here once the route has saved it.
+ * Throws on a database or Stripe failure, so Stripe retries the event.
+ */
+export async function syncTillBillPaymentRefundsFromStripe(
+  db: Db,
+  paymentIntentId: string,
+  chargeRefunds?: unknown,
+): Promise<boolean> {
+  const { data, error } = await db
+    .from('till_bill_payments')
+    .select(BILL_PAYMENT_COLUMNS)
+    .eq('stripe_payment_intent_id', paymentIntentId)
+    .maybeSingle()
+  if (error) throw new DbFailure('read the bill payment for a Stripe refund', error)
+  const row = (data as BillPaymentRow | null) ?? null
+  if (!row) return false
+
+  // Newer Stripe API versions leave `refunds` off the charge in webhook events, so list them.
+  const listed = Array.isArray((chargeRefunds as { data?: unknown } | null)?.data)
+    ? ((chargeRefunds as { data: unknown[] }).data.map(readStripeListedRefund).filter(Boolean) as StripeListedRefund[])
+    : await listStripeRefundsForPaymentIntent(paymentIntentId)
+
+  let recorded = 0
+  for (const refund of listed) {
+    const madeByTill = Boolean(refund.metadata.till_online_payment_id)
+    const status = refundStatusOf(refund.status) ?? 'pending'
+    const amount = typeof refund.amount === 'number' && Number.isSafeInteger(refund.amount) ? refund.amount : null
+    if (!madeByTill && (amount === null || amount <= 0)) continue
+
+    const { data: existing, error: existingError } = await db
+      .from('till_bill_payment_refunds')
+      .select(REFUND_COLUMNS)
+      .eq('stripe_refund_id', refund.id)
+      .maybeSingle()
+    if (existingError) throw new DbFailure('read a dashboard refund', existingError)
+    if (existing) {
+      if ((existing as RefundRow).status !== status) {
+        const { error: statusError } = await db
+          .from('till_bill_payment_refunds')
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq('id', (existing as RefundRow).id)
+        if (statusError) throw new DbFailure('update a dashboard refund', statusError)
+      }
+      continue
+    }
+    // A refund the till asked for is recorded by the refund route that made it; only its later
+    // status (a pending refund that fails or is cancelled) is taken from Stripe here.
+    if (madeByTill) continue
+
+    const { error: insertError } = await db.from('till_bill_payment_refunds').insert({
+      bill_payment_id: row.id,
+      request_id: dashboardRefundRequestId(refund.id),
+      amount_pence: amount as number,
+      stripe_refund_id: refund.id,
+      status,
+    })
+    if (insertError && !isUniqueViolation(insertError)) throw new DbFailure('record a dashboard refund', insertError)
+    if (!insertError) recorded += 1
+  }
+
+  await recomputeRefunded(db, row)
+  if (recorded > 0) {
+    logger.warn('A till bill payment was refunded in the Stripe dashboard; recorded from the webhook', {
+      metadata: { onlinePaymentId: row.till_online_payment_id, refunds: recorded },
+    })
+  }
+  return true
 }
 
 function refundAnswer(row: BillPaymentRow, refund: RefundRow) {
@@ -614,7 +721,8 @@ async function recomputeRefunded(db: Db, row: BillPaymentRow): Promise<BillPayme
   const changes: Record<string, unknown> = { refunded_pence: refunded, updated_at: now }
   if (fully) {
     changes.state = 'refunded'
-    changes.refunded_at = now
+    // Kept when it is already refunded, so that a repeat call does not move the time.
+    if (row.state !== 'refunded') changes.refunded_at = now
   } else if (row.state === 'refunded') {
     changes.state = 'completed'
     changes.refunded_at = null

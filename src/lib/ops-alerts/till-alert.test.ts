@@ -24,7 +24,7 @@ function fixtureDate(check: (typeof TILL_ALERT_CHECKS)[number]): string | null {
 
 describe('the till alert text', () => {
   it('covers every check and state', () => {
-    expect(combinations).toHaveLength(18)
+    expect(combinations).toHaveLength(22)
     expect(TILL_ALERT_SCOPE).toBe('write:till_alerts')
   })
 
@@ -102,6 +102,30 @@ describe('the till alert text', () => {
     )
     expect(buildTillAlertText('online_refund_needed', 'cleared', 0, null)).toBe(
       'Till alert cleared: the phone payment refunds have gone back to the customers.'
+    )
+  })
+
+  it('day_not_closed is email only, dated, with plain wording', () => {
+    expect(TILL_ALERT_CHECKS).toContain('day_not_closed')
+    expect(TEXTED_CHECKS).not.toContain('day_not_closed')
+    expect(DATED_CHECKS).toContain('day_not_closed')
+    expect(buildTillAlertText('day_not_closed', 'raised', 0, '2027-02-15')).toBe(
+      'Till alert: the till day for 2027-02-15 has not been cashed up. Owner: duty manager. First: open Cashing up on the till.'
+    )
+    expect(buildTillAlertText('day_not_closed', 'cleared', 0, '2027-02-15')).toBe(
+      'Till alert cleared: the day has been cashed up.'
+    )
+  })
+
+  it('online_capture_stuck is email only, undated, with plain wording', () => {
+    expect(TILL_ALERT_CHECKS).toContain('online_capture_stuck')
+    expect(TEXTED_CHECKS).not.toContain('online_capture_stuck')
+    expect(DATED_CHECKS).not.toContain('online_capture_stuck')
+    expect(buildTillAlertText('online_capture_stuck', 'raised', 15, null)).toBe(
+      'Till alert: a phone payment has not gone through after 15 minutes, so the day cannot be cashed up. Owner: duty manager. First: open the bill on the till.'
+    )
+    expect(buildTillAlertText('online_capture_stuck', 'cleared', 0, null)).toBe(
+      'Till alert cleared: the stuck phone payment has been settled.'
     )
   })
 

@@ -1,5 +1,6 @@
 'use server'
 
+import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { checkUserPermission } from './rbac'
 import { logAuditEvent } from './audit'
@@ -203,6 +204,42 @@ export async function getTodayChecklist(
   }
 }
 
+// Not exported: a 'use server' module may only export async functions.
+const TICK_IDS = z.object({
+  instanceId: z.string().uuid('Task not found'),
+  employeeId: z.string().uuid('Choose who did this task'),
+})
+const COMPLETE_INPUT = TICK_IDS.extend({
+  value: z.number({ invalid_type_error: 'Enter the reading as a number' }).finite('Enter the reading as a number').nullable().optional(),
+  notes: z.string().max(1000, 'Notes are too long (maximum 1,000 characters)').nullable().optional(),
+})
+
+function firstIssue(error: z.ZodError): string {
+  return error.issues[0]?.message ?? 'Invalid input'
+}
+
+/**
+ * The person a tick is recorded against must still work here: Active, or on notice up to their
+ * last working day (isCurrentStaff, the rule every staff path uses). The id comes from the
+ * screen, so it is checked rather than trusted.
+ */
+async function lookupCurrentEmployee(
+  db: ReturnType<typeof createAdminClient>,
+  employeeId: string,
+): Promise<{ ok: true } | { error: string }> {
+  const { data, error } = await db
+    .from('employees')
+    .select('employee_id, status, employment_end_date')
+    .eq('employee_id', employeeId)
+    .maybeSingle()
+  if (error) return { error: 'Could not check the staff member. Try again.' }
+  if (!data) return { error: 'Staff member not found.' }
+  if (!isCurrentStaff(data as { status: string | null; employment_end_date: string | null })) {
+    return { error: 'Choose a current staff member.' }
+  }
+  return { ok: true }
+}
+
 export async function completeChecklistInstance(input: {
   instanceId: string
   employeeId: string
@@ -212,7 +249,14 @@ export async function completeChecklistInstance(input: {
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
 
+  const parsed = COMPLETE_INPUT.safeParse(input)
+  if (!parsed.success) return { error: firstIssue(parsed.error) }
+  input = parsed.data
+
   const db = createAdminClient()
+  const employee = await lookupCurrentEmployee(db, input.employeeId)
+  if ('error' in employee) return { error: employee.error }
+
   const { data: inst, error: fetchErr } = await db
     .from('checklist_task_instances')
     .select(
@@ -298,11 +342,17 @@ export async function skipChecklistInstance(input: {
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
 
-  const reason = input.reason.trim()
+  const ids = TICK_IDS.safeParse(input)
+  if (!ids.success) return { error: firstIssue(ids.error) }
+
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
   if (!reason) return { error: 'Give a reason so the manager knows what happened' }
   if (reason.length > 500) return { error: 'Reason is too long (maximum 500 characters)' }
 
   const db = createAdminClient()
+  const employee = await lookupCurrentEmployee(db, ids.data.employeeId)
+  if ('error' in employee) return { error: employee.error }
+
   const { data: inst, error: fetchErr } = await db
     .from('checklist_task_instances')
     .select('id, state, locked_at, grace_until')
@@ -368,6 +418,11 @@ export async function undoChecklistInstance(input: {
 }): Promise<{ success?: boolean; error?: string }> {
   const canView = await checkUserPermission('checklists', 'view')
   if (!canView) return { error: 'Insufficient permissions' }
+
+  // No current-staff check here: the update only matches a tick this same employee made in the
+  // last 15 minutes, which already passed it.
+  const ids = TICK_IDS.safeParse(input)
+  if (!ids.success) return { error: firstIssue(ids.error) }
 
   const db = createAdminClient()
   const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString()

@@ -1,8 +1,6 @@
-'use client'
-
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import {
-  Alert,
   Avatar,
   AvatarStack,
   Badge,
@@ -13,12 +11,20 @@ import {
   Empty,
   LinkButton,
   PageLayout,
+  PageLoading,
   ProgressBar,
   Stat,
   StatGrid,
 } from '@/ds'
-import { RevenueChart } from '@/ds/composites/Chart'
+import { RevenueChartLazy } from './RevenueChartLazy'
 import { ACTION_ITEM_SEVERITY_CLASSES, revenueChangeTone, type DashboardStatTone } from '../_shared/status-ui'
+
+/*
+ * The dashboard's view. A server component: nothing here holds state or handles events, so it
+ * ships no JavaScript of its own. The interactive pieces (the calendar, the chart, the buttons)
+ * are client components rendered inside it. The page streams each section in its own Suspense
+ * boundary (page.tsx), so the header paints before the slow reads finish.
+ */
 
 /* ---------- Types ---------- */
 
@@ -30,8 +36,9 @@ interface UpcomingEvent {
   time: string
   host: string
   booked: number
-  capacity: number
-  badge: { tone: 'success' | 'warning' | 'primary' | 'neutral'; text: string }
+  /** Null when the event has no capacity set: the row then shows the seats booked, no fill. */
+  capacity: number | null
+  badge: { tone: 'success' | 'warning' | 'primary' | 'neutral'; text: string } | null
   href: string
 }
 
@@ -78,46 +85,17 @@ interface QuickAction {
   permitted: boolean
 }
 
-interface DashboardProps {
-  subtitle: string
-  /** The audit log needs settings:manage, so its link only shows to people who can open it. */
-  canViewAuditLog: boolean
-  calendar?: React.ReactNode
-  revenueData: RevenueData[]
-  revenueSummary: { avgDaily: string; completedThrough: string; vsLastWeek: string; lastYearSameWeek: string }
-  todayTitle: string
-  todayItems: TodayItem[]
-  todayMeta: { openTime: string; onRota: string[]; bookings: string; covers: string }
-  upcomingEvents: UpcomingEvent[]
-  activity: ActivityItem[]
-  miniMetrics: MetricMini[]
-  actionItems: ActionItem[]
-  quickActions: QuickAction[]
-  alerts: { title: string; body: string; tone: 'warning' | 'info' }[]
-  refreshAction: () => Promise<void>
-}
-
 /* ---------- Component ---------- */
 
-export default function DashboardClient({
+export function DashboardShell({
   subtitle,
-  canViewAuditLog,
-  calendar,
-  revenueData,
-  revenueSummary,
-  todayTitle,
-  todayItems,
-  todayMeta,
-  upcomingEvents,
-  activity,
-  miniMetrics,
-  actionItems,
-  quickActions,
-  alerts,
   refreshAction,
-}: DashboardProps): React.JSX.Element {
-  const permittedQuickActions = quickActions.filter((q) => q.permitted)
-
+  children,
+}: {
+  subtitle: string
+  refreshAction: () => Promise<void>
+  children: ReactNode
+}): React.JSX.Element {
   return (
     <PageLayout
       title="Dashboard"
@@ -130,72 +108,112 @@ export default function DashboardClient({
         </form>
       }
     >
-      {/* Alerts */}
-      {alerts.length > 0 && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {alerts.map((a, i) => (
-            <Alert key={i} tone={a.tone} title={a.title}>
-              {a.body}
-            </Alert>
-          ))}
-        </div>
+      {children}
+    </PageLayout>
+  )
+}
+
+/** The fallback a streamed section shows while its data loads. */
+export function DashboardSectionLoading({ title, label }: { title?: string; label: string }): React.JSX.Element {
+  return (
+    <Card>
+      {title && <CardHeader title={title} />}
+      <CardBody>
+        <PageLoading inline label={label} />
+      </CardBody>
+    </Card>
+  )
+}
+
+export function DashboardActionRow({
+  actionItems,
+  quickActions,
+}: {
+  actionItems: ActionItem[]
+  quickActions: QuickAction[]
+}): React.JSX.Element | null {
+  const permittedQuickActions = quickActions.filter((q) => q.permitted)
+  if (actionItems.length === 0 && permittedQuickActions.length === 0) return null
+
+  return (
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+      {actionItems.length > 0 && (
+        <Card className="xl:col-span-2">
+          <CardHeader title="Action Required" />
+          <CardBody className="flex flex-col gap-2">
+            {actionItems.map((item) => {
+              const severity = ACTION_ITEM_SEVERITY_CLASSES[item.severity]
+              return (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  className={`flex items-start gap-3 p-3 rounded-default border transition-colors focus-visible:outline-hidden focus-visible:shadow-ring ${severity.row}`}
+                >
+                  <div className="flex-1">
+                    <p className={`text-sm font-medium ${severity.text}`}>{item.title}</p>
+                    <p className={`text-xs ${severity.text}`}>{item.description}</p>
+                  </div>
+                </Link>
+              )
+            })}
+          </CardBody>
+        </Card>
       )}
 
-      {/* Calendar */}
-      {calendar}
-
-      {/* Action Items + Quick Actions row */}
-      {(actionItems.length > 0 || permittedQuickActions.length > 0) && (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-          {actionItems.length > 0 && (
-            <Card className="xl:col-span-2">
-              <CardHeader title="Action Required" />
-              <CardBody className="flex flex-col gap-2">
-                {actionItems.map((item) => {
-                  const severity = ACTION_ITEM_SEVERITY_CLASSES[item.severity]
-                  return (
-                    <Link
-                      key={item.id}
-                      href={item.href}
-                      className={`flex items-start gap-3 p-3 rounded-default border transition-colors focus-visible:outline-hidden focus-visible:shadow-ring ${severity.row}`}
-                    >
-                      <div className="flex-1">
-                        <p className={`text-sm font-medium ${severity.text}`}>{item.title}</p>
-                        <p className={`text-xs ${severity.text}`}>{item.description}</p>
-                      </div>
-                    </Link>
-                  )
-                })}
-              </CardBody>
-            </Card>
-          )}
-
-          {permittedQuickActions.length > 0 && (
-            <Card>
-              <CardHeader title="Quick Actions" />
-              <CardBody>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {permittedQuickActions.map((action) => (
-                    <LinkButton
-                      key={action.label}
-                      href={action.href}
-                      variant="secondary"
-                      className="w-full justify-center"
-                    >
-                      {action.label}
-                    </LinkButton>
-                  ))}
-                </div>
-              </CardBody>
-            </Card>
-          )}
-        </div>
+      {permittedQuickActions.length > 0 && (
+        <Card>
+          <CardHeader title="Quick Actions" />
+          <CardBody>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {permittedQuickActions.map((action) => (
+                <LinkButton
+                  key={action.label}
+                  href={action.href}
+                  variant="secondary"
+                  className="w-full justify-center"
+                >
+                  {action.label}
+                </LinkButton>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
       )}
+    </div>
+  )
+}
 
+export function DashboardOverview({
+  canViewAuditLog,
+  revenueData,
+  revenueSummary,
+  todayTitle,
+  todaySubtitle,
+  todayItems,
+  todayMeta,
+  upcomingEvents,
+  activity,
+  miniMetrics,
+}: {
+  /** The audit log needs settings:manage, so its link only shows to people who can open it. */
+  canViewAuditLog: boolean
+  revenueData: RevenueData[]
+  revenueSummary: { avgDaily: string; completedThrough: string; vsLastWeek: string; lastYearSameWeek: string }
+  todayTitle: string
+  /** When the snapshot behind these figures was read, e.g. "Updated 14:05". */
+  todaySubtitle?: string
+  todayItems: TodayItem[]
+  todayMeta: { onRota: string[]; bookings: string; covers: string }
+  upcomingEvents: UpcomingEvent[]
+  activity: ActivityItem[]
+  miniMetrics: MetricMini[]
+}): React.JSX.Element {
+  return (
+    <>
       {/* Today + Upcoming Events + Activity */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-4">
         <Card>
-          <CardHeader title={todayTitle} />
+          <CardHeader title={todayTitle} subtitle={todaySubtitle} />
           <CardBody className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3 text-ui">
               <span className="text-text-muted">On rota</span>
@@ -281,12 +299,18 @@ export default function DashboardClient({
                       <div className="text-xs text-text-muted mt-0.5 truncate">{e.time} &middot; {e.host}</div>
                     </div>
                     <div className="hidden sm:flex items-center gap-2 min-w-[140px] justify-end">
-                      <span className="text-xs text-text-muted tabular-nums">{e.booked}/{e.capacity}</span>
-                      <div className="w-20">
-                        <ProgressBar value={Math.round((e.booked / e.capacity) * 100)} size="sm" />
-                      </div>
+                      {e.capacity != null && e.capacity > 0 ? (
+                        <>
+                          <span className="text-xs text-text-muted tabular-nums">{e.booked}/{e.capacity}</span>
+                          <div className="w-20">
+                            <ProgressBar value={Math.round((e.booked / e.capacity) * 100)} size="sm" />
+                          </div>
+                        </>
+                      ) : (
+                        <span className="text-xs text-text-muted tabular-nums">{e.booked} booked</span>
+                      )}
                     </div>
-                    <Badge tone={e.badge.tone}>{e.badge.text}</Badge>
+                    {e.badge ? <Badge tone={e.badge.tone}>{e.badge.text}</Badge> : <span />}
                   </Link>
                 ))}
               </div>
@@ -334,7 +358,7 @@ export default function DashboardClient({
         />
         <CardBody className="space-y-4">
           {revenueData.length > 0 ? (
-            <RevenueChart data={revenueData} />
+            <RevenueChartLazy data={revenueData} />
           ) : (
             <Empty size="sm" icon="chart" title="No cashing up data for this period" />
           )}
@@ -357,6 +381,6 @@ export default function DashboardClient({
           <Stat key={m.label} label={m.label} value={m.value} tone={m.tone} />
         ))}
       </StatGrid>
-    </PageLayout>
+    </>
   )
 }

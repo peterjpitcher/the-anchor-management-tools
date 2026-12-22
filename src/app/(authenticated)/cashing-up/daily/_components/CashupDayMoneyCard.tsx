@@ -3,10 +3,8 @@
 import { useEffect, useState } from 'react'
 import { Alert, Card, CardBody, CardHeader } from '@/ds'
 import { getCashupDayMoneyAction, type CashupDayMoney } from '@/app/actions/cashup-day-money'
+import { formatCashupMoney } from '@/lib/cashing-up/format'
 
-function money(amount: number): string {
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount)
-}
 
 function countOf(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
@@ -69,12 +67,12 @@ export function CashupDayMoneyCard({ sessionDate }: { sessionDate: string }) {
           {lines.map((line) => (
             <li key={line.key} className="flex items-center justify-between gap-3 py-2">
               <span className="min-w-0 text-text">{line.label}</span>
-              <span className="font-mono text-text-strong">{money(line.amount)}</span>
+              <span className="font-mono text-text-strong">{formatCashupMoney(line.amount)}</span>
             </li>
           ))}
           <li className="flex items-center justify-between gap-3 py-2 font-semibold">
             <span className="text-text-strong">Total</span>
-            <span className="font-mono text-text-strong">{money(data.total)}</span>
+            <span className="font-mono text-text-strong">{formatCashupMoney(data.total)}</span>
           </li>
         </ul>
       </CardBody>

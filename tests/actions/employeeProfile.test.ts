@@ -16,11 +16,10 @@ vi.mock('@/app/actions/pay-bands', () => ({
 }))
 vi.mock('@/lib/rota/pay-calculator', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/rota/pay-calculator')>()),
-  getAgeBandRate: vi.fn(),
   getHourlyRate: vi.fn(),
 }))
 vi.mock('@/app/actions/leave', () => ({ getLeaveRequests: vi.fn(), getEmployeeLeaveDays: vi.fn() }))
-vi.mock('@/app/actions/rota-settings', () => ({ getRotaSettings: vi.fn() }))
+vi.mock('@/lib/rota/settings-loader', () => ({ loadRotaSettings: vi.fn() }))
 vi.mock('@/services/employee-reliability', () => ({ getEmployeeReliabilityData: vi.fn() }))
 vi.mock('@/services/employees', () => ({
   EmployeeService: { getEmployeeNotesPage: vi.fn(), getEmployeeAttachmentsPage: vi.fn() },
@@ -32,9 +31,9 @@ vi.mock('@/lib/dateUtils', async (importOriginal) => ({
 
 import { checkUserPermission } from '@/app/actions/rbac'
 import { getEmployeePaySettings, getEmployeeRateOverrides } from '@/app/actions/pay-bands'
-import { getAgeBandRate, getHourlyRate } from '@/lib/rota/pay-calculator'
+import { getHourlyRate } from '@/lib/rota/pay-calculator'
 import { getEmployeeLeaveDays, getLeaveRequests } from '@/app/actions/leave'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { getEmployeeReliabilityData } from '@/services/employee-reliability'
 import { EmployeeService } from '@/services/employees'
 import {
@@ -60,16 +59,16 @@ beforeEach(() => {
 })
 
 describe('getEmployeePayTabData', () => {
-  it('reads the settings, the overrides and the age-band rate side by side, and never re-reads them', async () => {
+  it('reads the settings, the overrides and today\'s rate side by side', async () => {
     const settings = deferred<unknown>()
     const overrides = deferred<unknown>()
-    const ageBand = deferred<unknown>()
+    const rate = deferred<unknown>()
     ;(getEmployeePaySettings as Mock).mockReturnValue(settings.promise)
     ;(getEmployeeRateOverrides as Mock).mockReturnValue(overrides.promise)
-    ;(getAgeBandRate as Mock).mockReturnValue(ageBand.promise)
+    ;(getHourlyRate as Mock).mockReturnValue(rate.promise)
 
     const pending = getEmployeePayTabData(EMPLOYEE_ID)
-    await vi.waitFor(() => expect(getAgeBandRate).toHaveBeenCalledWith(EMPLOYEE_ID, '2026-12-19'))
+    await vi.waitFor(() => expect(getHourlyRate).toHaveBeenCalledWith(EMPLOYEE_ID, '2026-12-19'))
     // All three started before any of them answered.
     expect(getEmployeePaySettings).toHaveBeenCalledTimes(1)
     expect(getEmployeeRateOverrides).toHaveBeenCalledTimes(1)
@@ -82,18 +81,18 @@ describe('getEmployeePayTabData', () => {
         { id: 'o1', hourly_rate: 13.5, effective_from: '2026-10-01' },
       ],
     })
-    ageBand.resolve({ success: true, data: { rate: 12.21, source: 'age_band' } })
+    rate.resolve({ success: true, data: { rate: 13.5, source: 'override' } })
 
     const result = await pending
     expect(result.data?.currentRate).toEqual({ rate: 13.5, source: 'override' })
     expect(result.data?.overrides).toHaveLength(2)
-    expect(getHourlyRate).not.toHaveBeenCalled()
+    expect(getHourlyRate).toHaveBeenCalledTimes(1)
   })
 
   it('shows a failed settings read as the load error, with no rate guessed', async () => {
     ;(getEmployeePaySettings as Mock).mockResolvedValue({ success: false, error: 'Settings failed.' })
     ;(getEmployeeRateOverrides as Mock).mockResolvedValue({ success: true, data: [] })
-    ;(getAgeBandRate as Mock).mockResolvedValue({ success: true, data: { rate: 12.21, source: 'age_band' } })
+    ;(getHourlyRate as Mock).mockResolvedValue({ success: true, data: { rate: 12.21, source: 'age_band' } })
 
     const result = await getEmployeePayTabData(EMPLOYEE_ID)
     expect(result.data).toMatchObject({ loadError: 'Settings failed.', currentRate: null, currentRateError: null })
@@ -104,13 +103,13 @@ describe('getEmployeePayTabData', () => {
     const result = await getEmployeePayTabData(EMPLOYEE_ID)
     expect(result.error).toMatch(/permission/)
     expect(getEmployeePaySettings).not.toHaveBeenCalled()
-    expect(getAgeBandRate).not.toHaveBeenCalled()
+    expect(getHourlyRate).not.toHaveBeenCalled()
   })
 })
 
 describe('getEmployeeHolidaysTabData', () => {
   beforeEach(() => {
-    ;(getRotaSettings as Mock).mockResolvedValue({
+    ;(loadRotaSettings as Mock).mockResolvedValue({
       holidayYearStartMonth: 4,
       holidayYearStartDay: 1,
       defaultHolidayDays: 28,
@@ -143,7 +142,7 @@ describe('getEmployeeHolidaysTabData', () => {
     permission.mockResolvedValue(false)
     const result = await getEmployeeHolidaysTabData(EMPLOYEE_ID)
     expect(result.error).toMatch(/permission/)
-    expect(getRotaSettings).not.toHaveBeenCalled()
+    expect(loadRotaSettings).not.toHaveBeenCalled()
   })
 })
 

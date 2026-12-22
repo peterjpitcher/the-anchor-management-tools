@@ -9,10 +9,10 @@ import {
   type EmployeeRateOverride,
 } from '@/app/actions/pay-bands'
 import { getEmployeeLeaveDays, getLeaveRequests, type EmployeeLeaveDay, type LeaveRequest } from '@/app/actions/leave'
-import { getRotaSettings } from '@/app/actions/rota-settings'
+import { loadRotaSettings } from '@/lib/rota/settings-loader'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { getHolidayYear } from '@/lib/leave/working-days'
-import { getAgeBandRate, resolveHourlyRate } from '@/lib/rota/pay-calculator'
+import { getHourlyRate } from '@/lib/rota/pay-calculator'
 import { getEmployeeReliabilityData, type EmployeeReliabilityData } from '@/services/employee-reliability'
 import { EmployeeService, type EmployeeNoteWithAuthor } from '@/services/employees'
 import { getErrorMessage } from '@/lib/errors'
@@ -38,9 +38,8 @@ export interface EmployeePayTabData {
 }
 
 /**
- * The Pay tab: the pay settings, the rate overrides and today's rate. The rate is worked out from
- * the settings and overrides just read, with the age-band rate read alongside them, so nothing is
- * read twice and nothing waits on anything else.
+ * The Pay tab: the pay settings, the rate overrides and today's rate, read side by side so nothing
+ * waits on anything else. Today's rate comes from getHourlyRate, the one shared rate rule.
  */
 export async function getEmployeePayTabData(employeeId: string): Promise<{ data?: EmployeePayTabData; error?: string }> {
   if (!EmployeeIdSchema.safeParse(employeeId).success) return { error: NOT_FOUND }
@@ -51,10 +50,10 @@ export async function getEmployeePayTabData(employeeId: string): Promise<{ data?
   if (!canViewEmployees && !canViewPayroll) return { error: 'You do not have permission to view pay details.' }
 
   const today = getTodayIsoDate()
-  const [settingsResult, overridesResult, ageBand] = await Promise.all([
+  const [settingsResult, overridesResult, rateResult] = await Promise.all([
     getEmployeePaySettings(employeeId),
     getEmployeeRateOverrides(employeeId),
-    getAgeBandRate(employeeId, today),
+    getHourlyRate(employeeId, today),
   ])
 
   const loadError =
@@ -64,9 +63,7 @@ export async function getEmployeePayTabData(employeeId: string): Promise<{ data?
   const overrides = overridesResult.success ? overridesResult.data : []
 
   // A failed read is shown as an error on the Pay tab, never as the age-band rate in its place.
-  const rate = loadError
-    ? null
-    : resolveHourlyRate({ payType: paySettings?.pay_type ?? null, overrides, shiftDate: today, ageBand })
+  const rate = loadError ? null : rateResult
 
   return {
     data: {
@@ -104,7 +101,9 @@ export async function getEmployeeHolidaysTabData(
     return { error: 'You do not have permission to view this employee.' }
   }
 
-  const settingsPromise = getRotaSettings()
+  // Read without the settings permission: any viewer of the tab needs the holiday year, and only
+  // the three holiday fields below leave the server.
+  const settingsPromise = loadRotaSettings()
   // The current holiday year depends on the settings; the requests start as soon as they arrive,
   // alongside the other reads.
   const requestsPromise = settingsPromise.then(async (settings) => {

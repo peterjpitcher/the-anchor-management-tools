@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAppUrl } from '@/lib/env'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getParkingBooking } from '@/lib/parking/repository'
-import { captureParkingPayment, ParkingTopUpAmountChangedError } from '@/lib/parking/payments'
+import { captureParkingPayment, ParkingCapturePendingError, ParkingTopUpAmountChangedError } from '@/lib/parking/payments'
 import { parkingGuestUrl, parkingPaymentErrorUrl } from '@/lib/parking/public-links'
 
 export async function GET(request: NextRequest) {
@@ -71,6 +71,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     if (error instanceof ParkingTopUpAmountChangedError) {
       return NextResponse.redirect(parkingGuestUrl(appUrl, bookingId, 'amount_changed'), { status: 303 })
+    }
+    if (error instanceof ParkingCapturePendingError) {
+      return NextResponse.redirect(parkingGuestUrl(appUrl, bookingId, 'held'), { status: 303 })
     }
     console.error('Parking PayPal return handler error:', error)
     return NextResponse.redirect(parkingGuestUrl(appUrl, bookingId, 'failed'), { status: 303 })

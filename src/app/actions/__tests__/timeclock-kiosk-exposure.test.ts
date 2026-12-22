@@ -17,15 +17,17 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }));
 vi.mock('@/app/actions/rbac', () => ({ checkUserPermission: vi.fn() }));
 vi.mock('@/app/actions/audit', () => ({ logAuditEvent: vi.fn() }));
+vi.mock('@/lib/supabase/current-user', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock('@/lib/timeclock/pin', () => ({
   normalizeTimeclockPin: (pin: string) => pin ?? '',
   verifyTimeclockPin: () => true,
-  phoneLastFourMatchesPin: () => true,
 }));
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getCurrentUser } from '@/lib/supabase/current-user';
 import { clockIn, clockOut, getOpenSessions } from '../timeclock';
+import { loadOpenSessions } from '@/lib/timeclock/open-sessions';
 
 /** Columns that must never leave the database on a kiosk-reachable read. */
 const FORBIDDEN = [
@@ -68,8 +70,6 @@ function createCapturingMock(sessionRow: Record<string, unknown> | null) {
         data: {
           employee_id: 'emp-1',
           status: 'Active',
-          mobile_number: '07700900123',
-          phone_number: null,
           timeclock_pin_hash: 'hash',
         },
         error: null,
@@ -143,11 +143,11 @@ describe('kiosk-reachable timeclock reads never select pay or review columns', (
     }
   });
 
-  it('getOpenSessions selects only the kiosk-safe columns plus the employee name join', async () => {
+  it('the open-sessions read selects only the kiosk-safe columns plus the employee name join', async () => {
     const mock = createCapturingMock(null);
     vi.mocked(createAdminClient).mockReturnValue(mock as never);
 
-    await getOpenSessions();
+    await loadOpenSessions();
 
     const asked = sessionSelects(mock.selects);
     expect(asked).not.toMatch(/\*/);
@@ -157,5 +157,24 @@ describe('kiosk-reachable timeclock reads never select pay or review columns', (
     // The name is what the "who is on shift" displays are actually for.
     expect(asked).toContain('employees!timeclock_sessions_employee_id_fkey');
     expect(asked).toContain('clock_in_at');
+  });
+
+  it('getOpenSessions, a callable action, refuses a caller who is not signed in', async () => {
+    const mock = createCapturingMock(null);
+    vi.mocked(createAdminClient).mockReturnValue(mock as never);
+    vi.mocked(getCurrentUser).mockResolvedValue({ user: null } as never);
+
+    await expect(getOpenSessions()).resolves.toEqual({ success: false, error: 'Unauthorized' });
+    expect(mock.selects).toHaveLength(0);
+  });
+
+  it('getOpenSessions answers a signed-in caller', async () => {
+    const mock = createCapturingMock(null);
+    vi.mocked(createAdminClient).mockReturnValue(mock as never);
+    vi.mocked(getCurrentUser).mockResolvedValue({ user: { id: 'user-1' } } as never);
+
+    const result = await getOpenSessions();
+    expect(result.success).toBe(true);
+    expect(sessionSelects(mock.selects)).toContain('clock_in_at');
   });
 });

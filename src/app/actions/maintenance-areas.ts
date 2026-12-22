@@ -144,9 +144,10 @@ export async function listMaintenanceAreasForAdmin(): Promise<
 
 /** All areas as domain objects, for the write paths that need the current set. */
 async function loadAreas(db: MaintenanceDbClient): Promise<MaintenanceArea[]> {
+  // The columns mapMaintenanceArea reads.
   const { data, error } = await db
     .from('maintenance_areas')
-    .select('*')
+    .select('id, name, sort_order, active, created_at, updated_at')
     .order('sort_order', { ascending: true })
     .order('name', { ascending: true })
 

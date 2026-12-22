@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const source = readFileSync(resolve(process.cwd(), 'src/app/actions/recruitment.ts'), 'utf8')
-const dashboardClientSource = readFileSync(
-  resolve(process.cwd(), 'src/app/(authenticated)/recruitment/_components/RecruitmentDashboardClient.tsx'),
-  'utf8',
-)
+// The dashboard client and the panels and helpers split out of it, read as one source.
+const dashboardComponentsDir = resolve(process.cwd(), 'src/app/(authenticated)/recruitment/_components')
+const dashboardClientSource = readdirSync(dashboardComponentsDir)
+  .filter((name) => name.endsWith('.tsx'))
+  .sort((a, b) => (a === 'RecruitmentDashboardClient.tsx' ? -1 : b === 'RecruitmentDashboardClient.tsx' ? 1 : a.localeCompare(b)))
+  .map((name) => readFileSync(resolve(dashboardComponentsDir, name), 'utf8'))
+  .join('\n')
 
 function auditBlock(operation: string, resource: string) {
   const start = source.indexOf(`operation: '${operation}',\n      resource: '${resource}'`)

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InvoiceVendor } from '@/types/invoices'
-import VendorsPage from '@/app/(authenticated)/invoices/vendors/page'
+import { useEffect, useState } from 'react'
+import VendorsClient from '@/app/(authenticated)/invoices/vendors/VendorsClient'
 
 const actionMocks = vi.hoisted(() => ({
   getVendors: vi.fn(),
@@ -38,6 +39,31 @@ vi.mock('@/components/providers/SupabaseProvider', () => ({
 }))
 
 vi.mock('@/app/actions/vendors', () => actionMocks)
+vi.mock('@/app/actions/vendor-contacts', () => ({
+  getVendorContacts: vi.fn().mockResolvedValue({ contacts: [] }),
+  createVendorContact: vi.fn(),
+  updateVendorContact: vi.fn(),
+  deleteVendorContact: vi.fn(),
+  getVendorPrimaryContacts: vi.fn().mockResolvedValue({ contacts: {} }),
+}))
+
+// The page loads vendors on the server and hands them to VendorsClient. This stand-in does the
+// same from the mocked getVendors, so the tests drive the real client component.
+function VendorsPage() {
+  const [vendors, setVendors] = useState<InvoiceVendor[] | null>(null)
+  useEffect(() => {
+    void Promise.resolve(actionMocks.getVendors()).then((result: { vendors?: InvoiceVendor[] }) => setVendors(result.vendors ?? []))
+  }, [])
+  if (!vendors) return null
+  return (
+    <VendorsClient
+      initialVendors={vendors}
+      initialPrimaryContacts={{}}
+      initialLoadError={null}
+      permissions={{ canCreate: true, canEdit: true, canDelete: true, canExport: true }}
+    />
+  )
+}
 
 vi.mock('@/app/actions/vendor-contacts', () => ({
   getVendorContacts: vi.fn(),

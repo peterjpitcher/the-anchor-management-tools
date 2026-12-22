@@ -109,14 +109,3 @@ export function AuthLink({
     </Link>
   )
 }
-
-/** The "or" rule between password sign-in and single sign-on. */
-export function AuthDivider({ children = 'or' }: { children?: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="my-4 flex items-center gap-3 text-meta text-text-muted">
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-      {children}
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-    </div>
-  )
-}

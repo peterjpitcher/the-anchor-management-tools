@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MessagesClient } from '@/app/(authenticated)/messages/_components/MessagesClient'
+import type { InboxResponse } from '@/app/actions/messagesActions'
 
 const push = vi.fn()
 const replace = vi.fn()
@@ -186,6 +187,25 @@ describe('MessagesClient, selection and layout', () => {
     await screen.findByRole('option', { name: /Jane Smith/i })
     // Auto-selection replaces rather than pushing, so it does not fill history.
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/messages?customer=customer-1'))
+  })
+})
+
+describe('MessagesClient, first page from the server', () => {
+  it('shows the inbox the page read without asking the server again on mount', async () => {
+    setViewport(false)
+    // The fixture's loose literal types stand in for the action's response.
+    render(<MessagesClient initialData={inbox() as unknown as InboxResponse} />)
+
+    expect(screen.getByRole('option', { name: /Jane Smith/i })).toBeInTheDocument()
+    // Give any mount effect a chance to run before checking it did not fetch.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(getMessages).not.toHaveBeenCalled()
+  })
+
+  it('loads in the browser when the server read failed', async () => {
+    render(<MessagesClient initialData={{ error: 'Failed to load messages' }} />)
+    await waitFor(() => expect(getMessages).toHaveBeenCalled())
+    expect(await screen.findByRole('option', { name: /Jane Smith/i })).toBeInTheDocument()
   })
 })
 
@@ -539,6 +559,24 @@ describe('MessagesClient, header actions', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'More' }))[0])
     expect(await screen.findByText('Mark All Read')).toBeInTheDocument()
     expect(screen.queryByText('Message Templates')).not.toBeInTheDocument()
+  })
+
+  it('links to Ask for Email Addresses from the More menu, for send_marketing only', async () => {
+    render(<MessagesClient />)
+    await screen.findByRole('option', { name: /Jane Smith/i })
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'More' }))[0])
+    expect(await screen.findByText('Ask for Email Addresses')).toBeInTheDocument()
+  })
+
+  it('offers no More menu link to email capture without send_marketing', async () => {
+    permissionSet = new Set(['view'])
+    getMessages.mockResolvedValue(inbox({ totalUnread: 0, conversations: [conversation({ unreadCount: 0 })] }))
+    render(<MessagesClient />)
+    await screen.findByRole('option', { name: /Jane Smith/i })
+
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Ask for Email Addresses')).not.toBeInTheDocument()
   })
 
   it('confirms before marking every conversation read', async () => {

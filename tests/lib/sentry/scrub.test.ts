@@ -74,7 +74,7 @@ describe('scrubRecord', () => {
       phone: '[redacted]',
       first_name: '[redacted]',
       bookingId: 'abc',
-      note: 'ring [phone]',
+      note: '[redacted]',
       nested: { apiKey: '[redacted]', ok: 1, list: ['[email]'] },
     })
     expect(input.nested.apiKey).toBe('x')
@@ -194,3 +194,17 @@ describe('scrubEvent', () => {
     expect(out.exception?.values?.[0]?.stacktrace?.frames?.[1]?.filename).toBe(chunk)
   })
 })
+
+describe('refused rows and quoted values in text', () => {
+  it.each([
+    ['new row violates check constraint "x" Failing row contains (b-1, Line one\nnut allergy, 4)', 'Failing row contains ([redacted])'],
+    ['duplicate key value violates unique constraint "y" Key (notes)=(nut allergy) already exists.', 'Key ([redacted]) already exists'],
+    ['invalid input syntax for type uuid: "nut allergy"', 'type uuid: "[redacted]"'],
+    [`Unexpected token 'n', "nut allergy"... is not valid JSON`, `"[redacted]"... is not valid JSON`],
+  ])('removes what the database or parser quoted: %#', (text, kept) => {
+    const out = scrubText(text)
+    expect(out).toContain(kept)
+    expect(out).not.toContain('allergy')
+  })
+})
+

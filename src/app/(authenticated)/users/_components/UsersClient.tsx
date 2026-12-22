@@ -1,5 +1,3 @@
-'use client'
-
 import type { Role, UserSummaryWithRoles } from '@/types/rbac'
 
 import { PageLayout } from '@/ds'
