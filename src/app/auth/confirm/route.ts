@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import type { EmailOtpType } from '@supabase/supabase-js'
 import { STAFF } from '@/lib/brand/palette'
+import { safeRedirectPath } from '@/lib/portal/next-path'
 import { createClient } from '@/lib/supabase/server'
 
 const STATE_COOKIE = 'oj-reset-state'
@@ -31,14 +32,6 @@ function decodeState(raw?: string | null) {
   }
 }
 
-function sanitizeNext(next?: string | null) {
-  const cleaned = (next ?? '').trim()
-  if (!cleaned) return '/auth/reset'
-  const collapsed = cleaned.replace(/\s+/g, '')
-  if (!collapsed.startsWith('/')) return '/auth/reset'
-  return collapsed
-}
-
 export function HEAD() {
   return new Response(null, { status: 204 })
 }
@@ -47,7 +40,7 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const tokenHash = url.searchParams.get('token_hash')
   const rawType = (url.searchParams.get('type') || 'recovery').toLowerCase() as EmailOtpType
-  const nextParam = sanitizeNext(url.searchParams.get('next'))
+  const nextParam = safeRedirectPath(url.searchParams.get('next'), '/auth/reset')
 
   if (!tokenHash) {
     const redirectUrl = new URL('/error?code=missing_token', request.url)
@@ -109,7 +102,7 @@ export async function POST(request: NextRequest) {
     token_hash: state.token_hash,
   })
 
-  const safeNext = sanitizeNext(state.next)
+  const safeNext = safeRedirectPath(state.next, '/auth/reset')
   const redirectTarget = error
     ? new URL(`/error?code=${encodeURIComponent(error.message)}`, request.url)
     : new URL(safeNext, request.url)
