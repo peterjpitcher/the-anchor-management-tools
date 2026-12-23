@@ -27,7 +27,12 @@ import type { createAdminClient } from '@/lib/supabase/admin'
  *      days before this was written and its longest natural gap was 66 hours.
  *   2. The website has stopped asking this app for opening times and free tables. It asked at
  *      least every 3 hours, day and night, across the 90 days before this was written (7,936
- *      calls), so six hours of silence is not a quiet evening.
+ *      calls), so six hours of silence is not a quiet evening. During a kitchen closure the limit
+ *      is 24 hours instead (owner decision, 23 December 2026): far fewer people look for a table,
+ *      and on 22 December 2026 a gap of 10.7 hours (13:18 to 23:57) sent a false alarm while the
+ *      website was reaching this app fine. A closure means the kitchen is closed both on the day
+ *      of the last call and on the day before, so the ordinary closed Monday keeps six hours, and
+ *      so does any day whose hours cannot be read.
  *   3. The booking routes the website calls answered with a server error three or more times in
  *      three hours. There was one such answer in the 60 days before this was written.
  *
@@ -56,6 +61,7 @@ export const WEBSITE_BOOKING_SOURCE = 'brand_site'
 
 export const QUIET_BOOKINGS_HOURS = 72
 export const WEBSITE_SILENCE_HOURS = 6
+export const WEBSITE_SILENCE_HOURS_KITCHEN_CLOSED = 24
 export const BOOKING_API_ERROR_WINDOW_HOURS = 3
 export const BOOKING_API_ERROR_THRESHOLD = 3
 
@@ -134,23 +140,96 @@ export function quietBookingsAlert(latest: { id: string; createdAt: string } | n
   }
 }
 
+export type KitchenDayState = 'closed' | 'open' | 'unknown'
+
+type KitchenHoursRow = {
+  is_closed: boolean | null
+  is_kitchen_closed: boolean | null
+  kitchen_opens: string | null
+  kitchen_closes: string | null
+}
+
 /**
- * The website has not asked for opening times or free tables for six hours. `latestCallAt` is its
+ * Whether the kitchen is closed on a London date, resolved as the app resolves it: the special
+ * hours for that date override the weekly hours in force, field by field. `getKitchenWindowForDate`
+ * is not used because it reads a failed lookup as "no kitchen". Here a failed read, or no hours at
+ * all, is `unknown`. Never throws.
+ */
+export async function loadKitchenClosedOn(supabase: AdminClient, isoDate: string): Promise<KitchenDayState> {
+  try {
+    const [weeklyRead, specialRead] = await Promise.all([
+      supabase.rpc('business_hours_for_date', { p_date: isoDate }),
+      supabase
+        .from('special_hours')
+        .select('is_closed, is_kitchen_closed, kitchen_opens, kitchen_closes')
+        .eq('date', isoDate)
+        .maybeSingle(),
+    ])
+    if (weeklyRead.error || specialRead.error) return 'unknown'
+
+    const weekly = ((weeklyRead.data ?? []) as KitchenHoursRow[])[0] ?? null
+    const special = (specialRead.data ?? null) as KitchenHoursRow | null
+    if (!weekly && !special) return 'unknown'
+
+    const closed =
+      (special?.is_closed ?? weekly?.is_closed) === true ||
+      (special?.is_kitchen_closed ?? weekly?.is_kitchen_closed) === true ||
+      !(special?.kitchen_opens ?? weekly?.kitchen_opens) ||
+      !(special?.kitchen_closes ?? weekly?.kitchen_closes)
+    return closed ? 'closed' : 'open'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * How long a silence has to last before it is reported: 24 hours when the kitchen was closed on the
+ * London date of the last call and on the day before, six otherwise. The hours are read only once
+ * the silence has reached six hours, so a healthy run makes no extra queries.
+ */
+async function websiteSilenceLimitHours(supabase: AdminClient, latestCallAt: string | null, now: Date): Promise<number> {
+  if (!latestCallAt || now.getTime() - Date.parse(latestCallAt) < WEBSITE_SILENCE_HOURS * HOUR_MS) {
+    return WEBSITE_SILENCE_HOURS
+  }
+
+  const lastCallDate = toLocalIsoDate(new Date(latestCallAt))
+  const dayBefore = shiftIsoDate(lastCallDate, -1)
+  const states = await Promise.all(
+    [lastCallDate, dayBefore].map(async (date) => (date ? loadKitchenClosedOn(supabase, date) : 'unknown')),
+  )
+  if (states.includes('unknown')) {
+    logger.warn('Table booking watch: could not tell whether the kitchen is closed, so the normal silence limit is used', {
+      metadata: { lastCallDate, dayBefore },
+    })
+  }
+  return states.every((state) => state === 'closed') ? WEBSITE_SILENCE_HOURS_KITCHEN_CLOSED : WEBSITE_SILENCE_HOURS
+}
+
+/**
+ * The website has not asked for opening times or free tables for `limitHours`. `latestCallAt` is its
  * newest successful call to the read routes, or null when none was found in the last week. Keyed
  * on that call, so one silence is one email.
  */
-export function websiteSilentAlert(latestCallAt: string | null, now: Date): WatchAlert | null {
-  if (latestCallAt && now.getTime() - Date.parse(latestCallAt) < WEBSITE_SILENCE_HOURS * HOUR_MS) return null
+export function websiteSilentAlert(
+  latestCallAt: string | null,
+  now: Date,
+  limitHours: number = WEBSITE_SILENCE_HOURS,
+): WatchAlert | null {
+  if (latestCallAt && now.getTime() - Date.parse(latestCallAt) < limitHours * HOUR_MS) return null
 
+  const meaning =
+    limitHours === WEBSITE_SILENCE_HOURS_KITCHEN_CLOSED
+      ? `The kitchen was closed when the calls stopped, so fewer people are looking for a table and the watch waited ${WEBSITE_SILENCE_HOURS_KITCHEN_CLOSED} hours rather than ${WEBSITE_SILENCE_HOURS} before writing. A silence this long most likely means the website cannot reach the booking system and guests cannot book a table online.`
+      : 'It normally asks every few hours at the very least, day and night, so this most likely means the website cannot reach the booking system and guests cannot book a table online.'
   const intro = latestCallAt
-    ? `The website has not asked the booking system for opening times or free tables since ${londonTime(latestCallAt)}, ${describeMinutes(minutesBetween(latestCallAt, now))} ago. It normally asks every few hours at the very least, day and night, so this most likely means the website cannot reach the booking system and guests cannot book a table online.`
+    ? `The website has not asked the booking system for opening times or free tables since ${londonTime(latestCallAt)}, ${describeMinutes(minutesBetween(latestCallAt, now))} ago. ${meaning}`
     : `The website has not asked the booking system for opening times or free tables in the last ${WEBSITE_CALL_LOOKBACK_DAYS} days. This most likely means the website cannot reach the booking system and guests cannot book a table online.`
 
   return {
     kind: 'website_silent',
     onceKey: `table-booking-watch:website-silent:${latestCallAt ?? 'none'}`,
     claimTtlHours: SPELL_CLAIM_TTL_HOURS,
-    subject: `[TABLE BOOKINGS] The website has not reached the booking system for ${WEBSITE_SILENCE_HOURS} hours or more`,
+    subject: `[TABLE BOOKINGS] The website has not reached the booking system for ${limitHours} hours or more`,
     intro,
     lines: [],
     action:
@@ -395,7 +474,13 @@ export async function runTableBookingWatch(supabase: AdminClient, now: Date = ne
 
   const checks: Array<{ kind: WatchKind; decide: () => Promise<WatchAlert | null> }> = [
     { kind: 'quiet_bookings', decide: async () => quietBookingsAlert(await loadLatestWebsiteBooking(supabase), now) },
-    { kind: 'website_silent', decide: async () => websiteSilentAlert(await loadLatestWebsiteCall(supabase, await bookingKeys(), now), now) },
+    {
+      kind: 'website_silent',
+      decide: async () => {
+        const latestCallAt = await loadLatestWebsiteCall(supabase, await bookingKeys(), now)
+        return websiteSilentAlert(latestCallAt, now, await websiteSilenceLimitHours(supabase, latestCallAt, now))
+      },
+    },
     { kind: 'booking_api_errors', decide: async () => bookingApiErrorsAlert(await loadBookingApiErrors(supabase, await bookingKeys(), now), now) },
     { kind: 'deposit_owed', decide: async () => depositOwedAlert(await loadDepositsOwed(supabase, now), now) },
   ]
