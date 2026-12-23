@@ -134,7 +134,7 @@ Figures below are the starting values for the rules screen. Changing one there c
 - **TB-67** The website and till read limits, deposits, cut-offs, periods and hours from the app, and the app enforces each one it publishes. (recommended default)
 - **TB-68** The till has no command to waive, record, refund or extend a deposit, though it may make a booking and send the guest a payment link. (recommended default)
 - **TB-69** When the season ends with no later period set, the owners are reminded monthly until one is added or they switch the reminder off. (recommended default)
-- **TB-70** Managers are told once when there has been no website booking for 72 hours, no website availability call for 6 hours, 3 server errors in 3 hours, or a confirmed booking within 7 days with an unpaid deposit (`booking-watch.ts`). (already decided by Peter, 22 November 2026)
+- **TB-70** Managers are told once when there has been no website booking for 72 hours, no website availability call for 6 hours (24 during a kitchen closure of two days or more), 3 server errors in 3 hours, or a confirmed booking within 7 days with an unpaid deposit (`booking-watch.ts`). (already decided by Peter, 22 November 2026; the closure limit 23 December 2026)
 - **TB-71** For a party of more than 20 that has called (TB-22), a manager may record a table through the override permission, which the till does not have. This does not apply to Christmas sit-down bookings, whose limits are in TB-23. (recommended default)
 
 ## 5. States and life cycle

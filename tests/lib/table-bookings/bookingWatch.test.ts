@@ -31,13 +31,15 @@ vi.mock('@/lib/api/idempotency', () => ({
 vi.mock('@/lib/email/emailService', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 
-import { whenLondonClockReaches } from '@/lib/dateUtils'
+import { getIsoWeekday, whenLondonClockReaches } from '@/lib/dateUtils'
 import { sendEmail } from '@/lib/email/emailService'
+import { logger } from '@/lib/logger'
 import { MANAGER_ALERT_RECIPIENT } from '@/lib/money-alerts'
 import {
   BOOKING_API_ERROR_THRESHOLD,
   bookingApiErrorsAlert,
   buildWatchEmail,
+  loadKitchenClosedOn,
   quietBookingsAlert,
   runTableBookingWatch,
   websiteSilentAlert,
@@ -441,5 +443,154 @@ describe('runTableBookingWatch: confirmed bookings that owe a deposit', () => {
     expect(depositCheck(outcomes)).toMatchObject({ alert: 'failed', error: expect.stringContaining('connection refused') })
     expect(outcomes.find((outcome) => outcome.kind === 'website_silent')!.alert).toBe('not_needed')
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('runTableBookingWatch: the website silence limit during a kitchen closure', () => {
+  type Hours = {
+    is_closed: boolean | null
+    is_kitchen_closed: boolean | null
+    kitchen_opens: string | null
+    kitchen_closes: string | null
+  }
+  const OPEN: Hours = { is_closed: false, is_kitchen_closed: false, kitchen_opens: '12:00:00', kitchen_closes: '21:00:00' }
+  const KITCHEN_CLOSED: Hours = { is_closed: false, is_kitchen_closed: true, kitchen_opens: null, kitchen_closes: null }
+
+  /** A closure as it is entered: special hours for every date from the first to the last. */
+  function closure(...dates: string[]) {
+    return dates.map((date) => ({ date, ...KITCHEN_CLOSED }))
+  }
+  // Monday 21 to Thursday 24 December 2026.
+  const CHRISTMAS = closure('2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24')
+
+  /** The weekly hours close the kitchen on Mondays. The last call is the only one there is. */
+  function silentDb(lastCall: Date, special: Array<Record<string, unknown>> = [], weekly: (isoDate: string) => Hours | null = (isoDate) =>
+    getIsoWeekday(isoDate) === 1 ? KITCHEN_CLOSED : OPEN) {
+    const db = createFakeDb({
+      api_keys: API_KEYS,
+      table_bookings: [websiteBooking('booking-1', hoursAfter(lastCall, -1))],
+      api_usage: [call('/api/table-bookings/periods', lastCall)],
+      special_hours: special,
+    })
+    const rpc = vi.fn((_name: string, args: Record<string, unknown>) => {
+      const row = weekly(args.p_date as string)
+      return { data: row ? [row] : [], error: null }
+    })
+    db.onRpc(rpc)
+    return { db, rpc }
+  }
+
+  async function silentCheck(db: ReturnType<typeof createFakeDb>, at: Date) {
+    const outcomes = await runTableBookingWatch(db.client as never, at)
+    return outcomes.find((outcome) => outcome.kind === 'website_silent')!
+  }
+
+  function silentEmails() {
+    return emailsSent().filter((email) => email.subject.includes('has not reached the booking system'))
+  }
+
+  beforeEach(() => {
+    vi.mocked(logger.warn).mockReset()
+  })
+
+  it('says nothing about the 10.7 hour gap of 22 December 2026', async () => {
+    const lastCall = london('2026-12-22', '13:18')
+    const { db } = silentDb(lastCall, CHRISTMAS)
+
+    expect((await silentCheck(db, london('2026-12-22', '19:35'))).alert).toBe('not_needed')
+    expect((await silentCheck(db, london('2026-12-22', '23:35'))).alert).toBe('not_needed')
+    expect(silentEmails()).toHaveLength(0)
+  })
+
+  it('still alerts once after 24 hours during a closure, saying why it waited', async () => {
+    const lastCall = london('2026-12-22', '13:18')
+    const { db } = silentDb(lastCall, CHRISTMAS)
+
+    expect((await silentCheck(db, hoursAfter(lastCall, 23.9))).alert).toBe('not_needed')
+    expect((await silentCheck(db, hoursAfter(lastCall, 24.3))).alert).toBe('sent')
+    expect((await silentCheck(db, hoursAfter(lastCall, 25.3))).alert).toBe('already_sent')
+
+    expect(silentEmails()).toHaveLength(1)
+    const email = silentEmails()[0]
+    expect(email.subject).toBe('[TABLE BOOKINGS] The website has not reached the booking system for 24 hours or more')
+    expect(email.text).toContain('The kitchen was closed when the calls stopped')
+    expect(email.text).toContain('waited 24 hours rather than 6')
+    expect(email.text).not.toContain('day and night')
+    for (const part of [email.subject, email.html, email.text]) expect(part).not.toMatch(/undefined|Invalid Date|NaN/)
+  })
+
+  it('keeps six hours on an ordinary closed Monday', async () => {
+    // Monday 16 November 2026, after an open Sunday.
+    const lastCall = london('2026-11-16', '10:00')
+    const { db } = silentDb(lastCall)
+
+    expect((await silentCheck(db, hoursAfter(lastCall, 7))).alert).toBe('sent')
+    expect(silentEmails()[0].subject).toContain('for 6 hours or more')
+    expect(silentEmails()[0].text).toContain('day and night')
+  })
+
+  it('allows 24 hours from the last closed day, then six again once a call arrives on the reopening day', async () => {
+    const lastCall = london('2026-12-24', '23:00')
+    const { db } = silentDb(lastCall, CHRISTMAS)
+    expect((await silentCheck(db, hoursAfter(lastCall, 8))).alert).toBe('not_needed')
+
+    const reopened = london('2026-12-25', '09:00')
+    db.rows('api_usage').push(call('/api/table-bookings/load', reopened))
+    expect((await silentCheck(db, hoursAfter(reopened, 7))).alert).toBe('sent')
+    expect(silentEmails()[0].subject).toContain('for 6 hours or more')
+  })
+
+  it('takes the London date of the last call, also just after midnight in summer time', async () => {
+    // 00:30 on Wednesday 1 July in the pub is still 30 June in UTC.
+    const lastCall = london('2026-07-01', '00:30')
+    const { db } = silentDb(lastCall, closure('2026-06-30', '2026-07-01'))
+
+    expect((await silentCheck(db, hoursAfter(lastCall, 8))).alert).toBe('not_needed')
+  })
+
+  it.each([
+    ['the weekly hours', (db: ReturnType<typeof createFakeDb>) =>
+      db.onRpc(() => ({ data: null, error: { message: 'connection refused' } }))],
+    ['the special hours', (db: ReturnType<typeof createFakeDb>) =>
+      db.failNext({ table: 'special_hours', operation: 'select', message: 'connection refused' })],
+  ])('uses six hours, and still alerts, when %s cannot be read', async (_what, breakIt) => {
+    const lastCall = london('2026-12-22', '13:18')
+    const { db } = silentDb(lastCall, CHRISTMAS)
+    breakIt(db)
+
+    expect((await silentCheck(db, hoursAfter(lastCall, 7))).alert).toBe('sent')
+    expect(silentEmails()[0].subject).toContain('for 6 hours or more')
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a closure from the kitchen closed flag or from unset kitchen edges, and special hours can open a Monday', async () => {
+    const unset: Hours = { is_closed: false, is_kitchen_closed: false, kitchen_opens: null, kitchen_closes: null }
+    const { db } = silentDb(
+      NOW,
+      [
+        { date: '2026-12-22', ...KITCHEN_CLOSED },
+        { date: '2026-12-28', ...OPEN },
+      ],
+      (isoDate) => (isoDate === '2026-12-23' ? unset : getIsoWeekday(isoDate) === 1 ? KITCHEN_CLOSED : OPEN),
+    )
+    const state = (date: string) => loadKitchenClosedOn(db.client as never, date)
+
+    expect(await state('2026-12-22')).toBe('closed') // special hours: kitchen closed
+    expect(await state('2026-12-23')).toBe('closed') // no kitchen edges
+    expect(await state('2026-12-21')).toBe('closed') // an ordinary Monday
+    expect(await state('2026-12-28')).toBe('open') // a Monday opened by special hours
+    expect(await state('2026-12-24')).toBe('open')
+  })
+
+  it('calls a date with no weekly and no special hours unknown, not closed', async () => {
+    const { db } = silentDb(NOW, [], () => null)
+    expect(await loadKitchenClosedOn(db.client as never, '2026-12-22')).toBe('unknown')
+  })
+
+  it('reads no hours while the website has called within six hours', async () => {
+    const { db, rpc } = silentDb(hoursAfter(NOW, -5.9))
+
+    expect((await silentCheck(db, NOW)).alert).toBe('not_needed')
+    expect(rpc).not.toHaveBeenCalled()
   })
 })
