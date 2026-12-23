@@ -4,7 +4,8 @@
  * it (SW-12). A new action fails here until it is placed. What counts as a change comes from the
  * MCP manifest, which its own guard keeps in step with the code.
  */
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import actions from '@/lib/mcp/generated/actions.json'
@@ -90,5 +91,40 @@ describe('read-only coverage of server actions', () => {
     const waved = Object.values(WAVES).flat()
     expect(new Set(waved).size).toBe(waved.length)
     expect([...waved, 'menu', 'signing'].sort()).toEqual([...HANDOVER_MODULES].sort())
+  })
+})
+
+describe('server actions outside src/app/actions', () => {
+  // Checked by hand: what stops each one writing to a switched module without its own gate.
+  const COVERED_ELSEWHERE: Record<string, string> = {
+    'src/actions/get-outstanding-counts.ts': 'reads only',
+    'src/app/(authenticated)/customers/[id]/_lib/thread-actions.ts': 'reads only',
+    'src/app/(authenticated)/dashboard/actions.ts': 'redraws the dashboard',
+    'src/app/(authenticated)/documents-to-sign/new/page.tsx': 'writes through signing-uploads actions',
+    'src/app/(authenticated)/private-bookings/settings/spaces/page.tsx': 'writes through privateBookingActions',
+    'src/app/(authenticated)/private-bookings/settings/vendors/page.tsx': 'writes through privateBookingActions',
+    'src/app/(authenticated)/private-bookings/sms-queue/page.tsx': 'writes through privateBookingActions',
+    'src/app/(authenticated)/settings/api-keys/actions.ts': 'API keys move in no wave',
+    'src/app/(authenticated)/settings/calendar-notes/page.tsx': 'draws the screen',
+    'src/app/(authenticated)/settings/menu-target/page.tsx': 'draws the screen',
+    'src/app/(staff-portal)/layout.tsx': 'draws the screen',
+    'src/components/features/table-bookings/preorder/actions.ts': 'every write needs a change permission',
+    'src/lib/audit-helpers.ts': 'the audit log stays open',
+    'src/lib/rate-limit-server.ts': 'rate limit counters',
+  }
+
+  const sources = (folder: string): string[] =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(folder, entry.name)
+      if (entry.isDirectory()) return path === join('src', 'app', 'actions') ? [] : sources(path)
+      return /\.tsx?$/.test(entry.name) ? [path] : []
+    })
+
+  it('are each gated, or listed with the reason they need no gate', () => {
+    const ungated = sources('src').filter((file) => {
+      const text = readFileSync(file, 'utf8')
+      return /^\s*['"]use server['"]/m.test(text) && !/readOnlyRefusal|assertWritable/.test(text)
+    })
+    expect(ungated.sort()).toEqual(Object.keys(COVERED_ELSEWHERE).sort())
   })
 })

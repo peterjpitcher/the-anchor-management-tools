@@ -5,7 +5,8 @@ with all of them off the app behaves as before. A change to a variable needs a r
 
 ## Before the first switch
 
-1. Apply the two migrations with the `prod-migrate` skill (both only add):
+1. Apply the two migrations with the `prod-migrate` skill (they add a table, functions, and triggers on `customers`,
+   `email_suppressions` and `invoices`):
    `20261222150000_handover_consent_events.sql` and
    `20261222150100_handover_private_hire_invoice_numbers.sql`.
 2. Set `HANDOVER_NEW_APP_URL`, `HANDOVER_NEW_APP_KEY` and `HANDOVER_SHARED_SECRET`.
@@ -41,7 +42,9 @@ setting a switch, open one moved screen and check the banner is there.
 
 ## What stays working in a moved module
 
-- Opening and exporting. Some list filters that need a `manage` permission are refused.
+- Opening and exporting, except for reads that ask for a change permission, which are refused, so
+  parts of some screens will not load: vouchers 11, events 9, checklists 7, messaging 3,
+  employees 3, parking 3, receipts 3, users and roles 2, marketing 1, private hire 1.
 - Opt-outs, unsubscribes and the email capture page (consent choices), sign-in, provider webhooks
   and the audit log.
 - While `invoicing` is moved and `privateHire` is not: recording a payment, voiding, crediting,
@@ -52,7 +55,7 @@ setting a switch, open one moved screen and check the banner is there.
 
 A guest link page of a moved module (manage a booking, pay a deposit, confirm, pre-order, waitlist
 offer, feedback) still opens, and anything sent from it is refused with "This can no longer be done
-on this page. Please contact us." Links already sent to guests point here, so the new app needs a
+on this page. Please contact us." This includes a deposit or payment already under way. Links already sent to guests point here, so the new app needs a
 plan for them before wave 2 or 3 is switched.
 
 ## What the new app calls here

@@ -83,6 +83,8 @@ import { skipTwilioSignatureValidation } from '@/lib/env'
 import { isStatusUpgrade } from '@/lib/sms-status'
 import { ConsentService } from '@/services/consent'
 import { alertManagerToWrittenOptOut } from '@/lib/sms/opt-out-alert'
+import { sendSMS } from '@/lib/twilio'
+import { runAsPassedOnEvent } from '@/lib/handover/forwardedEvent'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -801,5 +803,28 @@ describe('Twilio webhook route', () => {
 
       expect(res.status).toBe(500)
     })
+  })
+})
+
+describe('a Twilio event passed on by the new app (SW-19)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('does not record or answer a STOP it has already taken', async () => {
+    vi.stubEnv('TWILIO_AUTH_TOKEN', 'twilio_test_token')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://test.supabase.co')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon_key_test')
+    ;(createClient as unknown as Mock).mockReturnValue(stubPublicClient().client)
+    const stored = stubAdminClient()
+    stored.chain.maybeSingle = vi.fn().mockResolvedValue({ data: { id: 'msg-1' }, error: null })
+    ;(createAdminClient as unknown as Mock).mockReturnValue(stored.client)
+    const body = makeFormBody({ MessageSid: 'SM-repeat', Body: 'STOP', From: '+447700900001', To: '+447700900002' })
+
+    const response = await runAsPassedOnEvent(() => POST(makeRequest(body, { 'x-twilio-signature': 'other' }) as any))
+
+    await expect(response.json()).resolves.toMatchObject({ duplicate: true, messageId: 'msg-1' })
+    expect(twilio.validateRequest).not.toHaveBeenCalled()
+    expect(sendSMS).not.toHaveBeenCalled()
+    expect(ConsentService.recordOptOut).not.toHaveBeenCalled()
+    vi.unstubAllEnvs()
   })
 })

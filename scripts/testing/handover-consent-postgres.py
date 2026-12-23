@@ -22,7 +22,7 @@ MIGRATIONS = [
 ]
 
 STUBS = """
-create role anon; create role authenticated; create role service_role;
+create role anon; create role authenticated; create role service_role bypassrls;
 create table public.customers (
   id serial primary key, mobile_e164 text, email text,
   sms_status text, sms_opt_in boolean, whatsapp_status text, whatsapp_opt_in boolean,
@@ -117,6 +117,24 @@ def main() -> None:
             sql("insert into public.invoices (invoice_number) values ('OLD-1');")
             check("select string_agg(origin, ',') from public.handover_consent_events_after(0, clock_timestamp(), 2);",
                   'here,here', 'the feed reads only what happened here, a page at a time')
+            sql("grant usage on schema public to authenticated, service_role; "
+                "grant select, insert, update on public.customers, public.invoices to authenticated; "
+                "grant select, insert, delete on public.email_suppressions to authenticated; "
+                "grant usage on all sequences in schema public to authenticated;")
+            before = int(sql("select count(*) from public.handover_consent_events;"))
+            sql("set role authenticated; update public.customers set marketing_email_opted_out_at = now() where id = 1; "
+                "insert into public.email_suppressions values ('staff@example.com', 'manual');")
+            check("select count(*) from public.handover_consent_events;", str(before + 2), 'stops made by staff are recorded')
+            sql("set role authenticated; insert into public.invoices (invoice_number) values ('STAFF-1');")
+            check("select count(*) from public.invoices where invoice_number = 'STAFF-1';", '1', 'staff invoices are untouched')
+            check("set role service_role; select public.handover_apply_consent_event('n9', 'sms', '+447700900009', 'all', 'stop', now(), null);",
+                  'applied', 'the app can apply an event')
+            check("set role service_role; select count(*) > 0 from public.handover_consent_events_after(0, clock_timestamp(), 5);",
+                  't', 'the app can read the feed')
+            sql("set role service_role; select public.handover_create_private_booking_invoice('INV-SR1', gen_random_uuid(), current_date, current_date, 'r', 'held_separately', '[]', '{}', gen_random_uuid()); "
+                "select public.handover_issue_private_booking_charge_batch('INV-SR2', gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid());")
+            check("select count(*) from public.invoices where invoice_number = 'INV-SR1';", '1', 'the app can raise a numbered invoice')
+            sql("delete from public.invoices where invoice_number in ('STAFF-1', 'INV-SR1');")
             check("select (public.handover_create_private_booking_invoice('INV-NEW1', gen_random_uuid(), current_date, current_date, 'r', 'held_separately', '[]', '{}', gen_random_uuid())->'invoice'->>'invoice_number');",
                   'INV-NEW1', 'a new invoice takes the number it is given')
             check("select string_agg(invoice_number, ',' order by invoice_number) from public.invoices;", 'INV-NEW1,OLD-1',
