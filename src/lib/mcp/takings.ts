@@ -31,6 +31,12 @@ interface TakingsSummary {
   last30Days: { takingsPence: number }
   /** One entry a day, oldest first, the trading date last. */
   last7Days: { label: string; takingsPence: number }[]
+  /**
+   * Today by the hour (Peter, 24 December 2026), in trading order: the opening hours, widened to
+   * any hour with takings outside them. The label is the hour it starts, `HH:00`. Hours still to
+   * come are 0.
+   */
+  todayByHour: { label: string; takingsPence: number }[]
   openingHours: TillPerformanceView['hours']
   /** True while the till is in rehearsal: today's sales are tests, not real ones. */
   rehearsal: boolean
@@ -56,6 +62,7 @@ function summariseTakings(view: TillPerformanceView): TakingsSummary {
     monthToDate: period(view.monthToDate),
     last30Days: { takingsPence: view.past30.total },
     last7Days: view.past7.points.map((point) => ({ label: point.label, takingsPence: point.value })),
+    todayByHour: view.byHour.map((point) => ({ label: point.label, takingsPence: point.value })),
     openingHours: view.hours,
     rehearsal: view.rehearsal,
     practiceTargets: view.practiceTargets,
@@ -79,7 +86,7 @@ export function registerTakingsTool(server: McpServer): void {
     {
       title: 'Read takings against target',
       description:
-        "The pub's takings from the till, in pence: today, this week, this month (each against its target) and the last 30 days, with a total for each of the last 7 days. Takings are payments less refunds. Read only.",
+        "The pub's takings from the till, in pence: today, this week, this month (each against its target) and the last 30 days, with a total for each of the last 7 days and for each hour of today. Takings are payments less refunds. Read only.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     readTakings,

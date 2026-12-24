@@ -156,6 +156,7 @@ describe('/api/mcp/takings', () => {
       monthToDate: { takingsPence: 900_000, targetPence: null, toGoPence: null, percentOfTarget: null, daysWithoutTarget: 14 },
       last30Days: { takingsPence: 2_400_000 },
       last7Days: [{ label: '8 Jul', takingsPence: 90_000 }, { label: '14 Jul', takingsPence: 45_050 }],
+      todayByHour: [{ label: '12:00', takingsPence: 45_050 }],
       openingHours: { opens: '12:00', closes: '22:00' },
       rehearsal: true,
       practiceTargets: true,
