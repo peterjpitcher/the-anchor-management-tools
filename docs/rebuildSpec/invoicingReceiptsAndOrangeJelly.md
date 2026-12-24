@@ -77,14 +77,14 @@ All permissions in this chapter are defaults until the owners set manager and st
 | Protection order stated twice and writers differ (3.3, 3.4, 4.1) | One `receipts.lines.change` path applies protection, lock and history |
 | What the lock date covers (4.2) | The database refuses any change to a locked line |
 | Two supplier lists (3.9) | One counterparties list |
-| Where the AI key and address are set (4.20) | AI key and address come from the server environment only |
+| AI settings (4.20) | AI key and address come from the server environment only |
 | Reads that stop silently at 1,000 rows (4.17) | Every total is worked out in the database or paged to the end |
 
 ## 4. Decided rules
 
 ### Invoicing and quotes
 
-- **IV-1** Every invoice, quote, credit note and recurring schedule carries a business, The Anchor or Orange Jelly (already decided by Peter, 22 December 2026).
+- **IV-1** Every invoice, quote, credit note and recurring schedule carries a business, The Anchor or Orange Jelly (recommended default, following Peter's decision of 22 December 2026 to keep the two businesses separate in the app).
 - **IV-2** Quotes are kept in full, even though none is recorded today (already decided by Peter, 22 December 2026).
 - **IV-3** The default business is The Anchor for booking invoices, Orange Jelly for client work, and chosen on screen for anything else (recommended default).
 - **IV-4** All documents name Orange Jelly Limited, including the PayPal checkout, whichever business they belong to (recommended default).
@@ -134,7 +134,7 @@ All permissions in this chapter are defaults until the owners set manager and st
 
 ### Receipts and expenses
 
-- **RC-1** Every bank line, part and expense claim carries a business, The Anchor or Orange Jelly (already decided by Peter, 22 December 2026).
+- **RC-1** Every bank line, part and expense claim carries a business, The Anchor or Orange Jelly (recommended default, following Peter's decision of 22 December 2026 to keep the two businesses separate in the app).
 - **RC-2** A line takes its business from a person, then the paired invoice, then a rule, then the supplier's default, else The Anchor (recommended default).
 - **RC-3** A purchase shared by both businesses is split into parts that add up exactly to the bank line (needs the accountant).
 - **RC-4** Expense claims are kept, even though none is recorded today (already decided by Peter, 22 December 2026).
@@ -405,7 +405,7 @@ Reminder switches (go-live date and weekly start date) become settings. They sta
 
 ## 10. Moving the history across
 
-Invoicing, client work and receipts switch over together in wave 1 (overview section 9), after Payments, Messaging, counterparties, the signing service, the shared file store and the scheduler are built in wave 0. Pairing writes payments on invoices, so these three cannot live in different systems. Until wave 3 the old app keeps creating, voiding and taking payment on private hire invoices. It takes each new number from the new Invoicing module by a keyed call, so numbering has one source, and the new app shows those invoices read-only from an hourly copy. They move with private hire in wave 3 (SW-20). From wave 1 the new app holds the one PayPal webhook (SW-19).
+Invoicing, client work and receipts switch over together in wave 1 (overview section 9), after Payments, Messaging, counterparties, the signing service, the shared file store and the scheduler are built in wave 0. Pairing writes payments on invoices, so these three cannot live in different systems. The one exception is private hire invoices, whose bank payments are recorded in the old app until wave 3 and are marked, not paired, on the new pairing screen (overview SW-20). Until wave 3 the old app keeps creating, voiding and taking payment on private hire invoices. It takes each new number from the new Invoicing module by a keyed call, so numbering has one source, and the new app shows those invoices read-only from an hourly copy. They move with private hire in wave 3 (SW-20). From wave 1 the new app holds the one PayPal webhook (SW-19).
 
 ### Rules for the move
 - Switch after that month's client invoices are all issued, never from the 1st until the billing pass is finished.

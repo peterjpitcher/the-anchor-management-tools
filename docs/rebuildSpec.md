@@ -6,7 +6,7 @@ Written 22 December 2026 from an end to end review of the live app at commit `c4
 
 - Every rule is stated as decided. Rules carry a number (for example `TB-12`, `PL-4`). To change one, quote its number.
 - Each rule ends with where it came from: "already decided by Peter" with a date, "recommended default" (a choice made for you during this review, which you can override), "needs the accountant" (a recommended default that should be confirmed with the accountant before it is built), or "for the till" (a rule the till carries after the menu handover).
-- There are 739 numbered rules: 79 already decided by Peter, 574 recommended defaults, 65 that need the accountant and 21 that the till carries after the menu handover.
+- There are 739 numbered rules: 74 already decided by Peter, 580 recommended defaults, 65 that need the accountant and 20 that the till carries after the menu handover.
 - The ten review reports behind this spec are kept privately on Peter's machine and are not part of this repository. They hold the evidence, with file and line references, for every problem named here.
 
 | Chapter | File | Rule prefix |
@@ -30,7 +30,7 @@ The app works and is used every day. It has also grown by accretion for 21 month
 | Commits since 29 March 2025 | 3,995, of which about 1,516 (38%) are fixes |
 | Screens, API routes, server action files (in `src/app/actions`) | 220, 358, 156 |
 | Source | about 3,170 files and 735,000 lines; 86 hand-written files over 1,000 lines |
-| Database | 338 tables, 537 functions (324 run with owner rights), 246 triggers, 557 row security policies, 857 migration files |
+| Database | 338 tables, 537 functions, 246 triggers, 557 row security policies, 857 migration files |
 | Tables that are empty, or have had nothing new in 90 days | 57 and 76 |
 | Scheduled jobs | 62, of which 22 are watched |
 | Environment variable names | about 215 |
@@ -42,7 +42,7 @@ The fixes cluster where one rule has several homes. The clearest cases:
 - Nine ways to create a customer, with different consent defaults.
 - Three different tests for "may we market to this person", and three sets of promotion limits.
 - Payments spread over at least seven tables, with deposits also written on booking rows. Money is pounds in most tables and pence in others.
-- About 40 slightly different permission helpers, and audit logging added by hand in each action (about 36 writing actions have none).
+- About 40 slightly different permission helpers, and audit logging added by hand in each action.
 - Booking rules typed separately into the website and the app, so the same fault has been fixed twice on four occasions.
 - About 150 operating rules that nobody ever decided, so each path made up its own answer.
 - Switches on the main settings screen that save but that nothing reads.
@@ -101,7 +101,7 @@ All modules are kept. "Reshape" means the same job with one path and decided rul
 | Checklists, maintenance | Checklists well used; maintenance is owner only so staff cannot report a fault | Keep; staff can report faults | PR |
 | Payments (PayPal, Stripe for till phone payments) | 7 payment tables, 5 reconciliation jobs, 5 webhook addresses | Merge into one ledger, one webhook per provider, one reconciliation job | FN |
 | Vouchers | Working, in pence already | Keep, one service for web, front of house and till | FN |
-| Cashing up, MGD, mileage, targets, P&L, insights, weekly report | Separate modules; P&L mixes figures with and without VAT; cash-up approval is not one enforced step | Merge into one finance area built on a trading day record, with cross-checks | FN |
+| Cashing up, MGD, mileage, targets, P&L, insights, weekly report | Separate modules; P&L mixes figures with and without VAT | Merge into one finance area built on a trading day record, with cross-checks | FN |
 | Invoices, quotes, credit notes, recurring | Statuses stored that should be worked out; a recurring invoice can be created twice | Reshape: paid and overdue derived from the ledger | IV |
 | Receipts and expenses | The Anchor and Orange Jelly mixed | Reshape: every line carries its business | RC |
 | Orange Jelly projects, time and billing | Billing run is one 4,031 line file; editing time re-prices it | Reshape: one pricing function, entries keep their price | OJ |
@@ -222,7 +222,7 @@ One test tree mirroring `src/`. Every rule in `rules/` has unit tests. Every com
 - **DB-5** Every table has a primary key, `created_at`, `updated_at`, and row security on. (recommended default)
 - **DB-6** A rule lives in one language. Where a change must be atomic in the database (allocating a table, taking the last ticket, numbering an invoice, spending a voucher), the rule is one SQL function and the TypeScript command calls it; it is never written again in TypeScript. Everything else is TypeScript. (recommended default)
 - **DB-7** Database functions run with the caller's rights unless a written reason says otherwise, and none is callable by the public role. A check runs after every migration. (recommended default)
-- **DB-8** Every money record and report carries a business: The Anchor or Orange Jelly. (already decided by Peter, 22 December 2026)
+- **DB-8** Every money record and report carries a business: The Anchor or Orange Jelly. (recommended default, following Peter's decision of 22 December 2026 to keep the two businesses separate in the app)
 - **DB-9** Business records (bookings, payments, refunds, invoices, pay runs, clock-ins, messages sent, consent, signed documents) are cancelled, voided or archived and never deleted. Working records that never took effect (an unissued draft, a lapsed hold, an unsent template, a mistaken duplicate with nothing attached) may be removed by an audited command named in the module chapter. Erasure required by data protection law is one audited command. (recommended default)
 - **DB-10** Types are generated from the schema and the build fails if they are stale. (recommended default)
 
@@ -289,10 +289,10 @@ The old app stays live and is switched off in three waves, because some modules 
 - **SW-18** Consent changes are dated events: a stop, or a stop lifted. From wave 0 both apps copy each other's events every few minutes and each applies the latest event for a number or address, so a STOP or a bounce recorded in either app holds in both, and a stop that has been lifted is not restored. The old app stays the master for guest marketing consent until wave 3. (recommended default)
 - **SW-19** There is one PayPal webhook from the day the first paying module moves (invoices, in wave 1). The new Payments module receives every event, keeps the ones for records it owns and passes the rest to the old app unchanged until wave 3. Till phone payments and the Stripe webhook move in wave 3 with the till's other payment calls. (recommended default)
 - **SW-23** Twilio and Resend webhooks follow the same pattern as SW-19 from wave 0: the new Messaging module receives every delivery report and inbound message, keeps those for messages it sent, and passes the rest, including every inbound guest text, to the old app unchanged until wave 3. (recommended default)
-- **SW-20** Until wave 3 the old app keeps creating, voiding and taking payment on private hire invoices, because private hire has not moved. It takes each new invoice number from the new Invoicing module by a keyed call, so numbering has a single source, and the new app shows those invoices read-only. They move with private hire in wave 3. (recommended default)
+- **SW-20** Until wave 3 the old app keeps creating, voiding, chasing and taking payment on private hire invoices, because private hire has not moved. It takes each new invoice number from the new Invoicing module by a keyed call, so numbering has a single source, and the new app shows those invoices read-only. A bank payment for one of them is recorded in the old app by a manager, as today; the new bank pairing screen marks a matching bank line as "private hire, handled in the old app" and does not pair it. They move with private hire in wave 3. (recommended default)
 - **SW-21** A module that has moved may need facts from one that has not, and the reverse. These are read-only feeds, refreshed at least hourly, and each figure shown from a feed says which system it came from. From the old app: wage cost, employee names and payroll references until wave 2; opening hours, special days, events, private hire invoices, and voucher and online booking income until wave 3. From the new app: targets and daily takings to the old rota screens from wave 1 until wave 2. (recommended default)
 - **SW-22** The last pay run before wave 2 is produced and sent by the old app. The new app works out the same period in shadow from copied data, and the two are compared like for like, person by person: pay for hours worked must agree to the penny. Holiday pay and any other deliberate change in how the new app calculates are listed separately, each with its amount, and approved by an owner and the accountant. Wave 2 goes ahead only when both are done. The first pay run after the switch is produced by the new app alone. (needs the accountant)
-- **SW-24** If the menu handover has not happened when wave 3 switches, the old app's menu screens stay the one place menus are edited: the old menu module is not retired with wave 3, and the published menu copy in the new app is refreshed from it at least hourly, so price and allergen changes keep reaching guests. The old menu module and database are retired only after the handover to the till. (recommended default)
+- **SW-24** If the menu handover has not happened when wave 3 switches, the old app's menu screens stay the place this app's and the website's menus are edited (with the same-day till entry of MN-8), and the old menu module is not retired with wave 3. The published menu copy has one writer at a time: until the handover it is refreshed at least hourly from the old app's menu data, and anything the till publishes on trial goes to a separate trial copy used only for the comparison report. Until the handover an item's id is the old dish id; the kept mapping of MN-11 turns it into the till product id at the handover, so pre-orders taken before it still point at the right dish. The old menu module and database are retired only after the handover. (recommended default)
 - **SW-25** The old app is changed during the rebuild only for faults, safety, and the hand-overs named in this section: read-only switches, links across, the consent copy, passing webhooks on, the invoice number call and the feeds. (recommended default)
 
 | Wave | What is built | What switches |

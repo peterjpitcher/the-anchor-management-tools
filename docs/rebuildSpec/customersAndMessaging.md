@@ -35,13 +35,13 @@ Customers holds one record for each person, what they have agreed to, and how to
 
 | Problem today | Designed out by | Finding |
 |---|---|---|
-| Three email transports, one of which ignores every switch and block | One send pipeline; only Messaging may import Twilio, Resend or Microsoft Graph mail | 2.1, 4.1 |
+| Three email transports | One send pipeline; only Messaging may import Twilio, Resend or Microsoft Graph mail | 2.1, 4.1 |
 | Two one-off scripts call Twilio directly | Scripts must call `messaging.send` | 2.1 |
-| WhatsApp has weaker switches, no quiet hours, no limits | WhatsApp goes through the same checks as SMS | 2.4, 4.2, 4.3 |
-| Staff, ops and recruitment texts are not logged or counted, so limits cannot see them | Every message is written to the log before the provider is called; each has an allowance | 2.3, 4.11 |
+| WhatsApp has its own separate checks | WhatsApp goes through the same checks as SMS | 2.4, 4.2, 4.3 |
+| Staff, ops and recruitment texts are handled apart from guest texts | Every message is written to the log before the provider is called; each has an allowance | 2.3, 4.11 |
 | Recipient numbers typed into code | Operational alerts go to the contacts on the one alerts screen (PL-13) | 2.3, 4.25 |
 | At least nine ways to create a customer, with different defaults | One `customers.findOrCreate` | 3 |
-| A STOP from an unknown number is ignored by four paths | The stop is held against the number itself and checked at send time, not at creation | 2.5, 4.9 |
+| How a STOP from an unknown number is held | The stop is held against the number itself and checked at send time, not at creation | 2.5, 4.9 |
 | Sign-up paths switch on consent nobody gave | Creating a record never grants marketing or WhatsApp permission | 4.4, 4.5 |
 | Three tests of who may be marketed to | One eligibility check for every marketing path | 4.7 |
 | Staff create and import force text opt-in | Permission comes only from a recorded consent event | 4.8 |
@@ -54,7 +54,7 @@ Customers holds one record for each person, what they have agreed to, and how to
 | "both" means two different things | Two channel rules only: first that works, or every channel | 2.8, 4.18 |
 | Marketing claim skips bounced only | One eligibility check covers complaint, unreachable and blocked too | 4.19 |
 | A text can go out but not be logged | The log row exists first; an uncertain result is marked for review | 2.2 |
-| Block list check lets mail through when it cannot read the list | Any safety check that cannot run stops the send | 2.7 |
+| What happens when a safety check cannot run | Any safety check that cannot run stops the send | 2.7 |
 | Wording is scattered through code | One template store with preview and checks | 3, 8.7 |
 | Timings and caps are split between code, environment and database | One rules screen | 4.24 |
 | Where automatic links may point | An approved list of hosts | 4.23 |
