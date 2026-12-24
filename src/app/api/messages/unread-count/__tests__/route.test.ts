@@ -75,4 +75,26 @@ describe('GET /api/messages/unread-count', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith('Unread message count timed out; returning 0 badge')
   })
+
+  it('logs why the count failed in words, not as [object Object]', async () => {
+    // What Supabase returns when the gateway times out: a plain object whose message is a web page.
+    mockIs.mockResolvedValue({ count: null, status: 522, error: { message: `<!DOCTYPE html>${'x'.repeat(5000)}` } })
+
+    const res = await GET()
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ badge: 0 })
+    const logged = (error.mock.calls[0][1] as { error: Error }).error.message
+    expect(logged).toContain('status 522')
+    expect(logged).not.toContain('[object Object]')
+    expect(logged.length).toBeLessThan(300)
+  })
+
+  it('still says what happened when Supabase gives no message', async () => {
+    mockIs.mockResolvedValue({ count: null, status: 503, error: { message: '' } })
+
+    await GET()
+
+    expect((error.mock.calls[0][1] as { error: Error }).error.message).toBe('status 503')
+  })
 })

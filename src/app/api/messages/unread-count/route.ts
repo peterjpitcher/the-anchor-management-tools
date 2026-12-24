@@ -18,16 +18,18 @@ async function buildResponse(): Promise<Response> {
   }
 
   const supabase = await createClient()
-  const { count, error } = await supabase
+  const { count, error, status } = await supabase
     .from('messages')
     .select('*', { count: 'exact', head: true })
     .eq('direction', 'inbound')
     .is('read_at', null)
 
   if (error) {
-    logger.error('Error fetching unread message count', {
-      error: error instanceof Error ? error : new Error(String(error)),
-    })
+    // Supabase errors are plain objects, so String(error) is only "[object Object]". The message can
+    // be empty (a HEAD request has no body) or a whole HTML page (a gateway timeout), so the status
+    // goes with it and it is cut short.
+    const reason = [`status ${status}`, error.code, error.message?.slice(0, 200)].filter(Boolean).join(': ')
+    logger.error('Error fetching unread message count', { error: new Error(reason) })
     return NextResponse.json({ badge: 0 }, { status: 500 })
   }
 
