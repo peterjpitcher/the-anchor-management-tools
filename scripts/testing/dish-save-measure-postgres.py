@@ -2,7 +2,7 @@
 """Prove that saving a dish keeps each ingredient row's measure, in an isolated socket-only PostgreSQL.
 
 The two dish write functions are loaded first as 20260801000900 left them, which shows the fault: a
-save clears measure_ml. Then 20261224110000 runs, twice, and the same saves keep it. Tables are
+save clears measure_ml. Then 20261224110620 runs, twice, and the same saves keep it. Tables are
 fixtures holding the columns the functions write; the costing refresh is a stub.
 
 Run with: LC_ALL=C python3 scripts/testing/dish-save-measure-postgres.py
@@ -16,7 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PG = Path(os.environ.get('PG_BIN', '/opt/homebrew/bin'))
 BEFORE = ROOT / 'supabase/migrations/20260801000900_menu_dish_new_product_window.sql'
-MIGRATION = ROOT / 'supabase/migrations/20261224110000_dish_save_keeps_measure.sql'
+MIGRATION = ROOT / 'supabase/migrations/20261224110620_dish_save_keeps_measure.sql'
 DISH = '00000000-0000-0000-0000-000000000001'
 SPIRIT = '00000000-0000-0000-0000-0000000000a1'
 MIXER = '00000000-0000-0000-0000-0000000000a2'
