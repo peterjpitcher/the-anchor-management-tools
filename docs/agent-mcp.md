@@ -29,7 +29,7 @@
 | `call_app_route` | Call one as Peter; JSON as data, PDFs, CSVs and images as files (10 MB max). Marked destructive |
 | `describe_data` | Tables and views, or one table's columns |
 | `query_records` | Read rows from any table or view (row level security applies), up to 1,000 a call |
-| `get_takings` | The till's takings against target: today, week, month, last 30 days. Also the only tool at `/api/mcp/takings` (below) |
+| `get_takings` | The till's takings against target: today (with each hour), week, month, last 30 days. Also the only tool at `/api/mcp/takings` (below) |
 
 There is no raw table write on purpose: every change the app can make is an action or a staff route.
 
