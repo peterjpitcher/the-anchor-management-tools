@@ -84,6 +84,15 @@ An OAuth sign-in for claude.ai (expiring tokens and a PIN at connect time) is sp
 - Connecting: create a key on Settings, API keys with only **Takings: Read Sales Totals Only (iPhone widget)** ticked; then claude.ai, Customize, Connectors, Add custom connector. Name `Anchor takings` (the widget finds it by this exact name), server URL `https://management.orangejelly.co.uk/api/mcp/takings`, authentication **No sign-in**, request header `x-api-key` with the key as its value.
 - To stop it, switch that key off on Settings, API keys.
 
+## Bookings today: the Mac desktop widget (not MCP)
+
+`GET /api/widget/bookings-today` is a plain key-scoped route, listed here because it sits beside the takings widget. It is not an MCP tool and `call_app_route` does not reach it.
+
+- Send the key as `x-api-key` or `Authorization: Bearer`. It needs the scope `read:bookings_summary` ("Read today's booking count and times (desktop widget)"). The `*` wildcard also opens it: the answer carries no personal data. The key's normal hourly limit applies.
+- Answers `{ date, bookings, covers, list: [{ time, partySize }], generatedAt }` with no envelope, never cached. `date` is today in London; `time` is London `HH:mm`, earliest first by booking time. It never carries a name, phone number, email, note, id, reference or table.
+- Counted as the BOH day view counts "Table covers": every table booking on today's date except cancellations and no-shows, and leaving out tables cancelled by a move to shared event seating. Unpaid bookings still waiting for a deposit count. Event-linked tables count; event tickets without a table do not, so this can be lower than the FOH covers figure.
+- A failed or cut-off read answers 500 `DATABASE_ERROR`, never zeros. A widget should show that it could not load.
+
 ## Rollback
 
 Switch the key off (immediate), or unset `MCP_ACTING_USER_ID` and redeploy (the endpoint then refuses everything), or revert the PR.

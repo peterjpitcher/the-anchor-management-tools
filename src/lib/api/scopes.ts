@@ -35,6 +35,9 @@ const SCOPE_DEFINITIONS = [
   { value: 'read:menu', label: 'Read Menu', usedByRoutes: true },
   { value: 'read:table_bookings', label: 'Read Table Bookings', usedByRoutes: true },
   { value: 'read:customers', label: 'Read Customers', usedByRoutes: true },
+  // GET /api/widget/bookings-today: today's table bookings as counts, times and party sizes only,
+  // with no personal data.
+  { value: 'read:bookings_summary', label: "Read today's booking count and times (desktop widget)", usedByRoutes: true },
   // Table, event and private hire bookings and enquiries made from the website.
   { value: 'create:bookings', label: 'Create Bookings', usedByRoutes: true },
   { value: 'payments:capture', label: 'Capture Payments', usedByRoutes: true },

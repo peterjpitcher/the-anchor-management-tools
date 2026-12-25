@@ -55,6 +55,7 @@ import {
 } from '@/lib/table-bookings/ui'
 import { getTodayIsoDate } from '@/lib/dateUtils'
 import { shiftBohFocusDate } from '@/lib/table-bookings/boh-range'
+import { isLostBooking, sumCovers } from '@/lib/table-bookings/boh-counting'
 import type { BohListData, BohSummaryData } from '@/lib/table-bookings/boh-list'
 import {
   formatPreorderAddonPrice,
@@ -389,15 +390,10 @@ function isArrivedBooking(booking: BohMetricBooking): boolean {
   return ['seated', 'left', 'completed', 'visited_waiting_for_review', 'review_clicked'].includes(status)
 }
 
-function isLostBooking(booking: BohMetricBooking): boolean {
-  const status = (booking.visual_status || booking.status || '').toLowerCase()
-  return status === 'no_show' || status === 'cancelled'
-}
-
 function calculateMetrics(bookings: BohMetricBooking[]) {
   const totalBookings = bookings.length
   const activeBookings = bookings.filter((booking) => !isLostBooking(booking))
-  const totalCovers = activeBookings.reduce((sum, booking) => sum + Math.max(0, Number(booking.party_size || 0)), 0)
+  const totalCovers = sumCovers(activeBookings)
   const arrivedBookings = bookings.filter(isArrivedBooking).length
   const lostBookings = bookings.filter(isLostBooking).length
   const averagePartySize = activeBookings.length > 0 ? totalCovers / activeBookings.length : 0
