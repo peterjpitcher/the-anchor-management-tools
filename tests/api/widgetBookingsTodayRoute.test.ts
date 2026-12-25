@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+
+/**
+ * GET /api/widget/bookings-today end to end: the real route, key guard and BOH summary read. Only
+ * the database is replaced. Keys and bookings are made up.
+ */
+
+type KeyRow = { id: string; name: string; permissions: string[]; rate_limit: number; is_active: boolean; expires_at: string | null }
+type BookingRow = Record<string, unknown>
+
+const state = vi.hoisted(() => ({
+  keyRows: [] as KeyRow[],
+  keyLookupError: null as { message: string } | null,
+  bookingRows: [] as BookingRow[],
+  bookingError: null as { message: string } | null,
+  bookingThrows: false,
+  datesAsked: [] as string[],
+  requestHeaders: new Headers(),
+}))
+
+vi.mock('server-only', () => ({}))
+vi.mock('next/headers', () => ({ headers: async () => state.requestHeaders, cookies: async () => ({ getAll: () => [], set: () => undefined }) }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table === 'api_keys') {
+        const lookup: Record<string, unknown> = {}
+        lookup.select = () => lookup
+        lookup.eq = () => lookup
+        lookup.then = (resolve: (value: unknown) => unknown) =>
+          resolve({ data: state.keyLookupError ? null : state.keyRows, error: state.keyLookupError })
+        const touch: Record<string, unknown> = {}
+        touch.eq = () => touch
+        touch.select = () => touch
+        touch.maybeSingle = async () => ({ data: { id: 'key-1' }, error: null })
+        return { select: () => lookup, update: () => touch }
+      }
+      if (table === 'api_usage') {
+        const count: Record<string, unknown> = {}
+        count.eq = () => count
+        count.gte = () => count
+        count.then = (resolve: (value: unknown) => unknown) => resolve({ count: 0, error: null })
+        return { select: () => count, insert: async () => ({ error: null }) }
+      }
+      if (table === 'table_bookings') {
+        const query: Record<string, unknown> = {}
+        query.select = () => query
+        query.gte = (_column: string, value: string) => {
+          state.datesAsked.push(value)
+          return query
+        }
+        query.lte = () => query
+        query.or = () => query
+        query.order = () => query
+        query.range = async (from: number, to: number) => {
+          if (state.bookingThrows) throw new Error('connection reset')
+          if (state.bookingError) return { data: null, error: state.bookingError }
+          return { data: state.bookingRows.slice(from, to + 1), error: null }
+        }
+        return query
+      }
+      throw new Error(`Unexpected table in test: ${table}`)
+    },
+  }),
+}))
+vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
+
+import { GET } from '@/app/api/widget/bookings-today/route'
+
+const KEY: KeyRow = { id: 'key-1', name: 'desktop widget', permissions: ['read:bookings_summary'], rate_limit: 100, is_active: true, expires_at: null }
+
+function booking(time: string, partySize: number | null, extra: BookingRow = {}): BookingRow {
+  return {
+    id: '00000000-0000-4000-8000-00000000beef',
+    booking_reference: 'TB-SECRET1',
+    booking_date: '2026-12-25',
+    booking_time: `${time}:00`,
+    party_size: partySize,
+    status: 'confirmed',
+    payment_status: null,
+    seated_at: null,
+    left_at: null,
+    no_show_at: null,
+    ...extra,
+  }
+}
+
+async function call(headers: Record<string, string> = { 'x-api-key': 'anch_test' }): Promise<Response> {
+  state.requestHeaders = new Headers(headers)
+  return GET(new NextRequest('https://example.test/api/widget/bookings-today', { headers }))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-25T17:42:10.000Z'))
+  state.keyRows = [KEY]
+  state.keyLookupError = null
+  state.bookingRows = [booking('12:00', 2), booking('18:30', 4, { status: 'pending_payment' })]
+  state.bookingError = null
+  state.bookingThrows = false
+  state.datesAsked = []
+})
+afterEach(() => vi.useRealTimers())
+
+describe('GET /api/widget/bookings-today', () => {
+  it('answers with exactly the summary fields and nothing about the guest', async () => {
+    const response = await call()
+    const text = await response.text()
+    const body = JSON.parse(text)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(Object.keys(body).sort()).toEqual(['bookings', 'covers', 'date', 'generatedAt', 'list'])
+    for (const item of body.list) expect(Object.keys(item).sort()).toEqual(['partySize', 'time'])
+    expect(body).toEqual({
+      date: '2026-12-25',
+      bookings: 2,
+      covers: 6,
+      list: [{ time: '12:00', partySize: 2 }, { time: '18:30', partySize: 4 }],
+      generatedAt: '2026-12-25T17:42:10.000Z',
+    })
+    expect(text).not.toContain('beef')
+    expect(text).not.toContain('SECRET')
+  })
+
+  it('accepts the key as a bearer token', async () => {
+    const response = await call({ authorization: 'Bearer anch_test' })
+    expect(response.status).toBe(200)
+  })
+
+  it('leaves out cancellations and no-shows, however the no-show was recorded', async () => {
+    state.bookingRows = [
+      booking('12:00', 2),
+      booking('13:00', 3, { status: 'cancelled' }),
+      booking('14:00', 5, { status: 'no_show' }),
+      booking('15:00', 7, { no_show_at: '2026-12-25T15:30:00.000Z' }),
+      booking('16:00', 4, { status: 'completed', left_at: '2026-12-25T17:00:00.000Z' }),
+    ]
+
+    const body = await (await call()).json()
+
+    expect(body.bookings).toBe(2)
+    expect(body.covers).toBe(6)
+    expect(body.list).toEqual([{ time: '12:00', partySize: 2 }, { time: '16:00', partySize: 4 }])
+  })
+
+  it('answers zeros only when the read succeeded and found nothing', async () => {
+    state.bookingRows = []
+    const body = await (await call()).json()
+    expect(body).toMatchObject({ bookings: 0, covers: 0, list: [] })
+  })
+
+  it.each([
+    ['the read returns an error', () => { state.bookingError = { message: 'database is down' } }],
+    ['the read throws', () => { state.bookingThrows = true }],
+    ['the read is cut off', () => { state.bookingRows = Array.from({ length: 3001 }, () => booking('12:00', 1)) }],
+  ])('fails with an error, never zeros, when %s', async (_name, breakIt) => {
+    breakIt()
+
+    const response = await call()
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.success).toBe(false)
+    expect(body.error.code).toBeTruthy()
+    expect(body).not.toHaveProperty('bookings')
+    expect(body).not.toHaveProperty('list')
+  })
+
+  it('refuses a request with no key', async () => {
+    const response = await call({})
+    expect(response.status).toBe(401)
+    expect(state.datesAsked).toEqual([])
+  })
+
+  it('refuses a key that is not known', async () => {
+    state.keyRows = []
+    const response = await call()
+    expect(response.status).toBe(401)
+    expect(state.datesAsked).toEqual([])
+  })
+
+  it('refuses a key without the scope', async () => {
+    state.keyRows = [{ ...KEY, permissions: ['read:table_bookings', 'read:takings'] }]
+    const response = await call()
+    expect(response.status).toBe(403)
+    expect(state.datesAsked).toEqual([])
+  })
+
+  it('opens to a wildcard key, as any ordinary scoped route does', async () => {
+    state.keyRows = [{ ...KEY, permissions: ['*'] }]
+    const response = await call()
+    expect(response.status).toBe(200)
+  })
+
+  it('says the key could not be checked when the lookup fails', async () => {
+    state.keyLookupError = { message: 'database is down' }
+    const response = await call()
+    expect(response.status).toBe(503)
+  })
+
+  it.each([
+    ['late on a summer evening, already tomorrow in London', '2026-07-14T23:30:00.000Z', '2026-07-15'],
+    ['just before London midnight in summer', '2026-07-14T22:59:59.000Z', '2026-07-14'],
+    ['late on a winter evening', '2026-12-25T23:59:59.000Z', '2026-12-25'],
+    ['just after London midnight in winter', '2026-12-26T00:00:00.000Z', '2026-12-26'],
+    ['the night before the clocks go forward', '2026-03-28T23:30:00.000Z', '2026-03-28'],
+    ['the night after the clocks go forward', '2026-03-29T23:30:00.000Z', '2026-03-30'],
+    ['the night before the clocks go back', '2026-10-24T23:30:00.000Z', '2026-10-25'],
+    ['the night after the clocks go back', '2026-10-25T23:30:00.000Z', '2026-10-25'],
+  ])('reads the London date: %s', async (_name, instant, expected) => {
+    vi.setSystemTime(new Date(instant))
+
+    const body = await (await call()).json()
+
+    expect(body.date).toBe(expected)
+    expect(state.datesAsked).toEqual([expected])
+    expect(body.generatedAt).toBe(instant)
+  })
+})
