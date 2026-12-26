@@ -1,5 +1,5 @@
 -- Quote lines keep their order (20261226171401_quote_line_display_order.sql), and a quote can be
--- created when quotes.status is plain text (20261226173000_create_quote_status_text.sql).
+-- created when quotes.status is plain text (20261226173427_create_quote_status_text.sql).
 --
 -- Isolated PostgreSQL harness only. Never run it against a linked database. Bare stand-ins for
 -- the tables the functions read, then the REAL migrations. Run by
@@ -111,7 +111,7 @@ END $$;
 
 \ir ../../supabase/migrations/20261226171401_quote_line_display_order.sql
 -- quotes.status is plain text on live and there is no quote_status type, as here.
-\ir ../../supabase/migrations/20261226173000_create_quote_status_text.sql
+\ir ../../supabase/migrations/20261226173427_create_quote_status_text.sql
 
 -- Q1: existing lines are numbered by created_at, then id.
 DO $$
