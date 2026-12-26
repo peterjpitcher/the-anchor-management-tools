@@ -126,7 +126,7 @@ const CONFIRM_OUTCOMES = new Set<ConfirmPaidLapsedHoldOutcome>([
 
 /**
  * Confirms a deposit paid on a lapsed hold only while its tables are still free, in one database
- * transaction (`public.confirm_paid_lapsed_table_hold_v01`, migration 20261226171500). The function
+ * transaction (`public.confirm_paid_lapsed_table_hold_v01`, migration 20261226171622). The function
  * locks the booking's tables as the assignment trigger does, so no booking can take them between the
  * check and the confirmation. It also refuses (`order_mismatch`) once the booking no longer holds this
  * PayPal order, as when staff record cash or waive the deposit meanwhile. It writes nothing unless it

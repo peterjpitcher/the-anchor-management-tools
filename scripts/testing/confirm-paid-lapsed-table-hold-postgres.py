@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""confirm_paid_lapsed_table_hold_v01 (20261226171500), on a throwaway socket-only PostgreSQL.
+"""confirm_paid_lapsed_table_hold_v01 (20261226171622), on a throwaway socket-only PostgreSQL.
 
 A PayPal deposit that arrives after its table booking's hold ran out confirms the booking only while its
 tables are still free, checked and written in one transaction under the same table row locks as the
@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import table_booking_engine_db as e  # noqa: E402
 
-MIGRATION = e.MIGRATIONS / '20261226171500_confirm_paid_lapsed_table_hold.sql'
+MIGRATION = e.MIGRATIONS / '20261226171622_confirm_paid_lapsed_table_hold.sql'
 KEYS = e.KEYS
 DAY = e.DAY
 LAPSED = '2026-01-01T00:00:00+00'
