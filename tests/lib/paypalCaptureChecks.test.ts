@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkPayPalCapture, completedCaptureFromOrder, paypalAmountsMatch } from '@/lib/payments/paypal-capture-checks'
-import { isLapsedHold, isTableBookingLive, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
+import { isLapsedHold, isTableBookingLive, lapsedHoldTablesStillFree, confirmPaidLapsedHold } from '@/lib/table-bookings/lapsed-hold'
 import { getPayPalDepositCaptureBlockReason } from '@/lib/table-bookings/paypal-deposit'
 import { createRecordingSupabase } from '../mocks/recordingSupabase'
 
@@ -113,6 +113,25 @@ describe('lapsedHoldTablesStillFree', () => {
 
   it('cannot tell for an outside booking, whose garden places are not tied to a table', async () => {
     expect(await lapsedHoldTablesStillFree(db([], true), 'b-1', now)).toBeNull()
+  })
+})
+
+describe('confirmPaidLapsedHold', () => {
+  const input = { bookingId: 'b-1', orderId: 'ORDER-1', captureId: 'CAP-1', amountGbp: 40, capturedAtIso: '2026-12-26T18:00:00Z' }
+
+  it('asks the database to recheck and confirm in one call, and passes its answer back', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 'tables_taken', error: null })
+    expect(await confirmPaidLapsedHold({ rpc } as never, input)).toEqual({ outcome: 'tables_taken' })
+    expect(rpc).toHaveBeenCalledWith('confirm_paid_lapsed_table_hold_v01', {
+      p_booking_id: 'b-1', p_order_id: 'ORDER-1', p_capture_id: 'CAP-1', p_amount: 40, p_captured_at: '2026-12-26T18:00:00Z',
+    })
+  })
+
+  it('reports a database error, or an answer it does not know, as an error and never as confirmed', async () => {
+    const failed = vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } })
+    expect(await confirmPaidLapsedHold({ rpc: failed } as never, input)).toEqual({ outcome: null, error: 'boom' })
+    const odd = vi.fn().mockResolvedValue({ data: 'maybe', error: null })
+    expect(await confirmPaidLapsedHold({ rpc: odd } as never, input)).toMatchObject({ outcome: null })
   })
 })
 
