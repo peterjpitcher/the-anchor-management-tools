@@ -1461,6 +1461,38 @@
   "auth": "other"
  },
  {
+  "path": "/api/till/foh/checklists",
+  "module": "api/till/foh/checklists/route",
+  "methods": [
+   "GET"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/checklists/complete",
+  "module": "api/till/foh/checklists/complete/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/checklists/skip",
+  "module": "api/till/foh/checklists/skip/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
+  "path": "/api/till/foh/checklists/undo",
+  "module": "api/till/foh/checklists/undo/route",
+  "methods": [
+   "POST"
+  ],
+  "auth": "other"
+ },
+ {
   "path": "/api/till/foh/customers/search",
   "module": "api/till/foh/customers/search/route",
   "methods": [
