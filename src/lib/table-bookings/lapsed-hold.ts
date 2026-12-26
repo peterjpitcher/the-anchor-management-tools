@@ -9,7 +9,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  * allows a capture inside the grace, but only while the booking's tables are still free: a lapsed,
  * unpaid hold stops holding its table (`public.is_booking_live`), so someone else may have it.
  *
- * The same check guards recording a capture on a lapsed hold (webhook and reconciliation): a paid
+ * That check runs before any money is taken. Once PayPal has the money, the booking is confirmed
+ * through confirmPaidLapsedHold, which rechecks and confirms in one database transaction: a paid
  * deposit must never confirm a booking onto a table that has since gone to another party.
  */
 
@@ -102,4 +103,50 @@ export async function lapsedHoldTablesStillFree(
     if (clashes) return false
   }
   return true
+}
+
+export type ConfirmPaidLapsedHoldOutcome =
+  | 'confirmed'
+  | 'tables_taken'
+  | 'tables_unknown'
+  | 'already_recorded'
+  | 'closed'
+  | 'order_mismatch'
+  | 'not_found'
+
+const CONFIRM_OUTCOMES = new Set<ConfirmPaidLapsedHoldOutcome>([
+  'confirmed',
+  'tables_taken',
+  'tables_unknown',
+  'already_recorded',
+  'closed',
+  'order_mismatch',
+  'not_found',
+])
+
+/**
+ * Confirms a deposit paid on a lapsed hold only while its tables are still free, in one database
+ * transaction (`public.confirm_paid_lapsed_table_hold_v01`, migration 20261226171622). The function
+ * locks the booking's tables as the assignment trigger does, so no booking can take them between the
+ * check and the confirmation. It also refuses (`order_mismatch`) once the booking no longer holds this
+ * PayPal order, as when staff record cash or waive the deposit meanwhile. It writes nothing unless it
+ * answers `confirmed`; on `tables_taken` or
+ * `tables_unknown` the caller records the money for a person to review.
+ */
+export async function confirmPaidLapsedHold(
+  supabase: SupabaseClient<any, 'public', any>,
+  input: { bookingId: string; orderId: string; captureId: string; amountGbp: number; capturedAtIso?: string | null },
+): Promise<{ outcome: ConfirmPaidLapsedHoldOutcome } | { outcome: null; error: string }> {
+  const { data, error } = await supabase.rpc('confirm_paid_lapsed_table_hold_v01', {
+    p_booking_id: input.bookingId,
+    p_order_id: input.orderId,
+    p_capture_id: input.captureId,
+    p_amount: input.amountGbp,
+    p_captured_at: input.capturedAtIso ?? null,
+  })
+  if (error) return { outcome: null, error: error.message }
+  if (typeof data === 'string' && CONFIRM_OUTCOMES.has(data as ConfirmPaidLapsedHoldOutcome)) {
+    return { outcome: data as ConfirmPaidLapsedHoldOutcome }
+  }
+  return { outcome: null, error: `unexpected answer ${JSON.stringify(data)}` }
 }

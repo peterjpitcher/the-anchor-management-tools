@@ -43,11 +43,12 @@ vi.mock('@/lib/table-bookings/late-deposit', async (importOriginal) => ({
   settleDepositOnClosedBooking: (...args: unknown[]) => settleDepositOnClosedBooking(...args),
 }))
 
-// Whether a lapsed hold's tables are still free is lapsed-hold.ts's job, tested on its own.
-const lapsedHoldTablesStillFree = vi.fn()
+// Confirming a lapsed hold (recheck and confirm in one transaction) is the database function's job,
+// tested on its own (scripts/testing/confirm-paid-lapsed-table-hold-postgres.py).
+const confirmPaidLapsedHold = vi.fn()
 vi.mock('@/lib/table-bookings/lapsed-hold', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/table-bookings/lapsed-hold')>()),
-  lapsedHoldTablesStillFree: (...args: unknown[]) => lapsedHoldTablesStillFree(...args),
+  confirmPaidLapsedHold: (...args: unknown[]) => confirmPaidLapsedHold(...args),
 }))
 
 const { handleDepositCaptureCompleted } = await import('@/lib/paypal-domains/table-bookings')
@@ -109,7 +110,7 @@ beforeEach(() => {
   claimIdempotencyKey.mockResolvedValue({ state: 'claimed' })
   logAuditEvent.mockResolvedValue(undefined)
   settleDepositOnClosedBooking.mockResolvedValue({ outcome: 'refunded', amountGbp: 40 })
-  lapsedHoldTablesStillFree.mockResolvedValue(true)
+  confirmPaidLapsedHold.mockResolvedValue({ outcome: 'confirmed' })
 })
 
 describe('a PayPal deposit captured for a booking that can no longer take it', () => {
@@ -155,13 +156,14 @@ describe('a PayPal deposit captured for a booking that can no longer take it', (
 
     await handleDepositCaptureCompleted(client, captureEvent())
 
-    expect(lapsedHoldTablesStillFree).toHaveBeenCalledWith(client, BOOKING_ID, expect.any(Date))
-    expect(updates[0]).toMatchObject({ status: 'confirmed', payment_status: 'completed', paypal_deposit_capture_id: 'CAP-1' })
+    expect(confirmPaidLapsedHold).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, orderId: expect.any(String), captureId: 'CAP-1', amountGbp: 40 }))
+    // The database function wrote the confirmation; no second plain update.
+    expect(updates).toEqual([])
     expect(sendTableBookingDepositCapturedNotifications).toHaveBeenCalledTimes(1)
   })
 
   it('never confirms a lapsed hold onto a table another party now has: records the money and tells a person', async () => {
-    lapsedHoldTablesStillFree.mockResolvedValue(false)
+    confirmPaidLapsedHold.mockResolvedValue({ outcome: 'tables_taken' })
     const { client, updates } = supabaseWith({ ...cancelledBooking, status: 'pending_payment', hold_expires_at: '2026-01-01T00:00:00Z' })
 
     await handleDepositCaptureCompleted(client, captureEvent())
@@ -175,7 +177,7 @@ describe('a PayPal deposit captured for a booking that can no longer take it', (
   })
 
   it('does not email twice when PayPal delivers the same lapsed-hold capture again', async () => {
-    lapsedHoldTablesStillFree.mockResolvedValue(false)
+    confirmPaidLapsedHold.mockResolvedValue({ outcome: 'tables_taken' })
     claimIdempotencyKey.mockResolvedValue({ state: 'replay', response: { state: 'alerted' } })
     const { client } = supabaseWith({ ...cancelledBooking, status: 'pending_payment', hold_expires_at: '2026-01-01T00:00:00Z' })
 
