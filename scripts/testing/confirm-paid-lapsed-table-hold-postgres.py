@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""confirm_paid_lapsed_table_hold_v01 (20261226170000), on a throwaway socket-only PostgreSQL.
+"""confirm_paid_lapsed_table_hold_v01 (20261226171500), on a throwaway socket-only PostgreSQL.
 
 A PayPal deposit that arrives after its table booking's hold ran out confirms the booking only while its
 tables are still free, checked and written in one transaction under the same table row locks as the
@@ -11,6 +11,7 @@ Checks:
   * another live booking, a private hire block or communal event seats on a table: tables_taken, nothing written;
   * a booking that is not live (cancelled, or another lapsed hold) does not count as taking the table;
   * outside booking: tables_unknown; capture already on it: already_recorded; cancelled: closed;
+    the booking no longer holds this PayPal order (staff took cash or waived it): order_mismatch;
     missing: not_found; bad arguments refused;
   * concurrency: a booking whose assignment is being written (uncommitted) on the same table makes the
     confirm wait, then answer tables_taken, so the table is never held by two confirmed bookings.
@@ -22,17 +23,17 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import table_booking_engine_db as e  # noqa: E402
 
-MIGRATION = e.MIGRATIONS / '20261226170000_confirm_paid_lapsed_table_hold.sql'
+MIGRATION = e.MIGRATIONS / '20261226171500_confirm_paid_lapsed_table_hold.sql'
 KEYS = e.KEYS
 DAY = e.DAY
 LAPSED = '2026-01-01T00:00:00+00'
-CALL = "SELECT confirm_paid_lapsed_table_hold_v01('{id}', 'CAP-1', 40, '2036-06-30T18:00:00+00');"
+CALL = "SELECT confirm_paid_lapsed_table_hold_v01('{id}', 'ORDER-1', 'CAP-1', 40, '2036-06-30T18:00:00+00');"
 
 
 def main():
     with e.engine_db(prefix='lapsed-confirm-', with_new=True) as db:
         sql, check, expect = db.sql, db.check, db.expect
-        sql('ALTER TABLE table_bookings ADD COLUMN paypal_deposit_capture_id text, '
+        sql('ALTER TABLE table_bookings ADD COLUMN paypal_deposit_order_id text, ADD COLUMN paypal_deposit_capture_id text, '
             'ADD COLUMN deposit_amount_locked numeric, ADD COLUMN card_capture_completed_at timestamptz;')
         sql(MIGRATION.read_text())
         before = db.md5_of('confirm_paid_lapsed_table_hold_v01')
@@ -46,7 +47,9 @@ def main():
               f"AND NOT has_function_privilege('authenticated', {oid}, 'EXECUTE')", 'service_role only')
 
         def lapsed(tables=('low4a',), **kw):
-            return db.book(4, list(tables), status='pending_payment', hold_expires_at=LAPSED, **kw)
+            booking = db.book(4, list(tables), status='pending_payment', hold_expires_at=LAPSED, **kw)
+            sql(f"UPDATE table_bookings SET paypal_deposit_order_id = 'ORDER-1' WHERE id = '{booking}';")
+            return booking
 
         def state(booking):
             return sql("SELECT concat_ws('|', status, payment_status, payment_method, paypal_deposit_capture_id, "
@@ -119,9 +122,21 @@ def main():
         expect(sql(CALL.format(id=a)), 'closed', 'a cancelled booking: closed, never reopened')
         expect(sql(f"SELECT status FROM table_bookings WHERE id = '{a}';"), 'cancelled', 'and it stays cancelled')
         expect(sql(CALL.format(id='00000000-0000-0000-0000-00000000dead')), 'not_found', 'no such booking: not_found')
-        db.refused("SELECT confirm_paid_lapsed_table_hold_v01(gen_random_uuid(), '', 40, NULL);",
+
+        # Staff recorded cash or waived the deposit while the guest was in PayPal: that clears the order.
+        db.clear()
+        a = lapsed()
+        sql(f"UPDATE table_bookings SET paypal_deposit_order_id = NULL, payment_method = 'cash' WHERE id = '{a}';")
+        untouched = state(a)
+        expect(sql(CALL.format(id=a)), 'order_mismatch', 'the order was cleared by staff: order_mismatch')
+        expect(state(a), untouched, 'and the cash settlement is not overwritten')
+        sql(f"UPDATE table_bookings SET paypal_deposit_order_id = 'ORDER-2' WHERE id = '{a}';")
+        expect(sql(CALL.format(id=a)), 'order_mismatch', 'a different order on the booking: order_mismatch')
+        db.refused("SELECT confirm_paid_lapsed_table_hold_v01(gen_random_uuid(), '', 'CAP-1', 40, NULL);",
+                   'confirm_paid_lapsed_table_hold_invalid_arguments', 'an empty order id is refused')
+        db.refused("SELECT confirm_paid_lapsed_table_hold_v01(gen_random_uuid(), 'ORDER-1', '', 40, NULL);",
                    'confirm_paid_lapsed_table_hold_invalid_arguments', 'an empty capture id is refused')
-        db.refused("SELECT confirm_paid_lapsed_table_hold_v01(gen_random_uuid(), 'CAP-1', 0, NULL);",
+        db.refused("SELECT confirm_paid_lapsed_table_hold_v01(gen_random_uuid(), 'ORDER-1', 'CAP-1', 0, NULL);",
                    'confirm_paid_lapsed_table_hold_invalid_arguments', 'a zero amount is refused')
 
         # ---- concurrency: the gap the review found -------------------------------------------------------

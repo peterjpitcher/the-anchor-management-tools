@@ -23991,6 +23991,7 @@ export type Database = {
           p_booking_id: string
           p_capture_id: string
           p_captured_at?: string
+          p_order_id: string
         }
         Returns: string
       }

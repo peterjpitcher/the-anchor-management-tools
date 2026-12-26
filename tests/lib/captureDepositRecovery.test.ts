@@ -164,7 +164,7 @@ describe('browser capture of a table deposit', () => {
     const result = await captureTableDeposit(client, input)
 
     expect(mocks.tablesFree).toHaveBeenCalledWith(client, BOOKING_ID, expect.any(Date))
-    expect(mocks.confirmLapsed).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, captureId: 'CAP-1', amountGbp: 160 }))
+    expect(mocks.confirmLapsed).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, orderId: expect.any(String), captureId: 'CAP-1', amountGbp: 160 }))
     expect(result).toMatchObject({ ok: true })
   })
 

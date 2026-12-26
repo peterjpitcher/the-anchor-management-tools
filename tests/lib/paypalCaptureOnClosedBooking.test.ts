@@ -156,7 +156,7 @@ describe('a PayPal deposit captured for a booking that can no longer take it', (
 
     await handleDepositCaptureCompleted(client, captureEvent())
 
-    expect(confirmPaidLapsedHold).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, captureId: 'CAP-1', amountGbp: 40 }))
+    expect(confirmPaidLapsedHold).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, orderId: expect.any(String), captureId: 'CAP-1', amountGbp: 40 }))
     // The database function wrote the confirmation; no second plain update.
     expect(updates).toEqual([])
     expect(sendTableBookingDepositCapturedNotifications).toHaveBeenCalledTimes(1)

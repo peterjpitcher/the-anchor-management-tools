@@ -359,6 +359,7 @@ export async function captureTableDeposit(
     if (paidOnLapsedHold && captureId) {
       const confirmed = await confirmPaidLapsedHold(supabase, {
         bookingId,
+        orderId,
         captureId,
         amountGbp: capturedAmountGbp,
         capturedAtIso: capture.createTime ?? null,
@@ -368,7 +369,7 @@ export async function captureTableDeposit(
       }
       if (confirmed.outcome === null) updateError = { message: confirmed.error }
       else if (confirmed.outcome === 'confirmed') updated = { id: bookingId }
-      // already_recorded, closed or not_found: nothing written; handled below as "no row updated".
+      // already_recorded, closed, order_mismatch or not_found: nothing written; handled below as "no row updated".
     } else {
       const result = await supabase
         .from('table_bookings')

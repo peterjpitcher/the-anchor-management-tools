@@ -111,6 +111,7 @@ export type ConfirmPaidLapsedHoldOutcome =
   | 'tables_unknown'
   | 'already_recorded'
   | 'closed'
+  | 'order_mismatch'
   | 'not_found'
 
 const CONFIRM_OUTCOMES = new Set<ConfirmPaidLapsedHoldOutcome>([
@@ -119,22 +120,26 @@ const CONFIRM_OUTCOMES = new Set<ConfirmPaidLapsedHoldOutcome>([
   'tables_unknown',
   'already_recorded',
   'closed',
+  'order_mismatch',
   'not_found',
 ])
 
 /**
  * Confirms a deposit paid on a lapsed hold only while its tables are still free, in one database
- * transaction (`public.confirm_paid_lapsed_table_hold_v01`, migration 20261226170000). The function
+ * transaction (`public.confirm_paid_lapsed_table_hold_v01`, migration 20261226171500). The function
  * locks the booking's tables as the assignment trigger does, so no booking can take them between the
- * check and the confirmation. It writes nothing unless it answers `confirmed`; on `tables_taken` or
+ * check and the confirmation. It also refuses (`order_mismatch`) once the booking no longer holds this
+ * PayPal order, as when staff record cash or waive the deposit meanwhile. It writes nothing unless it
+ * answers `confirmed`; on `tables_taken` or
  * `tables_unknown` the caller records the money for a person to review.
  */
 export async function confirmPaidLapsedHold(
   supabase: SupabaseClient<any, 'public', any>,
-  input: { bookingId: string; captureId: string; amountGbp: number; capturedAtIso?: string | null },
+  input: { bookingId: string; orderId: string; captureId: string; amountGbp: number; capturedAtIso?: string | null },
 ): Promise<{ outcome: ConfirmPaidLapsedHoldOutcome } | { outcome: null; error: string }> {
   const { data, error } = await supabase.rpc('confirm_paid_lapsed_table_hold_v01', {
     p_booking_id: input.bookingId,
+    p_order_id: input.orderId,
     p_capture_id: input.captureId,
     p_amount: input.amountGbp,
     p_captured_at: input.capturedAtIso ?? null,

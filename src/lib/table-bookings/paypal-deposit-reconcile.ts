@@ -348,6 +348,7 @@ export async function recordTableDepositCapture(
     // assignment trigger, so nothing can take them in between.
     const confirmed = await confirmPaidLapsedHold(supabase, {
       bookingId: booking.id,
+      orderId,
       captureId: capture.id,
       amountGbp: lockedAmountGbp,
       capturedAtIso: capture.createTime ?? null,
@@ -361,7 +362,7 @@ export async function recordTableDepositCapture(
     }
     if (confirmed.outcome === null) updateError = { message: confirmed.error }
     else if (confirmed.outcome === 'confirmed') updated = { id: booking.id }
-    // already_recorded, closed or not_found: nothing written; handled below as "no row updated".
+    // already_recorded, closed, order_mismatch or not_found: nothing written; handled below as "no row updated".
   } else {
     const result = await supabase
       .from('table_bookings')

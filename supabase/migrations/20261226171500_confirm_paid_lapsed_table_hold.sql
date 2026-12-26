@@ -18,6 +18,8 @@
 --   tables_unknown    an outside booking: its places are counted in outside_reservations, not tied to a
 --                     table, so this cannot tell; never confirmed here
 --   already_recorded  a capture is already on the booking
+--   order_mismatch    the booking no longer holds this PayPal order (staff recorded cash or waived the
+--                     deposit meanwhile, which clears it); never confirmed over that settlement
 --   closed            cancelled, no-show or completed
 --   not_found         no such booking
 -- Nothing is written unless the answer is confirmed. The caller records the money for a person to review.
@@ -26,6 +28,7 @@ BEGIN;
 
 CREATE OR REPLACE FUNCTION public.confirm_paid_lapsed_table_hold_v01(
   p_booking_id  uuid,
+  p_order_id    text,
   p_capture_id  text,
   p_amount      numeric,
   p_captured_at timestamptz DEFAULT NULL
@@ -39,11 +42,12 @@ DECLARE
   v_booking  record;
   v_at       timestamptz := COALESCE(p_captured_at, now());
 BEGIN
-  IF p_booking_id IS NULL OR p_capture_id IS NULL OR btrim(p_capture_id) = '' OR p_amount IS NULL OR p_amount <= 0 THEN
+  IF p_booking_id IS NULL OR p_order_id IS NULL OR btrim(p_order_id) = '' OR p_capture_id IS NULL
+     OR btrim(p_capture_id) = '' OR p_amount IS NULL OR p_amount <= 0 THEN
     RAISE EXCEPTION 'confirm_paid_lapsed_table_hold_invalid_arguments' USING ERRCODE = '22023';
   END IF;
 
-  SELECT tb.id, tb.status, tb.paypal_deposit_capture_id, tb.is_outside_seating
+  SELECT tb.id, tb.status, tb.paypal_deposit_order_id, tb.paypal_deposit_capture_id, tb.is_outside_seating
     INTO v_booking
     FROM public.table_bookings tb
    WHERE tb.id = p_booking_id
@@ -57,6 +61,9 @@ BEGIN
   END IF;
   IF v_booking.status::text IN ('cancelled', 'no_show', 'completed') THEN
     RETURN 'closed';
+  END IF;
+  IF v_booking.paypal_deposit_order_id IS DISTINCT FROM p_order_id THEN
+    RETURN 'order_mismatch';
   END IF;
   IF COALESCE(v_booking.is_outside_seating, false) THEN
     RETURN 'tables_unknown';
@@ -114,10 +121,10 @@ BEGIN
 END;
 $function$;
 
-COMMENT ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, numeric, timestamptz) IS
+COMMENT ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, text, numeric, timestamptz) IS
   'Confirms a PayPal deposit paid after its hold lapsed only while its tables are still free, under the same table row locks as the assignment trigger. Writes nothing unless it answers confirmed.';
 
-REVOKE ALL ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, numeric, timestamptz) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, numeric, timestamptz) TO service_role;
+REVOKE ALL ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, text, numeric, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.confirm_paid_lapsed_table_hold_v01(uuid, text, text, numeric, timestamptz) TO service_role;
 
 COMMIT;

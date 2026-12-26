@@ -117,13 +117,13 @@ describe('lapsedHoldTablesStillFree', () => {
 })
 
 describe('confirmPaidLapsedHold', () => {
-  const input = { bookingId: 'b-1', captureId: 'CAP-1', amountGbp: 40, capturedAtIso: '2026-12-26T18:00:00Z' }
+  const input = { bookingId: 'b-1', orderId: 'ORDER-1', captureId: 'CAP-1', amountGbp: 40, capturedAtIso: '2026-12-26T18:00:00Z' }
 
   it('asks the database to recheck and confirm in one call, and passes its answer back', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: 'tables_taken', error: null })
     expect(await confirmPaidLapsedHold({ rpc } as never, input)).toEqual({ outcome: 'tables_taken' })
     expect(rpc).toHaveBeenCalledWith('confirm_paid_lapsed_table_hold_v01', {
-      p_booking_id: 'b-1', p_capture_id: 'CAP-1', p_amount: 40, p_captured_at: '2026-12-26T18:00:00Z',
+      p_booking_id: 'b-1', p_order_id: 'ORDER-1', p_capture_id: 'CAP-1', p_amount: 40, p_captured_at: '2026-12-26T18:00:00Z',
     })
   })
 
