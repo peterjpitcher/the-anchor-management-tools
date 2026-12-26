@@ -20,6 +20,7 @@ import { sendEmail } from '@/lib/email/emailService'
 import {
   followUpIdempotencyKey,
   isFollowUpHour,
+  isInFollowUpSeason,
   runChristmasLeadFollowUps,
 } from '@/lib/table-bookings/christmas-follow-ups'
 import { optOutLeadByToken, readResumeLink } from '@/lib/table-bookings/christmas-leads'
@@ -61,13 +62,17 @@ function sender(result: { success: boolean; error?: string; uncertain?: boolean 
   return vi.fn(async (_options: SendArgs) => ({ messageId: 're_1', ...result }) as never)
 }
 
-async function run(db: ReturnType<typeof leadsDb>, options: { now?: Date; send?: ReturnType<typeof sender>; flagOn?: boolean; suspended?: boolean } = {}) {
+async function run(
+  db: ReturnType<typeof leadsDb>,
+  options: { now?: Date; send?: ReturnType<typeof sender>; flagOn?: boolean; suspended?: boolean; marketingPaused?: boolean } = {},
+) {
   return runChristmasLeadFollowUps({
     db: db.client,
     now: options.now ?? NOW,
     send: (options.send ?? sender()) as never,
     flagOn: async () => options.flagOn ?? true,
     suspended: () => options.suspended ?? false,
+    marketingPaused: async () => options.marketingPaused ?? false,
   })
 }
 
@@ -423,6 +428,86 @@ describe('the switches', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('marketing rules (owner decision, 26 December 2026)', () => {
+  it('holds every lead unclaimed while marketing sending is paused', async () => {
+    const db = leadsDb({ table_booking_leads: [lead('a')] })
+    const send = sender()
+
+    const result = await run(db, { send, marketingPaused: true })
+
+    expect(result).toEqual(expect.objectContaining({ state: 'ran', flag: 'on', held: 'marketing_paused', sent: 0 }))
+    expect(send).not.toHaveBeenCalled()
+    expect(db.fake.rows('table_booking_leads')[0].follow_up_claimed_at).toBeNull()
+  })
+
+  it('reads the marketing settings when no reader is passed, and holds when sending is off or unset', async () => {
+    for (const seed of [[{ id: 's', sends_enabled: false }], []]) {
+      const db = leadsDb({ table_booking_leads: [lead('a')], marketing_settings: seed })
+      const send = sender()
+      const result = await runChristmasLeadFollowUps({
+        db: db.client, now: NOW, send: send as never, flagOn: async () => true, suspended: () => false,
+      })
+      expect(result).toEqual(expect.objectContaining({ held: 'marketing_paused' }))
+      expect(send).not.toHaveBeenCalled()
+    }
+
+    const db = leadsDb({ table_booking_leads: [lead('a')], marketing_settings: [{ id: 's', sends_enabled: true }] })
+    const send = sender()
+    await runChristmasLeadFollowUps({ db: db.client, now: NOW, send: send as never, flagOn: async () => true, suspended: () => false })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds while MARKETING_SEND_ENABLED is false, whatever the settings say', async () => {
+    vi.stubEnv('MARKETING_SEND_ENABLED', 'false')
+    try {
+      const db = leadsDb({ table_booking_leads: [lead('a')], marketing_settings: [{ id: 's', sends_enabled: true }] })
+      const send = sender()
+      const result = await runChristmasLeadFollowUps({
+        db: db.client, now: NOW, send: send as never, flagOn: async () => true, suspended: () => false,
+      })
+      expect(result).toEqual(expect.objectContaining({ held: 'marketing_paused' }))
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('skips an address on the do-not-contact list, whatever its case, and leaves it unclaimed', async () => {
+    const db = leadsDb({
+      table_booking_leads: [lead('a', { email: 'A@Example.com' }), lead('b')],
+      marketing_do_not_contact: [
+        { email_normalised: 'a@example.com', removed_at: null },
+        { email_normalised: 'b@example.com', removed_at: '2026-10-01T10:00:00Z' },
+      ],
+    })
+    const send = sender()
+
+    const result = await run(db, { send })
+
+    expect(sentTo(send)).toEqual(['b@example.com'])
+    expect(result.state === 'ran' && result.skipped).toEqual({ do_not_contact: 1 })
+    expect(db.fake.rows('table_booking_leads').find((row) => row.id === 'a')?.follow_up_claimed_at).toBeNull()
+  })
+
+  it('sends nothing after 23 December and starts again from 1 August, still clearing old leads', async () => {
+    expect(isInFollowUpSeason(new Date('2026-12-23T10:00:00Z'))).toBe(true)
+    expect(isInFollowUpSeason(new Date('2026-12-24T10:00:00Z'))).toBe(false)
+    expect(isInFollowUpSeason(new Date('2027-07-31T09:00:00Z'))).toBe(false)
+    expect(isInFollowUpSeason(new Date('2027-08-01T09:00:00Z'))).toBe(true)
+
+    const db = leadsDb({
+      table_booking_leads: [lead('a', { booking_date: '2027-01-10' }), lead('old', { booking_date: '2026-11-20' })],
+    })
+    const send = sender()
+
+    const result = await run(db, { send, now: new Date('2026-12-26T10:00:00Z') })
+
+    expect(result).toEqual(expect.objectContaining({ state: 'ran', held: 'season_closed', sent: 0 }))
+    expect(send).not.toHaveBeenCalled()
+    expect(db.fake.rows('table_booking_leads').map((row) => [row.id, row.follow_up_claimed_at])).toEqual([['a', null]])
   })
 })
 
