@@ -13794,6 +13794,7 @@ export type Database = {
           description: string
           discount_amount: number | null
           discount_percentage: number | null
+          display_order: number
           id: string
           quantity: number | null
           quote_id: string
@@ -13810,6 +13811,7 @@ export type Database = {
           description: string
           discount_amount?: never
           discount_percentage?: number | null
+          display_order?: number
           id?: string
           quantity?: number | null
           quote_id: string
@@ -13825,6 +13827,7 @@ export type Database = {
           description?: string
           discount_amount?: never
           discount_percentage?: number | null
+          display_order?: number
           id?: string
           quantity?: number | null
           quote_id?: string
