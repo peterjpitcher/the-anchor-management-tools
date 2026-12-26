@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { isPassedOnEvent } from '@/lib/handover/forwardedEvent'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import { gatePayPalWebhook, sanitizePayPalHeadersForLog } from '@/lib/paypal-webhook-gate'
@@ -251,13 +252,16 @@ export async function handlePayPalWebhook(
   let loggedEventType: string | undefined
 
   try {
-    const gate = await gatePayPalWebhook({
-      endpointPath: options.endpointPath,
-      endpointName: options.endpointName,
-      headers,
-      body,
-      envOverride: options.envOverride,
-    })
+    // A passed-on event was already checked against the hand-over secret (SW-19).
+    const gate = isPassedOnEvent()
+      ? { ok: true as const, event: JSON.parse(body) }
+      : await gatePayPalWebhook({
+          endpointPath: options.endpointPath,
+          endpointName: options.endpointName,
+          headers,
+          body,
+          envOverride: options.envOverride,
+        })
 
     if (!gate.ok) {
       await logWebhook(supabase, {

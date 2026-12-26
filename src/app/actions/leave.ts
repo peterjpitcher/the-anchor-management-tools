@@ -1,5 +1,6 @@
 'use server';
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUser } from '@/lib/supabase/current-user';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -1071,6 +1072,8 @@ export async function deleteLeaveRequest(
 export async function cancelOwnLeaveRequest(
   requestId: string,
 ): Promise<{ success: true } | { success: false; error: string }> {
+  const refusal = readOnlyRefusal('rota')
+  if (refusal) return { success: false, error: refusal }
   const parsedRequestId = z.string().uuid().safeParse(requestId);
   if (!parsedRequestId.success) return { success: false, error: 'Only pending holiday requests can be cancelled' };
 

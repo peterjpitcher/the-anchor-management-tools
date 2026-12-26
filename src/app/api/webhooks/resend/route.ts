@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { isPassedOnEvent } from '@/lib/handover/forwardedEvent'
 import { NextResponse } from 'next/server'
 import { Resend } from 'resend'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -849,15 +850,18 @@ export async function POST(request: Request) {
     const svixSignature = requireHeader(request, 'svix-signature')
     let event: ResendEmailEvent
     try {
-      event = resend.webhooks.verify({
-        payload,
-        headers: {
-          id: svixId,
-          timestamp: svixTimestamp,
-          signature: svixSignature,
-        },
-        webhookSecret,
-      }) as unknown as ResendEmailEvent
+      // A passed-on event was already checked against the hand-over secret (SW-23).
+      event = isPassedOnEvent()
+        ? JSON.parse(payload) as ResendEmailEvent
+        : resend.webhooks.verify({
+          payload,
+          headers: {
+            id: svixId,
+            timestamp: svixTimestamp,
+            signature: svixSignature,
+          },
+          webhookSecret,
+        }) as unknown as ResendEmailEvent
     } catch (verifyError) {
       throw new ResendWebhookAuthError(
         verifyError instanceof Error ? verifyError.message : 'Invalid Resend webhook signature'

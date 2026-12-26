@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { logAuditEvent } from '@/app/actions/audit'
 import { requireSigningUploadsAdmin, type SigningUploadsAdmin } from '@/lib/signing/uploads/access'
@@ -41,6 +42,8 @@ export async function getMySavedSignature(): Promise<
 
 /** Saves the caller's signature image (field `file`, PNG or JPEG, up to 2 MB, re-encoded). Takes `FormData`, which MCP cannot supply, so agents cannot use it. Super admin only. */
 export async function saveMySignatureImage(formData: FormData): Promise<ActionResult<{ updatedAt: string; previewUrl: string }>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
 
@@ -71,6 +74,8 @@ export async function saveMySignatureImage(formData: FormData): Promise<ActionRe
 
 /** Removes the caller's saved signature image. Super admin only. */
 export async function removeMySignatureImage(): Promise<ActionResult> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
 

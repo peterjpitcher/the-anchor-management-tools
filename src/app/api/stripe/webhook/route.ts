@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { isPassedOnEvent } from '@/lib/handover/forwardedEvent'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logger } from '@/lib/logger'
 import {
@@ -553,7 +554,8 @@ export async function POST(request: NextRequest) {
   const rawBody = await request.text()
   const signature = request.headers.get('stripe-signature')
 
-  if (!verifyStripeWebhookSignature(rawBody, signature, webhookSecret)) {
+  // A passed-on event was already checked against the hand-over secret (SW-19).
+  if (!isPassedOnEvent() && !verifyStripeWebhookSignature(rawBody, signature, webhookSecret)) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 

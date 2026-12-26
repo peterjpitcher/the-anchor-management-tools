@@ -52,6 +52,9 @@ vi.mock('@/lib/table-bookings/bookings', () => ({
 // Imports (after mocks)
 // ---------------------------------------------------------------------------
 
+import { NextRequest } from 'next/server'
+import { runAsPassedOnEvent } from '@/lib/handover/forwardedEvent'
+
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   claimIdempotencyKey,
@@ -634,5 +637,42 @@ describe('Stripe webhook route', () => {
         expect.objectContaining({ metadata: expect.objectContaining({ tableBookingId: 'tb-1' }) }),
       )
     })
+  })
+})
+
+describe('an event passed on by the new app (SW-19)', () => {
+  const event = { id: 'evt_passed_on', type: 'product.created', data: { object: {} } }
+  const request = () =>
+    new NextRequest('https://example.com/api/stripe/webhook', {
+      method: 'POST',
+      headers: { 'stripe-signature': 'signed-for-another-address' },
+      body: JSON.stringify(event),
+    })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'whsec_test')
+    ;(verifyStripeWebhookSignature as Mock).mockReturnValue(false)
+    ;(computeIdempotencyRequestHash as Mock).mockReturnValue('hash')
+    ;(claimIdempotencyKey as Mock).mockResolvedValue({ state: 'replay', response: {} })
+    ;(createAdminClient as Mock).mockReturnValue({
+      from: vi.fn(() => ({ insert: vi.fn().mockResolvedValue({ error: null }) })),
+    })
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('is taken without the provider signature, and a second delivery is a duplicate', async () => {
+    const response = await runAsPassedOnEvent(() => POST(request()))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ duplicate: true })
+    expect(claimIdempotencyKey).toHaveBeenCalledWith(expect.anything(), 'webhook:stripe:evt_passed_on', 'hash', expect.anything())
+    expect(verifyStripeWebhookSignature).not.toHaveBeenCalled()
+  })
+
+  it('is still refused on the direct path with a bad signature', async () => {
+    expect((await POST(request())).status).toBe(401)
+    expect(claimIdempotencyKey).not.toHaveBeenCalled()
   })
 })

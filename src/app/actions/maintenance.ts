@@ -9,6 +9,7 @@
 // a restriction. The gate here is public.is_super_admin(auth.uid()), the same
 // predicate the RLS policies use, so the two can never drift apart.
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -397,6 +398,8 @@ export async function getMaintenanceTimeline(input: {
 export async function createMaintenanceItem(
   input: MaintenanceCreateInput
 ): Promise<MaintenanceActionResult<MaintenanceItem>> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { success: false, error: refusal }
   try {
     const actor = await requireMaintenanceSuperAdmin()
 
@@ -442,6 +445,8 @@ export async function createMaintenanceItem(
 export async function updateMaintenanceItem(
   input: MaintenanceUpdateInput
 ): Promise<MaintenanceActionResult<MaintenanceItem>> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { success: false, error: refusal }
   try {
     const actor = await requireMaintenanceSuperAdmin()
 
@@ -475,6 +480,8 @@ export async function addMaintenanceNote(input: {
   itemId: string
   content: string
 }): Promise<MaintenanceActionResult<MaintenanceNote>> {
+  const refusal = readOnlyRefusal('maintenance')
+  if (refusal) return { success: false, error: refusal }
   try {
     const actor = await requireMaintenanceSuperAdmin()
 

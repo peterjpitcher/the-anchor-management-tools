@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -54,6 +55,8 @@ export async function getVendors() {
 }
 
 export async function createVendor(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     
@@ -101,6 +104,8 @@ export async function createVendor(formData: FormData) {
 }
 
 export async function updateVendor(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     
@@ -156,6 +161,8 @@ export async function updateVendor(formData: FormData) {
 }
 
 export async function deleteVendor(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     

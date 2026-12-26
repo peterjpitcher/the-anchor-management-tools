@@ -1,5 +1,8 @@
 'use server'
 
+import { noInvoiceRaised, takeInvoiceNumber } from '@/lib/handover/invoiceNumbers'
+import { invoiceNumbersFromNewApp } from '@/lib/handover/switches'
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createHash, randomUUID } from 'crypto'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -140,6 +143,8 @@ export async function getPrivateBookingBilling(bookingId: string): Promise<Billi
 }
 
 export async function savePrivateBookingExtras(input: SaveExtraChargeInput): Promise<BillingActionResult<{ batch: ExtraChargeBatch }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const actor = await requireBillingAdmin()
     const parsed = extraChargeDraftSchema.parse(input)
@@ -155,6 +160,8 @@ export async function savePrivateBookingExtras(input: SaveExtraChargeInput): Pro
 }
 
 export async function deletePrivateBookingExtras(bookingId: string, batchId: string, expectedRevision: number): Promise<BillingActionResult<{ success: true }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const actor = await requireBillingAdmin()
     uuid.parse(bookingId); uuid.parse(batchId)
@@ -258,6 +265,8 @@ async function deliverExtraInvoice(bookingId: string, invoiceId: string, actorId
 }
 
 export async function issuePrivateBookingExtras(input: IssueExtraChargeInput): Promise<BillingActionResult<{ invoiceId: string; invoiceNumber: string; sent: boolean; warning?: string }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const actor = await requireBillingAdmin()
     const preview = await buildPreview(input.bookingId, input.batchId)
@@ -269,7 +278,18 @@ export async function issuePrivateBookingExtras(input: IssueExtraChargeInput): P
       z.string().email().parse(preview.recipientEmail)
       if (!preview.paypalEnabled && !input.allowWithoutOnlinePayment) throw new Error('Online payment is disabled for this customer. Explicitly choose to issue without a payment link.')
     }
-    const issued = await callBillingRpc<{ created: boolean; invoice: { credits?: Array<{ status: string; amount_inc_vat: number | string }>; id: string; invoice_number: string; sent_at: string | null } }>('issue_private_booking_charge_batch', { p_booking_id: input.bookingId, p_batch_id: input.batchId, p_expected_revision: input.expectedRevision, p_actor_id: actor.userId })
+    // SW-20: while the switch is on the number comes from the new app, or there is no invoice.
+    let numbered: { p_invoice_number: string } | null = null
+    if (invoiceNumbersFromNewApp() && preview.batch.status === 'draft') {
+      try {
+        const key = `private-hire-extra:${input.batchId}:${preview.batch.revision}`
+        numbered = { p_invoice_number: await takeInvoiceNumber(input.bookingId, key) }
+      } catch (numberError) {
+        throw new Error(noInvoiceRaised(numberError))
+      }
+    }
+
+    const issued = await callBillingRpc<{ created: boolean; invoice: { credits?: Array<{ status: string; amount_inc_vat: number | string }>; id: string; invoice_number: string; sent_at: string | null } }>(numbered ? 'handover_issue_private_booking_charge_batch' : 'issue_private_booking_charge_batch', { ...numbered, p_booking_id: input.bookingId, p_batch_id: input.batchId, p_expected_revision: input.expectedRevision, p_actor_id: actor.userId })
     // A repeated confirmation never creates another invoice or resends one already delivered.
     let delivery: { sent: boolean; warning?: string }
     try {
@@ -284,6 +304,8 @@ export async function issuePrivateBookingExtras(input: IssueExtraChargeInput): P
 }
 
 export async function resendPrivateBookingExtraInvoice(bookingId: string, invoiceId: string): Promise<BillingActionResult<{ sent: boolean; warning?: string }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const actor = await requireBillingAdmin()
     uuid.parse(bookingId); uuid.parse(invoiceId)
@@ -295,6 +317,8 @@ export async function resendPrivateBookingExtraInvoice(bookingId: string, invoic
 }
 
 export async function cancelPrivateBookingExtraInvoice(bookingId: string, invoiceId: string, reason: string): Promise<BillingActionResult<{ success: true }>> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   try {
     const actor = await requireBillingAdmin()
     uuid.parse(bookingId); uuid.parse(invoiceId)

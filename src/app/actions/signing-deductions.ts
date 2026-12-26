@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -96,6 +97,8 @@ export interface SendDeductionResult {
  * for the same deduction, and no other.
  */
 export async function sendDeductionForAgreement(input: { deductionId: string }): Promise<ActionResult<SendDeductionResult>> {
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   try {
     const parsed = SendSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }

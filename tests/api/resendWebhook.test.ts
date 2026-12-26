@@ -316,6 +316,77 @@ describe('Resend webhook route', () => {
     expect(emailMessagesFrom).not.toHaveBeenCalled()
   })
 
+  it('takes a passed-on delivery a second time without repeating it (SW-19)', async () => {
+    const webhookLogInsert = vi.fn().mockResolvedValue({
+      error: { code: '23505', message: 'duplicate key value violates unique constraint' },
+    })
+    const webhookLogMaybeSingle = vi.fn().mockResolvedValue({
+      data: { id: 'webhook-log-1', status: 'processed' },
+      error: null,
+    })
+    const webhookLogContains = vi.fn().mockReturnValue({ maybeSingle: webhookLogMaybeSingle })
+    const webhookLogEq = vi.fn().mockReturnValue({ contains: webhookLogContains })
+    const webhookLogSelect = vi.fn().mockReturnValue({ eq: webhookLogEq })
+    const emailMessagesFrom = vi.fn()
+
+    createAdminClient.mockReturnValue({
+      from: vi.fn((table: string) => {
+        if (table === 'webhook_logs') {
+          return {
+            insert: webhookLogInsert,
+            select: webhookLogSelect,
+          }
+        }
+        if (table === 'email_messages') {
+          emailMessagesFrom()
+        }
+        if (table === 'business_contacts') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) }),
+            }),
+            update: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) }),
+          }
+        }
+        if (table === 'marketing_do_not_contact') {
+          return { upsert: vi.fn().mockResolvedValue({ error: null }), insert: vi.fn().mockResolvedValue({ error: null }) }
+        }
+        if (table === 'email_webhook_unmatched') {
+          return { insert: vi.fn().mockResolvedValue({ error: null }) }
+        }
+        throw new Error(`Unexpected table: ${table}`)
+      }),
+    })
+
+    verifyWebhook.mockReturnValue({
+      type: 'email.delivered',
+      created_at: '2026-05-31T12:00:00.000Z',
+      data: { email_id: 'email-1', to: ['guest@example.com'] },
+    })
+
+    const { POST } = await import('@/app/api/webhooks/resend/route')
+    const { runAsPassedOnEvent } = await import('@/lib/handover/forwardedEvent')
+    const request = new Request('http://localhost/api/webhooks/resend', {
+      method: 'POST',
+      headers: {
+        'svix-id': 'msg_duplicate',
+        'svix-timestamp': '1780000000',
+        'svix-signature': 'v1,test',
+      },
+      body: JSON.stringify({
+        type: 'email.delivered',
+        created_at: '2026-05-31T12:00:00.000Z',
+        data: { email_id: 'email-1', to: ['guest@example.com'] },
+      }),
+    })
+    const response = await runAsPassedOnEvent(() => POST(request))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ success: true, duplicate: true })
+    expect(verifyWebhook).not.toHaveBeenCalled()
+    expect(emailMessagesFrom).not.toHaveBeenCalled()
+  })
+
   it('does not downgrade newer email message status', async () => {
     const webhookLogInsert = vi.fn().mockResolvedValue({ error: null })
     const webhookLogFinishContains = vi.fn().mockResolvedValue({ error: null })

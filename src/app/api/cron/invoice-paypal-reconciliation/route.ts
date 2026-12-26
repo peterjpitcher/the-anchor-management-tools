@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { privateHireOnlyIfMoved } from '@/lib/handover/invoicing'
 import { authorizeCronRequest } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
@@ -139,7 +140,10 @@ export async function GET(request: NextRequest) {
 
     if (error) throw error
 
-    for (const invoice of (data ?? []) as PendingInvoice[]) {
+    // Once invoicing has moved, only private hire invoices are still this app's to settle (SW-20).
+    const pending = await privateHireOnlyIfMoved(admin, (data ?? []) as PendingInvoice[])
+
+    for (const invoice of pending) {
       const orderId = invoice.paypal_order_id
       if (!orderId) continue
 

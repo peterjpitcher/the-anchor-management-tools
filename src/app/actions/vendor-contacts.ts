@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -65,6 +66,8 @@ export async function getVendorPrimaryContacts(): Promise<{
 }
 
 export async function createVendorContact(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   const hasPermission = await checkUserPermission('invoices', 'edit')
   if (!hasPermission) return { error: 'Insufficient permissions' }
 
@@ -118,6 +121,8 @@ export async function createVendorContact(formData: FormData) {
 }
 
 export async function updateVendorContact(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   const hasPermission = await checkUserPermission('invoices', 'edit')
   if (!hasPermission) return { error: 'Insufficient permissions' }
 
@@ -174,6 +179,8 @@ export async function updateVendorContact(formData: FormData) {
 }
 
 export async function deleteVendorContact(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   const hasPermission = await checkUserPermission('invoices', 'edit')
   if (!hasPermission) return { error: 'Insufficient permissions' }
 

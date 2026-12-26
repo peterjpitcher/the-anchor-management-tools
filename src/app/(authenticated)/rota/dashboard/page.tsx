@@ -1,4 +1,5 @@
 import { checkUserPermission } from '@/app/actions/rbac';
+import { withNewAppFigures } from '@/lib/handover/figures';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { Alert, Badge, Card, CardBody, CardHeader, Empty, PageLayout, ProgressBar, Section, Stat, StatGrid } from '@/ds';
@@ -196,6 +197,12 @@ function describeCost(summary: RotaSummary): CostDisplay {
 /** Names the denominator, so a week built on forecast is not read as a week
  *  built on takings. */
 function describeRevenueSource(summary: RotaSummary, days: string[]): string {
+  const sources = days.map(day => summary.dayTotals[day]?.salesTargetSource);
+  if (sources.includes('missing')) return 'Some figures from the new app are missing';
+  if (sources.some(source => source === 'newApp' || source === 'newAppActual')) {
+    const fedDays = sources.filter(source => source === 'newAppActual').length;
+    return `Figures from the new app: takings for ${fedDays} of ${days.length} days, target for the rest`;
+  }
   const actualDays = days.filter(day => summary.dayTotals[day]?.salesTargetSource === 'actual').length;
   if (actualDays === days.length) return 'Actual takings, cashed up for every day';
   if (actualDays === 0) return 'Forecast only, no day cashed up yet';
@@ -409,7 +416,7 @@ export default async function RotaDashboardPage() {
       const overridesUsable = !overrideResult.error || isMissingOptionalTargetOverridesRelation(overrideResult.error);
 
       if (!defaultTargetResult.error && !actualResult.error && overridesUsable) {
-        return resolveSalesTargets(
+        return withNewAppFigures(weekDays, resolveSalesTargets(
           weekDays,
           (defaultTargetResult.data ?? []).map(row => ({
             day_of_week: row.day_of_week,
@@ -422,7 +429,7 @@ export default async function RotaDashboardPage() {
             reason: row.reason ?? null,
           })),
           (actualResult.data ?? []) as RotaCashupActualRow[],
-        );
+        ));
       }
     }
     return hidden;

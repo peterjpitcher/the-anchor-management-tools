@@ -1,5 +1,7 @@
 'use server'
 
+import { invoicingRefusal } from '@/lib/handover/invoicing'
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -322,6 +324,8 @@ export async function getInvoice(invoiceId: string) {
 }
 
 export async function createInvoice(formData: FormData): Promise<CreateInvoiceResult> {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'create')
     if (!hasPermission) {
@@ -401,6 +405,8 @@ export async function updateInvoiceStatus(formData: FormData) {
     if (!invoiceId || !rawStatus) {
       return { error: 'Invoice ID and status are required' }
     }
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
 
     // Runtime validation: ensure status is a known InvoiceStatus value
     const VALID_INVOICE_STATUSES: readonly InvoiceStatus[] = [
@@ -455,6 +461,8 @@ export async function updateInvoiceStatus(formData: FormData) {
 }
 
 export async function deleteInvoice(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient() // Needed for user.id
     const { data: { user } } = await supabase.auth.getUser()
@@ -520,6 +528,8 @@ export async function getLineItemCatalog() {
 }
 
 export async function createCatalogItem(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'manage')
     if (!hasPermission) {
@@ -555,6 +565,8 @@ export async function createCatalogItem(formData: FormData) {
 }
 
 export async function updateCatalogItem(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'manage')
     if (!hasPermission) {
@@ -591,6 +603,8 @@ export async function updateCatalogItem(formData: FormData) {
 }
 
 export async function deleteCatalogItem(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'manage')
     if (!hasPermission) {
@@ -635,6 +649,8 @@ export async function recordPayment(formData: FormData) {
     const paymentMethod = String(formData.get('paymentMethod') || '').trim()
     const reference = String(formData.get('reference') || '').trim()
     const notes = String(formData.get('notes') || '').trim()
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
     // The tick on the Record Payment page. Absent means send, so a caller that predates the
     // tick behaves as it always did. When it is present only the exact string 'true' sends:
     // anything else is a no, because the choice is the member of staff's and is enforced here.
@@ -767,6 +783,8 @@ export async function voidInvoice(
   options: { force?: boolean } = {}
 ): Promise<{ success?: boolean; error?: string; code?: 'OJ_LINKED_ITEMS' }> {
   try {
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { error: 'Unauthorized' }
@@ -921,6 +939,8 @@ export async function createCreditNote(
   reason: string
 ): Promise<{ success?: boolean; creditNote?: { id: string; credit_note_number: string; amount_inc_vat: number }; error?: string }> {
   try {
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { error: 'Unauthorized' }
@@ -998,6 +1018,8 @@ export async function createCreditNote(
 }
 
 export async function updateInvoice(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const hasPermission = await checkUserPermission('invoices', 'edit')
     if (!hasPermission) {
@@ -1106,6 +1128,8 @@ export async function updateInvoiceDueDate(formData: FormData) {
     const invoiceId = String(formData.get('invoiceId') || '')
     const newDueDate = String(formData.get('dueDate') || '')
     const reason = String(formData.get('reason') || '').trim()
+    const refusal = await invoicingRefusal(invoiceId)
+    if (refusal) return { error: refusal }
 
     if (!invoiceId || !newDueDate) {
       return { error: 'Invoice ID and a new due date are required' }
@@ -1233,6 +1257,8 @@ const OJ_PROJECTS_REFERENCE_PREFIX = 'oj projects'
  * so an editor left open cannot overwrite someone else's correction.
  */
 export async function updateInvoiceReference(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     if (!(await checkUserPermission('invoices', 'edit'))) {
       return { error: 'You do not have permission to edit invoices' }

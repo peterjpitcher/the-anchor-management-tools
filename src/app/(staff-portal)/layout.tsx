@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { Button } from '@/ds';
 import { StandaloneShell } from '@/components/shells/StandaloneShell';
+import { ReadOnlyBanner } from '@/lib/handover/ReadOnlyBanner';
+import { handoverShell } from '@/lib/handover/shell';
 import { PORTAL_NAV } from './portal/_shared/nav';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +37,7 @@ export default async function StaffPortalLayout({ children }: { children: ReactN
         </form>
       }
     >
+      <ReadOnlyBanner handover={handoverShell()} />
       {children}
     </StandaloneShell>
   );

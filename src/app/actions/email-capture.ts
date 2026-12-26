@@ -9,6 +9,7 @@
  * customer records as well, so none of those three is optional.
  */
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createClient } from '@/lib/supabase/server'
 import { checkUserPermission } from '@/app/actions/rbac'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -78,6 +79,8 @@ export async function previewEmailCaptureSend(): Promise<
 export async function runEmailCaptureSend(
   confirmedCount: number
 ): Promise<{ success: true; data: EmailCaptureSendResult } | { error: string }> {
+  const refusal = readOnlyRefusal('marketing')
+  if (refusal) return { error: refusal }
   const allowed = await checkUserPermission('messages', 'send_marketing')
   if (!allowed) return { error: 'Insufficient permissions to send messages' }
 

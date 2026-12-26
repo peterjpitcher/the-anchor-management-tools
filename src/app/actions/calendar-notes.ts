@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { z } from 'zod'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { getCurrentUser } from '@/lib/supabase/current-user'
@@ -355,6 +356,7 @@ async function requireCalendarNoteManagePermission(): Promise<PermissionContext>
  * That is spend and blast radius, not note editing.
  */
 async function requireCalendarNoteGeneratePermission(): Promise<PermissionContext> {
+  assertWritable('events')
   return resolvePermission(
     await checkUserPermission('settings', 'manage'),
     'You do not have permission to generate calendar notes.',

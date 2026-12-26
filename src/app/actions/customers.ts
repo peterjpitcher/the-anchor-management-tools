@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/supabase/current-user'
@@ -871,6 +872,8 @@ const WIN_BACK_JOB_BATCH_SIZE = 50
 export async function sendWinBackCampaign(
   params: WinBackCampaignParams
 ): Promise<WinBackCampaignResult> {
+  const refusal = readOnlyRefusal('customers')
+  if (refusal) return { error: refusal }
   try {
     const { user, error: authError } = await getCurrentUser()
 

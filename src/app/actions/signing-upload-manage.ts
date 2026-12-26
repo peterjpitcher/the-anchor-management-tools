@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -50,6 +51,8 @@ export async function withdrawUploadedDocument(input: {
   documentId: string
   reason: string
 }): Promise<ActionResult<{ failedNotices: string[] }>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
   const parsed = z.object({ documentId: idSchema, reason: z.string() }).safeParse(input)
@@ -73,6 +76,8 @@ export async function withdrawUploadedDocument(input: {
 
 /** Starts the next version of a sent document: a new draft in the same series with the same file, people and fields, and no sign-off. Returns the draft id to open. If a newer unsent draft already exists it is returned instead. Super admin only. */
 export async function startNewVersion(input: { documentId: string }): Promise<ActionResult<{ draftId: string }>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
   const parsed = z.object({ documentId: idSchema }).safeParse(input)
@@ -96,6 +101,8 @@ export async function startNewVersion(input: { documentId: string }): Promise<Ac
 
 /** Emails one outstanding signer a fresh link (their earlier link stops working). Thin wrapper over the existing signing reminder, behind the super admin check. */
 export async function sendUploadedReminder(partyId: string): Promise<ActionResult> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { success: false, error: refusal }
   const access = await guard()
   if ('refusal' in access) return access.refusal
   const parsed = z.string().uuid('That person could not be found.').safeParse(partyId)

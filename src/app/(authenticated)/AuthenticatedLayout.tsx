@@ -9,6 +9,8 @@ import type { UserPermission } from '@/types/rbac'
 import { usePermissions } from '@/contexts/PermissionContext'
 import { isFohOnlyUser } from '@/lib/foh/user-mode'
 import { AppShell } from '@/ds/shell'
+import { ReadOnlyBanner } from '@/lib/handover/ReadOnlyBanner'
+import type { HandoverShell } from '@/lib/handover/shell'
 
 /** The signed-in user, as the server layout resolved it. */
 export type ShellUser = {
@@ -23,7 +25,9 @@ function AuthenticatedLayoutContent({
   fohEmployeeId,
   userRoleLabel,
   isSuperAdmin,
+  handover,
 }: {
+  handover?: HandoverShell
   children: React.ReactNode
   user: ShellUser
   fohEmployeeId: string | null
@@ -122,7 +126,9 @@ function AuthenticatedLayoutContent({
       isSuperAdmin={isSuperAdmin}
       onSignOut={handleSignOut}
       isSigningOut={isSigningOut}
+      handover={handover}
     >
+      <ReadOnlyBanner handover={handover} />
       {children}
     </AppShell>
   )
@@ -136,8 +142,11 @@ export default function AuthenticatedLayout({
   userRoleLabel = 'Staff',
   // Defaults to false so a caller that has not resolved the role hides
   // super-admin-only nav rather than showing it to everyone.
-  isSuperAdmin = false
+  isSuperAdmin = false,
+  handover
 }: {
+  /** Links across and read-only banners while the rebuilt app takes over. */
+  handover?: HandoverShell;
   children: React.ReactNode;
   user: ShellUser;
   /** The FOH-only user's own employee id, for the clock-in band. */
@@ -153,6 +162,7 @@ export default function AuthenticatedLayout({
         fohEmployeeId={fohEmployeeId}
         userRoleLabel={userRoleLabel}
         isSuperAdmin={isSuperAdmin}
+        handover={handover}
       >
         {children}
       </AuthenticatedLayoutContent>

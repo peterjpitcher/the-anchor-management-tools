@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -212,6 +213,8 @@ export async function sendEmploymentAgreement(input: {
   guardianEmail?: string
 }): Promise<StaffSendResult & { handbookWarning?: string }> {
   // Set as the request is sent, so a failure after that is checked for one before it is reported.
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   let attempt: SendAttempt | null = null
   try {
     const parsed = AgreementSchema.safeParse(input)
@@ -309,6 +312,8 @@ export async function sendKeyholderAgreement(input: {
   employeeId: string
   onlyIfNone?: boolean
 }): Promise<StaffSendResult & { skipped?: boolean; deliveryWarning?: string }> {
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   let attempt: SendAttempt | null = null
   try {
     const parsed = KeyholderSchema.safeParse(input)
@@ -395,6 +400,8 @@ const HandbookSchema = z.object({ employeeId: UuidSchema })
 export async function sendStaffHandbook(input: {
   employeeId: string
 }): Promise<StaffSendResult & { deliveryWarning?: string }> {
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   let attempt: SendAttempt | null = null
   try {
     const parsed = HandbookSchema.safeParse(input)
@@ -435,6 +442,8 @@ export async function sendStaffHandbook(input: {
 export async function sendAlcoholSalesAuthorisation(input: {
   employeeId: string
 }): Promise<StaffSendResult> {
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   let attempt: SendAttempt | null = null
   try {
     const parsed = HandbookSchema.safeParse(input)
@@ -492,6 +501,8 @@ export type StaffTemplateInput = z.input<typeof StaffTemplateSchema>
 
 export async function sendStaffTemplateDocument(input: StaffTemplateInput): Promise<StaffSendResult> {
   // Set as the request is sent, so a failure after that is checked for one before it is reported.
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   let attempt: SendAttempt | null = null
   try {
     const parsed = StaffTemplateSchema.safeParse(input)
@@ -756,6 +767,8 @@ export interface PolicySendOutcome {
  * long list. One person failing does not stop the rest; the result names who did not get it.
  */
 export async function sendPolicyAcknowledgements(input: { slug: string; employeeIds: string[] }): Promise<ActionResult<PolicySendOutcome>> {
+  const refusal = readOnlyRefusal('employees')
+  if (refusal) return { error: refusal }
   try {
     const parsed = SendPolicySchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }

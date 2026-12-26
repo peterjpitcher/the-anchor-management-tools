@@ -59,6 +59,7 @@ const NOT_STATUS_ELSEWHERE: Record<string, string> = {
   NO_CATEGORY_LABEL: 'the receipts answer that a payment takes no expense category',
   GUEST_MARKETING_EMAIL_LABEL: 'consent wording',
   GUEST_MARKETING_SMS_LABEL: 'consent wording',
+  MODULE_LABELS: 'module names in the hand-over banner, not a status',
   GUEST_WHATSAPP_SERVICE_LABEL: 'consent wording',
   GUEST_MARKETING_WHATSAPP_LABEL: 'consent wording',
   GUEST_MARKETING_SMS_STOP_LABEL: 'consent wording',

@@ -248,6 +248,8 @@ export const ROUTE_MODULES: Record<string, () => Promise<unknown>> = {
   'api/foh/vouchers/redeem/route': () => import('@/app/api/foh/vouchers/redeem/route'),
   'api/foh/vouchers/summary/route': () => import('@/app/api/foh/vouchers/summary/route'),
   'api/foh/vouchers/undo-redeem/route': () => import('@/app/api/foh/vouchers/undo-redeem/route'),
+  'api/handover/consent-events/route': () => import('@/app/api/handover/consent-events/route'),
+  'api/handover/events/[provider]/route': () => import('@/app/api/handover/events/[provider]/route'),
   'api/invoices/[id]/pdf/route': () => import('@/app/api/invoices/[id]/pdf/route'),
   'api/invoices/export/route': () => import('@/app/api/invoices/export/route'),
   'api/menu-management/dishes/route': () => import('@/app/api/menu-management/dishes/route'),

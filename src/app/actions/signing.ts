@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable, readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -101,6 +102,7 @@ async function loadPartyForSend(partyId: string): Promise<
 
 /** Email a fresh link. The earlier link stops working. */
 export async function sendSigningReminder(partyId: string): Promise<ActionResult> {
+  assertWritable('signing')
   try {
     const loaded = await loadPartyForSend(partyId)
     if ('error' in loaded) return loaded
@@ -125,6 +127,7 @@ export async function sendSigningReminder(partyId: string): Promise<ActionResult
 
 /** Start an in-person signing on this device. Returns the short-lived link to open. */
 export async function startInPersonSigningAction(partyId: string): Promise<ActionResult<{ url: string }>> {
+  assertWritable('signing')
   try {
     const loaded = await loadPartyForSend(partyId)
     if ('error' in loaded) return loaded
@@ -154,6 +157,8 @@ const VoidSchema = z.object({
 
 /** Withdraw a request that has not been fully signed. */
 export async function voidSigningRequest(input: { documentId: string; reason: string }): Promise<ActionResult> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { error: refusal }
   try {
     const parsed = VoidSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
@@ -268,6 +273,8 @@ const SaveTemplateSchema = z.object({
  * only if the new wording has no gaps left in it.
  */
 export async function saveSigningTemplate(input: { id: string; title: string; body: string }): Promise<ActionResult<SigningTemplateRow>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { error: refusal }
   try {
     const parsed = SaveTemplateSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
@@ -340,6 +347,8 @@ export async function setSigningTemplateActive(input: {
   /** The version on screen when the button was pressed. Switching on is refused if it has moved. */
   version?: number
 }): Promise<ActionResult<SigningTemplateRow>> {
+  const refusal = readOnlyRefusal('signing')
+  if (refusal) return { error: refusal }
   try {
     if (!UuidSchema.safeParse(input.id).success || typeof input.active !== 'boolean') {
       return { error: 'Unknown template.' }

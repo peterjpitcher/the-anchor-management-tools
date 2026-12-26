@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -318,6 +318,45 @@ describe('generatePrivateBookingInvoice', () => {
         sourceHash: 'a-hash-from-a-different-version',
       })
       expect(result.error).toContain('changed while the invoice was on screen')
+    })
+  })
+
+  describe('invoice numbers from the new app (SW-20)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    })
+
+    function switchOn(respond: () => Promise<Response>) {
+      vi.stubEnv('HANDOVER_INVOICE_NUMBERS', 'true')
+      vi.stubEnv('HANDOVER_NEW_APP_URL', 'https://new.example.com')
+      vi.stubEnv('HANDOVER_NEW_APP_KEY', 'test-key')
+      vi.stubGlobal('fetch', vi.fn(respond))
+      const admin = makeAdminClient({ booking: buildBooking(), invoice: buildInvoice() })
+      mockedCreateAdminClient.mockReturnValue(admin)
+      return admin
+    }
+
+    it('raises no invoice and says why when the new app cannot give a number', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const admin = switchOn(() => Promise.reject(new Error('down')))
+
+      const result = await generatePrivateBookingInvoice({ bookingId: BOOKING_ID, depositTreatment: 'held_separately' })
+
+      expect(result.error).toContain('No invoice was raised')
+      expect(result.error).toContain('could not be reached')
+      expect(admin.__rpcCalls.filter(c => c.fn.includes('invoice'))).toEqual([])
+      expect(mockedSendInvoiceEmail).not.toHaveBeenCalled()
+    })
+
+    it('creates the invoice under the number it was given', async () => {
+      const admin = switchOn(async () => Response.json({ data: { invoiceNumber: 'INV-0NEW1' } }))
+
+      await generatePrivateBookingInvoice({ bookingId: BOOKING_ID, depositTreatment: 'held_separately' })
+
+      const call = admin.__rpcCalls.find(c => c.fn === 'handover_create_private_booking_invoice')
+      expect(call?.args.p_invoice_number).toBe('INV-0NEW1')
+      expect(admin.__rpcCalls.find(c => c.fn === 'create_private_booking_invoice_atomic')).toBeUndefined()
     })
   })
 

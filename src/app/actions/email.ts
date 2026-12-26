@@ -1,5 +1,7 @@
 'use server'
 
+import { invoicingRefusal } from '@/lib/handover/invoicing'
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { invoiceBalanceDue } from '@/lib/invoices/balance'
 import type { InvoiceEmailDraft } from '@/lib/invoices/email-copy'
 import { buildDefaultChaseEmailDraft, buildDefaultInvoiceEmailDraft } from '@/lib/invoices/email-drafts'
@@ -299,6 +301,9 @@ export async function sendInvoiceViaEmail(formData: FormData) {
       body: formData.get('body') || undefined
     })
 
+    const refusal = await invoicingRefusal(validatedData.invoiceId)
+    if (refusal) return { error: refusal }
+
     // Get invoice details
     const invoiceResult = await getInvoice(validatedData.invoiceId)
     if (invoiceResult.error || !invoiceResult.invoice) {
@@ -566,6 +571,9 @@ export async function sendChasePaymentEmail(formData: FormData) {
       body: formData.get('body') || undefined
     })
 
+    const refusal = await invoicingRefusal(validatedData.invoiceId)
+    if (refusal) return { error: refusal }
+
     // Get invoice details
     const invoiceResult = await getInvoice(validatedData.invoiceId)
     if (invoiceResult.error || !invoiceResult.invoice) {
@@ -805,6 +813,8 @@ export async function sendChasePaymentEmail(formData: FormData) {
 
 // Send quote via email
 export async function sendQuoteViaEmail(formData: FormData) {
+  const refusal = readOnlyRefusal('invoicing')
+  if (refusal) return { error: refusal }
   try {
     const supabase = await createClient()
     const admin = createAdminClient()

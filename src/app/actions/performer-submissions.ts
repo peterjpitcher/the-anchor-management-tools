@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
@@ -30,6 +31,7 @@ const updateSchema = z.object({
 })
 
 async function requirePerformerEditContext(): Promise<ManageContext> {
+  assertWritable('events')
   const supabase = await createClient()
   const {
     data: { user },

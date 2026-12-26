@@ -15,6 +15,7 @@
 // checkUserPermission is not usable here: user_has_permission returns true for a
 // super-admin on any module name, so it can only ever express a floor.
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -55,6 +56,7 @@ interface AreaAdmin {
  * the session read here only supplies the actor.
  */
 async function requireAreaAdmin(): Promise<AreaAdmin> {
+  assertWritable('maintenance')
   const supabase = await createClient()
   const {
     data: { user },

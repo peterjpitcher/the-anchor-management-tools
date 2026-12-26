@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { CommunicationsService } from '@/services/communications'
 import { createClient } from '@/lib/supabase/server'
@@ -15,6 +16,8 @@ async function currentAuditUser() {
 }
 
 export async function linkUnmatchedCommunicationAction(formData: FormData) {
+  const refusal = readOnlyRefusal('messaging')
+  if (refusal) return { error: refusal }
   const unmatchedId = String(formData.get('unmatchedId') ?? '').trim()
   const customerId = String(formData.get('customerId') ?? '').trim()
   const user = await currentAuditUser()
@@ -65,6 +68,8 @@ export async function linkUnmatchedCommunicationAction(formData: FormData) {
 }
 
 export async function ignoreUnmatchedCommunicationAction(formData: FormData) {
+  const refusal = readOnlyRefusal('messaging')
+  if (refusal) return { error: refusal }
   const unmatchedId = String(formData.get('unmatchedId') ?? '').trim()
   const user = await currentAuditUser()
   const auditBase = {

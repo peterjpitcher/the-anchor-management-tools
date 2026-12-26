@@ -1,5 +1,6 @@
 'use server'
 
+import { assertWritable } from '@/lib/handover/readOnly'
 import twilio from 'twilio'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -17,6 +18,7 @@ type PermissionResult =
 async function requireMessagesPermission(
   action: MessagesPermission,
 ): Promise<PermissionResult> {
+  assertWritable('messaging')
   const supabase = await createClient()
   const {
     data: { user },

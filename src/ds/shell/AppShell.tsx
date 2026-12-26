@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useMemo, type ReactNode } from 'react'
 import { Sidebar } from './Sidebar'
+import { handoverHref, type HandoverShell } from '@/lib/handover/shell'
 import { filterNavGroupsForPermissions, NAV_GROUPS } from './SidebarNav'
 import { Topbar } from './Topbar'
 import { FohClockBand } from './FohClockBand'
@@ -12,6 +13,8 @@ import { useNavigationPreferences } from './useNavigationPreferences'
 import { usePermissions } from '@/contexts/PermissionContext'
 
 interface AppShellProps {
+  /** Links across to the rebuilt app while it takes over. */
+  handover?: HandoverShell
   children: ReactNode
   showSidebar?: boolean
   fohMode?: boolean
@@ -40,12 +43,17 @@ export function AppShell({
   isSuperAdmin = false,
   onSignOut,
   isSigningOut,
+  handover,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const { hasPermission } = usePermissions()
   const navGroups = useMemo(
-    () => filterNavGroupsForPermissions(NAV_GROUPS, hasPermission, { isSuperAdmin }),
-    [hasPermission, isSuperAdmin],
+    () => filterNavGroupsForPermissions(NAV_GROUPS, hasPermission, { isSuperAdmin }).map((group) => ({
+      ...group,
+      // A module that has moved opens in the new app (SW-13).
+      items: group.items.map((item) => ({ ...item, href: handoverHref(item.href, handover) })),
+    })),
+    [hasPermission, isSuperAdmin, handover],
   )
 
   const preferences = useNavigationPreferences(`anchor-navigation:${userId ?? userName}`)

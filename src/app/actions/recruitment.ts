@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import {
   isRecruitmentRetentionApplyEnabled,
   runRecruitmentRetentionCleanup,
@@ -351,6 +352,8 @@ export async function previewRecruitmentDecisionEmailAction(
 }
 
 export async function decideRecruitmentApplicationAction(_prevState: unknown, formData: FormData): Promise<ActionResult> {
+  const refusal = readOnlyRefusal('recruitment')
+  if (refusal) return { success: false, error: refusal }
   const decision = (formString(formData, 'decision') ?? '') as 'reject' | 'offer' | 'decline_duplicate' | 'withdraw' | 'hold'
   try {
     if (!(decision in RECRUITMENT_DECISION_PERMISSION)) throw new Error('Unknown decision.')

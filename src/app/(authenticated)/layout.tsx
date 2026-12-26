@@ -6,6 +6,7 @@ import { isFohOnlyUser } from '@/lib/foh/user-mode';
 import type { User } from '@supabase/supabase-js';
 import { PermissionService } from '@/services/permission';
 import { redirect } from 'next/navigation';
+import { handoverShell } from '@/lib/handover/shell';
 import AuthenticatedLayout, { type ShellUser } from './AuthenticatedLayout';
 import { PermissionsUnavailable } from '@/components/features/shared/PermissionsUnavailable';
 
@@ -153,6 +154,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
 
   return (
     <AuthenticatedLayout
+      handover={handoverShell()}
       user={toShellUser(authUser)}
       fohEmployeeId={fohEmployeeId}
       initialPermissions={initialPermissions}

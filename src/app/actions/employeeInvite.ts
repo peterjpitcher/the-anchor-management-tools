@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
@@ -859,6 +860,8 @@ export async function createEmployeeAccount(
   | { success: true; signedIn?: boolean }
   | { success: false; error: string; fieldErrors?: Record<string, string>; code?: 'sign_in_required' }
 > {
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   const passwordProblem = passwordError(password);
   if (passwordProblem) {
     return { success: false, error: passwordProblem, fieldErrors: { password: passwordProblem } };
@@ -994,6 +997,8 @@ export async function signInToOnboarding(
   token: string,
   password: string,
 ): Promise<{ success: true } | { success: false; error: string }> {
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   const validation = await validateInviteToken(token);
   if (!validation.valid || !validation.employee_id || !validation.email) {
     return { success: false, error: 'This invite link is no longer valid. Please ask your manager for a new one.' };
@@ -1262,6 +1267,8 @@ export async function saveOnboardingSection(
 ): Promise<{ success: true; saved?: SavedFinancialDisplay } | OnboardingActionFailure> {
   // A section this action does not write used to fall through every branch and report success,
   // so the starter was told something was saved when nothing was.
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   if (!SAVEABLE_SECTIONS.has(section)) {
     return { success: false, error: 'That part of the form cannot be saved here.' };
   }
@@ -1501,6 +1508,8 @@ export async function saveOnboardingTimeOff(
   blocks: TimeOffBlock[],
   submissionVersion: number,
 ): Promise<{ success: true; requestsCreated: number } | (OnboardingActionFailure & { blockIndex?: number })> {
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   const validation = await validateInviteToken(token);
   if (!validation.valid || !validation.employee_id) {
     return { success: false, error: TIME_OFF_ERRORS.TIME_OFF_TOKEN_EXPIRED };
@@ -1577,6 +1586,8 @@ export async function saveOnboardingTimeOff(
 export async function acknowledgeRightToWorkNotice(
   token: string,
 ): Promise<{ success: true } | OnboardingActionFailure> {
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   const validation = await validateInviteToken(token);
   if (!validation.valid || !validation.employee_id) {
     return { success: false, error: 'Your invite link has expired. Ask your manager for a new one.' };
@@ -1938,6 +1949,8 @@ async function loadCompletionEmailDetails(
 export async function submitOnboardingProfile(
   token: string,
 ): Promise<{ success: true } | (OnboardingActionFailure & { section?: OnboardingSectionKey })> {
+  const refusal = readOnlyRefusal('employees', 'guest')
+  if (refusal) return { success: false, error: refusal }
   const validation = await validateInviteToken(token);
   if (!validation.valid || !validation.employee_id || !validation.email) {
     return { success: false, error: 'Invalid or expired invite link.' };

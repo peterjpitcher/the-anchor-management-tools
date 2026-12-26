@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAuditEvent } from '@/app/actions/audit'
@@ -32,6 +33,8 @@ export async function sendJobOffer(input: {
   startDate: string
   payDetails: string
 }): Promise<ActionResult<{ documentId: string; deliveries: PartyDelivery[] }>> {
+  const refusal = readOnlyRefusal('recruitment')
+  if (refusal) return { error: refusal }
   try {
     const parsed = OfferSchema.safeParse(input)
     if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }

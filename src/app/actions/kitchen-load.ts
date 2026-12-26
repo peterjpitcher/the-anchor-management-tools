@@ -1,5 +1,6 @@
 'use server'
 
+import { readOnlyRefusal } from '@/lib/handover/readOnly'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { checkUserPermission } from '@/app/actions/rbac'
@@ -107,6 +108,8 @@ export async function setEventKitchenLoad(
   eventId: string,
   input: { foodServed: boolean; covers?: string | null; foodTime?: string | null },
 ): Promise<{ success?: boolean; error?: string }> {
+  const refusal = readOnlyRefusal('privateHire')
+  if (refusal) return { error: refusal }
   const canManage = await checkUserPermission('events', 'manage')
   if (!canManage) return { error: 'Insufficient permissions to update events' }
   const user = await currentUser()
