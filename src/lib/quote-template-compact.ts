@@ -1,4 +1,5 @@
 import { QuoteWithDetails } from '@/types/invoices'
+import { sortQuoteLineItems } from '@/lib/quotes/line-items'
 import { formatDateFull } from '@/lib/dateUtils'
 import { COMPANY_DETAILS } from '@/lib/company-details'
 import { STAFF } from '@/lib/brand/palette'
@@ -347,7 +348,7 @@ ${renderDocumentHeader({
         </tr>
       </thead>
       <tbody>
-        ${quote.line_items?.map(item => `
+        ${sortQuoteLineItems(quote.line_items).map(item => `
           <tr>
             <td>
               <div class="item-description">${escapeHtml(item.description)}</div>

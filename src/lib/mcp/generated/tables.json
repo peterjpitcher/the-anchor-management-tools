@@ -13540,6 +13540,10 @@
     "type": "number | null"
    },
    {
+    "name": "display_order",
+    "type": "number"
+   },
+   {
     "name": "id",
     "type": "string"
    },
