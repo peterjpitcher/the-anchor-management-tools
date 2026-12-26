@@ -24,6 +24,8 @@ SUITES = [
     'tests/database/event-booking-dining-requests.sql',
     # Finance / invoices RPC fixes: credit note VAT and numbering, line order, summary, quote update.
     'tests/db/finance-invoices-rpc-fixes.sql',
+    # Quote lines keep their order on create, update and convert to invoice.
+    'tests/db/quote-line-order.sql',
 ]
 
 

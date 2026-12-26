@@ -88,3 +88,18 @@ export function parseQuoteLineItems(
     })),
   }
 }
+
+type OrderableQuoteLine = { display_order?: number | null; created_at?: string | null; id?: string | null }
+
+/**
+ * Quote lines in the order they were entered: display_order, then created_at and id for lines
+ * saved before the column existed. PostgREST gives embedded rows in no promised order, so every
+ * read that shows or copies quote lines sorts them with this.
+ */
+export function sortQuoteLineItems<T extends OrderableQuoteLine>(lines: readonly T[] | null | undefined): T[] {
+  return [...(lines ?? [])].sort((a, b) =>
+    (a.display_order ?? 0) - (b.display_order ?? 0)
+    || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
+    || String(a.id ?? '').localeCompare(String(b.id ?? ''))
+  )
+}

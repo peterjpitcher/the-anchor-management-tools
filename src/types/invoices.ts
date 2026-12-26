@@ -174,6 +174,8 @@ interface QuoteLineItem {
   vat_amount: number
   total_amount: number
   created_at: string
+  /** Order the lines were entered in (1, 2, 3 ...). Sort with sortQuoteLineItems. */
+  display_order?: number
 }
 
 export interface QuoteWithDetails extends Quote {

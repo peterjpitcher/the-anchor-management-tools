@@ -12,6 +12,7 @@ import { calculateInvoiceTotals } from '@/lib/invoiceCalculations'
 import { isOnOrAfter, parseLineItems } from '@/lib/invoices/line-item-validation'
 import { QuoteService, isQuoteStatusTransitionAllowed } from '@/services/quotes'
 import { displayQuoteStatus, moneyOrZero, summariseQuotes, type QuoteSummary } from '@/lib/quotes/summary'
+import { sortQuoteLineItems } from '@/lib/quotes/line-items'
 import type { 
   Quote, 
   Invoice,
@@ -247,6 +248,7 @@ export async function getQuote(quoteId: string) {
       quote.status = 'expired' as QuoteStatus
     }
 
+    quote.line_items = sortQuoteLineItems(quote.line_items)
     return { quote: normalizeQuoteAmountFields(quote) as QuoteWithDetails }
   } catch (error) {
     console.error('Error in getQuote:', error)
