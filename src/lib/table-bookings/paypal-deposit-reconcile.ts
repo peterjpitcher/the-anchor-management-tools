@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getPayPalOrder, isPayPalOrderNotFoundError } from '@/lib/paypal'
 import { checkPayPalCapture, completedCaptureFromOrder } from '@/lib/payments/paypal-capture-checks'
-import { isLapsedHold, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
+import { confirmPaidLapsedHold, isLapsedHold } from '@/lib/table-bookings/lapsed-hold'
 import { logger } from '@/lib/logger'
 import { logAuditEvent } from '@/app/actions/audit'
 import {
@@ -337,37 +337,51 @@ export async function recordTableDepositCapture(
 
   /*
    * A lapsed hold no longer holds its table (public.is_booking_live), so another party may have it.
-   * Confirm only while the tables are still free. Otherwise the money is recorded on the booking
+   * Confirm only while the tables are still free (checked and confirmed in one transaction). Otherwise the money is recorded on the booking
    * without confirming it, the booking is flagged "deposit to check", and a person decides whether to
    * re-seat the guest or refund them. Never confirm a double-booked table.
    */
+  let updated: { id: string } | null = null
+  let updateError: { message: string } | null = null
   if (isLapsedHold(booking, now)) {
-    const free = await lapsedHoldTablesStillFree(supabase, booking.id, now)
-    if (free !== true) {
+    // Recheck the tables and confirm in one transaction, under the same table locks as the
+    // assignment trigger, so nothing can take them in between.
+    const confirmed = await confirmPaidLapsedHold(supabase, {
+      bookingId: booking.id,
+      captureId: capture.id,
+      amountGbp: lockedAmountGbp,
+      capturedAtIso: capture.createTime ?? null,
+    })
+    if (confirmed.outcome === 'tables_taken' || confirmed.outcome === 'tables_unknown') {
       return recordPaidLapsedHoldForReview(supabase, booking, capture, lockedAmountGbp, {
         source: options.source,
-        unknown: free === null,
+        unknown: confirmed.outcome === 'tables_unknown',
         flag,
       })
     }
+    if (confirmed.outcome === null) updateError = { message: confirmed.error }
+    else if (confirmed.outcome === 'confirmed') updated = { id: booking.id }
+    // already_recorded, closed or not_found: nothing written; handled below as "no row updated".
+  } else {
+    const result = await supabase
+      .from('table_bookings')
+      .update(
+        buildPayPalDepositCompletedUpdate({
+          captureId: capture.id,
+          lockedAmountGbp,
+          capturedAtIso: capture.createTime ?? undefined,
+        }),
+      )
+      .eq('id', booking.id)
+      // Guard against the browser or the webhook winning the race in between.
+      .is('paypal_deposit_capture_id', null)
+      // And against the booking being cancelled since it was read: a payment never reopens one.
+      .not('status', 'in', '(cancelled,no_show,completed)')
+      .select('id')
+      .maybeSingle()
+    updated = result.data
+    updateError = result.error
   }
-
-  const { data: updated, error: updateError } = await supabase
-    .from('table_bookings')
-    .update(
-      buildPayPalDepositCompletedUpdate({
-        captureId: capture.id,
-        lockedAmountGbp,
-        capturedAtIso: capture.createTime ?? undefined,
-      }),
-    )
-    .eq('id', booking.id)
-    // Guard against the browser or the webhook winning the race in between.
-    .is('paypal_deposit_capture_id', null)
-    // And against the booking being cancelled since it was read: a payment never reopens one.
-    .not('status', 'in', '(cancelled,no_show,completed)')
-    .select('id')
-    .maybeSingle()
 
   if (updateError) {
     logger.error('Table booking PayPal reconciliation failed to record a capture', {

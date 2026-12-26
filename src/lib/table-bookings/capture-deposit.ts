@@ -3,7 +3,7 @@ import { logAuditEvent } from '@/app/actions/audit'
 import { logger } from '@/lib/logger'
 import { PAYPAL_DEFAULT_CURRENCY, capturePayPalPayment, getPayPalOrder, isPayPalOrderAlreadyCapturedError } from '@/lib/paypal'
 import { checkPayPalCapture, readAlreadyCapturedOrder } from '@/lib/payments/paypal-capture-checks'
-import { HOLD_GRACE_MS, isLapsedHold, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
+import { HOLD_GRACE_MS, confirmPaidLapsedHold, isLapsedHold, lapsedHoldTablesStillFree } from '@/lib/table-bookings/lapsed-hold'
 import { payPalCaptureOutcome } from '@/lib/paypal-capture-outcome'
 import { describePayPalError, type PayPalErrorDetail } from '@/lib/paypal-error-detail'
 import { alertTableDepositNeedsAPerson } from '@/lib/table-bookings/deposit-alerts'
@@ -350,30 +350,45 @@ export async function captureTableDeposit(
     }
 
     // A lapsed hold does not hold its tables, so another booking may have taken them while the guest
-    // was in PayPal. Check again now the money is taken; if they have gone (or cannot be checked),
-    // record the payment through the reconciliation path, which flags it for a person and never
-    // confirms onto a taken table. This narrows the gap to the moment between this read and the
-    // write below; the reconciliation sweep applies the same check to anything recorded later.
-    if (paidOnLapsedHold && (await lapsedHoldTablesStillFree(supabase, bookingId, new Date())) !== true) {
-      return recordLapsedHoldCaptureForReview(supabase, { bookingId, orderId, captureId, amountGbp: capturedAmountGbp, source })
+    // was in PayPal. Recheck and confirm in one database transaction, under the same table locks as
+    // the assignment trigger. If the tables have gone (or cannot be checked), record the payment
+    // through the reconciliation path, which flags it for a person and never confirms onto a taken
+    // table.
+    let updated: { id: string } | null = null
+    let updateError: { message: string } | null = null
+    if (paidOnLapsedHold && captureId) {
+      const confirmed = await confirmPaidLapsedHold(supabase, {
+        bookingId,
+        captureId,
+        amountGbp: capturedAmountGbp,
+        capturedAtIso: capture.createTime ?? null,
+      })
+      if (confirmed.outcome === 'tables_taken' || confirmed.outcome === 'tables_unknown') {
+        return recordLapsedHoldCaptureForReview(supabase, { bookingId, orderId, captureId, amountGbp: capturedAmountGbp, source })
+      }
+      if (confirmed.outcome === null) updateError = { message: confirmed.error }
+      else if (confirmed.outcome === 'confirmed') updated = { id: bookingId }
+      // already_recorded, closed or not_found: nothing written; handled below as "no row updated".
+    } else {
+      const result = await supabase
+        .from('table_bookings')
+        .update(buildPayPalDepositCompletedUpdate({
+          captureId: capture.transactionId,
+          lockedAmountGbp: capturedAmountGbp,
+          // When PayPal took it, not when this write ran.
+          capturedAtIso: capture.createTime ?? undefined,
+        }))
+        .eq('id', bookingId)
+        .eq('paypal_deposit_order_id', orderId)
+        .is('paypal_deposit_capture_id', null)
+        .neq('status', 'cancelled')
+        .neq('status', 'no_show')
+        .neq('status', 'completed')
+        .select('id')
+        .maybeSingle()
+      updated = result.data
+      updateError = result.error
     }
-
-    const { data: updated, error: updateError } = await supabase
-      .from('table_bookings')
-      .update(buildPayPalDepositCompletedUpdate({
-        captureId: capture.transactionId,
-        lockedAmountGbp: capturedAmountGbp,
-        // When PayPal took it, not when this write ran.
-        capturedAtIso: capture.createTime ?? undefined,
-      }))
-      .eq('id', bookingId)
-      .eq('paypal_deposit_order_id', orderId)
-      .is('paypal_deposit_capture_id', null)
-      .neq('status', 'cancelled')
-      .neq('status', 'no_show')
-      .neq('status', 'completed')
-      .select('id')
-      .maybeSingle()
 
     // Cancelled while the guest was paying (BK-047): the booking stays cancelled, the deposit is
     // recorded on it and refunded in full, and the manager is told. The guest is still told the

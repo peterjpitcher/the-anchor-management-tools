@@ -23985,6 +23985,15 @@ export type Database = {
         }
         Returns: Json
       }
+      confirm_paid_lapsed_table_hold_v01: {
+        Args: {
+          p_amount: number
+          p_booking_id: string
+          p_capture_id: string
+          p_captured_at?: string
+        }
+        Returns: string
+      }
       confirm_table_payment_v05: {
         Args: {
           p_amount: number

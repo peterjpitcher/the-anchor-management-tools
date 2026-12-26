@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   capturePayPalPayment: vi.fn(),
   alert: vi.fn(),
   tablesFree: vi.fn(),
+  confirmLapsed: vi.fn(),
   reconcile: vi.fn(),
 }))
 
@@ -29,6 +30,7 @@ vi.mock('@/lib/table-bookings/deposit-alerts', () => ({ alertTableDepositNeedsAP
 vi.mock('@/lib/table-bookings/lapsed-hold', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/table-bookings/lapsed-hold')>()),
   lapsedHoldTablesStillFree: mocks.tablesFree,
+  confirmPaidLapsedHold: mocks.confirmLapsed,
 }))
 vi.mock('@/lib/table-bookings/paypal-deposit-reconcile', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/table-bookings/paypal-deposit-reconcile')>()),
@@ -98,6 +100,7 @@ beforeEach(() => {
     createTime: '2026-12-18T19:30:00Z',
   })
   mocks.tablesFree.mockResolvedValue(true)
+  mocks.confirmLapsed.mockResolvedValue({ outcome: 'confirmed' })
 })
 
 describe('browser capture of a table deposit', () => {
@@ -161,6 +164,7 @@ describe('browser capture of a table deposit', () => {
     const result = await captureTableDeposit(client, input)
 
     expect(mocks.tablesFree).toHaveBeenCalledWith(client, BOOKING_ID, expect.any(Date))
+    expect(mocks.confirmLapsed).toHaveBeenCalledWith(client, expect.objectContaining({ bookingId: BOOKING_ID, captureId: 'CAP-1', amountGbp: 160 }))
     expect(result).toMatchObject({ ok: true })
   })
 
@@ -175,7 +179,7 @@ describe('browser capture of a table deposit', () => {
   })
 
   it('sends the payment for review, unconfirmed, when the table goes while the guest is in PayPal', async () => {
-    mocks.tablesFree.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    mocks.confirmLapsed.mockResolvedValue({ outcome: 'tables_taken' })
     mocks.reconcile.mockResolvedValue({ outcome: 'needs_attention' })
     const lapsed = bookingRow({ hold_expires_at: new Date(Date.now() - 3 * 60 * 1000).toISOString() })
     const { client, updates } = db({ first: lapsed, updated: true, reread: lapsed })
