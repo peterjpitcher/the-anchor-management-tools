@@ -1,4 +1,4 @@
--- Quote lines keep their order: 20261226170000_quote_line_display_order.sql.
+-- Quote lines keep their order: 20261226171401_quote_line_display_order.sql.
 --
 -- Isolated PostgreSQL harness only. Never run it against a linked database. Bare stand-ins for
 -- the tables the functions read, then the REAL migrations. Run by
@@ -109,7 +109,7 @@ BEGIN
     ('00000000-0000-0000-0000-000000000001', v_q, 'old third',  1, 1, 0, 20, '2026-01-02 10:00');
 END $$;
 
-\ir ../../supabase/migrations/20261226170000_quote_line_display_order.sql
+\ir ../../supabase/migrations/20261226171401_quote_line_display_order.sql
 
 -- Q1: existing lines are numbered by created_at, then id.
 DO $$
