@@ -15,6 +15,9 @@ const TZ = 'Europe/London'
 // reintroduce the dead hour between closing grace ending and the day flipping.
 const DEFAULT_BUSINESS_DAY_START_HOUR = 5
 
+/** How long the person who ticked a task may take it back. */
+export const CHECKLIST_UNDO_WINDOW_MS = 15 * 60 * 1000
+
 /** Trim an 'HH:MM' or 'HH:MM:SS' string down to 'HH:MM'. */
 function normaliseTime(value: string): string {
   return value.slice(0, 5)

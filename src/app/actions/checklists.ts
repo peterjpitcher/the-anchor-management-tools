@@ -11,6 +11,7 @@ import { getChecklistSettings } from '@/lib/checklists/settings'
 import { businessDateOf } from '@/lib/checklists/business-day'
 import { getPublishedShiftsForDate } from '@/lib/checklists/rota'
 import {
+  CHECKLIST_UNDO_WINDOW_MS,
   CLOSE_PROMPT_LEAD_MINUTES,
   earliestFutureWindow,
   isDueNow,
@@ -425,7 +426,7 @@ export async function undoChecklistInstance(input: {
   if (!ids.success) return { error: firstIssue(ids.error) }
 
   const db = createAdminClient()
-  const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString()
+  const cutoff = new Date(Date.now() - CHECKLIST_UNDO_WINDOW_MS).toISOString()
   const { data: updated, error } = await db
     .from('checklist_task_instances')
     .update({
