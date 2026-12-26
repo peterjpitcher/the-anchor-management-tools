@@ -4,6 +4,7 @@ import { sendEmail } from '@/lib/email/emailService'
 import { currentEmailSuspensionReason } from '@/lib/email/suspension'
 import { getOrCreateUnsubscribeUrl } from '@/lib/email/unsubscribe'
 import { isMessagingFlagOn } from '@/lib/messaging/flags'
+import { isMarketingHardDisabled } from '@/lib/email/marketing/config'
 import { generateGuestToken, hashGuestToken } from '@/lib/guest/tokens'
 import { formatTimeInLondon, shiftIsoDate, startOfLondonDayUtc, toLocalIsoDate } from '@/lib/dateUtils'
 import {
@@ -47,7 +48,14 @@ import { buildChristmasFollowUpEmail, christmasFollowUpProblem } from '@/lib/tab
  *
  * Email only, never a text. Honours the messaging flag christmas_lead_follow_up and the email kill
  * switches: while SUSPEND_ALL_EMAIL or SUSPEND_ALL_COMMS is on, nothing is claimed, so the leads
- * wait for the next run. The same run deletes leads whose date is more than 30 days past, whatever
+ * wait for the next run.
+ *
+ * It is a promotion, so it also obeys the marketing switches (owner decision, 26 December 2026):
+ * while `MARKETING_SEND_ENABLED=false` or marketing sending is paused in the marketing settings
+ * (or that setting cannot be read), nothing is claimed; and an address on the marketing
+ * do-not-contact list is skipped. It only runs inside the yearly season (FOLLOW_UP_SEASON, 1 August
+ * to 23 December London), so nothing goes after Christmas and it starts again by itself next year;
+ * turn the messaging flag off to stop it for good. The same run deletes leads whose date is more than 30 days past, whatever
  * the flag says. No email to the owner on success.
  */
 
@@ -68,6 +76,17 @@ export const FOLLOW_UP_MAX_PER_RUN = 100
 export const FOLLOW_UP_SCAN_PAGE = 100
 export const FOLLOW_UP_MAX_SCANNED = 1000
 export const FOLLOW_UP_COMM_TYPE = 'christmas_lead_follow_up'
+/**
+ * The yearly window, as London month-day, inclusive. Outside it nothing is claimed or sent; old
+ * leads are still deleted. Change these two values to move the season.
+ */
+export const FOLLOW_UP_SEASON = { opens: '08-01', closes: '12-23' } as const
+
+/** True when this London day is inside the yearly follow-up season. */
+export function isInFollowUpSeason(now: Date): boolean {
+  const monthDay = toLocalIsoDate(now).slice(5)
+  return monthDay >= FOLLOW_UP_SEASON.opens && monthDay <= FOLLOW_UP_SEASON.closes
+}
 
 export function followUpIdempotencyKey(leadId: string): string {
   return `christmas-lead-follow-up:${leadId}`
@@ -109,13 +128,14 @@ export type FollowUpSkipReason =
   | 'claimed_elsewhere'
   | 'missing_details'
   | 'customer_unsubscribed'
+  | 'do_not_contact'
 
 export type FollowUpRunResult =
   | { state: 'not_due'; londonTime: string }
   | {
       state: 'ran'
       flag: 'on' | 'off'
-      held: 'email_suspended' | null
+      held: 'email_suspended' | 'marketing_paused' | 'season_closed' | null
       deleted: number
       considered: number
       sent: number
@@ -133,6 +153,41 @@ export type FollowUpDeps = {
   send?: typeof sendEmail
   flagOn?: () => Promise<boolean>
   suspended?: () => boolean
+  /** Defaults to the marketing switches (env and the marketing settings); tests pass a fake. */
+  marketingPaused?: () => Promise<boolean>
+}
+
+/**
+ * Whether marketing email is held: switched off by MARKETING_SEND_ENABLED=false, or paused in the
+ * marketing settings. Fails closed: a setting that cannot be read counts as paused.
+ */
+async function isMarketingPaused(db: Db): Promise<boolean> {
+  if (isMarketingHardDisabled()) return true
+  const { data, error } = await db.from('marketing_settings').select('sends_enabled').limit(1).maybeSingle()
+  if (error) {
+    logger.warn('Christmas follow-ups: the marketing sending setting could not be read; holding', {
+      metadata: describeDbError(error),
+    })
+    return true
+  }
+  return (data as { sends_enabled?: boolean } | null)?.sends_enabled !== true
+}
+
+/** The addresses among these that are on the marketing do-not-contact list. */
+async function readDoNotContact(db: Db, emails: string[]): Promise<Set<string>> {
+  const normalised = Array.from(new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean)))
+  if (normalised.length === 0) return new Set()
+  const { data, error } = await db
+    .from('marketing_do_not_contact')
+    .select('email_normalised')
+    .in('email_normalised', normalised)
+    .is('removed_at', null)
+  if (error) throw error
+  return new Set(
+    ((data ?? []) as Array<{ email_normalised: string | null }>)
+      .map((row) => row.email_normalised)
+      .filter((email): email is string => Boolean(email)),
+  )
 }
 
 async function deleteOldLeads(db: Db, today: string): Promise<{ deleted: number; failed: boolean }> {
@@ -241,6 +296,18 @@ export async function runChristmasLeadFollowUps(deps: FollowUpDeps): Promise<Fol
     return result
   }
 
+  // After Christmas, nothing more goes this season; the window opens again next year.
+  if (!isInFollowUpSeason(now)) {
+    result.held = 'season_closed'
+    return result
+  }
+
+  // A promotion obeys the marketing pause, and holds the leads rather than claiming them.
+  if (await (deps.marketingPaused ? deps.marketingPaused() : isMarketingPaused(db))) {
+    result.held = 'marketing_paused'
+    return result
+  }
+
   const earliestDate = shiftIsoDate(today, FOLLOW_UP_MIN_DAYS_AHEAD)
   if (!earliestDate) {
     result.errors += 1
@@ -277,6 +344,11 @@ export async function runChristmasLeadFollowUps(deps: FollowUpDeps): Promise<Fol
     for (const lead of leads) seen.add(lead.id)
     cursor = rawPage[rawPage.length - 1].created_at
     result.considered += leads.length
+
+    const doNotContact = await readDoNotContact(
+      db,
+      leads.map((lead) => lead.email ?? '').filter(Boolean),
+    )
 
     const newPeriodIds = Array.from(new Set(leads.map((lead) => lead.booking_period_id))).filter((id) => !periods.has(id))
     if (newPeriodIds.length > 0) {
@@ -333,6 +405,10 @@ export async function runChristmasLeadFollowUps(deps: FollowUpDeps): Promise<Fol
 
       if ((lead.customer_id && optedOut.customerIds.has(lead.customer_id)) || optedOut.emails.has(lead.email)) {
         skip('customer_unsubscribed')
+        continue
+      }
+      if (doNotContact.has(lead.email.trim().toLowerCase())) {
+        skip('do_not_contact')
         continue
       }
 
