@@ -88,10 +88,11 @@ An OAuth sign-in for claude.ai (expiring tokens and a PIN at connect time) is sp
 
 `GET /api/widget/bookings-today` is a plain key-scoped route, listed here because it sits beside the takings widget. It is not an MCP tool and `call_app_route` does not reach it.
 
-- Send the key as `x-api-key` or `Authorization: Bearer`. It needs the scope `read:bookings_summary` ("Read today's booking count and times (desktop widget)"). The `*` wildcard also opens it: the answer carries no personal data. The key's normal hourly limit applies.
-- Answers `{ date, bookings, covers, list: [{ time, partySize }], generatedAt }` with no envelope, never cached. `date` is today in London; `time` is London `HH:mm`, earliest first by booking time. It never carries a name, phone number, email, note, id, reference or table.
-- Counted as the BOH day view counts "Table covers": every table booking on today's date except cancellations and no-shows, and leaving out tables cancelled by a move to shared event seating. Unpaid bookings still waiting for a deposit count. Event-linked tables count by party size and event tickets are not added, so this can differ from the FOH covers figure.
-- A failed or cut-off read answers 500 `DATABASE_ERROR`, never zeros. A widget should show that it could not load.
+- Send the key as `x-api-key` or `Authorization: Bearer`. It needs the scope `read:bookings_summary` ("Read today's booking count and times, and tomorrow's count (desktop widget)"). The `*` wildcard also opens it: the answer carries no personal data. The key's normal hourly limit applies.
+- Answers `{ date, bookings, covers, list: [{ time, partySize }], tomorrow: { date, bookings, covers } | null, generatedAt }` with no envelope, never cached. `date` is today in London and `tomorrow.date` the day after it; tomorrow has counts only, no list. `time` is London `HH:mm`, earliest first by booking time. It never carries a name, phone number, email, note, id, reference or table.
+- Counted as the BOH day view counts "Table covers": every table booking on the day's date (today and tomorrow alike) except cancellations and no-shows, and leaving out tables cancelled by a move to shared event seating. Unpaid bookings still waiting for a deposit count. Event-linked tables count by party size and event tickets are not added, so this can differ from the FOH covers figure.
+- A failed or cut-off read of today answers 500 `DATABASE_ERROR`, never zeros. A widget should show that it could not load.
+- A failed or cut-off read of tomorrow leaves today's figures as they are, answers 200 with `tomorrow: null` and logs the failure. A widget should show that tomorrow could not load, not zero.
 
 ## Rollback
 
